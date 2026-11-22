@@ -464,6 +464,31 @@ tasks.register('craftingLargeTreeBenchmark', Test) {
     }
 }
 
+// Example: craftingInventoryCopyBenchmark -PinventoryCopyBenchmarkRun=baseline-1
+tasks.register('craftingInventoryCopyBenchmark', Test) {
+    group = 'verification'
+    description = 'Measures crafting inventory snapshots and counter copies across dense, fuzzy and sparse inventories.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    include 'ae2/api/stacks/CraftingInventoryCopyBenchmarkTest.class'
+    classpath = tasks.named('test', Test).get().classpath
+    def referenceClasses = providers.gradleProperty('inventoryCopyBenchmarkReferenceClasses')
+    if (referenceClasses.isPresent()) {
+        classpath = files(referenceClasses.get()) + classpath
+    }
+    javaLauncher.set(tasks.named('test', Test).flatMap { it.javaLauncher })
+    maxHeapSize = '1g'
+    systemProperty 'ae2.inventoryCopyBenchmark.run', providers.gradleProperty('inventoryCopyBenchmarkRun').getOrElse('manual')
+    systemProperty 'ae2.inventoryCopyBenchmark.directory', layout.buildDirectory.dir('reports/crafting-inventory-copy').get().asFile.absolutePath
+    useJUnitPlatform {
+        includeTags 'crafting-benchmark'
+    }
+    outputs.upToDateWhen { false }
+    testLogging {
+        showStandardStreams = true
+        exceptionFormat = 'full'
+    }
+}
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.compilerArgs += ['-Xlint:deprecation', '-Xlint:unchecked']

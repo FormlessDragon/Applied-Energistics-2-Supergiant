@@ -49,6 +49,42 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
             super(inventory);
         }
 
+        /** Copy dense tables directly, but do not retain oversized tables left behind by iterator removals. */
+        public OpenHashMap copy() {
+            if (isOversized()) {
+                var result = new OpenHashMap(this);
+                result.defaultReturnValue(defaultReturnValue());
+                return result;
+            }
+            return (OpenHashMap) clone();
+        }
+
+        public boolean isOversized() {
+            return n / 2 > HashCommon.arraySize(size, f);
+        }
+
+        public int countPositive() {
+            int positive = containsNullKey && value[n] > 0 ? 1 : 0;
+            Object[] keys = key;
+            for (int position = n; position-- != 0; ) {
+                if (keys[position] != null && value[position] > 0) positive++;
+            }
+            return positive;
+        }
+
+        /** Copies positive entries without a callback or a hash lookup for the discarded entries. */
+        public OpenHashMap copyPositive(int expected) {
+            var result = new OpenHashMap(expected);
+            if (containsNullKey && value[n] > 0) result.put(null, value[n]);
+            Object[] keys = key;
+            for (int position = n; position-- != 0; ) {
+                if (keys[position] != null && value[position] > 0) {
+                    result.put((AEKey) keys[position], value[position]);
+                }
+            }
+            return result;
+        }
+
         @Override
         public void forEachEntry(ObjLongConsumer<? super AEKey> action) {
             // Match the map iterator's order without allocating an iterator and a mutable entry per variant group.
@@ -163,6 +199,11 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
     final class AVLTreeMap extends Object2LongAVLTreeMap<AEKey> implements AEKey2LongMap {
         public AVLTreeMap(Comparator<? super AEKey> c) {
             super(c);
+        }
+
+        @Override
+        public AVLTreeMap clone() {
+            return (AVLTreeMap) super.clone();
         }
     }
 }

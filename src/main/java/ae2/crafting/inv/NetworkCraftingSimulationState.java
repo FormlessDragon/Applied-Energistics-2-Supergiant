@@ -46,7 +46,7 @@ public class NetworkCraftingSimulationState extends CraftingSimulationState {
      *                        because fetching may trigger an expensive full rebuild when the cache is dirty.
      */
     public NetworkCraftingSimulationState(KeyCounter cachedInventory) {
-        this.list = fullSnapshot(cachedInventory);
+        this.list = cachedInventory.copyPositive();
     }
 
     /**
@@ -61,14 +61,6 @@ public class NetworkCraftingSimulationState extends CraftingSimulationState {
     public NetworkCraftingSimulationState(KeyCounter cachedInventory, Collection<AEKey> wantedKeys,
                                           Set<AEKey> fuzzyKeys) {
         this.list = subsetSnapshot(cachedInventory, wantedKeys, fuzzyKeys);
-    }
-
-    private static KeyCounter fullSnapshot(KeyCounter cachedInventory) {
-        var result = KeyCounter.saturating();
-        cachedInventory.forEach((key, amount) -> {
-            if (amount > 0) result.add(key, amount);
-        });
-        return result;
     }
 
     private static KeyCounter subsetSnapshot(KeyCounter cachedInventory, Collection<AEKey> wantedKeys,

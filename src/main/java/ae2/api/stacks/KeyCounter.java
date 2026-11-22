@@ -154,6 +154,31 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         });
     }
 
+    /**
+     * Creates an independent, saturating inventory snapshot containing only strictly positive amounts. Keys are
+     * shared, while every mutable variant index belongs to the snapshot.
+     */
+    public KeyCounter copyPositive() {
+        var result = KeyCounter.saturating();
+        int expectedGroups = lists.size();
+        for (var variants : lists.values()) {
+            if (!variants.isPositiveSingle()) {
+                expectedGroups = 1;
+                break;
+            }
+        }
+        int initialGroups = expectedGroups;
+        Reference2ObjectMaps.fastForEach(lists, entry -> {
+            var copied = entry.getValue().copyPositive(OverflowPolicy.SATURATE);
+            if (copied != null) {
+                // Pre-size plain positive inventories; otherwise grow with the groups actually retained.
+                result.ensureLists(initialGroups);
+                result.lists.put(entry.getKey(), copied);
+            }
+        });
+        return result;
+    }
+
     public void removeAll(KeyCounter other) {
         if (other.lists.isEmpty()) return;
         ensureLists(other.lists.size());

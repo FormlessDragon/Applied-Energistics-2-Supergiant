@@ -114,6 +114,12 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     public abstract VariantCounter copy(KeyCounter.OverflowPolicy overflowPolicy);
 
+    public boolean isPositiveSingle() {
+        return false;
+    }
+
+    public abstract @Nullable VariantCounter copyPositive(KeyCounter.OverflowPolicy overflowPolicy);
+
     public void invert() {
         forEachEntry((key, amount) -> set(key, overflowPolicy == KeyCounter.OverflowPolicy.REJECT
             ? KeyAmounts.subtract(key, 0, amount) : amount == Long.MIN_VALUE ? Long.MAX_VALUE : -amount));
@@ -136,7 +142,7 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     static class UnorderedVariantMap extends VariantCounter {
         // Most temporary crafting counters have one variant per primary key. Keep that pair inline until
         // another variant or a mutable entry view needs the map. Once exposed, retain the map for live views.
-        private @Nullable AEKey2LongMap records;
+        private @Nullable AEKey2LongMap.OpenHashMap records;
         private @Nullable AEKey singleKey;
         private long singleAmount;
 
@@ -245,8 +251,43 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
         @Override
         public VariantCounter copy(KeyCounter.OverflowPolicy overflowPolicy) {
-            var result = new UnorderedVariantMap(overflowPolicy, size());
-            forEachEntry(result::set);
+            var result = new UnorderedVariantMap(overflowPolicy);
+            if (records == null) {
+                result.singleKey = singleKey;
+                result.singleAmount = singleAmount;
+            } else if (records.size() > 1) {
+                result.records = records.copy();
+            } else {
+                forEachEntry(result::set);
+            }
+            return result;
+        }
+
+        @Override
+        public boolean isPositiveSingle() {
+            return records == null && singleKey != null && singleAmount > 0;
+        }
+
+        @Override
+        public @Nullable VariantCounter copyPositive(KeyCounter.OverflowPolicy overflowPolicy) {
+            if (records == null) return singleKey != null && singleAmount > 0 ? copy(overflowPolicy) : null;
+            AEKey2LongMap.OpenHashMap copiedRecords;
+            if (records.isOversized()) {
+                // Rebuilding is already cheaper than cloning. Filter during that scan instead of counting first.
+                copiedRecords = records.copyPositive(records.size());
+                if (copiedRecords.isEmpty()) return null;
+            } else {
+                int positive = records.countPositive();
+                if (positive == 0) return null;
+                if (positive == records.size()) return copy(overflowPolicy);
+                copiedRecords = records.copyPositive(positive);
+            }
+            var result = new UnorderedVariantMap(overflowPolicy);
+            if (copiedRecords.size() > 1) {
+                result.records = copiedRecords;
+            } else {
+                copiedRecords.forEachEntry(result::set);
+            }
             return result;
         }
     }
@@ -256,10 +297,15 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
      * {@link #findFuzzy}.
      */
     static class FuzzyVariantMap extends VariantCounter {
-        private final AEKey2LongMap.AVLTreeMap records = FuzzySearch.createMap2Long();
+        private final AEKey2LongMap.AVLTreeMap records;
 
         FuzzyVariantMap(KeyCounter.OverflowPolicy overflowPolicy) {
+            this(overflowPolicy, FuzzySearch.createMap2Long());
+        }
+
+        private FuzzyVariantMap(KeyCounter.OverflowPolicy overflowPolicy, AEKey2LongMap.AVLTreeMap records) {
             super(overflowPolicy);
+            this.records = records;
         }
 
         @Override
@@ -349,8 +395,22 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
         @Override
         public VariantCounter copy(KeyCounter.OverflowPolicy overflowPolicy) {
+            return new FuzzyVariantMap(overflowPolicy, records.clone());
+        }
+
+        @Override
+        public @Nullable VariantCounter copyPositive(KeyCounter.OverflowPolicy overflowPolicy) {
+            int positive = 0;
+            var iterator = records.values().iterator();
+            while (iterator.hasNext()) {
+                if (iterator.nextLong() > 0) positive++;
+            }
+            if (positive == 0) return null;
+            if (positive == records.size()) return copy(overflowPolicy);
             var result = new FuzzyVariantMap(overflowPolicy);
-            result.records.putAll(records);
+            records.forEachEntry((key, amount) -> {
+                if (amount > 0) result.records.put(key, amount);
+            });
             return result;
         }
     }
