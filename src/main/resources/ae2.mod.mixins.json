@@ -8,6 +8,7 @@
   "refmap": "ae2.refmap.json",
   "client": [
     "hei.AccessorBookmarkOverlay",
+    "hei.AccessorOverlayArea",
     "hei.AccessorRecipeLayout",
     "hei.InvokerGhostIngredientDragManager",
     "hei.MixinBookmarkOverlay",

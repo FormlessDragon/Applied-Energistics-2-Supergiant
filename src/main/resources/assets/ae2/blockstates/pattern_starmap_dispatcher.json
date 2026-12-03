@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "normal": {
+      "model": "ae2:pattern_starmap_dispatcher"
+    },
+    "inventory": {
+      "model": "ae2:item/pattern_starmap_dispatcher"
+    }
+  }
+}

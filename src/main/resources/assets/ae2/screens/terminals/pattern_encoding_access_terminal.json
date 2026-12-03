@@ -115,14 +115,16 @@
 			"bottom": 166
 		},
 		"encodePattern": {
-			"left": 156,
-			"bottom": 145
+			"left": 150,
+			"bottom": 140,
+			"width": 12,
+			"height": 12
 		},
 		"uploadPattern": {
-			"left": 174,
+			"left": 166,
 			"bottom": 140,
-			"width": 8,
-			"height": 8
+			"width": 12,
+			"height": 12
 		}
 	},
 	"slots": {

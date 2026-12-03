@@ -1,0 +1,473 @@
+package ae2.starmap;
+
+import ae2.api.crafting.IPatternDetails;
+import ae2.api.inventories.InternalInventory;
+import ae2.api.inventories.VersionedInternalInventory;
+import ae2.api.networking.IGrid;
+import ae2.api.networking.IGridNode;
+import ae2.api.networking.IGridService;
+import ae2.api.networking.IGridServiceProvider;
+import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKey;
+import ae2.api.stacks.GenericStack;
+import ae2.api.starmap.StarmapEncoders;
+import ae2.core.AELog;
+import ae2.helpers.patternprovider.PatternContainer;
+import ae2.me.service.ActivePatternProviderDirectory;
+import ae2.me.service.CraftingService;
+import ae2.parts.AEBasePart;
+import ae2.tile.crafting.TilePatternStarmapDispatcher;
+import ae2.util.ListIteration;
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntLists;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
+import it.unimi.dsi.fastutil.objects.Reference2IntMaps;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.tileentity.TileEntity;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
+import java.util.RandomAccess;
+import java.util.function.ToIntFunction;
+
+public final class StarmapGrid implements IGridService, IGridServiceProvider {
+    private final IGrid grid;
+    private final Reference2IntOpenHashMap<PatternContainer> attachedOwners = new Reference2IntOpenHashMap<>();
+    private final ReferenceOpenHashSet<TilePatternStarmapDispatcher> devices = new ReferenceOpenHashSet<>();
+    private final Reference2LongOpenHashMap<TilePatternStarmapDispatcher> reconciled = new Reference2LongOpenHashMap<>();
+    private final Reference2ObjectOpenHashMap<PatternContainer, ProviderSlots> sourceInventories = new Reference2ObjectOpenHashMap<>();
+    private long version = Long.MIN_VALUE;
+    private final ObjectLinkedOpenHashSet<AEKey> pendingOutputs = new ObjectLinkedOpenHashSet<>();
+    private final Object2ObjectOpenHashMap<AEKey, Reference2ObjectOpenHashMap<IPatternDetails, Entry>> outputs = new Object2ObjectOpenHashMap<>();
+    private final Object2ObjectOpenHashMap<AEItemKey, ObjectArrayList<IPatternDetails>> byDefinition = new Object2ObjectOpenHashMap<>();
+    private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> published = new Int2ObjectLinkedOpenHashMap<>();
+    private List<NBTTagCompound> rows;
+    private List<NBTTagList> pages;
+    private final Reference2IntOpenHashMap<NBTTagCompound> wireSizes = new Reference2IntOpenHashMap<>();
+    private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> pendingChanges = new Int2ObjectLinkedOpenHashMap<>();
+    private List<NBTTagCompound> lastChanges = ObjectLists.emptyList();
+    private long deltaBase = Long.MIN_VALUE, publishedVersion = Long.MIN_VALUE;
+    private Object2ObjectOpenHashMap<AEItemKey, ObjectArrayList<IPatternDetails>> previousDefinitions;
+    private int nextRowId;
+    private int omittedRows;
+    private long lastWorkTick = Long.MIN_VALUE;
+    private AEKey buildingOutput;
+    private List<IPatternDetails> indexedPatterns;
+    private int patternIndex;
+    private Iterator<IPatternDetails> sequentialPatterns;
+    private Reference2ObjectOpenHashMap<IPatternDetails, Entry> oldEntries, newEntries;
+
+    private record Entry(AEItemKey definition, int id) {}
+    private long draftCheck = Long.MIN_VALUE;
+
+    public StarmapGrid(IGrid grid) {
+        this.grid = grid;
+    }
+
+    public static NBTTagCompound row(IPatternDetails pattern, boolean draft) {
+        var row = new NBTTagCompound();
+        row.setTag("definition", pattern.getDefinition().toTag());
+        row.setBoolean("draft", draft);
+        row.setTag("output", GenericStack.writeTag(pattern.getPrimaryOutput()));
+        var inputs = new ObjectLinkedOpenHashSet<AEKey>();
+        var form = StarmapEncoders.open(pattern);
+        if (form != null) {
+            ListIteration.forEach(form.inputs(), input -> {
+                if (input != null) inputs.add(input.what());
+            });
+        } else {
+            for (var input : pattern.getInputs()) {
+                var choices = input.possibleInputs();
+                if (choices.length != 0 && choices[0] != null) inputs.add(choices[0].what());
+            }
+        }
+        var list = new NBTTagList();
+        for (var key : inputs) list.appendTag(key.toTagGeneric());
+        row.setTag("inputs", list);
+        var searchInputs = new ObjectLinkedOpenHashSet<>(inputs);
+        for (var ingredient : pattern.getInputs()) {
+            for (var choice : ingredient.possibleInputs()) {
+                if (choice != null) searchInputs.add(choice.what());
+            }
+        }
+        var search = new NBTTagList();
+        for (var key : searchInputs) search.appendTag(key.toTagGeneric());
+        row.setTag("searchInputs", search);
+        var outputs = new NBTTagList();
+        ListIteration.forEach(pattern.getOutputs(), output -> {
+            if (output != null) outputs.appendTag(output.what().toTagGeneric());
+        });
+        row.setTag("outputs", outputs);
+        return row;
+    }
+
+    public static String name(PatternContainer target) {
+        String name = target.getTerminalGroup().name().getUnformattedText();
+        TileEntity tile = target instanceof TileEntity te ? te :
+            target instanceof AEBasePart part ? part.getTileEntity() : null;
+        return tile == null ? name : name + " [" + tile.getPos().getX() + ", " + tile.getPos().getY() + ", "
+            + tile.getPos().getZ() + "]";
+    }
+
+    @Override
+    public void addNode(IGridNode node, @Nullable NBTTagCompound data) {
+        if (node.getOwner() instanceof PatternContainer target) attachedOwners.addTo(target, 1);
+        if (node.getOwner() instanceof TilePatternStarmapDispatcher tile) devices.add(tile);
+    }
+
+    @Override
+    public void removeNode(IGridNode node) {
+        if (node.getOwner() instanceof PatternContainer target && attachedOwners.addTo(target, -1) <= 1) {
+            attachedOwners.removeInt(target);
+            sourceInventories.remove(target);
+        }
+        if (node.getOwner() instanceof TilePatternStarmapDispatcher tile) {
+            devices.remove(tile);
+            reconciled.removeLong(tile);
+        }
+    }
+
+    @Override
+    public void onServerEndTick() {
+        if (devices.isEmpty()) return;
+        for (var tile : devices) {
+            if (tile.getMainNode().isActive()) reconcileDevice(tile);
+        }
+    }
+
+    public void reconcileDevice(TilePatternStarmapDispatcher tile) {
+        if (tile.drafts().isEmpty()) return;
+        long current = grid.getCraftingService().getCraftablesVersion();
+        if (current != draftCheck) {
+            reconciled.clear();
+            draftCheck = current;
+        }
+        if (reconciled.getOrDefault(tile, -1L) != tile.draftVersion()) {
+            tile.reconcile(grid);
+            reconciled.put(tile, tile.draftVersion());
+        }
+    }
+
+    private void collectChanges() {
+        var service = grid.getCraftingService();
+        long current = service.getCraftablesVersion();
+        if (version == current) return;
+        var changes = service instanceof CraftingService crafting ? crafting.takeStarmapChanges() : null;
+        if (changes == null || version == Long.MIN_VALUE) {
+            pendingOutputs.addAll(outputs.keySet());
+            if (buildingOutput != null) pendingOutputs.add(buildingOutput);
+            pendingOutputs.addAll(service.getCraftables(key -> true));
+        } else {
+            pendingOutputs.addAll(changes);
+        }
+        version = current;
+    }
+
+    /** All menus on this grid share the same encoding budget each server tick. */
+    public boolean prepare(long tick) {
+        collectChanges();
+        if (lastWorkTick != tick) {
+            lastWorkTick = tick;
+            advance(System.nanoTime() + 4_000_000L);
+        }
+        if (buildingOutput != null || !pendingOutputs.isEmpty()) return false;
+        publishChanges();
+        return true;
+    }
+
+    private void publishChanges() {
+        if (publishedVersion == version) return;
+        deltaBase = publishedVersion;
+        publishedVersion = version;
+        lastChanges = new ObjectArrayList<>(pendingChanges.values());
+        pendingChanges.clear();
+    }
+
+    public @Nullable List<NBTTagCompound> changesSince(long baseline) {
+        if (baseline == publishedVersion) return ObjectLists.emptyList();
+        return baseline == deltaBase ? lastChanges : null;
+    }
+
+    private void advance(long deadline) {
+        while (buildingOutput != null || !pendingOutputs.isEmpty()) {
+            if (buildingOutput == null) {
+                buildingOutput = pendingOutputs.removeFirst();
+                var patterns = grid.getCraftingService().getCraftingFor(buildingOutput);
+                if (patterns instanceof List<IPatternDetails> list && list instanceof RandomAccess) {
+                    indexedPatterns = list;
+                    patternIndex = 0;
+                } else {
+                    sequentialPatterns = patterns.iterator();
+                }
+                oldEntries = outputs.remove(buildingOutput);
+                newEntries = new Reference2ObjectOpenHashMap<>();
+                previousDefinitions = null;
+            }
+            if (indexedPatterns != null ? patternIndex < indexedPatterns.size() : sequentialPatterns.hasNext()) {
+                var pattern = indexedPatterns != null ? indexedPatterns.get(patternIndex++) : sequentialPatterns.next();
+                var existing = oldEntries == null ? null : oldEntries.remove(pattern);
+                newEntries.put(pattern, existing != null ? existing : add(pattern));
+            } else {
+                if (oldEntries != null) {
+                    for (var it = Reference2ObjectMaps.fastIterator(oldEntries); it.hasNext();) {
+                        var entry = it.next();
+                        remove(entry.getKey(), entry.getValue());
+                    }
+                }
+                if (!newEntries.isEmpty()) outputs.put(buildingOutput, newEntries);
+                indexedPatterns = null;
+                sequentialPatterns = null;
+                buildingOutput = null;
+                oldEntries = null;
+                newEntries = null;
+                previousDefinitions = null;
+            }
+            if (System.nanoTime() >= deadline) return;
+        }
+    }
+
+    private Entry add(IPatternDetails pattern) {
+        AEItemKey definition = null;
+        int id = 0;
+        try {
+            definition = pattern.getDefinition();
+            var data = row(pattern, false);
+            var previous = reuse(pattern, definition, data);
+            if (previous != null) return previous;
+            int number = Math.incrementExact(nextRowId);
+            data.setInteger("id", number);
+            int bytes = wireSize(data);
+            if (bytes > 0) {
+                wireSizes.put(data, bytes);
+                nextRowId = number;
+                id = number;
+                published.put(id, data);
+                pendingChanges.put(id, data);
+                rows = null;
+                pages = null;
+            }
+        } catch (RuntimeException e) {
+            AELog.warn(e, "Unable to read starmap pattern from %s", pattern.getClass().getName());
+        }
+        if (id == 0) omittedRows++;
+        if (definition != null) byDefinition.computeIfAbsent(definition, ignored -> new ObjectArrayList<>()).add(pattern);
+        return new Entry(definition, id);
+    }
+
+    private @Nullable Entry reuse(IPatternDetails pattern, AEItemKey definition, NBTTagCompound data) {
+        if (oldEntries == null || oldEntries.isEmpty()) return null;
+        if (previousDefinitions == null) {
+            previousDefinitions = new Object2ObjectOpenHashMap<>();
+            for (var it = Reference2ObjectMaps.fastIterator(oldEntries); it.hasNext();) {
+                var entry = it.next();
+                previousDefinitions.computeIfAbsent(entry.getValue().definition, ignored -> new ObjectArrayList<>())
+                    .add(entry.getKey());
+            }
+        }
+        var candidates = previousDefinitions.get(definition);
+        if (candidates == null) return null;
+        Object[] elements = candidates.elements();
+        for (int i = candidates.size() - 1; i >= 0; i--) {
+            var old = (IPatternDetails) elements[i];
+            var entry = oldEntries.get(old);
+            if (entry == null || entry.id == 0) continue;
+            data.setInteger("id", entry.id);
+            if (!data.equals(published.get(entry.id))) continue;
+            oldEntries.remove(old);
+            candidates.remove(i);
+            var copies = byDefinition.get(definition);
+            Object[] stored = copies.elements();
+            for (int j = 0, size = copies.size(); j < size; j++) {
+                if (stored[j] == old) {
+                    copies.set(j, pattern);
+                    break;
+                }
+            }
+            return entry;
+        }
+        return null;
+    }
+
+    private void remove(IPatternDetails pattern, Entry entry) {
+        if (entry.id == 0) omittedRows--;
+        else {
+            wireSizes.removeInt(published.remove(entry.id));
+            if (pendingChanges.remove(entry.id) == null) pendingChanges.put(entry.id, removal(entry.id));
+            rows = null;
+            pages = null;
+        }
+        if (entry.definition != null) {
+            var copies = byDefinition.get(entry.definition);
+            copies.removeIf(other -> other == pattern);
+            if (copies.isEmpty()) byDefinition.remove(entry.definition);
+        }
+    }
+
+    public List<NBTTagCompound> rows() {
+        collectChanges();
+        advance(Long.MAX_VALUE);
+        publishChanges();
+        if (rows == null) rows = ObjectLists.unmodifiable(new ObjectArrayList<>(published.values()));
+        return rows;
+    }
+
+    public List<NBTTagList> pages() {
+        var current = rows();
+        if (pages == null) pages = batch(current, wireSizes::getInt);
+        return pages;
+    }
+
+    public static NBTTagCompound removal(int id) {
+        var tag = new NBTTagCompound();
+        tag.setInteger("id", id);
+        return tag;
+    }
+
+    public int omittedRows() {
+        return omittedRows;
+    }
+
+    public static int countRows(List<NBTTagList> pages) {
+        int count = 0;
+        var iterator = pages instanceof RandomAccess ? null : pages.iterator();
+        for (int i = 0, length = pages.size(); i < length; i++) {
+            var page = iterator == null ? pages.get(i) : iterator.next();
+            count += page.tagCount();
+        }
+        return count;
+    }
+
+    /** Bound normal delivery per tick while keeping large individual definitions intact for packet fragmentation. */
+    public static List<NBTTagList> batch(List<NBTTagCompound> rows) {
+        return batch(rows, StarmapGrid::wireSize);
+    }
+
+    private static List<NBTTagList> batch(List<NBTTagCompound> rows, ToIntFunction<NBTTagCompound> sizeOf) {
+        var pages = new ObjectArrayList<NBTTagList>();
+        var page = new NBTTagList();
+        int size = 0;
+        var iterator = rows instanceof RandomAccess ? null : rows.iterator();
+        for (int i = 0, length = rows.size(); i < length; i++) {
+            var row = iterator == null ? rows.get(i) : iterator.next();
+            int bytes = sizeOf.applyAsInt(row);
+            if (bytes <= 0) continue;
+            if (size > 0 && size + (long) bytes > 49152) {
+                pages.add(page);
+                page = new NBTTagList();
+                size = 0;
+            }
+            page.appendTag(row);
+            size += bytes;
+        }
+        if (size > 0) pages.add(page);
+        return pages;
+    }
+
+    private static int wireSize(NBTTagCompound row) {
+        var counter = new DataOutputStream(OutputStream.nullOutputStream());
+        try {
+            net.minecraft.nbt.CompressedStreamTools.write(row, counter);
+            return counter.size() <= 8 * 1024 * 1024 - 4096 ? counter.size() : 0;
+        } catch (IOException | RuntimeException e) {
+            AELog.debug("Cannot serialize starmap pattern: %s", e.toString());
+            return 0;
+        }
+    }
+
+    public @Nullable IPatternDetails find(AEItemKey key) {
+        collectChanges();
+        if (buildingOutput != null || !pendingOutputs.isEmpty()) {
+            if (grid.getCraftingService() instanceof CraftingService crafting) return crafting.findPatternDefinition(key);
+            advance(Long.MAX_VALUE);
+        }
+        var copies = byDefinition.get(key);
+        return copies == null ? null : copies.get(0);
+    }
+
+    public List<Source> sources(AEItemKey key) {
+        var pattern = find(key);
+        if (pattern == null) return ObjectLists.emptyList();
+        var service = (CraftingService) grid.getCraftingService();
+        var result = new ObjectArrayList<Source>();
+        var counts = service.getSourceCounts(pattern);
+        for (var it = Reference2IntMaps.fastIterator(counts); it.hasNext();) {
+            var entry = it.next();
+            if (entry.getKey() instanceof PatternContainer target && target.getGrid() == grid) {
+                var copies = matchingSlots(target, key);
+                result.add(new Source(name(target), target, copies.slots(), copies.count() == 0 ? entry.getIntValue() : copies.count()));
+            } else {
+                result.add(new Source(entry.getKey().getClass().getSimpleName(), null, IntLists.EMPTY_LIST, entry.getIntValue()));
+            }
+        }
+        result.sort(Comparator.comparing(Source::name));
+        return result;
+    }
+
+    private record Copies(IntList slots, int count) {
+        private static final Copies EMPTY = new Copies(IntLists.EMPTY_LIST, 0);
+    }
+
+    private record ProviderSlots(InternalInventory inventory, int size, long revision, Object2ObjectOpenHashMap<AEItemKey, Copies> definitions) {}
+
+    private Copies matchingSlots(PatternContainer target, AEItemKey key) {
+        var inventory = target.getTerminalPatternInventory();
+        if (inventory instanceof VersionedInternalInventory versioned && attachedOwners.containsKey(target)) {
+            var cache = sourceInventories.get(target);
+            var revision = versioned.getContentsVersion();
+            if (cache == null || cache.inventory() != inventory || cache.revision() != revision || cache.size() != inventory.size()) {
+                var definitions = new Object2ObjectOpenHashMap<AEItemKey, Copies>();
+                for (int i = 0; i < inventory.size(); i++) {
+                    var stack = inventory.getStackInSlot(i);
+                    if (stack.isEmpty()) continue;
+                    var item = AEItemKey.of(stack);
+                    var existing = definitions.get(item);
+                    IntList slots = existing == null ? new IntArrayList() : existing.slots();
+                    slots.add(i);
+                    definitions.put(item, new Copies(slots, Math.addExact(existing == null ? 0 : existing.count(), stack.getCount())));
+                }
+                cache = new ProviderSlots(inventory, inventory.size(), revision, definitions);
+                sourceInventories.put(target, cache);
+            }
+            return cache.definitions().getOrDefault(key, Copies.EMPTY);
+        }
+        var slots = new IntArrayList();
+        int count = 0;
+        for (int i = 0; i < inventory.size(); i++) {
+            var stack = inventory.getStackInSlot(i);
+            if (key.matches(stack)) {
+                slots.add(i);
+                count = Math.addExact(count, stack.getCount());
+            }
+        }
+        return new Copies(slots, count);
+    }
+
+    public List<PatternContainer> targets() {
+        return grid.getService(ActivePatternProviderDirectory.class).getActiveProviders();
+    }
+
+    public record Source(String name, @Nullable PatternContainer target, IntList slots, int count) {
+        public Source {
+            slots = IntLists.unmodifiable(slots);
+        }
+        public boolean writable() {
+            return target != null && !target.isReadOnly() && !slots.isEmpty();
+        }
+    }
+}

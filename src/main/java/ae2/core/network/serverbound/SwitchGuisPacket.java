@@ -337,6 +337,7 @@ public class SwitchGuisPacket extends ServerboundPacket {
                  BASIC_CELL_CHEST,
                  CRAFTING_TERMINAL,
                  PATTERN_ENCODING_TERMINAL,
+                 PATTERN_STARMAP_DISPATCHER,
                  WIRELESS_TERMINAL,
                  WIRELESS_CRAFTING_TERMINAL,
                  WIRELESS_PATTERN_ENCODING_TERMINAL,

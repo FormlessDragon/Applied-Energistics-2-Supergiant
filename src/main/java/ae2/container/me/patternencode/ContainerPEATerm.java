@@ -13,7 +13,6 @@ import ae2.container.guisync.GuiSync;
 import ae2.container.me.patternaccess.IPatternAccess;
 import ae2.container.me.patternaccess.PatternAccessSession;
 import ae2.helpers.InventoryAction;
-import ae2.helpers.patternprovider.PatternContainer;
 import it.unimi.dsi.fastutil.longs.LongList;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.entity.player.InventoryPlayer;
@@ -179,15 +178,6 @@ public class ContainerPEATerm extends ContainerPatternEncodingTerm implements IP
 
     public boolean isEncodedPatternSlot(Slot slot) {
         return getSlots(SlotSemantics.ENCODED_PATTERN).contains(slot);
-    }
-
-    @Override
-    protected PatternProviderUploadService.ProcessingPatternUploadResult uploadProcessingPatternToProvider(
-        ItemStack encodedPattern,
-        IGrid grid,
-        PatternContainer uploadTarget) {
-        return PatternProviderUploadService.tryUploadProcessingPatternToProvider(getPlayer(), this.host, grid,
-            uploadTarget, encodedPattern);
     }
 
 }

@@ -573,6 +573,26 @@ AE2 在评估某个样板供应器组能否进行合成样板快速移动时，�
 
 这让附加模组可以把自定义机器选择加入样板管理终端的合成样板快速移动行为，而无需硬编码具体的 AE2 方块 id。
 
+## 样板星图调度台的编码类型
+
+在客户端和服务端的公共初始化阶段注册 `ae2.api.starmap.StarmapEncoder`。编码器和客户端面板共用同一个稳定的类型 ID。以下示例中的 `CrystalEncoder` 和 `CrystalPanel` 由附属提供。
+
+```java
+// 公共初始化。CrystalEncoder.id() 返回 CrystalEncoder.TYPE（example:crystal）。
+StarmapEncoders.register(new CrystalEncoder());
+
+// 客户端初始化。CrystalEncoder.icon() 在客户端返回 ClientIcons.CRYSTAL。
+ClientIcons.CRYSTAL = Icon.register(CrystalEncoder.TYPE);
+StarmapClientEditors.register(CrystalEncoder.TYPE, CrystalPanel::new);
+```
+
+图标和面板类放在客户端代码中，编码器的 `icon()` 覆写方法标记为 `@SideOnly(Side.CLIENT)`。模式按钮和右键选择器共用 `icon()` 返回的一个 `ae2.client.gui.Icon`，左键按注册顺序循环。示例图标的资源路径为 `assets/example/textures/guis/icons/crystal.png`，模式名称的语言键为 `starmap.encoder.example.crystal`。
+
+- **读取与编码。** `open(IPatternDetails)` 将支持的样板读为 `StarmapPatternForm`，遇到其他类型返回 `null`。保留选定输入、输出顺序、数量及编码器专用的 NBT 选项。`outputs().get(0)` 是主产物。`encode(World, form)` 应按当前世界的配方规则校验提交的槽位、数量和选项，失败时返回 `ItemStack.EMPTY`。客户端也会调用此方法生成预览，因此该方法应保持世界与库存状态不变。成功返回的物品必须能被解码，其样板定义与物品匹配，且本编码器能通过 `open` 读回。
+- **JEI 导入。** 在 `importRecipe(category, recipeId, inputs, outputs)` 中将支持的配方类别转为带有本类型 ID 的表单。每个槽位携带有序的候选材料，配方 ID 可能为 `null`。返回 `null` 会交由后续适配器处理。JEI 查询导入按钮是否可用时也会调用此方法，适配器应保持无副作用。
+- **客户端面板。** 通过 `ae2.api.client.starmap.StarmapClientEditors` 注册面板工厂。`StarmapEditorPanel` 收到的坐标以嵌入区左上角为原点。通过 `context.form()` 读取表单，可写时用 `context.setForm(...)` 提交本地修改。`ingredientAt` 提供指针下可查询配方的材料，`ghostAreas` 和 `placeGhost` 处理虚拟槽位拖入。焦点和临时控件状态由面板实例保存。
+- **供应器和库存操作。** `accepts(target, pattern)` 指定适用的供应器。确定、上传和取出实体样板由调度台统一处理。服务端复核实际目标和只读状态，新增实体副本时从 ME 库存扣除空白样板。
+
 ## 客户端集成 API
 
 以下扩展点把附加模组的功能集成进 AE2 终端 GUI。它们仅限客户端：请从客户端初始化阶段注册，并且绝不要在专用服务器上调用。

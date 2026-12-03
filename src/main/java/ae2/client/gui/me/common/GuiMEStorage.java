@@ -1413,27 +1413,33 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
     }
 
     private void cycleVisibleKeyTypes() {
-        Set<AEKeyType> newSelection = getNextKeyTypeSelection(this.container.getClientKeyTypeSelection());
-
-        for (AEKeyType keyType : newSelection) {
-            this.container.selectKeyType(this.container.windowId, keyType, true);
-        }
-        for (AEKeyType keyType : this.container.getClientKeyTypeSelection().enabledSet()) {
-            if (!newSelection.contains(keyType)) {
-                this.container.selectKeyType(this.container.windowId, keyType, false);
-            }
-        }
+        cycleVisibleKeyTypes(this.container);
         this.repo.updateView();
         updateScrollbar();
     }
 
-    private Set<AEKeyType> getNextKeyTypeSelection(IKeyTypeSelectionContainer.SyncedKeyTypes keyTypes) {
+    public static void cycleVisibleKeyTypes(ContainerMEStorage container) {
+        var keyTypes = container.getClientKeyTypeSelection();
+        if (keyTypes.keyTypes().isEmpty()) return;
+        Set<AEKeyType> newSelection = getNextKeyTypeSelection(keyTypes);
+
+        for (AEKeyType keyType : newSelection) {
+            container.selectKeyType(container.windowId, keyType, true);
+        }
+        for (AEKeyType keyType : keyTypes.enabledSet()) {
+            if (!newSelection.contains(keyType)) {
+                container.selectKeyType(container.windowId, keyType, false);
+            }
+        }
+    }
+
+    private static Set<AEKeyType> getNextKeyTypeSelection(IKeyTypeSelectionContainer.SyncedKeyTypes keyTypes) {
         int totalCount = keyTypes.keyTypes().size();
         int enabledCount = keyTypes.enabledSet().size();
 
         if (totalCount == enabledCount) {
             return Collections.singleton(keyTypes.keyTypes().keySet().iterator().next());
-        } else if (enabledCount > 1) {
+        } else if (enabledCount != 1) {
             return new ObjectLinkedOpenHashSet<>(keyTypes.keyTypes().keySet());
         } else {
             ObjectLinkedOpenHashSet<AEKeyType> enabledKeys = new ObjectLinkedOpenHashSet<>(keyTypes.enabledSet());

@@ -9,14 +9,12 @@ import ae2.api.stacks.AmountFormat;
 import ae2.api.stacks.GenericStack;
 import ae2.client.Point;
 import ae2.client.gui.me.patternaccess.ProviderSelectionOverlay;
-import ae2.client.gui.Icon;
 import ae2.client.gui.me.common.GuiMEStorage;
 import ae2.client.gui.me.items.GuiPatternImportPrioritySettings;
 import ae2.client.gui.me.items.GuiPatternItemRenamer;
 import ae2.client.gui.me.items.GuiSetProcessingPatternAmount;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.widgets.ActionButton;
-import ae2.client.gui.widgets.DynamicIconButton;
 import ae2.client.gui.widgets.PatternModifierPanelWidget;
 import ae2.client.gui.widgets.TabButton;
 import ae2.container.me.patternencode.ContainerPatternEncodingTerm;
@@ -49,7 +47,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Map;
 
 public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodingTerm> implements IProviderSelectionPageReceiver {
@@ -57,7 +54,7 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
     private static final String PROVIDER_SELECTION_OVERLAY_WIDGET = ProviderSelectionOverlay.WIDGET_ID;
     private final Map<EncodingMode, EncodingModePanel> modePanels = new EnumMap<>(EncodingMode.class);
     private final Map<EncodingMode, TabButton> modeTabButtons = new EnumMap<>(EncodingMode.class);
-    private final DynamicIconButton uploadPatternButton;
+    private final PatternUploadButton uploadPatternButton;
     private final PatternModifierPanelWidget patternModifierPanel;
     private final ProviderSelectionOverlay<?> providerSelectionOverlay;
     private int providerSelectionOverlayRequestNonce;
@@ -68,17 +65,11 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
         this.providerSelectionOverlay = new ProviderSelectionOverlay<>(this);
         addMode(EncodingMode.CRAFTING, new CraftingEncodingPanel(this, widgets), 0);
         addMode(EncodingMode.PROCESSING, new ProcessingEncodingPanel(this, widgets), 1);
-        this.uploadPatternButton = new DynamicIconButton(
-            () -> Icon.PATTERN_UPLOAD,
-            ButtonToolTips.PatternUpload.text(),
-            this::uploadPatternTooltip,
-            this::uploadPattern);
-        this.uploadPatternButton.setHalfSize(true);
-        this.uploadPatternButton.setIconScale(0.5F);
-        this.uploadPatternButton.setVisibility(false);
+        this.uploadPatternButton = new PatternUploadButton(container);
         widgets.add("uploadPattern", this.uploadPatternButton);
-        widgets.add("encodePattern", new ActionButton(ActionItems.ENCODE,
-            () -> container.encode(isShiftDown())));
+        var encodeButton = new ActionButton(ActionItems.ENCODE, () -> container.encode(isShiftDown()));
+        encodeButton.setFittedIconSize(PatternUploadButton.SIZE);
+        widgets.add("encodePattern", encodeButton);
         if (Integrations.hei().isEnabled()) {
             addToLeftToolbar(new ActionButton(ActionItems.PATTERN_IMPORT_PRIORITIES,
                 this::openImportPrioritySettings));
@@ -97,19 +88,6 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
             return container.getGuiTitle();
         }
         return new TextComponentString("");
-    }
-
-    private List<ITextComponent> uploadPatternTooltip() {
-        if (container.mode == EncodingMode.PROCESSING) {
-            return List.of(
-                ButtonToolTips.PatternUpload.text(),
-                ButtonToolTips.PatternUploadProcessingHint.text(),
-                ButtonToolTips.PatternUploadProcessingShiftHint.text());
-        }
-        return List.of(
-            ButtonToolTips.PatternUpload.text(),
-            ButtonToolTips.PatternUploadHint.text(),
-            ButtonToolTips.PatternUploadShiftHint.text());
     }
 
     @Override
@@ -163,7 +141,7 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
 
         this.providerSelectionOverlay.open(
             this.container.getProviderSelectionOverlaySearchText(),
-            this.container.getProviderSelectionOverlayMappingText());
+            this.container.getProviderSelectionOverlayMappingText(), this.container.mode == EncodingMode.PROCESSING);
     }
 
     @Override
@@ -196,10 +174,6 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
     @Override
     public void onGuiClosed() {
         super.onGuiClosed();
-    }
-
-    private void uploadPattern() {
-        this.container.uploadPattern(isShiftDown());
     }
 
     @Override

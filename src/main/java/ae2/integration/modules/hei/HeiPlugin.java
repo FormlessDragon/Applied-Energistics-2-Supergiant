@@ -8,6 +8,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.upgrades.IUpgradeableItem;
 import ae2.api.upgrades.Upgrades;
 import ae2.client.gui.Icon;
+import ae2.client.gui.starmap.GuiStarmap;
 import ae2.container.me.items.ContainerCraftingTerm;
 import ae2.container.me.items.ContainerWirelessCraftingTerm;
 import ae2.container.me.patternencode.ContainerPEATerm;
@@ -391,6 +392,15 @@ public class HeiPlugin implements IModPlugin {
         registry.getRecipeTransferRegistry().addUniversalRecipeTransferHandler(
             new PatternEncodingRecipeTransferHandler<>(ContainerPEATerm.class)
         );
+        var starmap = new StarmapJei();
+        GuiStarmap.installJei(new ae2.client.gui.starmap.StarmapJeiBridge() {
+            @Override public void draw(GuiStarmap screen) { StarmapJei.drawBackground(screen); }
+            @Override public boolean over(GuiStarmap screen, int x, int y) { return StarmapJei.overOverlay(screen, x, y); }
+        });
+        registry.addGuiScreenHandler(GuiStarmap.class, StarmapJei::properties);
+        registry.addAdvancedGuiHandlers(starmap);
+        registry.addGhostIngredientHandler(GuiStarmap.class, starmap);
+        registry.getRecipeTransferRegistry().addUniversalRecipeTransferHandler(new StarmapRecipeTransferHandler(transferHelper));
         registry.addAdvancedGuiHandlers(GUI_HANDLER);
         registry.addGhostIngredientHandler(GUI_HANDLER.getGuiContainerClass(), GUI_HANDLER);
     }

@@ -88,7 +88,10 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     private static final long SEARCH_DEBOUNCE_NANOS = 100_000_000L;
     private static final long PAGE_REQUEST_RETRY_NANOS = 1_000_000_000L;
 
-    private final AEBaseGui<C> parent;
+    private final AEBaseGui<?> parent;
+    private final IProviderSelectionEndpoint endpoint;
+    private int viewportWidth, viewportHeight;
+    private double textClipScale;
     private final DynamicIconButton closeButton;
     private final SimpleIconButton reloadButton;
     private final DirectoryState directory = new DirectoryState();
@@ -109,6 +112,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
 
     public ProviderSelectionOverlay(AEBaseGui<C> parent) {
         this.parent = parent;
+        this.endpoint = parent.getContainer();
         this.searchField = addTextField(
             GuiText.SearchPlaceholder.text(),
             Collections.singletonList(GuiText.SearchTooltip.text())
@@ -147,11 +151,26 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     }
 
     public void open(String initialSearchText, String initialMappingText) {
+        open(initialSearchText, initialMappingText, true);
+    }
+
+    public void setViewport(int width, int height, double pixelScale) {
+        if (this.viewportWidth == width && this.viewportHeight == height && this.textClipScale == pixelScale) return;
+        this.textClipScale = pixelScale;
+        this.viewportWidth = width;
+        this.viewportHeight = height;
+        if (this.visible) {
+            clampToScreen();
+            rebuildButtons();
+        }
+    }
+
+    public void open(String initialSearchText, String initialMappingText, boolean allowMapping) {
         Objects.requireNonNull(initialSearchText, "initialSearchText");
         Objects.requireNonNull(initialMappingText, "initialMappingText");
         this.directory.searchText = initialSearchText;
         this.mapping.text = initialMappingText;
-        this.mapping.enabled = PatternProviderMappingData.isMappingEnabled();
+        this.mapping.enabled = allowMapping && PatternProviderMappingData.isMappingEnabled();
         this.textInputTarget = TextInputTarget.NONE;
         exitMappingManagement();
         this.directory.scrollOffset = 0;
@@ -162,7 +181,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             this.scrollbarMouseCapture = false;
             this.dragOffset = Point.ZERO;
         }
-        this.screenOrigin = Point.fromTopLeft(this.parent.getBounds(true));
+        this.screenOrigin = this.viewportWidth == 0 ? Point.fromTopLeft(this.parent.getBounds(true)) : Point.ZERO;
         applyPendingOpenPositionReset();
         layoutCommandButtons();
         moveTextFields();
@@ -170,7 +189,10 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         beginRequestGeneration(readHostDirectoryRevision(), true, false);
     }
 
-    private void close() {
+    public void close() {
+        if (!this.visible) return;
+        clearFocusedTextInput();
+        this.endpoint.closeProviderSelection();
         this.buttonPressState.clearPressedButton();
         this.dynamicButtons.clear();
         this.visible = false;
@@ -255,7 +277,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             rebuildButtons();
         }
         updateMappingInputVisibility();
-        if (!this.dragging) {
+        if (!this.dragging || this.viewportWidth != 0) {
             return;
         }
 
@@ -277,7 +299,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             return;
         }
 
-        this.screenOrigin = Point.fromTopLeft(this.parent.getBounds(true));
+        this.screenOrigin = this.viewportWidth == 0 ? Point.fromTopLeft(this.parent.getBounds(true)) : Point.ZERO;
         Point overlayOrigin = getOverlayOrigin();
 
         GlStateManager.pushMatrix();
@@ -724,7 +746,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             }
         }
         tooltip.add(Tooltips.muted(ButtonToolTips.ProviderSelectionEntryUpload.text()));
-        if (!entry.hasMappingTarget() && !this.mapping.enabled) {
+        if (!entry.hasMappingTarget() || !this.mapping.enabled) {
             return tooltip;
         }
 
@@ -910,6 +932,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
                     () -> getProviderRowTooltip(entry),
                     viewKey,
                     entry);
+                entryButton.setTextClipScale(this.textClipScale);
                 moveButton(entryButton, ENTRY_WIDGET_PREFIX + i);
                 // Keep a fixed icon gutter outside the shortened action button.
                 entryButton.x += 17;
@@ -1149,7 +1172,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
                 continue;
             }
             this.mapping.pendingPages.put(protocolPage, System.nanoTime());
-            this.parent.getContainer().requestProviderMappingPage(this.directory.activeRequestNonce, this.directory.activeRevision,
+            this.endpoint.requestProviderMappingPage(this.directory.activeRequestNonce, this.directory.activeRevision,
                 provider.providerEntryId(), protocolPage);
         }
     }
@@ -1247,7 +1270,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     }
 
     private long readHostDirectoryRevision() {
-        long revision = this.parent.getContainer().getProviderDirectoryRevision();
+        long revision = this.endpoint.getProviderDirectoryRevision();
         return Math.max(revision, -1);
     }
 
@@ -1397,7 +1420,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             return;
         }
         this.directory.pendingPages.put(0, System.nanoTime());
-        this.parent.getContainer().requestProviderDirectoryPage(this.directory.activeRequestNonce, this.directory.searchText, 0, focus);
+        this.endpoint.requestProviderDirectoryPage(this.directory.activeRequestNonce, this.directory.searchText, 0, focus);
     }
 
     private void requestVisibleDirectoryPages() {
@@ -1438,7 +1461,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             return;
         }
         this.directory.pendingPages.put(protocolPage, System.nanoTime());
-        this.parent.getContainer().requestProviderDirectoryPage(this.directory.activeRequestNonce, this.directory.searchText, protocolPage, null);
+        this.endpoint.requestProviderDirectoryPage(this.directory.activeRequestNonce, this.directory.searchText, protocolPage, null);
     }
 
     @Nullable
@@ -1616,7 +1639,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         if (isShiftKeyDown()) {
             String mappingText = getMappingText();
             if (this.mapping.enabled && entry.hasMappingTarget() && !mappingText.isEmpty()) {
-                this.parent.getContainer().bindAndUploadProcessingPatternToProvider(viewKey.revision(), entry.providerEntryId(), mappingText);
+                this.endpoint.bindAndUploadProcessingPatternToProvider(viewKey.revision(), entry.providerEntryId(), mappingText);
                 close();
                 return;
             }
@@ -1631,7 +1654,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         if (!isCurrentProviderDirectory(viewKey)) {
             return;
         }
-        this.parent.getContainer().uploadProcessingPatternToProvider(viewKey.revision(), entry.providerEntryId());
+        this.endpoint.uploadProcessingPatternToProvider(viewKey.revision(), entry.providerEntryId());
         close();
     }
 
@@ -1641,7 +1664,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         }
         String mappingText = getMappingText();
         if (entry.hasMappingTarget() && !mappingText.isEmpty()) {
-            this.parent.getContainer().bindProviderMapping(viewKey.revision(), entry.providerEntryId(), mappingText);
+            this.endpoint.bindProviderMapping(viewKey.revision(), entry.providerEntryId(), mappingText);
         }
     }
 
@@ -1650,7 +1673,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             return;
         }
         if (entry.hasMappingTarget()) {
-            this.parent.getContainer().unbindProviderMapping(viewKey.revision(), entry.providerEntryId());
+            this.endpoint.unbindProviderMapping(viewKey.revision(), entry.providerEntryId());
         }
     }
 
@@ -1658,7 +1681,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         if (!this.mapping.enabled || !isCurrentProviderDirectory(viewKey)) {
             return;
         }
-        this.parent.getContainer().rebuildMappingsFromActiveProviders();
+        this.endpoint.rebuildMappingsFromActiveProviders();
     }
 
     private void enterMappingManagement(ProviderEntry entry) {
@@ -1691,7 +1714,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         if (providerEntry == null || providerEntry.providerEntryId() != providerEntryId) {
             return;
         }
-        this.parent.getContainer().unbindProviderMapping(viewKey.revision(), providerEntryId, recipeTypeUid);
+        this.endpoint.unbindProviderMapping(viewKey.revision(), providerEntryId, recipeTypeUid);
     }
 
     private void addManagedRecipeType(ProviderViewKey viewKey, long providerEntryId) {
@@ -1704,7 +1727,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         }
         String mappingText = getMappingText();
         if (!mappingText.isEmpty()) {
-            this.parent.getContainer().bindProviderMapping(viewKey.revision(), providerEntryId, mappingText);
+            this.endpoint.bindProviderMapping(viewKey.revision(), providerEntryId, mappingText);
         }
     }
 
@@ -1739,13 +1762,21 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         return field.getVisible() && field.isMouseOver(absoluteMouse.x(), absoluteMouse.y());
     }
 
+    private int screenWidth() {
+        return this.viewportWidth == 0 ? this.parent.width : this.viewportWidth;
+    }
+
+    private int screenHeight() {
+        return this.viewportWidth == 0 ? this.parent.height : this.viewportHeight;
+    }
+
     private boolean applyPendingOpenPositionReset() {
         if (!this.visible || !this.resetPositionOnOpen) {
             return false;
         }
 
-        this.bounds.x = (this.parent.width - this.bounds.width) / 2 - this.parent.getGuiLeft();
-        this.bounds.y = (this.parent.height - this.bounds.height) / 2 - this.parent.getGuiTop();
+        this.bounds.x = (screenWidth() - this.bounds.width) / 2 - this.parent.getGuiLeft();
+        this.bounds.y = (screenHeight() - this.bounds.height) / 2 - this.parent.getGuiTop();
         clampToScreen();
         this.resetPositionOnOpen = false;
         return true;
@@ -1754,8 +1785,8 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     private void clampToScreen() {
         int left = this.parent.getGuiLeft() + this.bounds.x;
         int top = this.parent.getGuiTop() + this.bounds.y;
-        int maxLeft = Math.max(0, this.parent.width - this.bounds.width);
-        int maxTop = Math.max(0, this.parent.height - this.bounds.height);
+        int maxLeft = Math.max(0, screenWidth() - this.bounds.width);
+        int maxTop = Math.max(0, screenHeight() - this.bounds.height);
         this.bounds.x = Math.clamp(left, 0, maxLeft) - this.parent.getGuiLeft();
         this.bounds.y = Math.clamp(top, 0, maxTop) - this.parent.getGuiTop();
     }

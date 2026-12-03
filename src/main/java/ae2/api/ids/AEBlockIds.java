@@ -121,6 +121,7 @@ public final class AEBlockIds {
     public static final ResourceLocation CRAFTING_MONITOR = id("crafting_monitor");
     public static final ResourceLocation PATTERN_PROVIDER = id("pattern_provider");
     public static final ResourceLocation REQUESTER = id("requester");
+    public static final ResourceLocation PATTERN_STARMAP_DISPATCHER = id("pattern_starmap_dispatcher");
     public static final ResourceLocation MOLECULAR_ASSEMBLER = id("molecular_assembler");
 
     ///

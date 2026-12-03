@@ -94,6 +94,17 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
         rebuildButtons();
     }
 
+    /** Opens in the caller's local coordinate space, for an embedded terminal. */
+    public void openAt(Point position) {
+        this.visible = true;
+        this.dragging = false;
+        this.resetPositionOnOpen = false;
+        this.screenOrigin = Point.ZERO;
+        updateWindowSize();
+        setPosition(position);
+        rebuildButtons();
+    }
+
     public void close() {
         this.visible = false;
         this.dragging = false;
@@ -294,7 +305,7 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
                 this.screenOrigin.y() + this.bounds.y + y,
                 checkboxWidth,
                 AECheckbox.SIZE,
-                Objects.requireNonNull(this.parent.getStyle(), "GUI style has not been initialized"),
+                Objects.requireNonNullElse(this.parent.getStyle(), STYLE),
                 text);
             checkbox.setChangeListener(() -> this.parent.getContainer().selectKeyType(
                 this.parent.getContainer().windowId,

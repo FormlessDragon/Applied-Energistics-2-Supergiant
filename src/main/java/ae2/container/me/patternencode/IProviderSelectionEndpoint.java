@@ -12,6 +12,9 @@ import org.jetbrains.annotations.Nullable;
  */
 public interface IProviderSelectionEndpoint {
 
+    default void closeProviderSelection() {}
+
+
     /**
      * Returns the revision of the current server-pinned provider directory.
      * <p>

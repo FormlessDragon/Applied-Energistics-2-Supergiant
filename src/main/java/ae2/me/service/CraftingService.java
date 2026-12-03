@@ -70,6 +70,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
+import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -302,6 +303,23 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     public long getCraftablesVersion() {
         this.craftingProviders.ensureInitialized();
         return this.craftingProviders.getCraftablesRevision();
+    }
+
+    public static boolean deferPatternRebuild(@Nullable IGrid grid, Object owner, Runnable rebuild) {
+        return grid != null && grid.getCraftingService() instanceof CraftingService service
+            && service.craftingProviders.deferPatternRebuild(owner, rebuild);
+    }
+
+    public <T> T batchPatternChanges(java.util.function.Supplier<T> changes) {
+        return craftingProviders.batchPatternChanges(changes);
+    }
+
+    public @Nullable IPatternDetails findPatternDefinition(AEItemKey definition) {
+        return craftingProviders.findPatternDefinition(definition);
+    }
+
+    public @Nullable Set<AEKey> takeStarmapChanges() {
+        return craftingProviders.takeStarmapChanges();
     }
 
     private void updateCPUClusters() {
@@ -820,6 +838,10 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
 
     public Iterable<ICraftingProvider> getProviders(IPatternDetails key) {
         return this.craftingProviders.getMediums(key);
+    }
+
+    public Reference2IntMap<Object> getSourceCounts(IPatternDetails key) {
+        return this.craftingProviders.getSourceCounts(key);
     }
 
     public List<ICraftingProvider> getProvidersSnapshot(IPatternDetails key) {

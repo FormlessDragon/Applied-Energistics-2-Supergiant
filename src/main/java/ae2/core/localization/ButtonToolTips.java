@@ -127,6 +127,7 @@ public enum ButtonToolTips implements LocalizationEnum {
     PatternUpload,
     PatternUploadHint,
     PatternUploadProcessingHint,
+    PatternUploadSelectHint,
     PatternUploadShiftHint,
     PatternUploadProcessingShiftHint,
     PatternProviderBlockingType,

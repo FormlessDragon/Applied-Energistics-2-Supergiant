@@ -1,0 +1,756 @@
+package ae2.container.me.starmap;
+
+import ae2.api.crafting.IPatternDetails;
+import ae2.api.crafting.PatternDetailsHelper;
+import ae2.api.networking.IGrid;
+import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKey;
+import ae2.api.stacks.GenericStack;
+import ae2.api.starmap.StarmapEncoders;
+import ae2.api.starmap.StarmapPatternForm;
+import ae2.container.GuiIds;
+import ae2.container.me.patternencode.ContainerProviderSelection;
+import ae2.container.me.patternencode.PatternProviderUploadService.ProcessingPatternUploadPreparation;
+import ae2.container.me.patternencode.PatternProviderUploadService.ProcessingPatternUploadResult;
+import ae2.container.me.patternencode.ProviderSelectionSession;
+import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.me.service.ActivePatternProviderDirectory.ProviderDescriptor;
+import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
+import ae2.core.AELog;
+import ae2.core.network.StarmapWindowMessage;
+import ae2.core.network.clientbound.StarmapUpdatePacket;
+import ae2.core.network.serverbound.StarmapCommandPacket;
+import ae2.helpers.patternprovider.PatternContainer;
+import ae2.me.service.ActivePatternProviderDirectory;
+import ae2.me.service.CraftingService;
+import ae2.starmap.StarmapGrid;
+import ae2.tile.crafting.TilePatternStarmapDispatcher;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.nbt.NBTTagString;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+public final class ContainerStarmap extends ContainerProviderSelection {
+    public final StarmapWindowMessage.Assembler incomingStarmap = new StarmapWindowMessage.Assembler();
+    private final TilePatternStarmapDispatcher device;
+    private final StarmapTransfers transfers;
+
+    private long connection;
+    private long editorToken;
+    private IGrid observedGrid;
+    private long sentCrafting = Long.MIN_VALUE;
+    private long sentDrafts = Long.MIN_VALUE;
+    private List<NBTTagList> outgoing = ObjectLists.emptyList();
+    private int nextPage;
+    private final StarmapSessionRows sessionRows = new StarmapSessionRows();
+    private final Object2ObjectOpenHashMap<AEItemKey, NBTTagCompound> draftRows = new Object2ObjectOpenHashMap<>();
+    private int nextDraftId;
+    private boolean fullSync;
+    private boolean receivingFull;
+    private String origin = "";
+    private AEItemKey original;
+    private StarmapPatternForm baseline;
+    private Encoded chooserPattern;
+    private boolean chooserCopy;
+    private long targetGeneration;
+    private int writableCount;
+    private int readOnlyCount;
+    private boolean allowIndependentCopy;
+    private long nextSourceCheck;
+
+    private StarmapSessionRows.PendingChanges pendingGraph;
+    private UUID clientDevice;
+    private ObjectArrayList<NBTTagCompound> receivingRows;
+    private final ObjectArrayFIFOQueue<NBTTagCompound> clientEvents = new ObjectArrayFIFOQueue<>();
+
+    public ContainerStarmap(InventoryPlayer inventory, TilePatternStarmapDispatcher device) {
+        super(GuiIds.GuiKey.PATTERN_STARMAP_DISPATCHER, inventory, device, true);
+        this.device = device;
+        this.transfers = new StarmapTransfers(this);
+        initProviderSelection(new DispatcherProviderHost());
+        registerProviderSelectionActions();
+    }
+
+    // Client-side import preference shared by the embedded editor and its JEI transfer handler.
+    private boolean mergeProcessingInputs = true;
+
+    public boolean mergeProcessingInputs() { return mergeProcessingInputs; }
+
+    public void toggleProcessingMerge() { mergeProcessingInputs = !mergeProcessingInputs; }
+
+    public List<NBTTagCompound> rows() {
+        return sessionRows.rows();
+    }
+
+    public @Nullable List<NBTTagCompound> incomingRows() { return receivingRows; }
+
+    public long graphRevision() {
+        return sessionRows.revision();
+    }
+
+    public StarmapSessionRows.Change graphChange() { return sessionRows.lastChange(); }
+
+    public StarmapSessionRows.Change startGraphUpdates() {
+        pendingGraph = new StarmapSessionRows.PendingChanges();
+        return new StarmapSessionRows.Change(ObjectLists.emptyList(), rows());
+    }
+
+    public @Nullable StarmapSessionRows.Change pollGraphUpdates() {
+        return pendingGraph.drain();
+    }
+
+    private void applyClientRows(boolean full, List<NBTTagCompound> changes) {
+        long revision = sessionRows.revision();
+        sessionRows.apply(full, changes);
+        if (pendingGraph != null && sessionRows.revision() != revision) pendingGraph.add(sessionRows.lastChange());
+    }
+
+    public @Nullable UUID deviceId() {
+        return clientDevice;
+    }
+
+    public @Nullable NBTTagCompound pollEvent() {
+        if (clientEvents.isEmpty()) return null;
+        var event = clientEvents.dequeue();
+        // An input made before the screen consumes a new editor/chooser still belongs to the old one.
+        switch (event.getString("event")) {
+            case "editor" -> editorToken = event.getLong("editor");
+            case "targets" -> targetGeneration = event.getLong("generation");
+        }
+        if ("editor".equals(event.getString("event")) || "counts".equals(event.getString("event"))) {
+            writableCount = event.getInteger("writable");
+            readOnlyCount = event.getInteger("readonly");
+        }
+        return event;
+    }
+
+    public void sendCommand(String action, NBTTagCompound args) {
+        if (!isClientSide() || connection == 0) return;
+        var tag = args.copy();
+        tag.setString("action", action);
+        tag.setLong("connection", connection);
+        tag.setLong("editor", editorToken);
+        tag.setLong("generation", targetGeneration);
+        if (action.equals("confirm")) {
+            tag.setInteger("expectedWritable", writableCount);
+            tag.setInteger("expectedReadonly", readOnlyCount);
+        }
+        StarmapCommandPacket.send(windowId, tag);
+    }
+
+    public void receiveUpdate(NBTTagCompound update) {
+        if (!isClientSide()) return;
+        String event = update.getString("event");
+        if (event.equals("session")) {
+            if (connection != 0) {
+                clientEvents.clear();
+                clientEvents.enqueue(message("reset"));
+            }
+            connection = update.getLong("connection");
+            clientDevice = update.getUniqueId("device");
+            editorToken = 0;
+            targetGeneration = 0;
+            receivingRows = null;
+            return;
+        }
+        if (update.getLong("connection") != connection || connection == 0) return;
+        switch (event) {
+            case "delta" -> {
+                var list = update.getTagList("rows", 10);
+                var delta = new ObjectArrayList<NBTTagCompound>(list.tagCount());
+                for (int i = 0; i < list.tagCount(); i++) delta.add(list.getCompoundTagAt(i));
+                applyClientRows(false, delta);
+            }
+            case "begin" -> {
+                receivingRows = new ObjectArrayList<>();
+                receivingFull = update.getBoolean("full");
+            }
+            case "page" -> {
+                if (receivingRows == null) return;
+                var list = update.getTagList("rows", 10);
+                for (int i = 0; i < list.tagCount(); i++) receivingRows.add(list.getCompoundTagAt(i));
+            }
+            case "end" -> {
+                if (receivingRows == null) return;
+                applyClientRows(receivingFull, receivingRows);
+                receivingRows = null;
+            }
+            default -> clientEvents.enqueue(update);
+        }
+    }
+
+    private static NBTTagCompound message(String event) {
+        var tag = new NBTTagCompound();
+        tag.setString("event", event);
+        return tag;
+    }
+
+    private void send(NBTTagCompound tag) {
+        tag.setLong("connection", connection);
+        StarmapUpdatePacket.send((EntityPlayerMP) getPlayer(), windowId, tag);
+    }
+
+    private @Nullable IGrid activeGrid() {
+        var node = device.getMainNode();
+        return node.isActive() ? node.getGrid() : null;
+    }
+
+    @Override
+    public void broadcastChanges() {
+        super.broadcastChanges();
+        if (!isServerSide() || !isValidContainer() || getPlayer().openContainer != this || listeners.isEmpty()) return;
+        var grid = activeGrid();
+        if (connection == 0 || observedGrid != grid) {
+            boolean initial = connection == 0;
+            observedGrid = grid;
+            outgoing = ObjectLists.emptyList();
+            nextPage = 0;
+            connection = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+            editorToken++;
+            origin = "";
+            original = null;
+            baseline = null;
+            chooserPattern = null;
+            sentDrafts = Long.MIN_VALUE;
+            fullSync = true;
+            draftRows.clear();
+            nextDraftId = 0;
+            var hello = message("session");
+            hello.setUniqueId("device", device.identity());
+            send(hello);
+            if (initial) {
+                var view = message("view");
+                view.setTag("view", readView());
+                send(view);
+            }
+        }
+        if (chooserPattern != null) providerSelectionSession.onBroadcastChanges();
+        long crafting = grid == null ? Long.MIN_VALUE : grid.getCraftingService().getCraftablesVersion();
+        if (outgoing.isEmpty() && (crafting != sentCrafting || device.draftVersion() != sentDrafts)) {
+            var index = grid == null ? null : grid.getService(StarmapGrid.class);
+            if (index == null || index.prepare(getPlayer().world.getTotalWorldTime())) {
+                if (index != null) index.reconcileDevice(device);
+                synchronizeRows(index);
+                sentCrafting = crafting;
+                sentDrafts = device.draftVersion();
+            }
+        }
+        for (int n = 0; n < 4 && nextPage < outgoing.size(); n++) {
+            var page = message("page");
+            page.setTag("rows", outgoing.get(nextPage++));
+            send(page);
+            if (nextPage == outgoing.size()) {
+                send(message("end"));
+                outgoing = ObjectLists.emptyList();
+            }
+        }
+        long tick = getPlayer().world.getTotalWorldTime();
+        if (grid != null && original != null && (origin.equals("live") || origin.equals("readonly"))
+            && tick >= nextSourceCheck) {
+            nextSourceCheck = tick + 10;
+            refreshSourceCounts(grid.getService(StarmapGrid.class));
+        }
+    }
+
+    private void synchronizeRows(@Nullable StarmapGrid index) {
+        var changed = new ObjectArrayList<NBTTagCompound>();
+        var pages = new ObjectArrayList<NBTTagList>();
+        int omitted = index == null ? 0 : index.omittedRows();
+        if (index != null) {
+            if (fullSync) {
+                pages.addAll(index.pages());
+            } else {
+                var delta = index.changesSince(sentCrafting);
+                if (delta != null) changed.addAll(delta);
+                else {
+                    var ids = new IntOpenHashSet();
+                    for (var row : index.rows()) {
+                        int id = row.getInteger("id");
+                        ids.add(id);
+                        if (!sessionRows.contains(id)) changed.add(row);
+                    }
+                    for (int id : sessionRows.activeIds()) {
+                        if (id > 0 && !ids.contains(id)) changed.add(StarmapGrid.removal(id));
+                    }
+                }
+            }
+        }
+        if (fullSync || sentDrafts != device.draftVersion()) omitted += collectDraftChanges(changed);
+        var patch = StarmapGrid.batch(changed);
+        omitted += changed.size() - StarmapGrid.countRows(patch);
+        pages.addAll(patch);
+        if (omitted > 0) {
+            var warning = message("notice");
+            warning.setString("key", "gui.ae2.Starmap.omitted");
+            warning.setInteger("skipped", omitted);
+            send(warning);
+        }
+        if (fullSync || !pages.isEmpty()) {
+            var delivered = new ObjectArrayList<NBTTagCompound>();
+            Object[] batches = pages.elements();
+            for (int p = 0, size = pages.size(); p < size; p++) {
+                var page = (NBTTagList) batches[p];
+                for (int i = 0; i < page.tagCount(); i++) delivered.add(page.getCompoundTagAt(i));
+            }
+            sessionRows.apply(fullSync, delivered);
+            if (!fullSync && pages.size() == 1) {
+                var delta = message("delta");
+                delta.setTag("rows", pages.get(0));
+                send(delta);
+                return;
+            }
+            var begin = message("begin");
+            begin.setBoolean("full", fullSync);
+            send(begin);
+            outgoing = pages;
+            nextPage = 0;
+            if (pages.isEmpty()) send(message("end"));
+        }
+        fullSync = false;
+    }
+
+    private int collectDraftChanges(List<NBTTagCompound> changed) {
+        int omitted = 0;
+        var drafts = Object2ObjectMaps.fastIterator(draftRows);
+        while (drafts.hasNext()) {
+            var entry = drafts.next();
+            if (device.drafts().contains(entry.getKey())) continue;
+            changed.add(StarmapGrid.removal(entry.getValue().getInteger("id")));
+            drafts.remove();
+        }
+        for (var definition : device.drafts()) {
+            var row = draftRows.get(definition);
+            if (row == null) {
+                try {
+                    var pattern = PatternDetailsHelper.decodePattern(definition, getPlayer().world);
+                    if (pattern != null) {
+                        row = StarmapGrid.row(pattern, true);
+                        row.setInteger("id", --nextDraftId);
+                        draftRows.put(definition, row);
+                    }
+                } catch (RuntimeException e) {
+                    AELog.debug("Unable to read a saved starmap pattern: %s", e.toString());
+                }
+            }
+            if (row == null) {
+                omitted++;
+                continue;
+            }
+            int id = row.getInteger("id");
+            if (fullSync || !sessionRows.contains(id)) changed.add(row);
+        }
+        return omitted;
+    }
+
+    private NBTTagCompound readView() {
+        return getPlayer().getEntityData().getCompoundTag(EntityPlayer.PERSISTED_NBT_TAG)
+            .getCompoundTag("ae2:starmapViews").getCompoundTag(device.identity().toString()).copy();
+    }
+
+    private void saveView(NBTTagCompound input) {
+        int filter = input.getInteger("filter");
+        double x = input.getDouble("x"), y = input.getDouble("y"), z = input.getDouble("z");
+        if (filter < 0 || filter > 2 || !Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)
+            || input.hasKey("z") && z <= 0) return;
+        var view = new NBTTagCompound();
+        view.setInteger("filter", filter);
+        if (input.hasKey("z")) {
+            view.setDouble("x", x);
+            view.setDouble("y", y);
+            view.setDouble("z", z);
+        }
+        view.setBoolean("jei", input.getBoolean("jei"));
+        var entity = getPlayer().getEntityData();
+        var persisted = entity.getCompoundTag(EntityPlayer.PERSISTED_NBT_TAG);
+        var views = persisted.getCompoundTag("ae2:starmapViews");
+        views.setTag(device.identity().toString(), view);
+        persisted.setTag("ae2:starmapViews", views);
+        entity.setTag(EntityPlayer.PERSISTED_NBT_TAG, persisted);
+    }
+
+    public void handleCommand(NBTTagCompound args) {
+        if (!isServerSide() || getPlayer().openContainer != this || !canInteractWith(getPlayer())
+            || connection == 0 || args.getLong("connection") != connection) return;
+        String action = args.getString("action");
+        if (action.equals("view")) {
+            saveView(args.getCompoundTag("view"));
+            return;
+        }
+        if (action.equals("closeTargets")) {
+            if (args.getLong("editor") == editorToken && args.getLong("generation") == targetGeneration) chooserPattern = null;
+            return;
+        }
+        if (action.equals("close")) {
+            if (args.getLong("editor") == editorToken) {
+                editorToken++;
+                baseline = null;
+                origin = "";
+                original = null;
+                chooserPattern = null;
+            }
+            return;
+        }
+        var grid = activeGrid();
+        if (grid == null || grid != observedGrid) {
+            notice("offline");
+            return;
+        }
+        var index = grid.getService(StarmapGrid.class);
+        try {
+            switch (action) {
+                case "detail", "edit", "extract", "remove" -> nodeAction(action, args, grid, index);
+                case "material" -> {
+                    var key = AEKey.fromTagGeneric(args.getCompoundTag("item"));
+                    if (key == null) return;
+                    var form = new StarmapPatternForm(StarmapEncoders.PROCESSING, ObjectLists.emptyList(),
+                        ObjectLists.singleton(new GenericStack(key, 1)), new NBTTagCompound());
+                    openEditor("material", null, form, null, false, index);
+                }
+                case "import" -> {
+                    var form = readForm(args);
+                    var encoded = encode(form);
+                    if (encoded == null) { notice("invalid"); return; }
+                    if (form.type().equals(StarmapEncoders.CRAFTING) && (form.outputs().isEmpty()
+                        || !encoded.details().getPrimaryOutput().equals(form.outputs().getFirst()))) {
+                        notice("invalid");
+                        return;
+                    }
+                    var key = encoded.details().getDefinition();
+                    boolean live = known(index, key);
+                    boolean duplicate = live || device.drafts().contains(key);
+                    if (!duplicate) device.replaceDraft(null, key);
+                    openEncoded(duplicate ? "duplicate" : "draft", encoded, duplicate ? key : null, !live, index);
+                }
+                case "preview" -> {
+                    if (baseline == null || args.getLong("editor") != editorToken) return;
+                    var preview = message("preview");
+                    preview.setLong("editor", editorToken);
+                    preview.setInteger("revision", args.getInteger("revision"));
+                    var encoded = encode(readForm(args));
+                    if (encoded != null) preview.setTag("definition", encoded.details().getDefinition().toTag());
+                    send(preview);
+                }
+                case "confirm", "upload", "take", "targets" -> {
+                    if (baseline == null || args.getLong("editor") != editorToken) { notice("stale"); return; }
+                    editAction(action, args, grid, index);
+                }
+            }
+        } catch (RuntimeException ex) {
+            AELog.debug("Unable to process starmap command %s: %s", action, ex.toString());
+            notice("invalid");
+        }
+    }
+
+    private void nodeAction(String action, NBTTagCompound args, IGrid grid, StarmapGrid index) {
+        var key = AEItemKey.fromTag(args.getCompoundTag("definition"));
+        if (key == null) return;
+        boolean draft = args.getBoolean("draft");
+        if (action.equals("remove")) {
+            if (device.drafts().contains(key)) device.replaceDraft(key, null);
+            else notice("stale");
+            return;
+        }
+        var pattern = draft ? (device.drafts().contains(key) ? PatternDetailsHelper.decodePattern(key, getPlayer().world) : null)
+            : index.find(key);
+        if (pattern == null) { notice("stale"); return; }
+        switch (action) {
+            case "extract" -> {
+                if (!draft) report("extracted", ((CraftingService) grid.getCraftingService()).batchPatternChanges(() -> transfers.extract(grid, key)));
+            }
+            case "detail" -> {
+                var detail = message("detail");
+                detail.setTag("definition", key.toTag());
+                detail.setBoolean("draft", draft);
+                var list = new NBTTagList();
+                if (!draft) for (var source : index.sources(key)) {
+                    var tag = new NBTTagCompound();
+                    tag.setString("name", source.name());
+                    tag.setInteger("count", source.count());
+                    tag.setBoolean("readonly", !source.writable());
+                    list.appendTag(tag);
+                }
+                detail.setTag("sources", list);
+                send(detail);
+            }
+            case "edit" -> {
+                var form = StarmapEncoders.open(pattern);
+                if (form == null) { notice("unsupported"); return; }
+                openEditor(draft ? "draft" : "live", key, form, null, false, index);
+            }
+        }
+    }
+
+    private void openEncoded(String kind, Encoded encoded, @Nullable AEItemKey duplicate, boolean duplicateDraft, StarmapGrid index) {
+        var form = StarmapEncoders.open(encoded.details());
+        if (form == null) { notice("unsupported"); return; }
+        openEditor(kind, encoded.details().getDefinition(), form, duplicate, duplicateDraft, index);
+    }
+
+    private void openEditor(String kind, @Nullable AEItemKey key, StarmapPatternForm form, @Nullable AEItemKey duplicate,
+                            boolean duplicateDraft, StarmapGrid index) {
+        var response = message("editor");
+        writableCount = readOnlyCount = 0;
+        if (kind.equals("live") && key != null) {
+            for (var source : index.sources(key)) {
+                if (source.writable()) writableCount += source.count();
+                else readOnlyCount += source.count();
+            }
+            if (writableCount == 0 && readOnlyCount > 0) kind = "readonly";
+        }
+        allowIndependentCopy = kind.equals("readonly");
+        original = key;
+        baseline = form;
+        origin = kind;
+        chooserPattern = null;
+        response.setString("origin", origin);
+        response.setLong("editor", ++editorToken);
+        response.setInteger("writable", writableCount);
+        response.setInteger("readonly", readOnlyCount);
+        response.setTag("form", form.save());
+        if (key != null) response.setTag("definition", key.toTag());
+        if (duplicate != null) {
+            response.setTag("duplicate", duplicate.toTag());
+            response.setBoolean("duplicateDraft", duplicateDraft);
+        }
+        send(response);
+    }
+
+    private boolean refreshSourceCounts(StarmapGrid index) {
+        int writable = 0, readonly = 0;
+        for (var source : index.sources(original)) {
+            if (source.writable()) writable += source.count();
+            else readonly += source.count();
+        }
+        if (writable == writableCount && readonly == readOnlyCount) return false;
+        writableCount = writable;
+        readOnlyCount = readonly;
+        if (writable == 0 && readonly > 0) allowIndependentCopy = true;
+        var event = message("counts");
+        event.setInteger("writable", writable);
+        event.setInteger("readonly", readonly);
+        send(event);
+        return true;
+    }
+
+    private record Encoded(ItemStack stack, IPatternDetails details) {}
+
+    private StarmapPatternForm readForm(NBTTagCompound args) {
+        return StarmapPatternForm.read(args.getCompoundTag("form"));
+    }
+
+    private @Nullable Encoded encode(StarmapPatternForm form) {
+        var encoder = StarmapEncoders.get(form.type());
+        if (encoder == null) return null;
+        var stack = encoder.encode(getPlayer().world, form);
+        if (stack == null || stack.isEmpty()) return null;
+        stack = stack.copy();
+        stack.setCount(1);
+        var pattern = PatternDetailsHelper.decodePattern(stack, getPlayer().world);
+        return pattern != null && pattern.getDefinition().matches(stack) && encoder.open(pattern) != null
+            ? new Encoded(stack, pattern) : null;
+    }
+
+    private static boolean known(StarmapGrid index, AEItemKey key) {
+        return index.find(key) != null;
+    }
+
+    private void editAction(String action, NBTTagCompound args, IGrid grid, StarmapGrid index) {
+        var form = readForm(args);
+        boolean dirty = !baseline.equals(form);
+        boolean copy = allowIndependentCopy && args.getBoolean("copy");
+        boolean confirmedOrigin = !origin.equals("material") && !copy;
+        if (dirty && confirmedOrigin && action.equals("take")) { notice("confirm_first"); return; }
+        if (origin.equals("readonly") && !copy && (dirty || action.equals("confirm"))) { notice("readonly"); return; }
+        if (origin.equals("draft") && !device.drafts().contains(original)
+            || (origin.equals("live") || origin.equals("readonly")) && !copy && !known(index, original)) {
+            notice("stale");
+            return;
+        }
+        Encoded encoded;
+        if (!dirty && original != null) {
+            var details = PatternDetailsHelper.decodePattern(original, getPlayer().world);
+            encoded = details == null ? null : new Encoded(original.toStack(1), details);
+        } else encoded = encode(form);
+        if (encoded == null) { notice("invalid"); return; }
+        var key = encoded.details().getDefinition();
+        switch (action) {
+            case "confirm" -> {
+                if (origin.equals("live") && !copy) {
+                    if (refreshSourceCounts(index) || args.getInteger("expectedWritable") != writableCount
+                        || args.getInteger("expectedReadonly") != readOnlyCount) { notice("sources_changed"); return; }
+                    var result = ((CraftingService) grid.getCraftingService()).batchPatternChanges(
+                        () -> transfers.replace(grid, original, encoded.stack(), encoded.details()));
+                    report("modified", result);
+                    if (result.changed() > 0) openEncoded("live", encoded, null, false, index);
+                } else {
+                    boolean live = known(index, key);
+                    device.replaceDraft(origin.equals("draft") ? original : null, live ? null : key);
+                    openEncoded(live ? "live" : "draft", encoded, null, false, index);
+                }
+            }
+            case "take" -> report("delivered", transfers.take(grid, encoded.stack(), args.getBoolean("shift")));
+            case "targets" -> {
+                chooserPattern = encoded;
+                chooserCopy = copy;
+                boolean processing = encoded.details() instanceof AEProcessingPattern;
+                String mapping = processing ? ((AEProcessingPattern) encoded.details()).getRecipeTypeUid() : "";
+                providerSelectionSession.open("", mapping, !processing);
+            }
+            case "upload" -> {
+                var result = transfers.upload(grid, encoded.stack(), encoded.details(), null);
+                report("uploaded", result);
+                if (result.changed() > 0) finishUpload(encoded, index);
+            }
+        }
+    }
+
+    private void finishUpload(Encoded encoded, StarmapGrid index) {
+        device.replaceDraft(origin.equals("draft") ? original : encoded.details().getDefinition(), null);
+        openEncoded("live", encoded, null, false, index);
+    }
+
+    @Override
+    protected IGrid getProviderSelectionGrid() {
+        if (chooserPattern == null || baseline == null || getPlayer().openContainer != this || !canInteractWith(getPlayer())) return null;
+        var grid = activeGrid();
+        if (grid == null || grid != observedGrid) return null;
+        if (origin.equals("draft") && !device.drafts().contains(original)) return null;
+        if (!chooserCopy && (origin.equals("live") || origin.equals("readonly")) && !known(grid.getService(StarmapGrid.class), original)) return null;
+        return grid;
+    }
+
+    @Override
+    protected IGrid requireProviderSelectionGrid() {
+        var grid = getProviderSelectionGrid();
+        if (grid == null) notice("stale");
+        return grid;
+    }
+
+    @Override
+    public void closeProviderSelection() {
+        if (isClientSide()) sendCommand("closeTargets", new NBTTagCompound());
+    }
+
+    @Override
+    public void onContainerClosed(EntityPlayer player) {
+        chooserPattern = null;
+        providerSelectionSession.close();
+        super.onContainerClosed(player);
+    }
+
+    private final class DispatcherProviderHost extends ProviderHost {
+        private IGrid chargedGrid;
+
+        @Override
+        public void syncProviderSelectionOverlay(ProviderSelectionSession.ProviderSelectionOverlayOpenRequest request) {
+            var response = message("targets");
+            response.setLong("generation", ++targetGeneration);
+            response.setString("mapping", request.mappingText());
+            response.setBoolean("processing", chooserPattern.details() instanceof AEProcessingPattern);
+            send(response);
+        }
+
+        @Override
+        public List<ProviderDescriptor> selectableProviders(ActivePatternProviderDirectory directory, boolean assemblers) {
+            var entries = new ObjectArrayList<ProviderDescriptor>();
+            var grid = getProviderSelectionGrid();
+            if (grid != null) {
+                for (var target : transfers.targets(grid, chooserPattern.stack(), chooserPattern.details())) {
+                    var descriptor = directory.describeActive(target);
+                    if (descriptor != null) entries.add(descriptor);
+                }
+            }
+            return entries;
+        }
+
+        @Override
+        public PatternContainer resolveProvider(ActivePatternProviderDirectory directory, ProviderKey key, boolean assemblers) {
+            return directory.resolveActive(key);
+        }
+
+        @Override
+        public ItemStack getEncodedPattern() {
+            return chooserPattern.stack().copy();
+        }
+
+        @Override
+        public ProcessingPatternUploadResult uploadProcessingPattern(ItemStack stack, IGrid grid, ProviderKey key) {
+            var target = grid.getService(ActivePatternProviderDirectory.class).resolveActive(key);
+            if (target == null) return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
+            var result = transfers.upload(grid, stack, chooserPattern.details(), target);
+            report("uploaded", result);
+            if (result.changed() == 0) return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
+            finishUpload(chooserPattern, grid.getService(StarmapGrid.class));
+            return ProcessingPatternUploadResult.SUCCESS;
+        }
+
+        @Override
+        public ProcessingPatternUploadPreparation prepareProcessingPatternUpload(ItemStack stack, IGrid grid, ProviderKey key) {
+            var target = grid.getService(ActivePatternProviderDirectory.class).resolveActive(key);
+            if (target != null && transfers.targets(grid, stack, chooserPattern.details()).contains(target)) {
+                var inventory = target.getTerminalPatternInventory();
+                int slot = StarmapTargets.firstAcceptingSlot(inventory, stack);
+                if (slot >= 0) return ProcessingPatternUploadPreparation.ready(inventory.getSlotInv(slot), stack);
+            }
+            notice("no_target");
+            return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_PROVIDER_TARGET);
+        }
+
+        @Override
+        public boolean consumeUploadSource(ItemStack pattern) {
+            var grid = activeGrid();
+            if (grid == null || grid != observedGrid || transfers.withdrawBlanks(grid, 1) != 1) {
+                notice(grid == null ? "stale" : "no_blank");
+                return false;
+            }
+            chargedGrid = grid;
+            return true;
+        }
+
+        @Override
+        public void restoreUploadSource() {
+            if (chargedGrid != null) transfers.returnBlanks(chargedGrid, 1);
+            chargedGrid = null;
+        }
+
+        @Override
+        public void boundUploadComplete() {
+            var grid = chargedGrid;
+            chargedGrid = null;
+            report("uploaded", StarmapTransfers.Result.delivered(1));
+            finishUpload(chooserPattern, grid.getService(StarmapGrid.class));
+        }
+    }
+
+    private void report(String success, StarmapTransfers.Result result) {
+        String reason = result.reason().isEmpty() ? success : result.reason();
+        var message = message("notice");
+        message.setString("key", "gui.ae2.Starmap."+reason);
+        message.setInteger("changed", result.changed());
+        message.setInteger("skipped", result.skipped());
+        var retained = new NBTTagList();
+        for (String text : result.retained()) retained.appendTag(new NBTTagString(text));
+        message.setTag("retained", retained);
+        send(message);
+    }
+
+    private void notice(String reason) {
+        var tag = message("notice");
+        tag.setString("key", "gui.ae2.Starmap."+reason);
+        send(tag);
+    }
+}

@@ -106,10 +106,15 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
     /** Resolves a server-only key while its provider remains active and selectable. */
     @Nullable
     public PatternContainer resolveSelectableProvider(ProviderKey providerKey) {
+        return resolveSelectableProvider(providerKey, false);
+    }
+
+    @Nullable
+    public PatternContainer resolveSelectableProvider(ProviderKey providerKey, boolean assembler) {
         Objects.requireNonNull(providerKey, "providerKey");
         refreshActiveProvidersIfNeeded();
         PatternContainer container = this.providersByKey.get(providerKey);
-        return container != null && isSelectableProvider(container) ? container : null;
+        return container != null && container.isVisibleInTerminal() && container.isAssemblerPatternContainer() == assembler ? container : null;
     }
 
     /** Returns whether a live provider remains active and eligible for Provider Selection. */
@@ -126,12 +131,16 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
      * these immutable descriptors are rebuilt on each query while discovery itself remains revision-cached.</p>
      */
     public List<ProviderDescriptor> getSelectableProviderDescriptors() {
+        return getSelectableProviderDescriptors(false);
+    }
+
+    public List<ProviderDescriptor> getSelectableProviderDescriptors(boolean assemblers) {
         refreshActiveProvidersIfNeeded();
 
         List<ProviderDescriptor> descriptors = new ArrayList<>();
         for (int i = 0, size = this.activeProviders.size(); i < size; i++) {
             var container = this.activeProviders.get(i);
-            if (isSelectableProvider(container)) {
+            if (container.isVisibleInTerminal() && container.isAssemblerPatternContainer() == assemblers) {
                 descriptors.add(createDescriptor(container, this.providerKeysByContainer.get(container)));
             }
         }
@@ -229,6 +238,17 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
 
     private static boolean isSelectableProvider(PatternContainer container) {
         return container.isVisibleInTerminal() && !container.isAssemblerPatternContainer();
+    }
+
+    public @Nullable ProviderDescriptor describeActive(PatternContainer provider) {
+        refreshActiveProvidersIfNeeded();
+        var key = this.providerKeysByContainer.get(provider);
+        return key == null ? null : createDescriptor(provider, key);
+    }
+
+    public @Nullable PatternContainer resolveActive(ProviderKey key) {
+        refreshActiveProvidersIfNeeded();
+        return this.providersByKey.get(key);
     }
 
     private ProviderDescriptor createDescriptor(PatternContainer container, ProviderKey providerKey) {

@@ -28,7 +28,6 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.storage.cells.IStackTooltipDataProvider;
 import ae2.client.Point;
 import ae2.client.gui.implementations.AESubGui;
-import ae2.client.gui.layout.SlotGridLayout;
 import ae2.client.gui.me.common.StackSizeRenderer;
 import ae2.client.gui.style.BackgroundGenerator;
 import ae2.client.gui.style.Blitter;
@@ -291,16 +290,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         }
     }
 
-    private Point getSlotPosition(SlotPosition position, int semanticIndex) {
-        Point pos = position.resolve(getBounds(false));
-
-        SlotGridLayout grid = position.getGrid();
-        if (grid != null) {
-            pos = grid.getPosition(pos.x(), pos.y(), semanticIndex);
-        }
-        return pos;
-    }
-
     public final void repositionSlots(SlotSemantic semantic) {
         if (style == null) {
             return;
@@ -328,7 +317,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
                 resizableSlot.setWidth(widgetStyle.getWidth());
                 resizableSlot.setHeight(widgetStyle.getHeight());
             } else {
-                Point pos = getSlotPosition(position, i);
+                Point pos = position.resolve(getBounds(false), i);
                 slot.xPos = pos.x();
                 slot.yPos = pos.y();
             }
@@ -790,7 +779,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         }
     }
 
-    private void drawAppEngSlotBackground(AppEngSlot slot) {
+    protected final void drawAppEngSlotBackground(AppEngSlot slot) {
         if (!slot.isEnabled()) {
             return;
         }
@@ -1517,8 +1506,11 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     }
 
     protected boolean isHovering(Slot slot, int mouseX, int mouseY) {
-        int x = mouseX - guiLeft;
-        int y = mouseY - guiTop;
+        return isMouseOverSlot(slot, mouseX - guiLeft, mouseY - guiTop);
+    }
+
+    /** Mouse and slot coordinates are relative to the same GUI surface. */
+    public static boolean isMouseOverSlot(Slot slot, int x, int y) {
         int width = 16;
         int height = 16;
         if (slot instanceof ResizableSlot resizableSlot) {

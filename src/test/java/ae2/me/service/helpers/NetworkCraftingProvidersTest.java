@@ -36,8 +36,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,6 +51,66 @@ class NetworkCraftingProvidersTest {
     static void bootstrapMinecraft() {
         Bootstrap.register();
         output = AEItemKey.of(new Item());
+    }
+
+    @Test
+    void definitionLookupSurvivesRemovingDifferentOccurrencesOfTheSamePattern() {
+        var registry = new NetworkCraftingProviders();
+        var first = new TestPattern();
+        var second = new TestPattern() {
+            @Override public AEItemKey getDefinition() { return first.getDefinition(); }
+        };
+        var a = new TestProvider(List.of(first, first));
+        var b = new TestProvider(List.of(second));
+        var c = new TestProvider(List.of(first));
+        registry.addProvider(a);
+        registry.addProvider(b);
+        registry.addProvider(c);
+        registry.ensureInitialized();
+        registry.removeProvider(b);
+        registry.removeProvider(c);
+        assertSame(first, registry.findPatternDefinition(first.getDefinition()));
+        registry.addProvider(b);
+        registry.removeProvider(a);
+        assertSame(second, registry.findPatternDefinition(first.getDefinition()));
+        registry.removeProvider(b);
+        assertNull(registry.findPatternDefinition(first.getDefinition()));
+    }
+
+    @Test
+    void batchPublishesOneRevisionAcrossProvidersAndKeepsRollbackUnchanged() {
+        var original = new TestPattern();
+        var replacement = new TestPattern();
+        var contents = new it.unimi.dsi.fastutil.objects.ObjectArrayList<TestPattern>();
+        contents.add(original);
+        var node = new TestNode(new TestProvider(contents));
+        var global = new TestProvider(contents);
+        var registry = new NetworkCraftingProviders();
+        registry.addProvider(node);
+        registry.addProvider(global);
+        registry.ensureInitialized();
+        var revision = registry.getRevision();
+        registry.takeStarmapChanges();
+        registry.batchPatternChanges(() -> {
+            contents.set(0, replacement);
+            registry.refreshProvider(node);
+            registry.refreshProvider(node);
+            registry.refreshProvider(global);
+            assertTrue(registry.isKnownPattern(original.definition));
+            assertFalse(registry.isKnownPattern(replacement.definition));
+            return null;
+        });
+        assertEquals(revision + 1, registry.getRevision());
+        assertEquals(2, registry.getMediumsSnapshot(replacement).size());
+        assertEquals(java.util.Set.of(output), registry.takeStarmapChanges());
+        registry.batchPatternChanges(() -> {
+            contents.set(0, original);
+            registry.refreshProvider(global);
+            contents.set(0, replacement);
+            registry.refreshProvider(global);
+            return null;
+        });
+        assertEquals(revision + 1, registry.getRevision());
     }
 
     @Test
@@ -100,6 +162,32 @@ class NetworkCraftingProvidersTest {
 
         providers.removeProvider(secondNode);
         assertTrue(providers.getMediumsSnapshot(pattern).isEmpty());
+    }
+
+    @Test
+    void attributesSharedProviderOccurrencesToTheirActualRegistration() {
+        var pattern = new TestPattern();
+        var provider = new TestProvider(List.of(pattern, pattern));
+        var first = new TestNode(provider);
+        var second = new TestNode(provider);
+        var providers = new NetworkCraftingProviders();
+        providers.addProvider(first);
+        providers.refreshProvider(second);
+        providers.addProvider(provider);
+
+        var before = providers.getSourceCounts(pattern);
+        assertEquals(3, before.size());
+        assertEquals(2, before.getInt(first.getOwner()));
+        assertEquals(2, before.getInt(second.getOwner()));
+        assertEquals(2, before.getInt(provider));
+
+        providers.removeProvider(first);
+        var after = providers.getSourceCounts(pattern);
+        assertFalse(after.containsKey(first.getOwner()));
+        assertEquals(2, after.getInt(second.getOwner()));
+        assertEquals(2, after.getInt(provider));
+        providers.removeProvider(provider);
+        assertEquals(1, providers.getSourceCounts(pattern).size());
     }
 
     @Test
@@ -431,7 +519,7 @@ class NetworkCraftingProvidersTest {
         }
     }
 
-    private static final class TestPattern implements IPatternDetails {
+    private static class TestPattern implements IPatternDetails {
         private final AEItemKey definition = AEItemKey.of(new Item());
 
         @Override

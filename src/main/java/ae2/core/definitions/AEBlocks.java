@@ -25,6 +25,7 @@ import ae2.block.crafting.CraftingUnitBlock;
 import ae2.block.crafting.CraftingUnitType;
 import ae2.block.crafting.MolecularAssemblerBlock;
 import ae2.block.crafting.PatternProviderBlock;
+import ae2.block.crafting.PatternStarmapDispatcherBlock;
 import ae2.block.crafting.RequesterBlock;
 import ae2.block.misc.AEDecorativeBlock;
 import ae2.block.misc.BuddingCertusQuartzBlock;
@@ -72,8 +73,8 @@ import ae2.block.storage.SkyChestBlock;
 import ae2.block.storage.SkyStoneTankBlock;
 import ae2.core.AppEng;
 import ae2.core.DebugCreativeTab;
-import ae2.debug.CubeGeneratorBlock;
 import ae2.debug.CraftingTreeTestBlock;
+import ae2.debug.CubeGeneratorBlock;
 import ae2.debug.EnergyGeneratorBlock;
 import ae2.debug.ItemGenBlock;
 import ae2.debug.PhantomNodeBlock;
@@ -369,6 +370,8 @@ public final class AEBlocks {
     public static final BlockDefinition<PatternProviderBlock> PATTERN_PROVIDER = new BlockDefinition<>(
         AppEng.makeId("pattern_provider"),
         new PatternProviderBlock());
+    public static final BlockDefinition<PatternStarmapDispatcherBlock> PATTERN_STARMAP_DISPATCHER =
+        new BlockDefinition<>(AEBlockIds.PATTERN_STARMAP_DISPATCHER, new PatternStarmapDispatcherBlock());
     public static final BlockDefinition<RequesterBlock> REQUESTER = new BlockDefinition<>(
         AEBlockIds.REQUESTER,
         new RequesterBlock());
@@ -603,6 +606,7 @@ public final class AEBlocks {
         CANER,
         PATTERN_PROVIDER,
         REQUESTER,
+        PATTERN_STARMAP_DISPATCHER,
         CRAFTING_UNIT,
         CRAFTING_ACCELERATOR,
         CRAFTING_ACCELERATOR_4X,
