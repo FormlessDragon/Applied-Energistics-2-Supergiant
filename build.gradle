@@ -76,6 +76,19 @@ java {
 }
 
 repositories {
+    // Dynamic LegacyDev versions must only be queried from their upstream repository.
+    // ModDev also adds NeoForged Releases, whose availability should not block this Forge dependency.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'ForgeLegacyDev'
+                url = 'https://maven.minecraftforge.net/'
+            }
+        }
+        filter {
+            includeModule('net.minecraftforge', 'legacydev')
+        }
+    }
     flatDir {
         dirs("lib")
     }

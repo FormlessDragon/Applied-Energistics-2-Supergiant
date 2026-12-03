@@ -72,7 +72,7 @@ dependencies {
     modCompileOnly "curse.maven:inventory-tweaks-223094:2923460"
     // Inventory Bogo-Sorter
     modImplementation "curse.maven:inventory-bogosorter-632327:8231600"
-    modRuntimeOnly("com.cleanroommc:modularui:3.1.6") {transitive = false}
+    modRuntimeOnly 'curse.maven:modularui-uf-1663175:9009826'
     modRuntimeOnly "curse.maven:key-binding-patch-928895:5951859"
     // mouse tweaks
     modImplementation "curse.maven:mouse-tweaks-unofficial-461660:5876158"
@@ -82,4 +82,6 @@ dependencies {
     modRuntimeOnly("curse.maven:spark-361579:3542217")
     modRuntimeOnly 'curse.maven:thaumcraft-223628:2629023'
     modRuntimeOnly 'curse.maven:itemzoom-261725:2643616'
+
+    modRuntimeOnly 'curse.maven:revo-font-1617673:9712477'
 }
