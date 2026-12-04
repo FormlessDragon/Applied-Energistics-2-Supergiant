@@ -5,10 +5,12 @@ import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.parts.IPartHost;
 import ae2.api.parts.SelectedPart;
+import ae2.api.stacks.AEItemKey;
 import ae2.core.definitions.AEItems;
 import ae2.core.gui.locator.ItemGuiHostLocator;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.items.tools.PatternModifierItem;
+import ae2.items.misc.GenericResourcePackageItem;
 import ae2.util.ConfigGuiInventory;
 import ae2.util.ConfigInventory;
 import ae2.util.inv.AppEngInternalInventory;
@@ -35,7 +37,18 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
     private final AppEngInternalInventory targetInventory =
         new AppEngInternalInventory(this, 1, 1, PatternFilter.ENCODED);
     private final AppEngInternalInventory blankPatternInventory =
-        new AppEngInternalInventory(this, PatternModifierItem.BLANK_PATTERN_SLOTS, 64, PatternFilter.BLANK);
+        new AppEngInternalInventory(this, PatternModifierItem.BLANK_PATTERN_SLOTS, 64, new IAEItemFilter() {
+            @Override
+            public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
+                if (AEItems.BLANK_PATTERN.is(stack)) return true;
+                var details = PatternDetailsHelper.decodePattern(targetInventory.getStackInSlot(0), getPlayer().world);
+                if (details == null || !details.canCopy()) return false;
+                var material = details.getCopyMaterial();
+                var packaged = GenericResourcePackageItem.unwrap(stack);
+                return material != null && (material instanceof AEItemKey item && item.matches(stack)
+                    || packaged != null && material.equals(packaged.what()));
+            }
+        });
     private final AppEngInternalInventory clonePatternInventory =
         new AppEngInternalInventory(this, 1, 1, PatternFilter.ENCODED);
     private final ConfigGuiInventory replaceInventory = ConfigInventory.configStacks(2)
@@ -158,12 +171,6 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
             @Override
             public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
                 return PatternDetailsHelper.isEncodedPattern(stack);
-            }
-        },
-        BLANK {
-            @Override
-            public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-                return AEItems.BLANK_PATTERN.is(stack);
             }
         }
     }

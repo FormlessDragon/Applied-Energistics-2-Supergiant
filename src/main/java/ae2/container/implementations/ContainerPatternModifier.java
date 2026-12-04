@@ -3,6 +3,7 @@ package ae2.container.implementations;
 import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKey;
 import ae2.container.AEBaseContainer;
 import ae2.container.SlotSemantic;
 import ae2.container.SlotSemantics;
@@ -11,7 +12,7 @@ import ae2.container.slot.AppEngSlot;
 import ae2.container.slot.FakeSlot;
 import ae2.container.slot.OutputSlot;
 import ae2.container.slot.RestrictedInputSlot;
-import ae2.core.definitions.AEItems;
+import ae2.items.misc.GenericResourcePackageItem;
 import ae2.helpers.patternmodifier.PatternModifierActions;
 import ae2.helpers.patternmodifier.PatternModifierLogic;
 import ae2.helpers.patternprovider.PatternProviderCapacity;
@@ -96,8 +97,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
             host.getTargetInventory(), 0), PATTERN_MODIFIER_TARGET);
         this.addSlot(new OutputSlot(host.getClonePatternInventory(), 0, 0, 0), PATTERN_MODIFIER_CLONE);
         for (int slot = 0; slot < host.getBlankPatternInventory().size(); slot++) {
-            this.addSlot(new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.BLANK_PATTERN,
-                host.getBlankPatternInventory(), slot), PATTERN_MODIFIER_BLANKS);
+            this.addSlot(new AppEngSlot(host.getBlankPatternInventory(), slot), PATTERN_MODIFIER_BLANKS);
         }
         this.addSlot(new FakeSlot(host.getReplaceInventory(), 0, 0, 0), PATTERN_MODIFIER_REPLACE_TARGET);
         this.addSlot(new FakeSlot(host.getReplaceInventory(), 1, 0, 0), PATTERN_MODIFIER_REPLACE_WITH);
@@ -247,19 +247,18 @@ public class ContainerPatternModifier extends AEBaseContainer {
         }
 
         ItemStack target = this.host.getTargetInventory().getStackInSlot(0);
-        if (!PatternModifierLogic.isEncodedPattern(target, getPlayer().world)) {
-            return;
-        }
-
+        var details = PatternDetailsHelper.decodePattern(target, getPlayer().world);
+        if (details == null || !details.canCopy()) return;
+        var material = details.getCopyMaterial();
+        if (material == null) return;
         ItemStack existingClone = this.host.getClonePatternInventory().getStackInSlot(0);
         if (existingClone.isEmpty()) {
-            if (!consumeBlankPattern()) {
-                return;
-            }
-            this.host.getClonePatternInventory().setItemDirect(0, target.copy());
-        } else if (PatternModifierLogic.isEncodedPattern(existingClone, getPlayer().world)) {
-            this.host.getClonePatternInventory().setItemDirect(0, target.copy());
+            if (!consumeCopyMaterial(material)) return;
+        } else {
+            var previous = PatternDetailsHelper.decodePattern(existingClone, getPlayer().world);
+            if (previous == null || !previous.canCopy() || !material.equals(previous.getCopyMaterial())) return;
         }
+        this.host.getClonePatternInventory().setItemDirect(0, details.getDefinition().toStack(1));
     }
 
     public void nextPage() {
@@ -421,12 +420,16 @@ public class ContainerPatternModifier extends AEBaseContainer {
             this.patternProvider.getLogic().getActivePatternSlots());
     }
 
-    private boolean consumeBlankPattern() {
+    private boolean consumeCopyMaterial(AEKey material) {
         for (int slot = 0; slot < this.host.getBlankPatternInventory().size(); slot++) {
             ItemStack stack = this.host.getBlankPatternInventory().getStackInSlot(slot);
-            if (!AEItems.BLANK_PATTERN.is(stack)) {
-                continue;
+            var packaged = GenericResourcePackageItem.unwrap(stack);
+            if (packaged != null && material.equals(packaged.what())) {
+                this.host.getBlankPatternInventory().setItemDirect(slot, packaged.amount() == 1 ? ItemStack.EMPTY
+                    : GenericResourcePackageItem.wrap(material, packaged.amount() - 1));
+                return true;
             }
+            if (!(material instanceof AEItemKey item) || !item.matches(stack)) continue;
             ItemStack copy = stack.copy();
             copy.shrink(1);
             this.host.getBlankPatternInventory().setItemDirect(slot, copy.isEmpty() ? ItemStack.EMPTY : copy);

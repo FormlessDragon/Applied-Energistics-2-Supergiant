@@ -6,6 +6,7 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
+import ae2.core.definitions.AEItems;
 import ae2.core.localization.GuiText;
 import ae2.integration.Integrations;
 import net.minecraft.client.util.ITooltipFlag;
@@ -22,6 +23,16 @@ import java.util.Objects;
 import java.util.RandomAccess;
 
 public class AEProcessingPattern implements IPatternDetails {
+    @Override
+    public boolean canCopy() {
+        return true;
+    }
+
+    @Override
+    public AEKey getCopyMaterial() {
+        return AEItemKey.of(AEItems.BLANK_PATTERN.asItem());
+    }
+
     public static final int MAX_INPUT_SLOTS = 9 * 9;
     public static final int MAX_OUTPUT_SLOTS = 3 * 9;
     private static final String ENCODED_PROCESSING_PATTERN = "encoded_processing_pattern";

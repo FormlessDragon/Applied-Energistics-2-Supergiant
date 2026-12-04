@@ -9,6 +9,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
+import ae2.core.definitions.AEItems;
 import ae2.container.ContainerConstants;
 import ae2.core.localization.GuiText;
 import ae2.crafting.CraftingCalculation;
@@ -37,6 +38,16 @@ import java.util.List;
 import java.util.Objects;
 
 public class AECraftingPattern implements IAssemblerPattern {
+    @Override
+    public boolean canCopy() {
+        return true;
+    }
+
+    @Override
+    public AEKey getCopyMaterial() {
+        return AEItemKey.of(AEItems.BLANK_PATTERN.asItem());
+    }
+
     public static final int CRAFTING_GRID_DIMENSION = 3;
     public static final int CRAFTING_GRID_SLOTS = CRAFTING_GRID_DIMENSION * CRAFTING_GRID_DIMENSION;
     private static final String ENCODED_CRAFTING_PATTERN = "encoded_crafting_pattern";

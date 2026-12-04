@@ -60,8 +60,9 @@ final class StarmapBatchModifier {
             var sources = entry.getValue();
             StarmapTransfers.Result result;
             if (clone) {
-                if (!PatternModifierLogic.isEncodedPattern(key.toStack(1), world)) { skipped++; continue; }
-                result = transfers.cloneToBackpack(grid, key);
+                var details = PatternDetailsHelper.decodePattern(key, world);
+                if (details == null) { skipped++; continue; }
+                result = transfers.cloneToBackpack(grid, details);
             } else if (clear) {
                 if (!PatternDetailsHelper.isEncodedPattern(key.toStack(1))) { skipped++; continue; }
                 if (target.draft) { removed.add(key); changed++; continue; }

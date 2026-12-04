@@ -6,6 +6,7 @@ import ae2.api.crafting.IPatternDetails;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.networking.IGrid;
 import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKey;
 import ae2.api.starmap.StarmapEncoders;
 import ae2.container.AEBaseContainer;
 import ae2.core.AELog;
@@ -70,15 +71,23 @@ final class StarmapTransfers {
         }
     }
 
-    Result cloneToBackpack(IGrid grid, AEItemKey key) {
-        var copy = key.toStack(1);
+    Result cloneToBackpack(IGrid grid, IPatternDetails details) {
+        if (!details.canCopy()) return Result.failed("cannot_copy");
+        var material = details.getCopyMaterial();
+        if (material == null) return Result.failed("cannot_copy");
+        var copy = details.getDefinition().toStack(1);
         if (!backpack.simulateAdd(copy).isEmpty()) return Result.failed("inventory_full");
-        if (withdrawBlanks(grid, 1) == 0) return Result.failed("no_blank");
-        if (!backpack.addItems(copy).isEmpty()) {
-            returnBlanks(grid, 1);
-            return Result.failed("inventory_full");
+        var storage = grid.getStorageService().getInventory();
+        if (storage.extract(material, 1, Actionable.MODULATE, menu.getActionSource()) == 0) {
+            return Result.failed("no_copy_material");
         }
-        return Result.delivered(1);
+        boolean delivered = false;
+        try {
+            delivered = backpack.addItems(copy).isEmpty();
+            return delivered ? Result.delivered(1) : Result.failed("inventory_full");
+        } finally {
+            if (!delivered) returnMaterial(grid, material, 1);
+        }
     }
 
     Result take(IGrid grid, ItemStack encoded, boolean shift) {
@@ -114,14 +123,20 @@ final class StarmapTransfers {
     }
 
     void returnBlanks(IGrid grid, int count) {
+        returnMaterial(grid, blankKey(), count);
+    }
+
+    private void returnMaterial(IGrid grid, AEKey material, int count) {
         if (count == 0) return;
-        var blank = blankKey();
-        long inserted = grid.getStorageService().getInventory().insert(blank, count, Actionable.MODULATE,
+        long inserted = grid.getStorageService().getInventory().insert(material, count, Actionable.MODULATE,
             menu.getActionSource());
         if (inserted < count) {
-            // A partitioned or disconnected network can refuse its own refund.
-            var overflow = backpack.addItems(blank.toStack(count - (int) inserted));
-            if (!overflow.isEmpty()) menu.getPlayer().dropItem(overflow, false);
+            var drops = new ObjectArrayList<ItemStack>();
+            material.addDrops(count - inserted, drops, menu.getPlayer().world, menu.getPlayer().getPosition());
+            for (int i = 0; i < drops.size(); i++) {
+                var overflow = backpack.addItems(drops.get(i));
+                if (!overflow.isEmpty()) menu.getPlayer().dropItem(overflow, false);
+            }
             syncPlayer();
         }
     }
