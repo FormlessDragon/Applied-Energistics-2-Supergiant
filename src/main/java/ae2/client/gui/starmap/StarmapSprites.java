@@ -53,6 +53,11 @@ public final class StarmapSprites {
         marker(cx, cy, diameter, kind, highlighted ? 3 : 2, opacity);
     }
 
+    static void searchMatch(float cx, float cy, float diameter, boolean current) {
+        node(cx, cy, diameter + (current ? 16 : 10), 0, .3f, true);
+        for (int i = 0; i < 3; i++) node(cx, cy, diameter + i * 2, 0, 1, true);
+    }
+
     private static void marker(float cx, float cy, float diameter, int column, int row, float opacity) {
         int alpha = Math.clamp(Math.round(opacity * 255), 0, 255);
         if (alpha == 0 || diameter <= 0) return;
@@ -69,13 +74,14 @@ public final class StarmapSprites {
         vertex(buffer, cx - half, cy - half, u, v, alpha, green, blue);
     }
 
-    static void edge(StarmapEdge edge, boolean draft, boolean highlighted) {
+    static void edge(StarmapEdge edge, boolean draft, boolean highlighted, float opacity) {
         var buffer = Tessellator.getInstance().getBuffer();
         float v = (draft ? .5f : 0) + (highlighted ? .25f : 0);
-        vertex(buffer, edge.x1 + edge.nx, edge.y1 + edge.ny, edge.u1, v + .25f, 255);
-        vertex(buffer, edge.x2 + edge.nx, edge.y2 + edge.ny, edge.u2, v + .25f, 255);
-        vertex(buffer, edge.x2 - edge.nx, edge.y2 - edge.ny, edge.u2, v, 255);
-        vertex(buffer, edge.x1 - edge.nx, edge.y1 - edge.ny, edge.u1, v, 255);
+        int alpha = Math.round(255 * opacity);
+        vertex(buffer, edge.x1 + edge.nx, edge.y1 + edge.ny, edge.u1, v + .25f, alpha);
+        vertex(buffer, edge.x2 + edge.nx, edge.y2 + edge.ny, edge.u2, v + .25f, alpha);
+        vertex(buffer, edge.x2 - edge.nx, edge.y2 - edge.ny, edge.u2, v, alpha);
+        vertex(buffer, edge.x1 - edge.nx, edge.y1 - edge.ny, edge.u1, v, alpha);
     }
 
     private static void vertex(BufferBuilder buffer, float x, float y, float u, float v, int alpha) {

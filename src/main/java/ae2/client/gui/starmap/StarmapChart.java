@@ -1176,7 +1176,8 @@ public final class StarmapChart {
     private void drawEdge(Node a, Node b, boolean highlighted) {
         if (a.visible && b.visible && clippedEdge.clip(a.screenX, a.screenY, b.screenX, b.screenY,
             a.radius, b.radius, width, height)) {
-            StarmapSprites.edge(clippedEdge, a.draft() || b.draft(), highlighted);
+            float opacity = searching() && !compact() && !highlighted ? .35f : 1;
+            StarmapSprites.edge(clippedEdge, a.draft() || b.draft(), highlighted, opacity);
         }
     }
 
@@ -1195,12 +1196,14 @@ public final class StarmapChart {
             if (!n.material() && !n.inactive() && selection.contains(n.rowId) && intersectsViewport(x, y, n.radius + 9)) {
                 StarmapSprites.node(x, y, 2 * n.radius + 18, MATERIAL, .95f, true);
             }
-            if (n.matched && intersectsViewport(x, y, n.radius + 5)) {
-                StarmapSprites.node(x, y, 2 * n.radius + 10, n.id.kind, .85f, true);
+            float searchDiameter = Math.max(28, 2 * n.radius + 12);
+            if (n.matched && intersectsViewport(x, y, searchDiameter / 2 + 10)) {
+                StarmapSprites.searchMatch(x, y, searchDiameter, isCurrentMatch(n));
             }
-            if (n.detail < 1 && intersectsViewport(x, y, 10)) StarmapSprites.star(x, y, 20f, n.id.kind, 1 - n.detail, n.lit);
+            float opacity = searching() && !compact() && !n.lit ? .4f : 1;
+            if (n.detail < 1 && intersectsViewport(x, y, 10)) StarmapSprites.star(x, y, 20f, n.id.kind, (1 - n.detail) * opacity, n.lit);
             if (n.detail <= 0 || !intersectsViewport(x, y, 17 * n.markerScale)) continue;
-            StarmapSprites.node(x, y, 34 * n.markerScale, n.id.kind, n.detail, n.lit);
+            StarmapSprites.node(x, y, 34 * n.markerScale, n.id.kind, n.detail * opacity, n.lit);
         }
     }
 
@@ -1215,7 +1218,8 @@ public final class StarmapChart {
             GlStateManager.popMatrix();
         }
 
-        int alpha = (int) (n.detail * 255);
+        float labelOpacity = searching() && !compact() && !n.lit ? .4f : 1;
+        int alpha = (int) (n.detail * labelOpacity * 255);
         if (alpha < 4) return;
         float textScale = Math.min(1.6f, n.markerScale);
         float right = x + n.radius + 2, top = y + n.radius - 5 * textScale;
