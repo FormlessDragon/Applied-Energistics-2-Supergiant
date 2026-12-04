@@ -59,7 +59,7 @@ import java.util.Objects;
 import java.util.Set;
 
 public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
-    public final CraftingCpuLogic craftingLogic = new CraftingCpuLogic(this);
+    public final CraftingCpuLogic craftingLogic;
     protected final BlockPos boundsMin;
     protected final BlockPos boundsMax;
     protected final ObjectList<ICraftingCPUTileEntity> blockEntities = new ObjectArrayList<>();
@@ -90,6 +90,14 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                                            })
                                            .registerSetting(Settings.CPU_SELECTION_MODE, CpuSelectionMode.ANY)
                                            .build();
+        this.craftingLogic = createCraftingLogic();
+    }
+
+    /**
+     * Creates the crafting logic for this cluster. Called during construction, before subclass fields are initialized.
+     */
+    protected CraftingCpuLogic createCraftingLogic() {
+        return new CraftingCpuLogic(this);
     }
 
     @Override

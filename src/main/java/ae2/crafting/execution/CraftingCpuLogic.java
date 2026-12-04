@@ -73,80 +73,80 @@ import java.util.function.Function;
  * Stores the crafting logic of a crafting CPU.
  */
 public class CraftingCpuLogic {
-    private static final String NBT_PENDING_STANDALONE_OUTPUT = "pendingStandaloneOutput";
-    private static final String NBT_UNKNOWN_STANDALONE_OUTPUT = "unknownStandaloneOutput";
-    private static final String NBT_UNKNOWN_REQUESTER_OUTPUT = "unknownRequesterOutput";
-    private static final String NBT_INVENTORY_RETURN = "inventoryReturn";
-    private static final String NBT_READ_FAILURE = "cpuReadFailure";
-    private static final String[] SAVED_KEYS = {"inventory", "job", NBT_PENDING_STANDALONE_OUTPUT,
+    protected static final String NBT_PENDING_STANDALONE_OUTPUT = "pendingStandaloneOutput";
+    protected static final String NBT_UNKNOWN_STANDALONE_OUTPUT = "unknownStandaloneOutput";
+    protected static final String NBT_UNKNOWN_REQUESTER_OUTPUT = "unknownRequesterOutput";
+    protected static final String NBT_INVENTORY_RETURN = "inventoryReturn";
+    protected static final String NBT_READ_FAILURE = "cpuReadFailure";
+    protected static final String[] SAVED_KEYS = {"inventory", "job", NBT_PENDING_STANDALONE_OUTPUT,
         NBT_UNKNOWN_STANDALONE_OUTPUT, NBT_UNKNOWN_REQUESTER_OUTPUT, NBT_INVENTORY_RETURN, NBT_READ_FAILURE};
 
-    final CraftingCPUCluster cluster;
+    protected final CraftingCPUCluster cluster;
     /**
      * Used crafting operations over the last 3 ticks.
      */
-    private final int[] usedOps = new int[3];
-    private final Reference2ObjectOpenHashMap<Consumer<AEKey>, ChangeListenerRegistration> listeners =
+    protected final int[] usedOps = new int[3];
+    protected final Reference2ObjectOpenHashMap<Consumer<AEKey>, ChangeListenerRegistration> listeners =
         new Reference2ObjectOpenHashMap<>();
     /**
      * Inventory.
      */
-    private final ListCraftingInventory inventory = new ListCraftingInventory(what -> {
+    protected final ListCraftingInventory inventory = new ListCraftingInventory(what -> {
         this.inventoryRevision++;
         this.postChange(what);
     });
     /**
      * Current job.
      */
-    private ExecutingCraftingJob job = null;
+    protected ExecutingCraftingJob job = null;
     /**
      * True if the CPU is currently trying to clear its inventory but is not able to.
      */
-    private boolean cantStoreItems = false;
-    private long pendingStandaloneOutput = 0;
+    protected boolean cantStoreItems = false;
+    protected long pendingStandaloneOutput = 0;
     @Nullable
-    private ChangeListenerRegistration[] listenerSnapshot;
+    protected ChangeListenerRegistration[] listenerSnapshot;
     /**
      * Output whose external insertion threw after an unknown amount may have been accepted.
      */
     @Nullable
-    private AEKey unknownStandaloneOutputKey;
-    private boolean returningStandaloneOutput = false;
+    protected AEKey unknownStandaloneOutputKey;
+    protected boolean returningStandaloneOutput = false;
     @Nullable
-    private AEKey unknownRequesterOutputKey;
-    private boolean executingCrafting;
-    private boolean tickingCrafting;
-    private boolean submitting;
-    private boolean finishingJob;
-    private boolean returningItems;
-    private boolean readingState;
-    private boolean restoreLinkPending;
-    private long inventoryRevision;
+    protected AEKey unknownRequesterOutputKey;
+    protected boolean executingCrafting;
+    protected boolean tickingCrafting;
+    protected boolean submitting;
+    protected boolean finishingJob;
+    protected boolean returningItems;
+    protected boolean readingState;
+    protected boolean restoreLinkPending;
+    protected long inventoryRevision;
     @Nullable
-    private NBTBase savedReadFailure;
+    protected NBTBase savedReadFailure;
     @Nullable
-    private NBTTagCompound quarantinedImage;
-    private long inventoryGeneration;
+    protected NBTTagCompound quarantinedImage;
+    protected long inventoryGeneration;
     @Nullable
-    private InventoryReturn inventoryReturn;
+    protected InventoryReturn inventoryReturn;
     @Nullable
-    private NBTBase savedInventoryReturn;
-    private boolean submissionSavePending;
-    private boolean submissionSaveFailureLogged;
-    private int confirmedDispatchPatterns;
-    private long taskRevision;
+    protected NBTBase savedInventoryReturn;
+    protected boolean submissionSavePending;
+    protected boolean submissionSaveFailureLogged;
+    protected int confirmedDispatchPatterns;
+    protected long taskRevision;
     @Nullable
-    private ExecutingCraftingJob pendingOutputSnapshotJob;
-    private long pendingOutputSnapshotRevision = Long.MIN_VALUE;
-    private long lastModifiedOnTick = TickHandler.instance().getCurrentTick();
+    protected ExecutingCraftingJob pendingOutputSnapshotJob;
+    protected long pendingOutputSnapshotRevision = Long.MIN_VALUE;
+    protected long lastModifiedOnTick = TickHandler.instance().getCurrentTick();
     @Nullable
-    private KeyCounter pendingOutputSnapshot;
+    protected KeyCounter pendingOutputSnapshot;
 
     public CraftingCpuLogic(CraftingCPUCluster cluster) {
         this.cluster = cluster;
     }
 
-    private static boolean isFinalOutputPseudoPattern(ExecutingCraftingJob job, IPatternDetails details) {
+    protected static boolean isFinalOutputPseudoPattern(ExecutingCraftingJob job, IPatternDetails details) {
         if (!PseudoPatternDetails.isPseudo(details)) {
             return false;
         }
@@ -161,7 +161,7 @@ public class CraftingCpuLogic {
         return false;
     }
 
-    private static long getRemainingNormalInputDemand(ExecutingCraftingJob job, AEKey what) {
+    protected static long getRemainingNormalInputDemand(ExecutingCraftingJob job, AEKey what) {
         long demand = 0;
         for (var task : job.tasks.entrySet()) {
             if (task.getValue().value <= 0 || PseudoPatternDetails.isPseudo(task.getKey())) {
@@ -186,11 +186,11 @@ public class CraftingCpuLogic {
         return trySubmitJob(grid, plan, src, requester, CraftingJobOptions.DEFAULT);
     }
 
-    private static void collectInventoryKeys(Set<AEKey> keys, KeyCounter inventory) {
+    protected static void collectInventoryKeys(Set<AEKey> keys, KeyCounter inventory) {
         inventory.forEach((entryKey, entryAmount) -> keys.add(entryKey));
     }
 
-    private static void collectJobKeys(Set<AEKey> keys, @Nullable ExecutingCraftingJob job) {
+    protected static void collectJobKeys(Set<AEKey> keys, @Nullable ExecutingCraftingJob job) {
         if (job == null) return;
         collectInventoryKeys(keys, job.waitingFor.list);
         collectInventoryKeys(keys, job.pseudoInventory.list);
@@ -203,13 +203,13 @@ public class CraftingCpuLogic {
         }
     }
 
-    private static boolean sameResources(KeyCounter first, KeyCounter second) {
+    protected static boolean sameResources(KeyCounter first, KeyCounter second) {
         for (var entry : first) if (second.get(entry.getKey()) != entry.getLongValue()) return false;
         for (var entry : second) if (first.get(entry.getKey()) != entry.getLongValue()) return false;
         return true;
     }
 
-    static NBTTagList savedList(NBTTagCompound data, String key) {
+    protected static NBTTagList savedList(NBTTagCompound data, String key) {
         requireTag(data, key, Constants.NBT.TAG_LIST);
         var list = data.getTagList(key, Constants.NBT.TAG_COMPOUND);
         if (data.getTag(key) instanceof NBTTagList original && original.tagCount() > 0
@@ -222,7 +222,7 @@ public class CraftingCpuLogic {
     /**
      * True if the plan fakes its final output through a temporary pattern instead of producing it.
      */
-    private static boolean hasPlaceholderFinalOutput(ICraftingPlan plan) {
+    protected static boolean hasPlaceholderFinalOutput(ICraftingPlan plan) {
         if (plan instanceof TemporaryProviderCarrier carrier) {
             for (var provider : carrier.temporaryProviders()) {
                 for (var pattern : provider.getAvailablePatterns()) {
@@ -235,7 +235,7 @@ public class CraftingCpuLogic {
         return false;
     }
 
-    static KeyCounter savedResources(NBTTagCompound data, String key) {
+    protected static KeyCounter savedResources(NBTTagCompound data, String key) {
         var prepared = new KeyCounter();
         for (var stack : GenericStack.readList(savedList(data, key))) {
             if (stack != null) {
@@ -248,13 +248,13 @@ public class CraftingCpuLogic {
         return prepared;
     }
 
-    private static void requireTag(NBTTagCompound data, String key, int type) {
+    protected static void requireTag(NBTTagCompound data, String key, int type) {
         if (data.hasKey(key) && !data.hasKey(key, type)) {
             throw new IllegalArgumentException("Wrong saved CPU tag type: " + key);
         }
     }
 
-    private static boolean sameSavedState(NBTTagCompound first, NBTTagCompound second) {
+    protected static boolean sameSavedState(NBTTagCompound first, NBTTagCompound second) {
         for (var key : SAVED_KEYS) if (!Objects.equals(first.getTag(key), second.getTag(key))) return false;
         return true;
     }
@@ -266,7 +266,7 @@ public class CraftingCpuLogic {
      * items it crafts. Its reported output is only a placeholder, nothing is crafted into it, so tracking that instead
      * would leave the materials looking finished and drop them from the terminal.
      */
-    private static List<AEKey> trackedKeys(ICraftingPlan plan) {
+    protected static List<AEKey> trackedKeys(ICraftingPlan plan) {
         if (plan instanceof BatchCraftingPlan batchPlan) {
             var targets = batchPlan.batchTargets();
             var keys = new ObjectArrayList<AEKey>(targets.size());
@@ -293,8 +293,8 @@ public class CraftingCpuLogic {
             details -> getProvidersForPattern(craftingService, details));
     }
 
-    private Iterable<ICraftingProvider> getProvidersForPattern(CraftingService craftingService,
-                                                               IPatternDetails details) {
+    protected Iterable<ICraftingProvider> getProvidersForPattern(CraftingService craftingService,
+                                                                 IPatternDetails details) {
         var job = this.job;
         if (job != null && job.isTemporaryPattern(details)) {
             return job.getProvidersForPattern(details);
@@ -316,8 +316,8 @@ public class CraftingCpuLogic {
         }
     }
 
-    private ICraftingSubmitResult submitOwnedJob(IGrid grid, ICraftingPlan plan, IActionSource src,
-                                                 @Nullable ICraftingRequester requester, CraftingJobOptions options) {
+    protected ICraftingSubmitResult submitOwnedJob(IGrid grid, ICraftingPlan plan, IActionSource src,
+                                                   @Nullable ICraftingRequester requester, CraftingJobOptions options) {
         // Already have a job.
         if (this.job != null)
             return CraftingSubmitResult.CPU_BUSY;
@@ -377,7 +377,7 @@ public class CraftingCpuLogic {
         return receipt;
     }
 
-    private void saveCommittedSubmission() {
+    protected void saveCommittedSubmission() {
         if (!this.submissionSavePending) {
             return;
         }
@@ -413,7 +413,7 @@ public class CraftingCpuLogic {
         return cluster.getAvailableStorage() >= mergedBytes;
     }
 
-    private boolean canAttemptMultiplier(double singlePatternPower, IEnergyService energyService, int multiplier) {
+    protected boolean canAttemptMultiplier(double singlePatternPower, IEnergyService energyService, int multiplier) {
         if (multiplier <= 0) {
             return false;
         }
@@ -423,8 +423,8 @@ public class CraftingCpuLogic {
             PowerMultiplier.CONFIG) >= estimatedPower - 0.01;
     }
 
-    private int getMaxEnergyAffordableMultiplier(double singlePatternPower, IEnergyService energyService,
-                                                 int maxMultiplier) {
+    protected int getMaxEnergyAffordableMultiplier(double singlePatternPower, IEnergyService energyService,
+                                                   int maxMultiplier) {
         if (maxMultiplier <= 0) {
             return 0;
         }
@@ -444,9 +444,9 @@ public class CraftingCpuLogic {
         return Math.clamp((int) Math.floor((availablePower + 0.01) / singlePatternPower), 0, maxMultiplier);
     }
 
-    private void recordPushedPattern(ExecutingCraftingJob job, IPatternDetails details,
-                                     ICraftingInventory taskInventory, KeyCounter expectedOutputs,
-                                     KeyCounter expectedContainerItems) {
+    protected void recordPushedPattern(ExecutingCraftingJob job, IPatternDetails details,
+                                       ICraftingInventory taskInventory, KeyCounter expectedOutputs,
+                                       KeyCounter expectedContainerItems) {
         if (isFinalOutputPseudoPattern(job, details)) {
             recordPushedPseudoPattern(job, details, taskInventory, expectedOutputs, expectedContainerItems);
         } else {
@@ -454,8 +454,8 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void recordPushedNormalPattern(ExecutingCraftingJob job, KeyCounter expectedOutputs,
-                                           KeyCounter expectedContainerItems) {
+    protected void recordPushedNormalPattern(ExecutingCraftingJob job, KeyCounter expectedOutputs,
+                                             KeyCounter expectedContainerItems) {
         expectedOutputs.forEach((entryKey, entryAmount) -> job.waitingFor.insert(entryKey, entryAmount, Actionable.MODULATE));
         expectedContainerItems.forEach((entryKey, entryAmount) -> {
             job.waitingFor.insert(entryKey, entryAmount,
@@ -464,9 +464,9 @@ public class CraftingCpuLogic {
         });
     }
 
-    private void recordPushedPseudoPattern(ExecutingCraftingJob job, IPatternDetails details,
-                                           ICraftingInventory taskInventory, KeyCounter expectedOutputs,
-                                           KeyCounter expectedContainerItems) {
+    protected void recordPushedPseudoPattern(ExecutingCraftingJob job, IPatternDetails details,
+                                             ICraftingInventory taskInventory, KeyCounter expectedOutputs,
+                                             KeyCounter expectedContainerItems) {
         var temporaryPattern = job.isTemporaryPattern(details);
         if (temporaryPattern && taskInventory instanceof RealInputTrackingInventory taskInventoryView) {
             returnTemporaryPatternInputs(taskInventoryView);
@@ -516,7 +516,7 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void tickOwnedCraftingLogic(IEnergyService eg, CraftingService cc) {
+    protected void tickOwnedCraftingLogic(IEnergyService eg, CraftingService cc) {
         this.saveCommittedSubmission();
         if (this.hasUnconfirmedInventory()) {
             this.cantStoreItems = true;
@@ -578,8 +578,8 @@ public class CraftingCpuLogic {
         }
     }
 
-    int executeCraftingWithProviderLookup(int maxPatterns, IEnergyService energyService, World level,
-                                          Function<IPatternDetails, Iterable<ICraftingProvider>> providersForPattern) {
+    protected int executeCraftingWithProviderLookup(int maxPatterns, IEnergyService energyService, World level,
+                                                    Function<IPatternDetails, Iterable<ICraftingProvider>> providersForPattern) {
         var job = this.job;
         if (this.executingCrafting || this.readingState || this.hasUnconfirmedInventory())
             return 0;
@@ -595,8 +595,8 @@ public class CraftingCpuLogic {
         }
     }
 
-    private int dispatchCrafting(ExecutingCraftingJob job, int maxPatterns, IEnergyService energyService, World level,
-                                 Function<IPatternDetails, Iterable<ICraftingProvider>> providersForPattern) {
+    protected int dispatchCrafting(ExecutingCraftingJob job, int maxPatterns, IEnergyService energyService, World level,
+                                   Function<IPatternDetails, Iterable<ICraftingProvider>> providersForPattern) {
         var pushedPatterns = 0;
         int taskCount = job.tasks.size();
         if (taskCount != job.schedulingTaskCount) {
@@ -673,10 +673,10 @@ public class CraftingCpuLogic {
         return pushedPatterns;
     }
 
-    private int tryPushPatternToProvider(ExecutingCraftingJob job, ICraftingProvider provider, IPatternDetails details,
-                                         boolean finalOutputPseudoPattern, IEnergyService energyService, World level,
-                                         ExecutingCraftingJob.TaskProgress progress,
-                                         int remainingPatternBudget, boolean mergePush) {
+    protected int tryPushPatternToProvider(ExecutingCraftingJob job, ICraftingProvider provider, IPatternDetails details,
+                                           boolean finalOutputPseudoPattern, IEnergyService energyService, World level,
+                                           ExecutingCraftingJob.TaskProgress progress,
+                                           int remainingPatternBudget, boolean mergePush) {
         remainingPatternBudget = job.dispatchLimit(details, remainingPatternBudget);
         if (remainingPatternBudget <= 0) {
             return 0;
@@ -713,10 +713,10 @@ public class CraftingCpuLogic {
             maxMultiplier);
     }
 
-    private int tryPushPattern(ExecutingCraftingJob job, ICraftingProvider provider, IPatternDetails details,
-                               boolean finalOutputPseudoPattern, IEnergyService energyService, World level,
-                               ExecutingCraftingJob.TaskProgress progress,
-                               int multiplier) {
+    protected int tryPushPattern(ExecutingCraftingJob job, ICraftingProvider provider, IPatternDetails details,
+                                 boolean finalOutputPseudoPattern, IEnergyService energyService, World level,
+                                 ExecutingCraftingJob.TaskProgress progress,
+                                 int multiplier) {
         if (multiplier <= 0 || !isDispatchJobCurrent(job)) {
             return 0;
         }
@@ -767,7 +767,7 @@ public class CraftingCpuLogic {
         return multiplier;
     }
 
-    private boolean isDispatchJobCurrent(ExecutingCraftingJob job) {
+    protected boolean isDispatchJobCurrent(ExecutingCraftingJob job) {
         return this.job == job && !job.link.isCanceled() && !job.link.isDone() && !job.suspended;
     }
 
@@ -853,8 +853,8 @@ public class CraftingCpuLogic {
         return inserted;
     }
 
-    private long deliverRequesterOutput(ExecutingCraftingJob target, AEKey what, long amount,
-                                        boolean addRemainderToPending) {
+    protected long deliverRequesterOutput(ExecutingCraftingJob target, AEKey what, long amount,
+                                          boolean addRemainderToPending) {
         long accepted;
         try {
             accepted = target.link.insert(what, amount, Actionable.MODULATE);
@@ -879,7 +879,7 @@ public class CraftingCpuLogic {
         return accepted;
     }
 
-    private void retryPendingRequesterOutput(ExecutingCraftingJob target) {
+    protected void retryPendingRequesterOutput(ExecutingCraftingJob target) {
         if (target.link.isStandalone() || target.pendingRequesterOutput <= 0 || target.requesterOutputUnknown) {
             return;
         }
@@ -904,7 +904,7 @@ public class CraftingCpuLogic {
      *
      * @param success True if the job is complete, false if it was cancelled.
      */
-    private void finishJob(boolean success) {
+    protected void finishJob(boolean success) {
         var finished = this.job;
         if (finished == null || this.finishingJob) {
             return;
@@ -963,7 +963,7 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void returnStandaloneOutputToNetwork() {
+    protected void returnStandaloneOutputToNetwork() {
         var currentJob = this.job;
         if (currentJob == null || !currentJob.link.isStandalone() || pendingStandaloneOutput <= 0
             || unknownStandaloneOutputKey != null) {
@@ -1155,13 +1155,13 @@ public class CraftingCpuLogic {
         return recovery;
     }
 
-    private void postChange(AEKey what) {
+    protected void postChange(AEKey what) {
         if (!this.readingState) {
             this.notifyChange(what);
         }
     }
 
-    private void notifyChange(AEKey what) {
+    protected void notifyChange(AEKey what) {
         lastModifiedOnTick = TickHandler.instance().getCurrentTick();
         if (this.listeners.isEmpty()) {
             return;
@@ -1212,7 +1212,7 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void restoreOwnedState(NBTTagCompound data) {
+    protected void restoreOwnedState(NBTTagCompound data) {
         if (data.hasKey(NBT_READ_FAILURE)) {
             if (this.job != null || !this.inventory.list.isEmpty() || this.hasUnconfirmedInventory()) {
                 var current = new NBTTagCompound();
@@ -1438,13 +1438,13 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void invalidatePendingOutputSnapshot() {
+    protected void invalidatePendingOutputSnapshot() {
         this.taskRevision++;
         this.pendingOutputSnapshot = null;
         this.pendingOutputSnapshotJob = null;
     }
 
-    private static final class InventoryReturn {
+    protected static final class InventoryReturn {
         private final UUID batchId = UUID.randomUUID();
         private final WeakReference<IGrid> grid;
         private final long generation;
@@ -1528,12 +1528,12 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void notifyJobOwner(ExecutingCraftingJob job, CraftingJobStatusPacket.Status status,
-                                boolean showFinishedToast) {
+    protected void notifyJobOwner(ExecutingCraftingJob job, CraftingJobStatusPacket.Status status,
+                                  boolean showFinishedToast) {
         notifyJobOwner(job, status, showFinishedToast, List.of());
     }
 
-    private static final class ChangeListenerRegistration {
+    protected static final class ChangeListenerRegistration {
         private final Consumer<AEKey> listener;
         private boolean active = true;
         private boolean failureLogged;
@@ -1543,8 +1543,8 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void notifyJobOwner(ExecutingCraftingJob job, CraftingJobStatusPacket.Status status,
-                                boolean showFinishedToast, List<AEKey> trackedKeys) {
+    protected void notifyJobOwner(ExecutingCraftingJob job, CraftingJobStatusPacket.Status status,
+                                  boolean showFinishedToast, List<AEKey> trackedKeys) {
         this.lastModifiedOnTick = TickHandler.instance().getCurrentTick();
 
         var playerId = job.playerId;
@@ -1578,7 +1578,7 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void completePseudoOutputs(ExecutingCraftingJob job, KeyCounter expectedOutputs) {
+    protected void completePseudoOutputs(ExecutingCraftingJob job, KeyCounter expectedOutputs) {
         if (job != this.job) {
             return;
         }
@@ -1604,7 +1604,7 @@ public class CraftingCpuLogic {
         }
     }
 
-    private void returnTemporaryPatternInputs(RealInputTrackingInventory taskInventory) {
+    protected void returnTemporaryPatternInputs(RealInputTrackingInventory taskInventory) {
         var grid = cluster.getGrid();
         if (grid == null) {
             taskInventory.reinjectRealInputs(inventory);
@@ -1620,13 +1620,13 @@ public class CraftingCpuLogic {
         });
     }
 
-    private interface RealInputTrackingInventory extends ICraftingInventory {
+    protected interface RealInputTrackingInventory extends ICraftingInventory {
         KeyCounter realExtracted();
 
         void reinjectRealInputs(ListCraftingInventory inventory);
     }
 
-    private static final class RealInputTrackingInventoryView implements RealInputTrackingInventory {
+    protected static final class RealInputTrackingInventoryView implements RealInputTrackingInventory {
         private final ICraftingInventory realInventory;
         private final KeyCounter realExtracted = new KeyCounter();
 

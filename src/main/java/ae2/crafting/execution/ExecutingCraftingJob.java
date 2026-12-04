@@ -380,7 +380,7 @@ public class ExecutingCraftingJob {
         void onCraftingDifference(AEKey what);
     }
 
-    static class TaskProgress {
+    public static class TaskProgress {
         long value = 0;
     }
 }
