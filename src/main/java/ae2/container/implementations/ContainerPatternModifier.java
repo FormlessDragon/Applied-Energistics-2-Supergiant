@@ -251,6 +251,8 @@ public class ContainerPatternModifier extends AEBaseContainer {
         if (details == null || !details.canCopy()) return;
         var material = details.getCopyMaterial();
         if (material == null) return;
+        var copy = details.copy();
+        if (copy == null) return;
         ItemStack existingClone = this.host.getClonePatternInventory().getStackInSlot(0);
         if (existingClone.isEmpty()) {
             if (!consumeCopyMaterial(material)) return;
@@ -258,7 +260,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
             var previous = PatternDetailsHelper.decodePattern(existingClone, getPlayer().world);
             if (previous == null || !previous.canCopy() || !material.equals(previous.getCopyMaterial())) return;
         }
-        this.host.getClonePatternInventory().setItemDirect(0, details.getDefinition().toStack(1));
+        this.host.getClonePatternInventory().setItemDirect(0, copy.toStack(1));
     }
 
     public void nextPage() {

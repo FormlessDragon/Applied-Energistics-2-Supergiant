@@ -50,6 +50,12 @@ public interface IPatternDetails {
         return null;
     }
 
+    /** Returns the encoded copy to deliver. Override to customize copying, or return null to cancel it. */
+    @Nullable
+    default AEItemKey copy() {
+        return getDefinition();
+    }
+
     IInput[] getInputs();
 
     default GenericStack getPrimaryOutput() {

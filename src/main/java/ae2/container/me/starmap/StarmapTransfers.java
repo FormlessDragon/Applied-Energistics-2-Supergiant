@@ -75,7 +75,9 @@ final class StarmapTransfers {
         if (!details.canCopy()) return Result.failed("cannot_copy");
         var material = details.getCopyMaterial();
         if (material == null) return Result.failed("cannot_copy");
-        var copy = details.getDefinition().toStack(1);
+        var result = details.copy();
+        if (result == null) return Result.failed("cannot_copy");
+        var copy = result.toStack(1);
         if (!backpack.simulateAdd(copy).isEmpty()) return Result.failed("inventory_full");
         var storage = grid.getStorageService().getInventory();
         if (storage.extract(material, 1, Actionable.MODULATE, menu.getActionSource()) == 0) {
