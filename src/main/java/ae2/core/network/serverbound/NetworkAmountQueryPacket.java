@@ -4,10 +4,12 @@ import ae2.api.implementations.items.WirelessTerminalApi;
 import ae2.api.networking.storage.IStorageService;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
+import ae2.core.AEConfig;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.ServerboundPacket;
 import ae2.core.network.clientbound.NetworkAmountResultPacket;
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.network.PacketBuffer;
 import org.jetbrains.annotations.Nullable;
@@ -50,10 +52,27 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
 
     @Override
     protected void write(ByteBuf buf) {
-        PacketBuffer packetBuffer = new PacketBuffer(buf);
-        AEKey.writeKey(packetBuffer, this.key);
-        packetBuffer.writeLong(this.inventoryTerminals);
-        packetBuffer.writeLong(this.baubleTerminals);
+        writeBody(new PacketBuffer(buf), this.key, this.inventoryTerminals, this.baubleTerminals);
+    }
+
+    public static boolean fitsInPacket(AEKey what) {
+        if (what == null) {
+            return false;
+        }
+
+        PacketBuffer probe = new PacketBuffer(Unpooled.buffer());
+        try {
+            writeBody(probe, what, 0L, 0L);
+            return probe.readableBytes() <= AEConfig.instance().getNetworkAmountQueryPacketMaxBytes();
+        } finally {
+            probe.release();
+        }
+    }
+
+    private static void writeBody(PacketBuffer buffer, AEKey key, long inventoryTerminals, long baubleTerminals) {
+        AEKey.writeKey(buffer, key);
+        buffer.writeLong(inventoryTerminals);
+        buffer.writeLong(baubleTerminals);
     }
 
     @Override

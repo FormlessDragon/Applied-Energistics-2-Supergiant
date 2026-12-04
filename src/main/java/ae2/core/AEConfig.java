@@ -326,6 +326,10 @@ public class AEConfig {
         return Math.max(1, GENERAL.ingredientFlowTrackingWindowMinutes);
     }
 
+    public int getNetworkAmountQueryPacketMaxBytes() {
+        return Math.max(1, GENERAL.networkAmountQueryPacketMaxBytes);
+    }
+
     public boolean isEnableEffects() {
         return CLIENT.enableEffects;
     }
@@ -696,6 +700,11 @@ public class AEConfig {
         @Config.Name("ingredientFlowTrackingWindowMinutes")
         @Config.Comment("Number of minutes of ingredient flow history that is kept per network. Values below 1 are treated as 1.")
         public int ingredientFlowTrackingWindowMinutes = 2;
+
+        @Config.Name("networkAmountQueryPacketMaxBytes")
+        @Config.Comment("Maximum size in bytes of a network amount query packet. Keys that would make the packet larger are not queried.")
+        @Config.RangeInt(min = 1, max = 32768)
+        public int networkAmountQueryPacketMaxBytes = 1024;
     }
 
     public static class Debug {

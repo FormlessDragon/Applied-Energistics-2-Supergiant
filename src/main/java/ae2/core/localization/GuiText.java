@@ -14,6 +14,7 @@ public enum GuiText implements LocalizationEnum {
     Amount,
     AmountsInNetwork,
     AmountsInNetworkQuerying,
+    AmountsInNetworkFailed,
     Fluids,
     Inventory,
     Config,

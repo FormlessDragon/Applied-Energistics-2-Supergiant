@@ -46,7 +46,7 @@ public class NetworkAmount {
     private static long baubleTerminals;
 
     private static final WeakHashMap<AEKey, Long> AMOUNTS = new WeakHashMap<>();
-    private static final WeakHashMap<AEKey, Long> REFRESH_AT = new WeakHashMap<>();
+    private static final WeakHashMap<AEKey, Integer> REFRESH_AT = new WeakHashMap<>();
     private static final WeakHashMap<AEKey, Boolean> CRAFTABLE = new WeakHashMap<>();
 
     private static int clientTicks;
@@ -79,21 +79,30 @@ public class NetworkAmount {
     }
 
     public static boolean isQueryPending(AEKey what) {
-        return hasWirelessTerminal() && !AMOUNTS.containsKey(what);
+        return hasWirelessTerminal() && !isUnqueryable(what) && !AMOUNTS.containsKey(what);
     }
 
     public static void requestAmount(AEKey what) {
-        if (!hasWirelessTerminal() || clientTicks < REFRESH_AT.getOrDefault(what, 0L)) {
+        int refreshAt = REFRESH_AT.getOrDefault(what, 0);
+        if (!hasWirelessTerminal() || refreshAt < 0 || clientTicks < refreshAt) {
             return;
         }
-        REFRESH_AT.put(what, (long) (clientTicks + REFRESH_TICKS));
+        if (!NetworkAmountQueryPacket.fitsInPacket(what)) {
+            REFRESH_AT.put(what, -1);
+            return;
+        }
+        REFRESH_AT.put(what, clientTicks + REFRESH_TICKS);
         InitNetwork.sendToServer(new NetworkAmountQueryPacket(what, inventoryTerminals, baubleTerminals));
+    }
+
+    private static boolean isUnqueryable(AEKey what) {
+        return REFRESH_AT.getOrDefault(what, 0) < 0;
     }
 
     public static void acceptAmountResult(AEKey what, long amount, boolean craftable) {
         AMOUNTS.put(what, amount);
         CRAFTABLE.put(what, craftable);
-        REFRESH_AT.put(what, (long) (clientTicks + (amount == NetworkAmountResultPacket.NO_ANSWER ? IDLE_TICKS : REFRESH_TICKS)));
+        REFRESH_AT.put(what, clientTicks + (amount == NetworkAmountResultPacket.NO_ANSWER ? IDLE_TICKS : REFRESH_TICKS));
         if (amount == NetworkAmountResultPacket.NO_ANSWER) {
             scanCountdown = 0;
         }
@@ -138,6 +147,11 @@ public class NetworkAmount {
         }
 
         requestAmount(what);
+
+        if (isUnqueryable(what)) {
+            tooltip.add(TextFormatting.RED + GuiText.AmountsInNetworkFailed.getLocal());
+            return;
+        }
 
         if (AMOUNTS.containsKey(what)) {
             long amount = AMOUNTS.get(what);
