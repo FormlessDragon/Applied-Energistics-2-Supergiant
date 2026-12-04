@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "normal": {
+      "model": "ae2:recipe_test"
+    },
+    "inventory": {
+      "model": "ae2:item/recipe_test"
+    }
+  }
+}

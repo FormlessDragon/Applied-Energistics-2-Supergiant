@@ -1812,6 +1812,7 @@ tile.ae2.debug_energy_gen.name=Dev.EnergyGen
 tile.ae2.debug_item_gen.name=Dev.ItemGen
 tile.ae2.debug_phantom_node.name=Dev.PhantomNode
 tile.ae2.crafting_tree_test.name=Crafting Tree Test
+tile.ae2.recipe_test.name=Recipe Test
 tile.ae2.dense_energy_cell.name=Dense Energy Cell
 tile.ae2.drive.name=ME Drive
 tile.ae2.energy_acceptor.name=Energy Acceptor

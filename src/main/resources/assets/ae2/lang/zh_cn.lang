@@ -1812,6 +1812,7 @@ tile.ae2.debug_energy_gen.name=调试·FE能源
 tile.ae2.debug_item_gen.name=调试·物品生成器
 tile.ae2.debug_phantom_node.name=调试·幽灵网络节点
 tile.ae2.crafting_tree_test.name=合成树测试器
+tile.ae2.recipe_test.name=配方测试器
 tile.ae2.dense_energy_cell.name=致密能源元件
 tile.ae2.drive.name=ME驱动器
 tile.ae2.energy_acceptor.name=能源接收器
