@@ -4,6 +4,7 @@ import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
 import ae2.client.Point;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.ICompositeWidget;
 import ae2.client.gui.Icon;
 import ae2.client.gui.Tooltip;
@@ -172,7 +173,7 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
         int y = screenBounds.y + this.bounds.y;
 
         GlStateManager.pushMatrix();
-        GlStateManager.translate(0, 0, 350);
+        GlStateManager.translate(0, 0, GuiRenderLayers.FLOATING_WINDOW);
         BackgroundGenerator.draw(this.bounds.width, this.bounds.height, x, y);
         this.parent.getMinecraft().fontRenderer.drawString(
             this.title.getFormattedText(),

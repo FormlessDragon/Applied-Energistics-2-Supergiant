@@ -39,6 +39,7 @@ import ae2.api.util.IConfigManager;
 import ae2.client.ActionKey;
 import ae2.client.Point;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.Icon;
 import ae2.client.gui.me.items.WirelessUniversalTerminalSelectorWindow;
 import ae2.client.gui.style.Blitter;
@@ -598,7 +599,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
             int y = this.craftingStatusButton.y - offsetY + this.craftingStatusButton.height - 4;
 
             GlStateManager.pushMatrix();
-            GlStateManager.translate(x, y, 200);
+            GlStateManager.translate(x, y, GuiRenderLayers.BUTTON_BADGE);
             GlStateManager.scale(0.5F, 0.5F, 1.0F);
             this.fontRenderer.drawStringWithShadow(label,
                 -this.fontRenderer.getStringWidth(label),
@@ -686,7 +687,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         GlStateManager.enableBlend();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
             GL11.GL_ONE, GL11.GL_ZERO);
-        GlStateManager.translate(0.0F, 0.0F, 180.0F);
+        GlStateManager.translate(0.0F, 0.0F, GuiRenderLayers.REPOSITORY_ITEM);
 
         Tessellator tessellator = Tessellator.getInstance();
         BufferBuilder buffer = tessellator.getBuffer();
@@ -736,7 +737,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         restoreGuiStateAfterRepoItem();
 
         GlStateManager.pushMatrix();
-        GlStateManager.translate(0.0F, 0.0F, 300.0F);
+        GlStateManager.translate(0.0F, 0.0F, GuiRenderLayers.REPOSITORY_AMOUNT);
         GlStateManager.disableLighting();
         GlStateManager.disableDepth();
 

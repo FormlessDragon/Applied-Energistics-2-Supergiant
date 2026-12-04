@@ -3,6 +3,7 @@ package ae2.client.gui.me.items;
 import ae2.api.implementations.items.WirelessTerminalDefinition;
 import ae2.client.Point;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.ICompositeWidget;
 import ae2.client.gui.Icon;
 import ae2.client.gui.Tooltip;
@@ -192,7 +193,7 @@ public class WirelessUniversalTerminalSelectorWindow implements ICompositeWidget
         int y = screenBounds.y + this.bounds.y;
 
         GlStateManager.pushMatrix();
-        GlStateManager.translate(0, 0, 350);
+        GlStateManager.translate(0, 0, GuiRenderLayers.FLOATING_WINDOW);
         BackgroundGenerator.draw(this.bounds.width, this.bounds.height, x, y);
         this.parent.getMinecraft().fontRenderer.drawString(
             GuiText.WirelessTerminalSelector.getLocal(),

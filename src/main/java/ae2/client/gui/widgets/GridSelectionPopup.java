@@ -1,5 +1,6 @@
 package ae2.client.gui.widgets;
 
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.Icon;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
@@ -167,7 +168,7 @@ public class GridSelectionPopup<T> {
     private void renderItem(Minecraft minecraft, ItemStack itemStack, int x, int y) {
         RenderItem itemRenderer = minecraft.getRenderItem();
         GlStateManager.pushMatrix();
-        GlStateManager.translate(x, y, 200.0F);
+        GlStateManager.translate(x, y, GuiRenderLayers.FLOATING_WINDOW);
         GlStateManager.enableDepth();
         RenderHelper.enableGUIStandardItemLighting();
         itemRenderer.renderItemAndEffectIntoGUI(itemStack, 0, 0);

@@ -4,6 +4,7 @@ import ae2.api.client.AEKeyRendering;
 import ae2.api.stacks.AEItemKey;
 import ae2.client.Point;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.ICompositeWidget;
 import ae2.client.gui.Icon;
 import ae2.client.gui.Tooltip;
@@ -281,7 +282,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         Point overlayOrigin = getOverlayOrigin();
 
         GlStateManager.pushMatrix();
-        GlStateManager.translate(0, 0, 350);
+        GlStateManager.translate(0, 0, GuiRenderLayers.FLOATING_WINDOW);
         try {
             Objects.requireNonNull(bg, "Provider selection overlay is missing a background");
             bg.dest(overlayOrigin.x(), overlayOrigin.y()).blit();
