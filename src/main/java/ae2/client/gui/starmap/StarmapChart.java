@@ -76,6 +76,9 @@ public final class StarmapChart {
     private double zoom = 1;
     private boolean positioned;
     private boolean projectionDirty = true;
+    record MapPoint(double x, double y) {}
+    private MapPoint workspace;
+    private boolean centeringWorkspace;
     private Node focus;
     private double startX;
     private double startY;
@@ -732,6 +735,7 @@ public final class StarmapChart {
         if (!Double.isFinite(z) || !Double.isFinite(x) || !Double.isFinite(y) || z <= 0) return;
         positioned = true;
         focus = null;
+        centeringWorkspace = false;
         zoom = Math.clamp(z, MIN_ZOOM, MAX_ZOOM);
         double fromSavedScale = chartScale(zoom) / markerScale(zoom);
         panX = x * fromSavedScale;
@@ -794,6 +798,7 @@ public final class StarmapChart {
     }
     private void applyZoom(double x, double y, double next) {
         focus = null;
+        centeringWorkspace = false;
         double relativeX = x - width / 2d, relativeY = y - height / 2d;
         double k = inverseLens(relativeX, relativeY), ratio = chartScale(next) / chartScale(zoom);
         panX = relativeX * k + (panX - relativeX * k) * ratio;
@@ -809,6 +814,7 @@ public final class StarmapChart {
 
     public void pan(double fromX, double fromY, double toX, double toY) {
         focus = null;
+        centeringWorkspace = false;
         fromX -= width / 2d;
         fromY -= height / 2d;
         toX -= width / 2d;
@@ -820,10 +826,39 @@ public final class StarmapChart {
         updateProjection();
     }
 
+    MapPoint pointAt(double x, double y) {
+        updateProjection();
+        double dx = x - width / 2d, dy = y - height / 2d;
+        double inverse = inverseLens(dx, dy), scale = chartScale(zoom);
+        return new MapPoint((dx * inverse - panX) / scale, (dy * inverse - panY) / scale);
+    }
+
+    MapPoint importPoint() {
+        return layout.freePointNear(pointAt(width / 2d, height / 2d));
+    }
+
+    void openWorkspace(MapPoint point) {
+        workspace = point;
+        focus = null;
+        centeringWorkspace = true;
+        positioned = true;
+        startFocus();
+    }
+
+    void clearWorkspace() {
+        workspace = null;
+        centeringWorkspace = false;
+    }
+
     public void center(@Nullable Node node) {
         if (node == null || !node.visible || !byId.containsKey(node.id)) return;
-        requestedZoom = Double.NaN;
         focus = byId.get(node.id);
+        centeringWorkspace = false;
+        startFocus();
+    }
+
+    private void startFocus() {
+        requestedZoom = Double.NaN;
         startX = panX;
         startY = panY;
         startZoom = zoom;
@@ -832,14 +867,19 @@ public final class StarmapChart {
     }
 
     private void updateProjection() {
-        if (focus != null) {
+        if (focus != null || centeringWorkspace) {
             double t = Math.clamp((System.nanoTime() - focusStart) / (double) FOCUS_DURATION, 0, 1);
             double f = 1 - Math.pow(1 - t, 3);
             double stride = chartScale(targetZoom);
-            panX = startX + (-focus.x * stride - startX) * f;
-            panY = startY + (-focus.y * stride - startY) * f;
+            double x = centeringWorkspace ? workspace.x() : focus.x;
+            double y = centeringWorkspace ? workspace.y() : focus.y;
+            panX = startX + (-x * stride - startX) * f;
+            panY = startY + (-y * stride - startY) * f;
             zoom = startZoom + (targetZoom - startZoom) * f;
-            if (t == 1) focus = null;
+            if (t == 1) {
+                focus = null;
+                centeringWorkspace = false;
+            }
             projectionDirty = true;
         }
         if (!projectionDirty) return;
@@ -945,6 +985,14 @@ public final class StarmapChart {
     }
 
     private void drawMarkers() {
+        if (workspace != null) {
+            double scale = chartScale(zoom);
+            double dx = workspace.x() * scale + panX, dy = workspace.y() * scale + panY;
+            double k = lens(Math.hypot(dx, dy));
+            float x = (float) (width / 2d + dx * k), y = (float) (height / 2d + dy * k);
+            float radius = (float) (17 * markerScale(zoom) * (.62 + .38 * k));
+            if (intersectsViewport(x, y, radius)) StarmapSprites.node(x, y, 2 * radius, DRAFT, 1, true);
+        }
         for (var n : nodes) {
             if (!n.visible) continue;
             float x = (float) n.screenX, y = (float) n.screenY;

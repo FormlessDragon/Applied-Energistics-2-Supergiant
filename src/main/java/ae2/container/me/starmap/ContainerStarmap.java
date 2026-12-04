@@ -418,7 +418,18 @@ public final class ContainerStarmap extends ContainerProviderSelection {
                     if (key == null) return;
                     var form = new StarmapPatternForm(StarmapEncoders.PROCESSING, ObjectLists.emptyList(),
                         ObjectLists.singleton(new GenericStack(key, 1)), new NBTTagCompound());
-                    openEditor("material", null, form, null, false, index);
+                    send(editorEvent("material", null, form, null, false, index));
+                }
+                case "blank" -> {
+                    var form = new StarmapPatternForm(StarmapEncoders.CRAFTING, ObjectLists.emptyList(),
+                        ObjectLists.emptyList(), new NBTTagCompound());
+                    var event = editorEvent("unsaved", null, form, null, false, index);
+                    double x = args.getDouble("anchorX"), y = args.getDouble("anchorY");
+                    if (Double.isFinite(x) && Double.isFinite(y)) {
+                        event.setDouble("anchorX", x);
+                        event.setDouble("anchorY", y);
+                    }
+                    send(event);
                 }
                 case "import" -> {
                     var form = readForm(args);
@@ -432,8 +443,7 @@ public final class ContainerStarmap extends ContainerProviderSelection {
                     var key = encoded.details().getDefinition();
                     boolean live = known(index, key);
                     boolean duplicate = live || device.drafts().contains(key);
-                    if (!duplicate) device.replaceDraft(null, key);
-                    openEncoded(duplicate ? "duplicate" : "draft", encoded, duplicate ? key : null, !live, index);
+                    openEncoded("unsaved", encoded, duplicate ? key : null, !live, index);
                 }
                 case "preview" -> {
                     if (baseline == null || args.getLong("editor") != editorToken) return;
@@ -489,7 +499,7 @@ public final class ContainerStarmap extends ContainerProviderSelection {
             case "edit" -> {
                 var form = StarmapEncoders.open(pattern);
                 if (form == null) { notice("unsupported"); return; }
-                openEditor(draft ? "draft" : "live", key, form, null, false, index);
+                send(editorEvent(draft ? "draft" : "live", key, form, null, false, index));
             }
         }
     }
@@ -497,10 +507,10 @@ public final class ContainerStarmap extends ContainerProviderSelection {
     private void openEncoded(String kind, Encoded encoded, @Nullable AEItemKey duplicate, boolean duplicateDraft, StarmapGrid index) {
         var form = StarmapEncoders.open(encoded.details());
         if (form == null) { notice("unsupported"); return; }
-        openEditor(kind, encoded.details().getDefinition(), form, duplicate, duplicateDraft, index);
+        send(editorEvent(kind, encoded.details().getDefinition(), form, duplicate, duplicateDraft, index));
     }
 
-    private void openEditor(String kind, @Nullable AEItemKey key, StarmapPatternForm form, @Nullable AEItemKey duplicate,
+    private NBTTagCompound editorEvent(String kind, @Nullable AEItemKey key, StarmapPatternForm form, @Nullable AEItemKey duplicate,
                             boolean duplicateDraft, StarmapGrid index) {
         var response = message("editor");
         writableCount = readOnlyCount = 0;
@@ -526,7 +536,7 @@ public final class ContainerStarmap extends ContainerProviderSelection {
             response.setTag("duplicate", duplicate.toTag());
             response.setBoolean("duplicateDraft", duplicateDraft);
         }
-        send(response);
+        return response;
     }
 
     private boolean refreshSourceCounts(StarmapGrid index) {
@@ -572,7 +582,7 @@ public final class ContainerStarmap extends ContainerProviderSelection {
         var form = readForm(args);
         boolean dirty = !baseline.equals(form);
         boolean copy = allowIndependentCopy && args.getBoolean("copy");
-        boolean confirmedOrigin = !origin.equals("material") && !copy;
+        boolean confirmedOrigin = !origin.equals("material") && !origin.equals("unsaved") && !copy;
         if (dirty && confirmedOrigin && action.equals("take")) { notice("confirm_first"); return; }
         if (origin.equals("readonly") && !copy && (dirty || action.equals("confirm"))) { notice("readonly"); return; }
         if (origin.equals("draft") && !device.drafts().contains(original)

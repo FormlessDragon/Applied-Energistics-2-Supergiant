@@ -53,6 +53,19 @@ final class StarmapLayout {
         sumY += node.y;
     }
 
+    StarmapChart.MapPoint freePointNear(StarmapChart.MapPoint center) {
+        if (occupied.hasRoom(center.x(), center.y())) return center;
+        for (int ring = 1; ; ring++) {
+            int samples = 8 * ring;
+            for (int i = 0; i < samples; i++) {
+                double angle = 2 * Math.PI * i / samples;
+                double x = center.x() + SPACING * ring * Math.cos(angle);
+                double y = center.y() + SPACING * ring * Math.sin(angle);
+                if (occupied.hasRoom(x, y)) return new StarmapChart.MapPoint(x, y);
+            }
+        }
+    }
+
     boolean arrangeChanges(Collection<StarmapChart.Node> nodes, ObjectArrayList<StarmapChart.Node> added,
                            ObjectArrayList<StarmapChart.Node> removed, boolean smallSnapshot) {
         if (previous.isEmpty() || smallSnapshot || previous.size() < 32 && added.size() >= 256) {

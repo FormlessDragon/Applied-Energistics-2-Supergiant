@@ -154,8 +154,8 @@ public final class StarmapEditorPanels {
         board = null;
         context = null;
         duplicate = null;
-        preview = ItemStack.EMPTY;
-        result = null;
+        previewQueued = false;
+        setPreview(ItemStack.EMPTY);
         resetMenu();
     }
 
@@ -191,7 +191,7 @@ public final class StarmapEditorPanels {
     }
 
     private boolean needsConfirm() {
-        return ("draft".equals(origin) || "duplicate".equals(origin) || "live".equals(origin))
+        return ("draft".equals(origin) || "live".equals(origin))
                 && !base.equals(form);
     }
 
@@ -337,7 +337,7 @@ public final class StarmapEditorPanels {
             case "readonly" -> label("readOnly");
             case "material" -> "";
             case "copy" -> label("copy");
-            case "duplicate" -> label("duplicate");
+            case "unsaved" -> duplicate == null ? "" : label("duplicate");
             default -> duplicate != null ? label("duplicate") : label("draft");
         };
     }

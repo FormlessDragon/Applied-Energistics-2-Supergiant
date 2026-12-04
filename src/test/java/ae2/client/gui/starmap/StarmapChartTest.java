@@ -309,6 +309,25 @@ class StarmapChartTest {
     }
 
     @Test
+    void workspaceUsesMapCoordinatesWithoutAddingAPattern() {
+        var chart = new StarmapChart();
+        chart.setViewport(1536, 864);
+        chart.setRows(java.util.List.of(row(Items.PAPER, Items.STICK, false)));
+        var node = chart.find(key(Items.PAPER), false);
+        var anchor = chart.pointAt(node.screenX(), node.screenY());
+        assertEquals(node.x, anchor.x(), .001);
+        assertEquals(node.y, anchor.y(), .001);
+        var free = chart.importPoint();
+        assertTrue(Math.hypot(free.x() - node.x, free.y() - node.y) >= 48);
+        chart.openWorkspace(chart.pointAt(160, 220));
+        assertEquals(1, chart.count(0));
+        assertEquals(0, chart.count(1));
+        chart.clearWorkspace();
+        assertSame(node, chart.find(key(Items.PAPER), false));
+        assertEquals(0, chart.count(1));
+    }
+
+    @Test
     void panAndZoomKeepTheSameProjectedItemUnderThePointerAndSurviveReopen() {
         var rows = new ObjectArrayList<NBTTagCompound>();
         rows.add(row(Items.PAPER, Items.STICK, false, Items.COAL, Items.APPLE));

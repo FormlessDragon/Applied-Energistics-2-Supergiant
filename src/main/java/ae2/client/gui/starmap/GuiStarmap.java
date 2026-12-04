@@ -241,7 +241,15 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         editor.setDuplicateDraft(duplicateDraft);
         terminal.setVisible(true);
         controls.closeDetail();
-        if (duplicate == null && def != null) {
+        chart.clearWorkspace();
+        follow = null;
+        if (origin.equals("unsaved")) {
+            selected = null;
+            var point = event.hasKey("anchorX") && event.hasKey("anchorY")
+                ? new StarmapChart.MapPoint(event.getDouble("anchorX"), event.getDouble("anchorY"))
+                : chart.importPoint();
+            chart.openWorkspace(point);
+        } else if (duplicate == null && def != null) {
             follow = def;
             followDraft = origin.equals("draft");
             followDeadline = ticks + 80;
@@ -261,6 +269,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     private void hideEditor() {
+        chart.clearWorkspace();
         editor.close();
         terminal.setVisible(false);
         follow = null;
@@ -285,7 +294,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         saveView();
         controls.blurSearch();
         terminal.blur();
-        editor.close();
+        closeEditor();
         Keyboard.enableRepeatEvents(false);
         super.onGuiClosed();
     }
@@ -421,6 +430,14 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         }
     }
 
+    private void openBlankEditor(int x, int y) {
+        var point = chart.pointAt(x, y);
+        var args = new NBTTagCompound();
+        args.setDouble("anchorX", point.x());
+        args.setDouble("anchorY", point.y());
+        container.sendCommand("blank", args);
+    }
+
     private int eventX() { return (int) viewport.mouseX(Mouse.getEventX()); }
     private int eventY() { return (int) viewport.mouseY(Mouse.getEventY()); }
 
@@ -512,7 +529,9 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                 }
                 if (moved || overJei(guiX, guiY) || controls.contains(x, y) || overPanels(x, y)) return;
                 if (pressedNode != null && pressedNode == chart.hit(x, y)) activate(pressedNode, button == 1);
-                else if (pressedNode == null && button == 0) {
+                else if (pressedNode == null && button == 1 && chart.hit(x, y) == null) {
+                    openBlankEditor(downX, downY);
+                } else if (pressedNode == null && button == 0) {
                     closeEditor();
                     controls.closePopup();
                     selected = null;
