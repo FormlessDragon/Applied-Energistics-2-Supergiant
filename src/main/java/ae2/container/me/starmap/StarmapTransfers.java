@@ -148,7 +148,7 @@ final class StarmapTransfers {
         for (var source : sources) {
             int moved = 0;
             var target = source.target();
-            if (source.writable() && target != null && target.getGrid() == grid) {
+            if (source.writable() && target.getGrid() == grid) {
                 var inv = target.getTerminalPatternInventory();
                 for (var slots = source.slots().iterator(); slots.hasNext();) {
                     int slot = slots.nextInt();
@@ -215,7 +215,7 @@ final class StarmapTransfers {
         int skipped = 0;
         for (var source : sources) {
             var target = source.target();
-            if (!source.writable() || target == null) {
+            if (!source.writable()) {
                 skipped += source.count();
                 continue;
             }

@@ -16,7 +16,6 @@ public final class StarmapSprites {
     private static final Blitter SKY = Blitter.texture(DIRECTORY + "sky.png", 512, 512);
     private static final ResourceLocation MARKERS = AppEng.makeId("textures/" + DIRECTORY + "markers.png");
     private static final ResourceLocation LINKS = AppEng.makeId("textures/" + DIRECTORY + "links.png");
-    private static ResourceLocation batchTexture;
 
     private StarmapSprites() {
     }
@@ -34,29 +33,16 @@ public final class StarmapSprites {
     }
 
     private static void drawBatch(ResourceLocation texture, Runnable draw) {
-        begin(texture);
-        try {
-            draw.run();
-        } finally {
-            end();
-        }
-    }
-
-    private static void begin(ResourceLocation texture) {
-        if (batchTexture != null) {
-            throw new IllegalStateException("Nested starmap sprite batch");
-        }
         Minecraft.getMinecraft().getTextureManager().bindTexture(texture);
         GlStateManager.enableBlend();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
         GlStateManager.color(1, 1, 1, 1);
         Tessellator.getInstance().getBuffer().begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
-        batchTexture = texture;
-    }
-
-    private static void end() {
-        batchTexture = null;
-        Tessellator.getInstance().draw();
+        try {
+            draw.run();
+        } finally {
+            Tessellator.getInstance().draw();
+        }
     }
 
     public static void node(float cx, float cy, float diameter, int kind, float opacity, boolean highlighted) {
@@ -70,8 +56,6 @@ public final class StarmapSprites {
     private static void marker(float cx, float cy, float diameter, int column, int row, float opacity) {
         int alpha = Math.clamp(Math.round(opacity * 255), 0, 255);
         if (alpha == 0 || diameter <= 0) return;
-        boolean single = batchTexture == null;
-        if (single) begin(MARKERS);
         var buffer = Tessellator.getInstance().getBuffer();
         float half = diameter * .5f;
         boolean inactive = column == StarmapChart.INACTIVE;
@@ -83,19 +67,15 @@ public final class StarmapSprites {
         vertex(buffer, cx + half, cy + half, u + .25f, v + .25f, alpha, green, blue);
         vertex(buffer, cx + half, cy - half, u + .25f, v, alpha, green, blue);
         vertex(buffer, cx - half, cy - half, u, v, alpha, green, blue);
-        if (single) end();
     }
 
     static void edge(StarmapEdge edge, boolean draft, boolean highlighted) {
-        boolean single = batchTexture == null;
-        if (single) begin(LINKS);
         var buffer = Tessellator.getInstance().getBuffer();
         float v = (draft ? .5f : 0) + (highlighted ? .25f : 0);
         vertex(buffer, edge.x1 + edge.nx, edge.y1 + edge.ny, edge.u1, v + .25f, 255);
         vertex(buffer, edge.x2 + edge.nx, edge.y2 + edge.ny, edge.u2, v + .25f, 255);
         vertex(buffer, edge.x2 - edge.nx, edge.y2 - edge.ny, edge.u2, v, 255);
         vertex(buffer, edge.x1 - edge.nx, edge.y1 - edge.ny, edge.u1, v, 255);
-        if (single) end();
     }
 
     private static void vertex(BufferBuilder buffer, float x, float y, float u, float v, int alpha) {

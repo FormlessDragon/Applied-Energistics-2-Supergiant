@@ -23,9 +23,9 @@ final class StarmapTargets {
     }
 
     static Stream<PatternContainer> available(IGrid grid, EntityPlayer player, ItemStack encoded, IPatternDetails details) {
-        var key = AEItemKey.of(encoded);
+        var key = details.getDefinition();
         var form = StarmapEncoders.open(details);
-        if (key == null || form == null || encoded.getCount() != 1 || !key.equals(details.getDefinition())) {
+        if (form == null) {
             return Stream.empty();
         }
         var encoder = StarmapEncoders.get(form.type());
@@ -51,7 +51,7 @@ final class StarmapTargets {
 
     static boolean insert(PatternContainer target, ItemStack encoded) {
         var key = AEItemKey.of(encoded);
-        if (key == null || encoded.getCount() != 1 || target.isReadOnly() || !target.isVisibleInTerminal()
+        if (target.isReadOnly() || !target.isVisibleInTerminal()
             || target.containsPattern(key)) {
             return false;
         }

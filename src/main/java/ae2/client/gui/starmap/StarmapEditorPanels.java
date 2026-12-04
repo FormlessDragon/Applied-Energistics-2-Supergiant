@@ -251,7 +251,7 @@ public final class StarmapEditorPanels {
             previewAt = System.nanoTime() + 90_000_000L;
         } else {
             var type = StarmapEncoders.get(form.type());
-            setPreview(type == null || mc.world == null ? ItemStack.EMPTY : type.encode(mc.world, form));
+            setPreview(type.encode(mc.world, form));
         }
     }
 

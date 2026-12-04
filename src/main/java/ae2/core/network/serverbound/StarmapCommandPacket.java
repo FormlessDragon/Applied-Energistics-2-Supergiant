@@ -34,8 +34,7 @@ public final class StarmapCommandPacket extends ServerboundPacket {
 
     @Override
     public void handleServer(EntityPlayerMP player) {
-        if (player.openContainer instanceof ContainerStarmap menu && menu.windowId == this.message.windowId()
-            && menu.canInteractWith(player)) {
+        if (player.openContainer instanceof ContainerStarmap menu && menu.windowId == this.message.windowId()) {
             var payload = menu.incomingStarmap.accept(this.message);
             if (payload != null) {
                 menu.handleCommand(payload);
