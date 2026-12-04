@@ -412,6 +412,11 @@ public final class ContainerStarmap extends ContainerProviderSelection {
         var index = grid.getService(StarmapGrid.class);
         try {
             switch (action) {
+                case "modifySelection" -> {
+                    var result = ((CraftingService) grid.getCraftingService()).batchPatternChanges(() ->
+                        StarmapBatchModifier.apply(args, sessionRows, device, grid, index, transfers, getPlayer().world));
+                    report("batch", result);
+                }
                 case "detail", "edit", "extract", "remove" -> nodeAction(action, args, grid, index);
                 case "material" -> {
                     var key = AEKey.fromTagGeneric(args.getCompoundTag("item"));

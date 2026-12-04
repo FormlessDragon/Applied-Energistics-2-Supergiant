@@ -70,6 +70,17 @@ final class StarmapTransfers {
         }
     }
 
+    Result cloneToBackpack(IGrid grid, AEItemKey key) {
+        var copy = key.toStack(1);
+        if (!backpack.simulateAdd(copy).isEmpty()) return Result.failed("inventory_full");
+        if (withdrawBlanks(grid, 1) == 0) return Result.failed("no_blank");
+        if (!backpack.addItems(copy).isEmpty()) {
+            returnBlanks(grid, 1);
+            return Result.failed("inventory_full");
+        }
+        return Result.delivered(1);
+    }
+
     Result take(IGrid grid, ItemStack encoded, boolean shift) {
         var cursor = menu.getPlayerInventory().getItemStack();
         var key = AEItemKey.of(encoded);
@@ -126,7 +137,10 @@ final class StarmapTransfers {
     }
 
     Result extract(IGrid grid, AEItemKey original) {
-        var sources = grid.getService(StarmapGrid.class).sources(original);
+        return extract(grid, original, grid.getService(StarmapGrid.class).sources(original), false);
+    }
+
+    Result extract(IGrid grid, AEItemKey original, List<StarmapGrid.Source> sources, boolean clear) {
         if (sources.isEmpty()) return Result.failed("stale");
         int delivered = 0;
         int skipped = 0;
@@ -139,7 +153,7 @@ final class StarmapTransfers {
                 for (var slots = source.slots().iterator(); slots.hasNext();) {
                     int slot = slots.nextInt();
                     if (target.isReadOnly() || target.getGrid() != grid || slot >= inv.size()) break;
-                    moved += extractSlot(inv, slot, original, backpack);
+                    moved += extractSlot(inv, slot, original, backpack, clear);
                 }
             }
             int remaining = source.count() - moved;
@@ -149,16 +163,20 @@ final class StarmapTransfers {
             }
             delivered += moved;
         }
-        if (delivered > 0) syncPlayer();
+        if (delivered > 0 && !clear) syncPlayer();
         return new Result(delivered, skipped, "", retained);
     }
 
     static int extractSlot(InternalInventory inv, int slot, AEItemKey key, InternalInventory backpack) {
+        return extractSlot(inv, slot, key, backpack, false);
+    }
+
+    private static int extractSlot(InternalInventory inv, int slot, AEItemKey key, InternalInventory backpack, boolean clear) {
         var original = inv.getStackInSlot(slot).copy();
         if (!key.matches(original)) return 0;
         var offered = inv.extractItem(slot, original.getCount(), true);
         if (!key.matches(offered)) return 0;
-        int capacity = offered.getCount() - backpack.simulateAdd(offered).getCount();
+        int capacity = offered.getCount() - backpack.simulateAdd(clear ? AEItems.BLANK_PATTERN.stack(offered.getCount()) : offered).getCount();
         if (capacity <= 0) return 0;
 
         ItemStack extracted;
@@ -175,7 +193,7 @@ final class StarmapTransfers {
             return 0;
         }
         int total = extracted.getCount();
-        var excess = backpack.addItems(extracted);
+        var excess = backpack.addItems(clear ? AEItems.BLANK_PATTERN.stack(total) : extracted);
         if (!excess.isEmpty()) {
             // Restore precisely the unplaced part to the slot it came from.
             inv.setItemDirect(slot, key.toStack(inv.getStackInSlot(slot).getCount() + excess.getCount()));
@@ -184,7 +202,10 @@ final class StarmapTransfers {
     }
 
     Result replace(IGrid grid, AEItemKey original, ItemStack encoded, IPatternDetails details) {
-        var sources = grid.getService(StarmapGrid.class).sources(original);
+        return replace(grid, original, encoded, details, grid.getService(StarmapGrid.class).sources(original));
+    }
+
+    Result replace(IGrid grid, AEItemKey original, ItemStack encoded, IPatternDetails details, List<StarmapGrid.Source> sources) {
         if (sources.isEmpty()) return Result.failed("stale");
         var form = StarmapEncoders.open(details);
         var encoder = form == null ? null : StarmapEncoders.get(form.type());
@@ -259,7 +280,7 @@ final class StarmapTransfers {
         }
     }
 
-    private void syncPlayer() {
+    void syncPlayer() {
         menu.getPlayerInventory().markDirty();
         if (menu.getPlayer() instanceof EntityPlayerMP player) menu.syncInventoryActionState(player);
     }

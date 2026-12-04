@@ -64,6 +64,12 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
         if (changed) changedDrafts();
     }
 
+    public void replaceDrafts(Set<AEItemKey> removed, Set<AEItemKey> added) {
+        boolean changed = drafts.removeAll(removed);
+        changed |= drafts.addAll(added);
+        if (changed) changedDrafts();
+    }
+
     public void reconcile(IGrid grid) {
         if (!drafts.isEmpty() && drafts.removeIf(grid.getCraftingService()::isKnownPattern)) changedDrafts();
     }

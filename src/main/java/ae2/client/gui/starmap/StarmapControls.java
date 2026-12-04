@@ -31,7 +31,7 @@ public final class StarmapControls {
     private static final int MAX_SOURCES = 7;
     private static final String[] FILTERS = {"all", "draft", "live"};
     private static final String[] INSTRUCTIONS = {
-        "navigate", "inspect", "encode", "import", "mode", "confirm", "upload", "take"
+        "navigate", "inspect", "encode", "select", "import", "mode", "confirm", "upload", "take"
     };
 
     private final FontRenderer font = Minecraft.getMinecraft().fontRenderer;
@@ -48,6 +48,9 @@ public final class StarmapControls {
     private final BiConsumer<String, NBTTagCompound> send;
     private final Rectangle[] filterButtons = {new Rectangle(), new Rectangle(), new Rectangle()};
     private final Rectangle jeiButton = new Rectangle();
+    private final Rectangle[] selectionButtons = {new Rectangle(), new Rectangle(), new Rectangle(), new Rectangle()};
+    final StarmapModifierPanel modifier;
+    private final Runnable closeEditor;
     private final Rectangle helpButton = new Rectangle();
     private final Rectangle[] fields = {new Rectangle(), new Rectangle()};
     private final GuiTextField[] searches = new GuiTextField[2];
@@ -70,8 +73,10 @@ public final class StarmapControls {
     private long noticeUntil;
 
     public StarmapControls(IntConsumer setFilter, Runnable toggleJei, BiConsumer<String, String> setSearch,
-                          StarmapChart chart, BiConsumer<String, NBTTagCompound> send) {
+                          StarmapChart chart, BiConsumer<String, NBTTagCompound> send, Runnable closeEditor) {
         this.chart = chart;
+        this.closeEditor = closeEditor;
+        modifier = new StarmapModifierPanel(chart, args -> send.accept("modifySelection", args));
         this.setFilter = setFilter;
         this.toggleJei = toggleJei;
         this.setSearch = setSearch;
@@ -102,6 +107,22 @@ public final class StarmapControls {
         next.setBounds(fields[1].x + FIELD_WIDTH + 3, 8, FIELD_HEIGHT, FIELD_HEIGHT);
         resultButton.setBounds(next.x + next.width + 3, next.y, font.getStringWidth(tr("results")) + 10, FIELD_HEIGHT);
         resultList.setBounds(fields[0].x, next.y + next.height + 2, FIELD_WIDTH * 2 + 6, 0);
+        int total = 0;
+        for (int i = 0; i < selectionButtons.length; i++) {
+            int w = switch (i) {
+                case 0 -> Math.max(font.getStringWidth(tr("highlight")), font.getStringWidth(tr("onlyMatches")));
+                case 1 -> font.getStringWidth(tr("selectAll"));
+                case 2 -> font.getStringWidth(tr("selectNone"));
+                default -> font.getStringWidth(tr("modify", "99999"));
+            };
+            selectionButtons[i].width = w + 12;
+            total += w + 15;
+        }
+        x = centeredX(total - 3);
+        for (var r : selectionButtons) {
+            r.setBounds(x, 28, r.width, FIELD_HEIGHT);
+            x += r.width + 3;
+        }
         placeButtons();
         placePopup();
     }
@@ -137,6 +158,7 @@ public final class StarmapControls {
     public void draw(int mouseX, int mouseY, int filter, boolean jei) {
         int x = mouseX / SCALE;
         int y = mouseY / SCALE;
+        modifier.layout(width, height);
         GlStateManager.pushMatrix();
         try {
             GlStateManager.scale(SCALE, SCALE, 1);
@@ -155,16 +177,23 @@ public final class StarmapControls {
             }
             drawButton(jeiButton, tr("jei"), jei, x, y);
             drawButton(helpButton, "?", help, x, y);
+            drawButton(selectionButtons[0], tr(chart.resultsOnly() ? "onlyMatches" : "highlight"), chart.resultsOnly(), x, y);
+            drawButton(selectionButtons[1], tr("selectAll"), false, x, y);
+            drawButton(selectionButtons[2], tr("selectNone"), false, x, y);
+            var edit = selectionButtons[3];
+            StarmapPanelPaint.button(tr("modify", chart.selectionSize()), edit.x, edit.y, edit.width, edit.height,
+                chart.selectionSize() > 0, edit.contains(x, y));
             if (chart.hasMatches()) {
                 drawButton(previous, "<", false, x, y);
                 drawButton(next, ">", false, x, y);
                 drawButton(resultButton, tr("results"), resultsOpen, x, y);
             } else if (!searches[0].getText().trim().isEmpty() || !searches[1].getText().trim().isEmpty()) {
                 String text = tr("noMatch");
-                font.drawStringWithShadow(text, (width - font.getStringWidth(text)) / 2f, 28, MUTED);
+                font.drawStringWithShadow(text, (width - font.getStringWidth(text)) / 2f, 48, MUTED);
             }
             if (detail != null || help) drawPopup(x, y);
             if (resultsOpen && chart.hasMatches()) drawResults(x, y);
+            if (modifier.isOpen()) modifier.draw(x, y);
             if (System.currentTimeMillis() < noticeUntil) drawNotice();
         } finally {
             GlStateManager.popMatrix();
@@ -217,6 +246,7 @@ public final class StarmapControls {
     }
 
     public boolean closePopup() {
+        if (modifier.isOpen()) { modifier.close(); return true; }
         if (resultsOpen) {
             resultsOpen = false;
             return true;
@@ -352,7 +382,7 @@ public final class StarmapControls {
     boolean clickMatch(int mouseX, int mouseY, int button) {
         int x = mouseX / SCALE, y = mouseY / SCALE;
         updateResultBounds();
-        if (!chart.hasMatches()) return false;
+        if (modifier.isOpen() || !chart.hasMatches()) return false;
         if (resultButton.contains(x, y)) {
             if (button == 0) {
                 resultsOpen = !resultsOpen;
@@ -393,6 +423,28 @@ public final class StarmapControls {
     public boolean click(int mouseX, int mouseY, int button) {
         int x = mouseX / SCALE;
         int y = mouseY / SCALE;
+        if (modifier.isOpen() && modifier.bounds().contains(x, y)) { modifier.click(x, y, button); return true; }
+        for (int i = 0; i < selectionButtons.length; i++) {
+            if (!selectionButtons[i].contains(x, y)) continue;
+            if (button == 0) {
+                blurSearch();
+                switch (i) {
+                    case 0 -> { closeDetail(); chart.toggleSearchMode(); }
+                    case 1 -> chart.selectVisible();
+                    case 2 -> { chart.clearSelection(); modifier.close(); }
+                    case 3 -> {
+                        if (chart.selectionSize() > 0) {
+                            closeEditor.run();
+                            closeDetail();
+                            help = resultsOpen = false;
+                            modifier.open();
+                            modifier.layout(width, height);
+                        }
+                    }
+                }
+            }
+            return true;
+        }
         if (jeiButton.contains(x, y)) {
             if (button == 0) toggleJei.run();
             return true;
@@ -511,6 +563,8 @@ public final class StarmapControls {
     public boolean contains(int x, int y) {
         int localX = x / SCALE;
         int localY = y / SCALE;
+        if (modifier.isOpen() && modifier.bounds().contains(localX, localY)) return true;
+        for (var r : selectionButtons) if (r.contains(localX, localY)) return true;
         if (resultsOpen && resultList.contains(localX, localY)) return true;
         if ((detail != null || help) && popup.contains(localX, localY)) return true;
         if (jeiButton.contains(localX, localY) || helpButton.contains(localX, localY)) return true;
@@ -521,7 +575,9 @@ public final class StarmapControls {
     }
 
     public List<Rectangle> exclusionAreas() {
-        var result = new ObjectArrayList<Rectangle>(8);
+        var result = new ObjectArrayList<Rectangle>();
+        for (var r : selectionButtons) result.add(virtual(r));
+        if (modifier.isOpen()) result.add(virtual(modifier.bounds()));
         if (chart.hasMatches()) {
             result.add(virtual(previous));
             result.add(virtual(next));
@@ -539,6 +595,14 @@ public final class StarmapControls {
     public List<String> tooltip(int mouseX, int mouseY) {
         int x = mouseX / SCALE;
         int y = mouseY / SCALE;
+        if (modifier.isOpen() && modifier.bounds().contains(x, y)) {
+            var item = modifier.ingredientAt(x, y);
+            if (item == null) return ObjectLists.emptyList();
+            var lines = new ObjectArrayList<String>();
+            for (var line : AEKeyRendering.getTooltip(item)) lines.add(line.getFormattedText());
+            return lines;
+        }
+        if (selectionButtons[1].contains(x, y)) return ObjectLists.singleton(tr("allVisible"));
         if (jeiButton.contains(x, y)) return ObjectLists.singleton(tr("jei.tip"));
         if (helpButton.contains(x, y)) return ObjectLists.singleton(tr("help"));
         if (chart.hasMatches()) {

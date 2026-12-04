@@ -55,6 +55,7 @@ public final class StarmapSessionRows {
     }
 
     public boolean contains(int id) { return active.containsKey(id); }
+    NBTTagCompound activeRow(int id) { return active.get(id); }
     IntSet activeIds() { return active.keySet(); }
     public long revision() { return revision; }
     public Change lastChange() { return last; }

@@ -67,6 +67,74 @@ class StarmapChartTest {
     }
 
     @Test
+    void compactSearchTracksNewProducersAndIgnoresUnrelatedUpdates() {
+        var chart = new StarmapChart();
+        var recipe = row(Items.BOOK, Items.APPLE, false, Items.COAL);
+        var producer = row(Items.PAPER, Items.COAL, true, Items.STICK);
+        var unrelated = row(Items.MAP, Items.BREAD, false, Items.WHEAT);
+        recipe.setInteger("id", 1);
+        producer.setInteger("id", -1);
+        unrelated.setInteger("id", 2);
+        chart.setRows(java.util.List.of(recipe));
+        chart.setSearch("&coal", "");
+        chart.toggleSearchMode();
+        chart.selectVisible();
+        assertTrue(chart.findMaterial(key(Items.COAL)).visible());
+        chart.setRows(java.util.List.of(recipe, unrelated));
+        assertFalse(chart.find(key(Items.MAP), false).visible());
+        assertArrayEquals(new int[]{1}, chart.selectedIds());
+        chart.setRows(java.util.List.of(recipe, producer, unrelated));
+        assertNull(chart.findMaterial(key(Items.COAL)));
+        assertTrue(chart.find(key(Items.PAPER), true).visible());
+        assertFalse(chart.findMaterial(key(Items.STICK)).visible());
+        chart.setRows(java.util.List.of(producer, unrelated));
+        assertFalse(chart.find(key(Items.PAPER), true).visible());
+        assertEquals(0, chart.selectionSize());
+    }
+
+    @Test
+    void filteredInputKeepsItsProducerAndOutputSearchAddsNoContext() {
+        var chart = new StarmapChart();
+        var a = row(Items.PAPER, Items.COAL, true, Items.STICK);
+        var b = row(Items.BOOK, Items.APPLE, false, Items.COAL, Items.FEATHER);
+        var c = row(Items.MAP, Items.BREAD, false, Items.WHEAT);
+        a.setInteger("id", -1);
+        b.setInteger("id", 7);
+        c.setInteger("id", 8);
+        chart.setRows(java.util.List.of(a, b, c));
+        var producer = chart.find(key(Items.PAPER), true);
+        var apple = chart.find(key(Items.BOOK), false);
+        var unrelated = chart.find(key(Items.MAP), false);
+        double originalX = producer.x, originalY = producer.y;
+        chart.setSearch("&minecraft:coal", "*apple|*potato");
+        assertEquals(1, chart.matchCount());
+        assertTrue(unrelated.visible());
+        chart.toggleSearchMode();
+        assertTrue(producer.visible());
+        assertTrue(apple.visible());
+        assertFalse(unrelated.visible());
+        assertFalse(chart.findMaterial(key(Items.FEATHER)).visible());
+        chart.selectVisible();
+        assertEquals(2, chart.selectionSize());
+        chart.toggleSelected(producer);
+        assertArrayEquals(new int[]{7}, chart.selectedIds());
+        chart.setSearch("", "*apple");
+        assertFalse(producer.visible());
+        assertTrue(apple.visible());
+        chart.setSearch("&minecraft:feather", "");
+        assertTrue(chart.findMaterial(key(Items.FEATHER)).visible());
+        chart.setSearch("&nothing_here", "");
+        assertEquals(0, chart.matchCount());
+        assertFalse(apple.visible());
+        chart.setSearch("", "");
+        assertTrue(unrelated.visible());
+        assertEquals(originalX, producer.x);
+        assertEquals(originalY, producer.y);
+        chart.clearSelection();
+        assertEquals(0, chart.selectionSize());
+    }
+
+    @Test
     void sharedMaterialChangesUpdateOnlyItsConsumersAndKeepSearchAndHitTestingCurrent() {
         var chart = new StarmapChart();
         chart.setViewport(1536, 864);

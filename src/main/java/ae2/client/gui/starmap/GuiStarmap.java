@@ -104,7 +104,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         terminal = new StarmapTerminalPanel(container);
         bag = new StarmapInventoryPanel(container, inventory);
         editor = new StarmapEditorPanels(this, this::locate);
-        controls = new StarmapControls(this::filter, this::toggleJei, this::search, chart, container::sendCommand);
+        controls = new StarmapControls(this::filter, this::toggleJei, this::search, chart, container::sendCommand, this::closeEditor);
     }
 
     @Override
@@ -137,6 +137,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     private void search(String inputs, String outputs) {
         stopGlide();
         chart.setSearch(inputs, outputs);
+        checkDetail();
     }
 
     private void checkDetail() {
@@ -181,6 +182,8 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         for (var event = container.pollEvent(); event != null; event = container.pollEvent()) {
             switch (event.getString("event")) {
                 case "reset" -> {
+                    chart.clearSelection();
+                    controls.modifier.close();
                     hideEditor();
                     controls.closeDetail();
                     selected = null;
@@ -192,7 +195,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                     jei = hasJei && view.getBoolean("jei");
                     viewReady = true;
                 }
-                case "editor" -> openEditor(event);
+                case "editor" -> { controls.modifier.close(); openEditor(event); }
                 case "detail" -> {
                     var def = AEItemKey.fromTag(event.getCompoundTag("definition"));
                     var node = def == null ? null : chart.find(def, event.getBoolean("draft"));
@@ -539,7 +542,12 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                     if (now - dragSample < 75_000_000L) glideFrame = now;
                 }
                 if (moved || overJei(guiX, guiY) || controls.contains(x, y) || overPanels(x, y)) return;
-                if (pressedNode != null && pressedNode == chart.hit(x, y)) activate(pressedNode, button == 1);
+                if (pressedNode != null && pressedNode == chart.hit(x, y)) {
+                    if (button == 0 && isCtrlKeyDown()) chart.toggleSelected(pressedNode);
+                    else if (controls.modifier.isOpen()) {
+                        if (button == 0 && pressedNode.item() instanceof AEItemKey item) controls.modifier.pick(item);
+                    } else activate(pressedNode, button == 1);
+                } else if (controls.modifier.isOpen()) return;
                 else if (pressedNode == null && button == 1 && chart.hit(x, y) == null) {
                     openBlankEditor(downX, downY);
                 } else if (pressedNode == null && button == 0) {
@@ -632,6 +640,14 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     public List<Rectangle> ghostAreas(GenericStack stack) {
+        if (controls.modifier.replacing() && stack.what() instanceof AEItemKey) {
+            var result = new ObjectArrayList<Rectangle>(2);
+            for (int i = 0; i < 2; i++) {
+                var r = controls.modifier.ingredientBounds(i);
+                result.add(viewport.guiBounds(new Rectangle(r.x * 2, r.y * 2, r.width * 2, r.height * 2)));
+            }
+            return result;
+        }
         if (!editor.isOpen()) return ObjectLists.emptyList();
         var result = new ObjectArrayList<Rectangle>();
         for (var area : editor.ghostAreas(stack)) result.add(viewport.guiBounds(area));
@@ -639,6 +655,8 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     public void acceptGhost(int guiX, int guiY, GenericStack stack) {
-        if (editor.isOpen()) editor.ghost((int) viewport.fromGui(guiX), (int) viewport.fromGui(guiY), stack);
+        if (controls.modifier.replacing() && stack.what() instanceof AEItemKey key) {
+            controls.modifier.ghost((int) viewport.fromGui(guiX) / 2, (int) viewport.fromGui(guiY) / 2, key);
+        } else if (editor.isOpen()) editor.ghost((int) viewport.fromGui(guiX), (int) viewport.fromGui(guiY), stack);
     }
 }
