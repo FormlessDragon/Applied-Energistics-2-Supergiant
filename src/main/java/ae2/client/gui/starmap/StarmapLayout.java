@@ -2,6 +2,7 @@ package ae2.client.gui.starmap;
 
 import ae2.api.stacks.AEKey;
 import ae2.util.ListIteration;
+import com.google.common.hash.Hashing;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -39,11 +40,15 @@ final class StarmapLayout {
 
     private final Occupied occupied = new Occupied();
     private double sumX, sumY;
+    private long signature;
+
+    long signature() { return signature; }
 
     void remember(Collection<StarmapChart.Node> nodes) {
         previous.clear();
         occupied.cells.clear();
         sumX = sumY = 0;
+        signature = 0;
         for (var node : nodes) remember(node);
     }
 
@@ -52,6 +57,12 @@ final class StarmapLayout {
         occupied.add(node);
         sumX += node.x;
         sumY += node.y;
+        signature += positionHash(node);
+    }
+
+    private static long positionHash(StarmapChart.Node node) {
+        return Hashing.murmur3_128().newHasher().putInt(node.layoutName.hashCode()).putInt(node.id.kind())
+            .putLong(Math.round(node.x * 1024)).putLong(Math.round(node.y * 1024)).hash().asLong();
     }
 
     StarmapChart.MapPoint freePointNear(StarmapChart.MapPoint center) {
@@ -78,6 +89,7 @@ final class StarmapLayout {
             occupied.remove(node);
             sumX -= node.x;
             sumY -= node.y;
+            signature -= positionHash(node);
         });
         double cx = sumX / Math.max(1, previous.size());
         double cy = sumY / Math.max(1, previous.size());

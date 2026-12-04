@@ -169,8 +169,10 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         long deadline = System.nanoTime() + 3_000_000L;
         if (container.incomingRows() != null) chart.preload(container.incomingRows(), deadline);
         if (!watchingGraph) {
-            pendingChange = container.startGraphUpdates();
-            watchingGraph = true;
+            if (container.graphReady()) {
+                pendingChange = container.startGraphUpdates();
+                watchingGraph = true;
+            }
         } else if (pendingChange == null) {
             pendingChange = container.pollGraphUpdates();
         }

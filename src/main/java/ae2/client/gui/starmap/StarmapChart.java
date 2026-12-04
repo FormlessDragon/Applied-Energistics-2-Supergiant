@@ -8,6 +8,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.container.me.starmap.StarmapSessionRows;
 import ae2.util.ListIteration;
 import ae2.client.gui.me.search.AEKeySearch;
+import com.google.common.hash.Hashing;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import java.util.Comparator;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -90,6 +91,9 @@ public final class StarmapChart {
     private double panY;
     private double zoom = 1;
     private boolean positioned;
+    private boolean rowsReady;
+    private long patternSignature;
+    @Nullable private NBTTagCompound pendingView;
     private boolean projectionDirty = true;
     record MapPoint(double x, double y) {}
     private MapPoint workspace;
@@ -217,11 +221,23 @@ public final class StarmapChart {
     }
 
     boolean loadRows(List<NBTTagCompound> rows, long deadline) {
-        return load(rows, null, deadline);
+        return finishLoad(load(rows, null, deadline));
     }
 
     boolean applyChange(StarmapSessionRows.Change change, long deadline) {
-        return load(change.added(), change.removed(), deadline);
+        return finishLoad(load(change.added(), change.removed(), deadline));
+    }
+
+    private boolean finishLoad(boolean complete) {
+        if (complete) {
+            rowsReady = true;
+            if (pendingView != null) {
+                var view = pendingView;
+                pendingView = null;
+                restoreView(view);
+            }
+        }
+        return complete;
     }
 
     private boolean load(List<NBTTagCompound> rows, @Nullable List<NBTTagCompound> removed, long deadline) {
@@ -259,6 +275,7 @@ public final class StarmapChart {
             future = null;
             if (building == rows) {
                 System.arraycopy(candidate.counts, 0, counts, 0, counts.length);
+                patternSignature = candidate.patternSignature;
                 nodes = candidate.nodes;
                 byId = candidate.byId;
                 duplicates = candidate.duplicates;
@@ -419,6 +436,7 @@ public final class StarmapChart {
             for (var edge : original.edges) connect(other, copies.get(edge.producer), copies.get(edge.consumer));
         }
         System.arraycopy(counts, 0, copy.counts, 0, counts.length);
+        copy.patternSignature = patternSignature;
         copy.layout.remember(copy.nodes);
     }
 
@@ -655,11 +673,13 @@ public final class StarmapChart {
         double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
         double minY = Double.POSITIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
         for (var n : nodes) {
+            if (!n.visible) continue;
             minX = Math.min(minX, n.x);
             minY = Math.min(minY, n.y);
             maxX = Math.max(maxX, n.x);
             maxY = Math.max(maxY, n.y);
         }
+        if (!Double.isFinite(minX)) return;
         double stride = Math.min(1, Math.min((width - 180) / (maxX - minX + 140),
             (height - 208) / (maxY - minY + 116)));
         zoom = Math.clamp(Math.pow(Math.max(.001, stride), 1 / .66), MIN_ZOOM, MAX_ZOOM);
@@ -704,6 +724,10 @@ public final class StarmapChart {
     }
 
     private void count(Node node, int delta) {
+        if (!node.material()) {
+            long hash = Hashing.murmur3_128().hashUnencodedChars(node.layoutName + "#" + node.id.kind()).asLong();
+            patternSignature += delta * hash;
+        }
         if (!node.material() && !node.inactive()) {
             counts[0] += delta;
             counts[node.draft() ? 1 : 2] += delta;
@@ -901,8 +925,12 @@ public final class StarmapChart {
     }
 
     public NBTTagCompound saveView() {
+        if (pendingView != null) return pendingView.copy();
         var view = new NBTTagCompound();
         view.setInteger("filter", filter);
+        view.setLong("graph", patternSignature);
+        view.setLong("layout", layout.signature());
+        view.setInteger("patterns", rowNodes.size());
         if (positioned) {
             double z = compact() ? fullZoom : zoom;
             double toSavedScale = markerScale(z) / chartScale(z);
@@ -915,6 +943,22 @@ public final class StarmapChart {
 
     public void restoreView(NBTTagCompound view) {
         setFilter(view.getInteger("filter"));
+        if (!rowsReady) {
+            pendingView = view.copy();
+            return;
+        }
+        if (!view.hasKey("graph") || view.getLong("graph") != patternSignature
+            || !view.hasKey("layout") || view.getLong("layout") != layout.signature()
+            || view.getInteger("patterns") != rowNodes.size()) {
+            focus = null;
+            centeringWorkspace = false;
+            requestedZoom = Double.NaN;
+            positioned = false;
+            fitOnFirstOpen();
+            projectionDirty = true;
+            updateProjection();
+            return;
+        }
         if (!view.hasKey("z")) return;
         double z = view.getDouble("z"), x = view.getDouble("x"), y = view.getDouble("y");
         if (!Double.isFinite(z) || !Double.isFinite(x) || !Double.isFinite(y) || z <= 0) return;

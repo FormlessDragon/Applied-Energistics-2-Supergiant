@@ -426,6 +426,101 @@ class StarmapChartTest {
     }
 
     @Test
+    void reopeningChangedPatternsRecentersAfterTheSnapshotIsComplete() {
+        var first = row(Items.PAPER, Items.APPLE, false, Items.STICK);
+        var chart = new StarmapChart();
+        chart.setViewport(1536, 864);
+        chart.setRows(java.util.List.of(first));
+        chart.pan(768, 432, 6000, 5000);
+        var saved = chart.saveView();
+
+        var second = row(Items.BOOK, Items.DIAMOND, false, Items.COAL);
+        var reopened = new StarmapChart();
+        reopened.setViewport(1536, 864);
+        reopened.restoreView(saved);
+        assertEquals(saved, reopened.saveView());
+        var rows = new ObjectArrayList<NBTTagCompound>();
+        rows.add(second);
+        assertFalse(reopened.loadRows(rows, 0));
+        assertEquals(saved, reopened.saveView());
+        assertTrue(reopened.loadRows(rows, Long.MAX_VALUE));
+
+        var expected = new StarmapChart();
+        expected.setViewport(1536, 864);
+        expected.setRows(rows);
+        assertEquals(expected.saveView(), reopened.saveView());
+        var node = reopened.find(key(Items.BOOK), false);
+        assertTrue(node.screenX() > 0 && node.screenX() < 1536);
+        assertTrue(node.screenY() > 0 && node.screenY() < 864);
+
+        chart.setRows(rows);
+        var liveUpdate = chart.saveView();
+        assertEquals(saved.getDouble("x"), liveUpdate.getDouble("x"));
+        assertEquals(saved.getDouble("y"), liveUpdate.getDouble("y"));
+    }
+
+    @Test
+    void reopeningRepackedLayoutRecentersEvenWhenTheSavedPatternsAreCurrent() {
+        var original = new ObjectArrayList<NBTTagCompound>();
+        for (int i = 0; i < 40; i++) {
+            var pattern = row(Items.PAPER, Items.APPLE, false, Items.COAL);
+            pattern.getCompoundTag("definition").setShort("Damage", (short) i);
+            original.add(pattern);
+        }
+        var chart = new StarmapChart();
+        chart.setViewport(1536, 864);
+        chart.setRows(original);
+        var updated = new ObjectArrayList<>(original.subList(20, 40));
+        for (int i = 0; i < 20; i++) {
+            var pattern = row(Items.BOOK, Items.APPLE, false, Items.COAL);
+            pattern.getCompoundTag("definition").setShort("Damage", (short) i);
+            updated.add(pattern);
+        }
+        chart.setRows(updated);
+        chart.pan(768, 432, 6000, 5000);
+        var saved = chart.saveView();
+
+        var reopened = new StarmapChart();
+        reopened.setViewport(1536, 864);
+        reopened.setRows(updated);
+        var centered = reopened.saveView();
+        assertEquals(saved.getLong("graph"), centered.getLong("graph"));
+        assertNotEquals(saved.getLong("layout"), centered.getLong("layout"));
+        reopened.restoreView(saved);
+        assertEquals(centered, reopened.saveView());
+    }
+
+    @Test
+    void cameraSignatureIgnoresRowOrderAndSourceCountsButIncludesRetiredNodes() {
+        var first = row(Items.PAPER, Items.APPLE, false, Items.STICK);
+        var second = row(Items.BOOK, Items.DIAMOND, true, Items.COAL);
+        var chart = new StarmapChart();
+        chart.setViewport(1536, 864);
+        chart.setRows(java.util.List.of(first, second));
+        chart.pan(768, 432, 1800, 1400);
+        var saved = chart.saveView();
+
+        var updated = first.copy();
+        updated.setInteger("copies", 17);
+        var reopened = new StarmapChart();
+        reopened.setViewport(1536, 864);
+        reopened.setRows(java.util.List.of(second.copy(), updated));
+        reopened.restoreView(saved);
+        assertEquals(saved, reopened.saveView());
+
+        var retired = first.copy();
+        retired.setBoolean("inactive", true);
+        chart.setRows(java.util.List.of(retired, second));
+        var oldSession = chart.saveView();
+        reopened = new StarmapChart();
+        reopened.setViewport(1536, 864);
+        reopened.restoreView(oldSession);
+        reopened.setRows(java.util.List.of(second));
+        assertNotEquals(oldSession.getLong("graph"), reopened.saveView().getLong("graph"));
+        assertTrue(reopened.find(key(Items.BOOK), true).screenX() < 1536);
+    }
+
+    @Test
     void panAndZoomKeepTheSameProjectedItemUnderThePointerAndSurviveReopen() {
         var rows = new ObjectArrayList<NBTTagCompound>();
         rows.add(row(Items.PAPER, Items.STICK, false, Items.COAL, Items.APPLE));

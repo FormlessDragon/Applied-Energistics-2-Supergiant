@@ -71,6 +71,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     private int nextDraftId;
     private boolean fullSync;
     private boolean receivingFull;
+    private boolean receivedSnapshot;
     private String origin = "";
     private AEItemKey original;
     private StarmapPatternForm baseline;
@@ -110,6 +111,8 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
 
     public @Nullable List<NBTTagCompound> incomingRows() { return receivingRows; }
 
+    public boolean graphReady() { return receivedSnapshot; }
+
     public long graphRevision() {
         return sessionRows.revision();
     }
@@ -128,6 +131,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     private void applyClientRows(boolean full, List<NBTTagCompound> changes) {
         long revision = sessionRows.revision();
         sessionRows.apply(full, changes);
+        if (full) receivedSnapshot = true;
         if (pendingGraph != null && sessionRows.revision() != revision) pendingGraph.add(sessionRows.lastChange());
     }
 
@@ -431,6 +435,11 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             view.setDouble("x", x);
             view.setDouble("y", y);
             view.setDouble("z", z);
+        }
+        if (input.hasKey("graph")) {
+            view.setLong("graph", input.getLong("graph"));
+            if (input.hasKey("layout")) view.setLong("layout", input.getLong("layout"));
+            view.setInteger("patterns", input.getInteger("patterns"));
         }
         view.setBoolean("jei", input.getBoolean("jei"));
         var entity = getPlayer().getEntityData();
