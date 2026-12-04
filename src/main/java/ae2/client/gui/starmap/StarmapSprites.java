@@ -54,8 +54,9 @@ public final class StarmapSprites {
     }
 
     static void searchMatch(float cx, float cy, float diameter, boolean current) {
-        node(cx, cy, diameter + (current ? 16 : 10), 0, .3f, true);
-        for (int i = 0; i < 3; i++) node(cx, cy, diameter + i * 2, 0, 1, true);
+        node(cx, cy, diameter, 0, current ? 1 : .65f, true);
+        node(cx, cy, diameter * .94f, 0, 1, true);
+        node(cx, cy, diameter * .88f, 0, 1, true);
     }
 
     private static void marker(float cx, float cy, float diameter, int column, int row, float opacity) {

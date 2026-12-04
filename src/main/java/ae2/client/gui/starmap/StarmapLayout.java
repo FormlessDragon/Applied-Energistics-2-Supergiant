@@ -27,7 +27,7 @@ import java.util.HexFormat;
 
 final class StarmapLayout {
     private static final int GAP = 64;
-    private static final int SPACING = 48;
+    static final int SPACING = 48;
     private static final int LINK_LENGTH = 62;
     private static final int LINE_CLEARANCE = 27;
     private static final int CACHE_BUDGET = 96 * 1024;
@@ -38,7 +38,9 @@ final class StarmapLayout {
 
     private final Object2ObjectOpenHashMap<StarmapChart.NodeId, StarmapChart.Node> previous = new Object2ObjectOpenHashMap<>();
 
+    final ReferenceOpenHashSet<StarmapChart.Node> resized = new ReferenceOpenHashSet<>();
     private final Occupied occupied = new Occupied();
+    StarmapGpuLayout gpu;
     private double sumX, sumY;
     private long signature;
 
@@ -47,14 +49,16 @@ final class StarmapLayout {
     void remember(Collection<StarmapChart.Node> nodes) {
         previous.clear();
         occupied.cells.clear();
+        resized.clear();
         sumX = sumY = 0;
         signature = 0;
         for (var node : nodes) remember(node);
+        resized.clear();
     }
 
     private void remember(StarmapChart.Node node) {
         previous.put(node.id, node);
-        occupied.add(node);
+        occupied.add(node, resized);
         sumX += node.x;
         sumY += node.y;
         signature += positionHash(node);
@@ -66,21 +70,12 @@ final class StarmapLayout {
     }
 
     StarmapChart.MapPoint freePointNear(StarmapChart.MapPoint center) {
-        if (occupied.hasRoom(center.x(), center.y())) return center;
-        for (int ring = 1; ; ring++) {
-            int samples = 8 * ring;
-            for (int i = 0; i < samples; i++) {
-                double angle = 2 * Math.PI * i / samples;
-                double x = center.x() + SPACING * ring * Math.cos(angle);
-                double y = center.y() + SPACING * ring * Math.sin(angle);
-                if (occupied.hasRoom(x, y)) return new StarmapChart.MapPoint(x, y);
-            }
-        }
+        return occupied.freePointNear(center);
     }
 
     boolean arrangeChanges(Collection<StarmapChart.Node> nodes, ObjectArrayList<StarmapChart.Node> added,
                            ObjectArrayList<StarmapChart.Node> removed, boolean smallSnapshot) {
-        if (previous.isEmpty() || smallSnapshot || previous.size() < 32 && added.size() >= 256) {
+        if (previous.isEmpty() || smallSnapshot || added.size() >= 256 && added.size() > 2L * previous.size()) {
             arrange(nodes);
             return true;
         }
@@ -227,7 +222,11 @@ final class StarmapLayout {
             for (int i = 0; i < group.topology.nodes; i++) if (retained[group.members[i]]) count++;
             if (count > 0) {
                 area += group.topology.nodes * square(LINK_LENGTH) / GAP;
-                if (count < group.topology.nodes) extend(group, ordered, retained, occupied);
+                if (group.topology.nodes - count >= 256 && group.topology.nodes > 3L * count) {
+                    attachLargeComponent(group, ordered, retained, occupied, count);
+                } else if (count < group.topology.nodes) {
+                    extend(group, ordered, retained, occupied);
+                }
                 for (int i = 0; i < group.topology.nodes; i++) {
                     var node = ordered[group.members[i]];
                     int left = Math.max(0, (int) Math.floor((node.x - GAP) / GAP));
@@ -442,6 +441,30 @@ final class StarmapLayout {
     private static final class Occupied {
         private final Long2ObjectOpenHashMap<ObjectArrayList<StarmapChart.Node>> cells = new Long2ObjectOpenHashMap<>();
 
+        void add(StarmapChart.Node node, ReferenceOpenHashSet<StarmapChart.Node> resized) {
+            // A conservative nearest-neighbour distance remains valid when a neighbour is removed.
+            int reach = 3;
+            node.clearance = reach * SPACING;
+            int cx = cell(node.x), cy = cell(node.y);
+            for (int u = cx - reach; u <= cx + reach; u++) {
+                for (int v = cy - reach; v <= cy + reach; v++) {
+                    var bucket = cells.get(pair(u, v));
+                    if (bucket == null) continue;
+                    Object[] occupants = bucket.elements();
+                    for (int i = 0; i < bucket.size(); i++) {
+                        var other = (StarmapChart.Node) occupants[i];
+                        double distance = Math.hypot(node.x - other.x, node.y - other.y);
+                        node.clearance = Math.min(node.clearance, distance);
+                        if (distance < other.clearance) {
+                            other.clearance = distance;
+                            resized.add(other);
+                        }
+                    }
+                }
+            }
+            add(node);
+        }
+
         void add(StarmapChart.Node node) {
             cells.computeIfAbsent(pair(cell(node.x), cell(node.y)), unused -> new ObjectArrayList<>()).add(node);
         }
@@ -451,6 +474,19 @@ final class StarmapLayout {
             var bucket = cells.get(key);
             bucket.remove(node);
             if (bucket.isEmpty()) cells.remove(key);
+        }
+
+        StarmapChart.MapPoint freePointNear(StarmapChart.MapPoint center) {
+            if (hasRoom(center.x(), center.y())) return center;
+            for (int ring = 1; ; ring++) {
+                int samples = 8 * ring;
+                for (int i = 0; i < samples; i++) {
+                    double angle = 2 * Math.PI * i / samples;
+                    double x = center.x() + SPACING * ring * Math.cos(angle);
+                    double y = center.y() + SPACING * ring * Math.sin(angle);
+                    if (hasRoom(x, y)) return new StarmapChart.MapPoint(x, y);
+                }
+            }
         }
 
         boolean hasRoom(double x, double y) {
@@ -471,6 +507,30 @@ final class StarmapLayout {
 
         private static int cell(double p) {
             return (int) Math.floor(p / SPACING);
+        }
+    }
+
+    private void attachLargeComponent(Cluster group, StarmapChart.Node[] nodes, boolean[] retained,
+                                      Occupied occupied, int anchors) {
+        var shape = geometry(group.topology);
+        double offsetX = 0, offsetY = 0;
+        for (int i = 0; i < group.topology.nodes; i++) {
+            int member = group.members[i];
+            if (retained[member]) {
+                offsetX += nodes[member].x - shape.x[i];
+                offsetY += nodes[member].y - shape.y[i];
+            }
+        }
+        offsetX /= anchors;
+        offsetY /= anchors;
+        for (int i = 0; i < group.topology.nodes; i++) {
+            int member = group.members[i];
+            if (retained[member]) continue;
+            var node = nodes[member];
+            var point = occupied.freePointNear(new StarmapChart.MapPoint(shape.x[i] + offsetX, shape.y[i] + offsetY));
+            node.x = point.x();
+            node.y = point.y();
+            occupied.add(node);
         }
     }
 
@@ -558,7 +618,7 @@ final class StarmapLayout {
         }
     }
 
-    private static Geometry geometry(Topology topology) {
+    private Geometry geometry(Topology topology) {
         synchronized (GEOMETRIES) {
             var cached = GEOMETRIES.getAndMoveToLast(topology);
             if (cached != null) return cached;
@@ -579,7 +639,7 @@ final class StarmapLayout {
         return result;
     }
 
-    private static Geometry pathGeometry(Topology topology) {
+    private Geometry pathGeometry(Topology topology) {
         int n = topology.nodes;
         if (n < 4 || topology.links.length != n - 1) return null;
         var neighbors = topology.neighbors();
@@ -661,9 +721,8 @@ final class StarmapLayout {
         int n = neighbors.length;
         int[] seen = new int[n], depths = new int[n];
         // Nearby branches need more room than the two endpoints of a single recipe link.
-        int[] queue = new int[Math.min(n, n <= 96 ? 32 : 16)];
-        int passes = n <= 96 ? 32 : 4;
-        for (int pass = 0; pass < passes; pass++) {
+        int[] queue = new int[Math.min(n, 32)];
+        for (int pass = 0; pass < 32; pass++) {
             Arrays.fill(seen, -1);
             for (int index = 0; index < n; index++) {
                 int i = pass % 2 == 0 ? index : n - index - 1;
@@ -797,36 +856,101 @@ final class StarmapLayout {
         return overlapping;
     }
 
-    private static Geometry solve(Topology topology) {
+    private static void relaxLarge(Topology topology, int[][] neighbors, double[] x, double[] y) {
+        int n = x.length;
+        var repulsion = new StarmapRepulsion(x, y);
+        double[] fx = new double[n], fy = new double[n];
+        int passes = n <= 2000 ? 80 : 40;
+        for (int pass = 0; pass < passes; pass++) {
+            Arrays.fill(fx, 0);
+            Arrays.fill(fy, 0);
+            repulsion.apply(fx, fy, 240);
+            for (long link : topology.links) {
+                int a = (int) (link >> 32), b = (int) link;
+                double dx = x[b] - x[a], dy = y[b] - y[a];
+                double length = Math.max(1, Math.hypot(dx, dy));
+                double pull = .65 * (1 - LINK_LENGTH / length)
+                    / Math.sqrt(Math.max(neighbors[a].length, neighbors[b].length));
+                fx[a] += dx * pull;
+                fy[a] += dy * pull;
+                fx[b] -= dx * pull;
+                fy[b] -= dy * pull;
+            }
+            double limit = 2 + LINK_LENGTH * (1 - pass / (double) passes);
+            for (int i = 0; i < n; i++) {
+                double dx = fx[i] - .025 * x[i], dy = fy[i] - .025 * y[i];
+                double step = Math.min(.65, limit / Math.max(1, Math.hypot(dx, dy)));
+                x[i] += dx * step;
+                y[i] += dy * step;
+            }
+        }
+    }
+
+    // Freeze accepted positions so resolving one collision cannot create another behind the sweep.
+    private static void enforceSpacing(double[] x, double[] y, Long2IntOpenHashMap cells, int[] next) {
+        cells.clear();
+        for (int i = 0; i < x.length; i++) {
+            double ox = x[i], oy = y[i];
+            for (int ring = 1; !hasRoom(x, y, x[i], y[i], cells, next); ring++) {
+                double radius = ring * (SPACING * .25);
+                int samples = 6 * ring;
+                for (int k = 0; k < samples; k++) {
+                    double angle = i * 2.399963229728653 + k * (2 * Math.PI / samples);
+                    x[i] = ox + radius * Math.cos(angle);
+                    y[i] = oy + radius * Math.sin(angle);
+                    if (hasRoom(x, y, x[i], y[i], cells, next)) break;
+                }
+            }
+            next[i] = cells.put(pair(Occupied.cell(x[i]), Occupied.cell(y[i])), i);
+        }
+    }
+
+    private static boolean hasRoom(double[] x, double[] y, double px, double py, Long2IntOpenHashMap cells, int[] next) {
+        int cx = Occupied.cell(px), cy = Occupied.cell(py);
+        for (int u = cx - 1; u <= cx + 1; u++) {
+            for (int v = cy - 1; v <= cy + 1; v++) {
+                for (int j = cells.get(pair(u, v)); j >= 0; j = next[j]) {
+                    if (square(x[j] - px) + square(y[j] - py) < square(SPACING)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private Geometry solve(Topology topology) {
         int n = topology.nodes;
         double[] x = new double[n], y = new double[n];
         if (n == 1) return new Geometry(topology, x, y, 0, 0);
         int[][] neighbors = topology.neighbors();
         seed(neighbors, x, y);
-        spreadBranches(neighbors, x, y);
         var cells = new Long2IntOpenHashMap(n);
         cells.defaultReturnValue(-1);
         int[] next = new int[n];
-        int iterations = n <= 96 ? 96 : n <= 1500 ? 48 : 18;
-        for (int iteration = 0; iteration < iterations; iteration++) {
-            for (long link : topology.links) {
-                int a = (int) (link >> 32), b = (int) link;
-                double dx = x[b] - x[a], dy = y[b] - y[a];
-                double distance = Math.hypot(dx, dy);
-                if (distance < 1e-6) continue;
-                double move = Math.clamp((distance - LINK_LENGTH) * .26, -5, 7) / distance;
-                double share = (double) neighbors[b].length / (neighbors[a].length + neighbors[b].length);
-                x[a] += dx * move * share;
-                y[a] += dy * move * share;
-                x[b] -= dx * move * (1 - share);
-                y[b] -= dy * move * (1 - share);
+        if (n > 96) {
+            if (gpu == null || n < 512 || !gpu.solve(neighbors, x, y)) relaxLarge(topology, neighbors, x, y);
+        } else {
+            spreadBranches(neighbors, x, y);
+            for (int iteration = 0; iteration < 96; iteration++) {
+                for (long link : topology.links) {
+                    int a = (int) (link >> 32), b = (int) link;
+                    double dx = x[b] - x[a], dy = y[b] - y[a];
+                    double distance = Math.hypot(dx, dy);
+                    if (distance < 1e-6) continue;
+                    double move = Math.clamp((distance - LINK_LENGTH) * .26, -5, 7) / distance;
+                    double share = (double) neighbors[b].length / (neighbors[a].length + neighbors[b].length);
+                    x[a] += dx * move * share;
+                    y[a] += dy * move * share;
+                    x[b] -= dx * move * (1 - share);
+                    y[b] -= dy * move * (1 - share);
+                }
+                separateNodes(x, y, cells, next);
             }
-            separateNodes(x, y, cells, next);
+            untangle(topology, neighbors, x, y);
+            for (int pass = 0; pass < 12; pass++) {
+                if (!separateNodes(x, y, cells, next)) break;
+            }
         }
-        untangle(topology, neighbors, x, y);
-        for (int pass = 0; pass < 12; pass++) {
-            if (!separateNodes(x, y, cells, next)) break;
-        }
+        enforceSpacing(x, y, cells, next);
         double minX = x[0], minY = y[0], maxX = minX, maxY = minY;
         for (int i = 1; i < n; i++) {
             minX = Math.min(minX, x[i]); maxX = Math.max(maxX, x[i]);

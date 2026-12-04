@@ -1,0 +1,33 @@
+#version 430 core
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Positions { vec2 pos[]; };
+layout(std430, binding = 1) writeonly buffer NextPositions { vec2 nextPos[]; };
+layout(std430, binding = 2) readonly buffer Adjacency { int rows[]; };
+layout(location = 0) uniform int count;
+layout(location = 1) uniform int pass;
+layout(location = 2) uniform int passes;
+
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= count) return;
+    vec2 p = pos[i], repel = vec2(0);
+    // Stratified samples rotate each pass. Small components evaluate every particle.
+    int samples = count <= 1024 ? count : 512;
+    uint seed = (uint(i) * 747796405u + uint(pass) * 2891336453u);
+    int offset = int((seed ^ (seed >> 16)) % uint(count));
+    for (int k = 0; k < samples; k++) {
+        int j = (offset + int(float(k) * float(count) / float(samples))) % count;
+        vec2 d = p - pos[j];
+        repel += d / max(1.0, dot(d, d));
+    }
+    vec2 force = repel * (240.0 * float(count) / float(samples)) - .025 * p;
+    int degree = rows[i + 1] - rows[i];
+    for (int k = rows[i]; k < rows[i + 1]; k++) {
+        int j = rows[k];
+        vec2 d = pos[j] - p;
+        float weight = inversesqrt(float(max(degree, rows[j + 1] - rows[j])));
+        force += d * (.65 * (1.0 - 62.0 / max(1.0, length(d))) * weight);
+    }
+    float limit = 2.0 + 62.0 * (1.0 - float(pass) / float(passes));
+    nextPos[i] = p + force * min(.65, limit / max(1.0, length(force)));
+}

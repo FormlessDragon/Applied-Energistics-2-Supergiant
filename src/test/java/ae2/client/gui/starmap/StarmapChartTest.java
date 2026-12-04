@@ -407,6 +407,63 @@ class StarmapChartTest {
     }
 
     @Test
+    void denseComponentKeepsProjectedHalosSeparateThroughoutZoomAndPan() {
+        var rows = new ObjectArrayList<NBTTagCompound>();
+        for (int i = 0; i < 512; i++) {
+            var recipe = row(Items.PAPER, Items.APPLE, false, Items.COAL, Items.STICK);
+            recipe.getCompoundTag("definition").setShort("Damage", (short) i);
+            rows.add(recipe);
+        }
+        var chart = new StarmapChart();
+        chart.setViewport(1536, 864);
+        chart.setRows(rows);
+        var nodes = new ObjectArrayList<StarmapChart.Node>();
+        for (var row : rows) nodes.add(chart.find(AEItemKey.fromTag(row.getCompoundTag("definition")), false));
+        nodes.add(chart.findMaterial(key(Items.COAL)));
+        nodes.add(chart.findMaterial(key(Items.STICK)));
+        for (int i = 0; i < 30; i++) chart.zoom(768, 432, -1);
+        for (int step = 0; step < 30; step++) {
+            for (int i = 0; i < nodes.size(); i++) {
+                var a = nodes.get(i);
+                for (int j = 0; j < i; j++) {
+                    var b = nodes.get(j);
+                    assertTrue(Math.hypot(a.screenX() - b.screenX(), a.screenY() - b.screenY())
+                        > a.outerRadius + b.outerRadius);
+                }
+            }
+            chart.zoom(760, 428, 1);
+            chart.pan(700, 432, 733, 440);
+        }
+    }
+
+    @Test
+    void attachingLargeRecipeNetworkKeepsExistingCoordinatesAndReservesSpaceForEveryAddition() {
+        var anchor = row(Items.BOOK, Items.APPLE, false, Items.COAL);
+        var chart = new StarmapChart();
+        chart.setRows(java.util.List.of(anchor));
+        var first = chart.find(key(Items.BOOK), false);
+        var coal = chart.findMaterial(key(Items.COAL));
+        double x = first.x, y = first.y, cx = coal.x, cy = coal.y;
+        var additions = new ObjectArrayList<NBTTagCompound>();
+        for (int i = 0; i < 300; i++) {
+            var recipe = row(Items.PAPER, Items.BREAD, false, Items.APPLE, Items.COAL);
+            recipe.getCompoundTag("definition").setShort("Damage", (short) i);
+            additions.add(recipe);
+        }
+        assertTrue(chart.applyChange(new StarmapSessionRows.Change(java.util.List.of(), additions), Long.MAX_VALUE));
+        assertEquals(x, first.x);
+        assertEquals(y, first.y);
+        assertEquals(cx, coal.x);
+        assertEquals(cy, coal.y);
+        var checked = new ObjectArrayList<>(java.util.List.of(first, coal));
+        for (var row : additions) {
+            var node = chart.find(AEItemKey.fromTag(row.getCompoundTag("definition")), false);
+            for (var other : checked) assertTrue(Math.hypot(node.x - other.x, node.y - other.y) >= 47.999);
+            checked.add(node);
+        }
+    }
+
+    @Test
     void workspaceUsesMapCoordinatesWithoutAddingAPattern() {
         var chart = new StarmapChart();
         chart.setViewport(1536, 864);

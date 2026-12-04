@@ -5,10 +5,14 @@ final class StarmapEdge {
     private static final double HALF_WIDTH = 2;
     float x1, y1, x2, y2, nx, ny, u1, u2;
 
+    private static boolean endpointVisible(double x, double y, double radius, int width, int height) {
+        double dx = x - Math.clamp(x, 0, width), dy = y - Math.clamp(y, 0, height);
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
     boolean clip(double ax, double ay, double bx, double by, double radiusA, double radiusB, int width, int height) {
-        if (width <= 0 || height <= 0
-            || Math.max(ax, bx) <= -HALF_WIDTH || Math.min(ax, bx) >= width + HALF_WIDTH
-            || Math.max(ay, by) <= -HALF_WIDTH || Math.min(ay, by) >= height + HALF_WIDTH) return false;
+        if (width <= 0 || height <= 0 || !endpointVisible(ax, ay, radiusA, width, height)
+            && !endpointVisible(bx, by, radiusB, width, height)) return false;
 
         double dx = bx - ax, dy = by - ay;
         double length = Math.hypot(dx, dy);

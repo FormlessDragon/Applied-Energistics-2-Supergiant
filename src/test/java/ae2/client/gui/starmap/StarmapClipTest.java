@@ -9,15 +9,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class StarmapClipTest {
     @Test
-    void crossingLinkKeepsTheVisibleSpanAndTexturePhase() {
+    void crossingLinkRequiresAVisibleEndpointAndKeepsTexturePhase() {
         var edge = new StarmapEdge();
-        assertTrue(edge.clip(-43, 40, 170, 40, 7, 10, 100, 80));
+        assertFalse(edge.clip(-43, 40, 170, 40, 7, 10, 100, 80));
+        assertTrue(edge.clip(-43, 40, 80, 40, 7, 10, 100, 80));
         assertEquals(0, edge.x1);
-        assertEquals(100, edge.x2);
+        assertEquals(70, edge.x2);
         assertEquals(4 / 16f, edge.u1);
-        assertEquals(104 / 16f, edge.u2);
-        assertTrue(edge.clip(170, 40, -43, 40, 10, 7, 100, 80));
-        assertEquals(100, edge.x1);
+        assertEquals(74 / 16f, edge.u2);
+        assertTrue(edge.clip(107, 40, -43, 40, 10, 7, 100, 80));
+        assertEquals(97, edge.x1);
         assertEquals(0, edge.x2);
     }
 
@@ -25,11 +26,11 @@ class StarmapClipTest {
     void diagonalMissesAndStrokeOnlyIntersections() {
         var edge = new StarmapEdge();
         assertFalse(edge.clip(-30, 10, 10, -30, 0, 0, 100, 80));
-        assertTrue(edge.clip(-20, -1, 120, -1, 0, 0, 100, 80));
+        assertFalse(edge.clip(-20, -1, 120, -1, 0, 0, 100, 80));
         assertFalse(edge.clip(-20, -3, 120, -3, 0, 0, 100, 80));
         assertFalse(edge.clip(-60, 20, 5, 20, 5, 10, 100, 80));
         assertFalse(edge.clip(30, 20, 35, 20, 4, 4, 100, 80));
-        assertTrue(edge.clip(50, -30, 50, 100, 2, 3, 100, 80));
+        assertTrue(edge.clip(50, -30, 50, 82, 2, 3, 100, 80));
     }
 
     @Test
@@ -58,7 +59,9 @@ class StarmapClipTest {
             quad.lineTo(x2 + 2 * ty, y2 - 2 * tx);
             quad.lineTo(x1 + 2 * ty, y1 - 2 * tx);
             quad.closePath();
-            assertEquals(length > a + b && quad.intersects(0, 0, width, height),
+            boolean endpoint = Math.hypot(ax - Math.clamp(ax, 0, width), ay - Math.clamp(ay, 0, height)) <= a
+                || Math.hypot(bx - Math.clamp(bx, 0, width), by - Math.clamp(by, 0, height)) <= b;
+            assertEquals(endpoint && length > a + b && quad.intersects(0, 0, width, height),
                 edge.clip(ax, ay, bx, by, a, b, width, height));
         }
     }

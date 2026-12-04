@@ -10,7 +10,6 @@ import ae2.util.ListIteration;
 import ae2.client.gui.me.search.AEKeySearch;
 import com.google.common.hash.Hashing;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
-import java.util.Comparator;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
@@ -32,6 +31,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.RandomAccess;
@@ -42,7 +43,7 @@ import java.util.function.Predicate;
 public final class StarmapChart {
     private static final int ROWS_PER_SLICE = 8;
     private static final int BULK_ROWS = 32;
-    private static final int ASYNC_MIN_ROWS = 256;
+    private static final int ASYNC_MIN_ROWS = 64;
     private static final int LIVE = 0;
     private static final int DRAFT = 1;
     private static final int MATERIAL = 2;
@@ -52,7 +53,10 @@ public final class StarmapChart {
     private static final long FOCUS_DURATION = 230_000_000L;
 
     private ReferenceLinkedOpenHashSet<Node> nodes = new ReferenceLinkedOpenHashSet<>();
+    private final ReferenceLinkedOpenHashSet<Node> onScreen = new ReferenceLinkedOpenHashSet<>();
+    private long edgePass;
     private final StarmapEdge clippedEdge = new StarmapEdge();
+    StarmapGpuLayout gpu;
     private StarmapLayout layout = new StarmapLayout();
     private Object2ObjectOpenHashMap<AEKey, Links> links = new Object2ObjectOpenHashMap<>();
     private Reference2ObjectOpenHashMap<NBTTagCompound, Node> rowNodes = new Reference2ObjectOpenHashMap<>();
@@ -128,7 +132,7 @@ public final class StarmapChart {
     public static final class Node {
         final NodeId id;
         final Reference2IntLinkedOpenHashMap<Node> adjacent = new Reference2IntLinkedOpenHashMap<>();
-        double x, y;
+        double x, y, clearance;
         private final AEKey item;
         private ObjectLinkedOpenHashSet<AEKey> inputs;
         String layoutName;
@@ -137,10 +141,12 @@ public final class StarmapChart {
         String products = "";
         private ObjectLinkedOpenHashSet<AEKey> searchInputs;
         private ObjectLinkedOpenHashSet<AEKey> searchOutputs;
-        private double compactX, compactY;
+        private double compactX, compactY, compactClearance;
         int rowId, layoutId;
         private double screenX, screenY;
-        private float radius, detail, markerScale;
+        private float radius, detail, markerScale, starRadius;
+        float outerRadius;
+        private long edgePass;
         private boolean visible, lit, matched;
         private long labelAmount = Long.MIN_VALUE;
         private String label = "";
@@ -300,10 +306,12 @@ public final class StarmapChart {
             if (removed == null) decoded.keySet().retainAll(new ReferenceOpenHashSet<>(rows));
             ListIteration.forEach(rows, row -> candidate.decoded.put(row, decoded.get(row)));
             building = rows;
+            candidate.layout.gpu = gpu;
             future = CompletableFuture.supplyAsync(() -> {
                 if (!rowNodes.isEmpty()) copyTopologyTo(candidate);
                 if (removed == null) candidate.updateRows(rows);
                 else candidate.changeRows(removed, rows, false);
+                candidate.layout.gpu = null;
                 return candidate;
             }, LAYOUT_WORKER);
             return false;
@@ -565,7 +573,10 @@ public final class StarmapChart {
             }
         }
         Object[] removals = removed.elements();
-        for (int i = 0, size = removed.size(); i < size; i++) nodes.remove(removals[i]);
+        for (int i = 0, size = removed.size(); i < size; i++) {
+            nodes.remove(removals[i]);
+            onScreen.remove(removals[i]);
+        }
         for (int i = 0, size = added.size(); i < size; i++) nodes.add((Node) additions[i]);
         if (focus != null) focus = byId.get(focus.id);
         boolean repacked = layout.arrangeChanges(nodes, added, removed, smallSnapshot && nodes.size() <= 32);
@@ -596,13 +607,20 @@ public final class StarmapChart {
                 if (replacement == null || replacement.rowId != old.rowId) selection.remove(old.rowId);
             }
         }
-        if (deferCompact) return;
+        if (deferCompact) {
+            layout.resized.clear();
+            return;
+        }
         if (compactNeedsRefresh) applyFilter();
         validateSelection();
         projectionDirty |= repacked || !positioned;
         fitOnFirstOpen();
         if (projectionDirty || focus != null) updateProjection();
-        else project(added);
+        else {
+            project(added);
+            project(layout.resized);
+        }
+        layout.resized.clear();
 
     }
 
@@ -616,6 +634,10 @@ public final class StarmapChart {
         } else if (group.summarized) {
             var producers = group.producers.toArray(Node[]::new);
             var consumers = group.consumers.toArray(Node[]::new);
+            var order = Comparator.comparing((Node n) -> n.layoutName)
+                .thenComparingInt(n -> n.id.kind()).thenComparingInt(n -> n.id.occurrence());
+            Arrays.sort(producers, order);
+            Arrays.sort(consumers, order);
             int p = 0, c = 0;
             while (true) {
                 connect(group, producers[p], consumers[c]);
@@ -851,6 +873,7 @@ public final class StarmapChart {
                 var entry = it.next();
                 entry.getKey().compactX = entry.getValue().x;
                 entry.getKey().compactY = entry.getValue().y;
+                entry.getKey().compactClearance = entry.getValue().clearance;
             }
             return;
         }
@@ -862,6 +885,7 @@ public final class StarmapChart {
             var row = ordered.subList(i, Math.min(i + columns, ordered.size()));
             row.sort(Comparator.comparingDouble(n -> n.x));
             for (int j = 0; j < row.size(); j++) {
+                row.get(j).compactClearance = 67;
                 row.get(j).compactX = (j - (row.size() - 1) * .5 + ((i / columns) % 2) * .35) * 67;
                 row.get(j).compactY = (i / columns - ((ordered.size() - 1) / columns) * .5) * 68;
             }
@@ -1113,6 +1137,7 @@ public final class StarmapChart {
         }
         if (!projectionDirty) return;
         projectionDirty = false;
+        onScreen.clear();
         project(displayedNodes());
     }
 
@@ -1121,14 +1146,23 @@ public final class StarmapChart {
     private void project(Iterable<Node> changed) {
         double stride = chartScale(zoom);
         double itemScale = markerScale(zoom);
+        // The minimum radial derivative of lens(r) * r is .82 - .47 / 8 at r = sqrt(3) lens radii.
         for (var n : changed) {
             double x = (compact() ? n.compactX : n.x) * stride + panX, y = (compact() ? n.compactY : n.y) * stride + panY;
             double k = lens(Math.hypot(x, y));
             n.screenX = width / 2d + x * k;
             n.screenY = height / 2d + y * k;
-            n.markerScale = (float) Math.max(.32, itemScale * (.62 + .38 * k));
+            double spacing = compact() ? n.compactClearance : n.clearance;
+            double naturalScale = itemScale * (.62 + .38 * k);
+            float outerRadius = (float) Math.min(.37 * spacing * stride, Math.max(22, 17 * naturalScale + 11));
+            n.outerRadius = outerRadius;
+            n.starRadius = Math.min(10, outerRadius * .87f);
+            n.markerScale = (float) Math.min(outerRadius * .88 / 17, naturalScale);
             n.detail = (float) Math.clamp((zoom * k - .50) / .43, 0, 1);
-            n.radius = 17 * n.markerScale * n.detail + 10f * (1 - n.detail);
+            n.radius = n.detail == 0 ? n.starRadius : n.detail == 1 ? 17 * n.markerScale
+                : Math.max(n.starRadius, 17 * n.markerScale);
+            if (intersectsViewport((float) n.screenX, (float) n.screenY, outerRadius)) onScreen.add(n);
+            else onScreen.remove(n);
         }
     }
 
@@ -1141,7 +1175,7 @@ public final class StarmapChart {
         if (x < 0 || y < 0 || x >= width || y >= height) return null;
         Node best = null;
         double nearest = Double.POSITIVE_INFINITY;
-        for (var n : displayedNodes()) {
+        for (var n : onScreen) {
             if (!n.visible) continue;
             double dx = n.screenX - x, dy = n.screenY - y, distance = dx * dx + dy * dy;
             double radius = n.radius + 3;
@@ -1158,7 +1192,7 @@ public final class StarmapChart {
         StarmapSprites.background(width, height);
         var active = closest(mouseX, mouseY);
         if (active == null && selected != null) active = byId.get(selected.id);
-        for (var n : displayedNodes()) n.lit = n.matched;
+        for (var n : onScreen) n.lit = n.matched;
         if (active != null && active.visible) {
             active.lit = true;
             if (compact()) {
@@ -1179,7 +1213,7 @@ public final class StarmapChart {
         StarmapSprites.drawEdges(() -> drawEdges(highlighted));
         StarmapSprites.drawMarkers(this::drawMarkers);
         var mc = Minecraft.getMinecraft();
-        for (var n : displayedNodes()) {
+        for (var n : onScreen) {
             if (n.visible && n.detail > 0) drawItem(mc, n, stock);
         }
         GlStateManager.color(1, 1, 1, 1);
@@ -1194,33 +1228,51 @@ public final class StarmapChart {
     }
 
     private void drawEdges(@Nullable Node active) {
+        boolean dense = (compact() ? compactNodes.size() : nodes.size()) > 96;
         if (compact()) {
-            for (var e : filteredEdges) drawEdge(e.producer, e.consumer, e.producer == active || e.consumer == active);
+            for (var edge : filteredEdges) {
+                if (edge.producer != active && edge.consumer != active) drawEdge(edge.producer, edge.consumer, false, dense);
+            }
+            if (active != null) for (var edge : filteredEdges) {
+                if (edge.producer == active || edge.consumer == active) drawEdge(edge.producer, edge.consumer, true, dense);
+            }
             return;
         }
-        for (var it = Object2ObjectMaps.fastIterator(links); it.hasNext();) {
-            var entry = it.next();
-            var key = entry.getKey();
-            var group = entry.getValue();
-            boolean expand = active != null && !active.inactive() && group.summarized
-                && (active.item.equals(key) || active.inputs != null && active.inputs.contains(key));
-            for (var edge : group.edges) {
-                boolean highlighted = edge.producer == active || edge.consumer == active;
-                if (!expand || !highlighted) drawEdge(edge.producer, edge.consumer, highlighted);
+        long pass = ++edgePass;
+        for (var node : onScreen) {
+            if (!node.visible || node == active) continue;
+            node.edgePass = pass;
+            for (var neighbor : node.adjacent.keySet()) {
+                if (neighbor != active && neighbor.edgePass != pass) drawEdge(node, neighbor, false, dense);
             }
-            if (expand) {
-                if (active.item.equals(key)) for (var consumer : group.consumers) drawEdge(active, consumer, true);
-                if (active.inputs != null && active.inputs.contains(key)) {
-                    for (var producer : group.producers) drawEdge(producer, active, true);
-                }
-            }
+        }
+        if (active == null || active.inactive() || !active.visible) return;
+        for (var consumer : links.get(active.item).consumers) drawEdge(active, consumer, true, dense);
+        if (active.inputs != null) for (var key : active.inputs) {
+            var group = links.get(key);
+            if (group.material != null) drawEdge(group.material, active, true, dense);
+            else for (var producer : group.producers) drawEdge(producer, active, true, dense);
         }
     }
 
-    private void drawEdge(Node a, Node b, boolean highlighted) {
-        if (a.visible && b.visible && clippedEdge.clip(a.screenX, a.screenY, b.screenX, b.screenY,
-            a.radius, b.radius, width, height)) {
-            float opacity = searching() && !compact() && !highlighted ? .35f : 1;
+    private void drawEdge(Node a, Node b, boolean highlighted, boolean dense) {
+        if (!a.visible || !b.visible) return;
+        float opacity = 1;
+        if (dense && !highlighted) {
+            double dx = compact() ? a.compactX - b.compactX : a.x - b.x;
+            double dy = compact() ? a.compactY - b.compactY : a.y - b.y;
+            // Common ingredients span many recipe families. Keep long links available on focus.
+            double reach = 480 / (1 + .035 * Math.min(32, Math.max(a.adjacent.size(), b.adjacent.size())));
+            opacity = (float) Math.clamp((1 - (dx * dx + dy * dy) / (reach * reach)) * .78, 0, .72);
+            if (opacity < .015f) return;
+        }
+        if (highlighted && dense) {
+            int degree = Math.max(a.adjacent.size(), b.adjacent.size());
+            opacity = (float) Math.sqrt(12d / Math.max(12, degree));
+            opacity = Math.max(.4f, opacity);
+        }
+        if (searching() && !compact() && !highlighted) opacity *= .35f;
+        if (clippedEdge.clip(a.screenX, a.screenY, b.screenX, b.screenY, a.radius, b.radius, width, height)) {
             StarmapSprites.edge(clippedEdge, a.draft() || b.draft(), highlighted, opacity);
         }
     }
@@ -1232,20 +1284,29 @@ public final class StarmapChart {
             double k = lens(Math.hypot(dx, dy));
             float x = (float) (width / 2d + dx * k), y = (float) (height / 2d + dy * k);
             float radius = (float) (17 * markerScale(zoom) * (.62 + .38 * k));
-            if (intersectsViewport(x, y, radius)) StarmapSprites.node(x, y, 2 * radius, DRAFT, 1, true);
+            if (intersectsViewport(x, y, radius)) {
+                for (var n : onScreen) {
+                    if (!n.visible) continue;
+                    double dxToNode = x - n.screenX, dyToNode = y - n.screenY;
+                    if (Math.abs(dxToNode) < radius + n.outerRadius && Math.abs(dyToNode) < radius + n.outerRadius) {
+                        radius = (float) Math.min(radius, Math.hypot(dxToNode, dyToNode) - n.outerRadius);
+                    }
+                }
+                StarmapSprites.node(x, y, 2 * radius, DRAFT, 1, true);
+            }
         }
-        for (var n : displayedNodes()) {
+        for (var n : onScreen) {
             if (!n.visible) continue;
             float x = (float) n.screenX, y = (float) n.screenY;
             if (!n.material() && !n.inactive() && selection.contains(n.rowId) && intersectsViewport(x, y, n.radius + 9)) {
-                StarmapSprites.node(x, y, 2 * n.radius + 18, MATERIAL, .95f, true);
+                StarmapSprites.node(x, y, 2 * n.outerRadius, MATERIAL, .95f, true);
             }
-            float searchDiameter = Math.max(28, 2 * n.radius + 12);
-            if (n.matched && intersectsViewport(x, y, searchDiameter / 2 + 10)) {
+            float searchDiameter = 2 * n.outerRadius;
+            if (n.matched && intersectsViewport(x, y, n.outerRadius)) {
                 StarmapSprites.searchMatch(x, y, searchDiameter, isCurrentMatch(n));
             }
             float opacity = searching() && !compact() && !n.lit ? .4f : 1;
-            if (n.detail < 1 && intersectsViewport(x, y, 10)) StarmapSprites.star(x, y, 20f, n.id.kind, (1 - n.detail) * opacity, n.lit);
+            if (n.detail < 1 && intersectsViewport(x, y, n.starRadius)) StarmapSprites.star(x, y, 2 * n.starRadius, n.id.kind, (1 - n.detail) * opacity, n.lit);
             if (n.detail <= 0 || !intersectsViewport(x, y, 17 * n.markerScale)) continue;
             StarmapSprites.node(x, y, 34 * n.markerScale, n.id.kind, n.detail * opacity, n.lit);
         }
@@ -1266,7 +1327,7 @@ public final class StarmapChart {
         int alpha = (int) (n.detail * labelOpacity * 255);
         if (alpha < 4) return;
         float textScale = Math.min(1.6f, n.markerScale);
-        float right = x + n.radius + 2, top = y + n.radius - 5 * textScale;
+        float right = x + .68f * n.outerRadius, top = y + .18f * n.outerRadius;
         if (right + textScale <= 0 || top >= height || top + (mc.fontRenderer.FONT_HEIGHT + 1) * textScale <= 0) return;
         long amount = n.material() ? stock.applyAsLong(n.item) : n.amount;
         if (n.labelAmount != amount) {
@@ -1274,6 +1335,8 @@ public final class StarmapChart {
             n.labelAmount = amount;
         }
         int labelWidth = mc.fontRenderer.getStringWidth(n.label);
+        textScale = Math.min(textScale, Math.min(1.36f * n.outerRadius / (labelWidth + 1),
+            .53f * n.outerRadius / (mc.fontRenderer.FONT_HEIGHT + 1)));
         if (right - labelWidth * textScale >= width) return;
         GlStateManager.pushMatrix();
         GlStateManager.translate(right, top, 0);

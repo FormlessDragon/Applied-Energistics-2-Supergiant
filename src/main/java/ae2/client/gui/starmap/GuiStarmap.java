@@ -118,6 +118,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         super.initGui();
         guiLeft = guiTop = 0;
         viewport = StarmapViewport.from(mc);
+        if (chart.gpu == null) chart.gpu = StarmapGpuLayout.create();
         chart.setViewport(viewport.width(), viewport.height());
         Keyboard.enableRepeatEvents(true);
         layout();
@@ -306,6 +307,11 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
 
     @Override
     public void onGuiClosed() {
+        if (chart.gpu != null) {
+            if (openingSubScreen) chart.gpu.close();
+            else chart.gpu.cancel();
+            chart.gpu = null;
+        }
         if (!openingSubScreen) {
             chart.cancelLoading();
             saveView();
@@ -320,6 +326,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
 
     @Override
     public void drawScreen(int guiX, int guiY, float partialTicks) {
+        if (chart.gpu != null) chart.gpu.advance();
         receiveEvents();
         if (editor.isOpen() && panelTime < 1) {
             long now = System.nanoTime();
