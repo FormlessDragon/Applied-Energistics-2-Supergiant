@@ -873,10 +873,11 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             var key = AEItemKey.of(encodedPattern);
             for (var provider : PatternProviderUploadService.processingUploadCandidates(grid, getPlayer().world,
                 processingPattern.getRecipeTypeUid())) {
-                if (!provider.isReadOnly() && !provider.containsPattern(key) && findUploadSlot(provider, encodedPattern) != null) {
-                    uploadProcessingPatternToProvider(encodedPattern, grid, provider);
-                    return;
-                }
+                if (provider.containsPattern(key)) continue;
+                var slot = findUploadSlot(provider, encodedPattern);
+                if (slot == null) continue;
+                var result = tryCommitUpload(ProcessingPatternUploadPreparation.ready(slot, encodedPattern), encodedPattern);
+                if (result != ProcessingPatternUploadResult.NO_PROVIDER_TARGET) return;
             }
         }
         getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoProviderTarget.text(), false);
@@ -905,17 +906,28 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
 
     private ProcessingPatternUploadResult commitUpload(ProcessingPatternUploadPreparation target, ItemStack pattern) {
         if (!target.ready()) return target.result();
+        var result = tryCommitUpload(target, pattern);
+        if (result == ProcessingPatternUploadResult.NO_PROVIDER_TARGET) {
+            getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);
+        }
+        return result;
+    }
+
+    private ProcessingPatternUploadResult tryCommitUpload(ProcessingPatternUploadPreparation target, ItemStack pattern) {
         Runnable refund = payForUpload(pattern);
         if (refund == null) return ProcessingPatternUploadResult.NO_ENCODED_PATTERN;
         try {
             if (target.commit()) return ProcessingPatternUploadResult.SUCCESS;
-            target.restoreTargetSlot();
         } catch (RuntimeException e) {
-            target.restoreTargetSlotAfterFailure(e);
             AELog.warn(e, "Failed to insert pattern into upload target");
         }
+        if (target.containsUploadedPattern()) return ProcessingPatternUploadResult.SUCCESS;
+        try {
+            target.restoreTargetSlot();
+        } catch (RuntimeException e) {
+            AELog.warn(e, "Failed to restore provider slot after rejected upload");
+        }
         refund.run();
-        getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);
         return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
     }
 

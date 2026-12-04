@@ -11,50 +11,42 @@ import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.patternprovider.PatternContainer;
 import ae2.me.service.ActivePatternProviderDirectory;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectLists;
-import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 
 import java.util.Comparator;
-import java.util.List;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 final class StarmapTargets {
     private StarmapTargets() {
     }
 
-    static List<PatternContainer> available(IGrid grid, EntityPlayer player, ItemStack encoded, IPatternDetails details) {
+    static Stream<PatternContainer> available(IGrid grid, EntityPlayer player, ItemStack encoded, IPatternDetails details) {
         var key = AEItemKey.of(encoded);
         var form = StarmapEncoders.open(details);
         if (key == null || form == null || encoded.getCount() != 1 || !key.equals(details.getDefinition())) {
-            return ObjectLists.emptyList();
+            return Stream.empty();
         }
         var encoder = StarmapEncoders.get(form.type());
         if (encoder == null) {
-            return ObjectLists.emptyList();
+            return Stream.empty();
         }
 
-        var directory = grid.getService(ActivePatternProviderDirectory.class);
-        var candidates = new ReferenceLinkedOpenHashSet<PatternContainer>();
+        Iterable<PatternContainer> candidates;
         if (details instanceof AEProcessingPattern processing) {
-            for (var provider : PatternProviderUploadService.processingUploadCandidates(grid, player.world, processing.getRecipeTypeUid())) {
-                candidates.add(provider);
-            }
+            candidates = PatternProviderUploadService.processingUploadCandidates(grid, player.world, processing.getRecipeTypeUid());
         } else {
+            var directory = grid.getService(ActivePatternProviderDirectory.class);
             var ordered = new ObjectArrayList<>(directory.getActiveProviders());
             ordered.sort(Comparator.comparingLong(PatternContainer::getTerminalSortOrder));
-            candidates.addAll(ordered);
+            candidates = ordered;
         }
 
-        var available = new ObjectArrayList<PatternContainer>();
-        for (var target : candidates) {
-            if (target.getGrid() == grid && target.isVisibleInTerminal() && !target.isReadOnly()
+        return StreamSupport.stream(candidates.spliterator(), false).filter(target ->
+            target.getGrid() == grid && target.isVisibleInTerminal() && !target.isReadOnly()
                 && encoder.accepts(target, details) && !target.containsPattern(key)
-                && firstAcceptingSlot(target.getTerminalPatternInventory(), encoded) >= 0) {
-                available.add(target);
-            }
-        }
-        return available;
+                && firstAcceptingSlot(target.getTerminalPatternInventory(), encoded) >= 0);
     }
 
     static boolean insert(PatternContainer target, ItemStack encoded) {

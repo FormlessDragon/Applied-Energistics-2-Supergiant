@@ -42,7 +42,7 @@ final class StarmapTransfers {
     }
 
     List<PatternContainer> targets(IGrid grid, ItemStack encoded, IPatternDetails details) {
-        return StarmapTargets.available(grid, menu.getPlayer(), encoded, details);
+        return StarmapTargets.available(grid, menu.getPlayer(), encoded, details).collect(ObjectArrayList.toList());
     }
 
     Result upload(IGrid grid, ItemStack encoded, IPatternDetails details, @Nullable PatternContainer selected) {
@@ -50,25 +50,24 @@ final class StarmapTransfers {
             && grid.getCraftingService().isKnownPattern(details.getDefinition())) {
             return Result.failed("duplicate");
         }
-        List<PatternContainer> available = targets(grid, encoded, details);
-        PatternContainer destination = null;
-        for (var provider : available) {
-            if (selected == null || selected == provider) {
-                destination = provider;
-                break;
-            }
-        }
-        if (destination == null) return Result.failed("no_target");
+        var available = StarmapTargets.available(grid, menu.getPlayer(), encoded, details)
+            .filter(provider -> selected == null || selected == provider).iterator();
+        if (!available.hasNext()) return Result.failed("no_target");
         if (withdrawBlanks(grid, 1) == 0) return Result.failed("no_blank");
 
         boolean uploaded = false;
         try {
-            uploaded = destination.getGrid() == grid && !destination.isReadOnly()
-                && StarmapTargets.insert(destination, withCount(encoded, 1));
+            do {
+                var destination = available.next();
+                if (destination.getGrid() == grid && StarmapTargets.insert(destination, encoded)) {
+                    uploaded = true;
+                    return Result.delivered(1);
+                }
+            } while (available.hasNext());
+            return Result.failed("no_target");
         } finally {
             if (!uploaded) returnBlanks(grid, 1);
         }
-        return uploaded ? Result.delivered(1) : Result.failed("no_target");
     }
 
     Result take(IGrid grid, ItemStack encoded, boolean shift) {

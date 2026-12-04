@@ -82,7 +82,7 @@ public final class StarmapEditorPanels {
 
     private final ProviderSelectionOverlay<?> picker;
     private final Minecraft mc = Minecraft.getMinecraft();
-    private final PatternUploadButton uploadButton = new PatternUploadButton(this::upload);
+    private final PatternUploadButton uploadButton;
     private boolean uploadPressed;
     private final ContainerStarmap container;
     private final BiConsumer<String, NBTTagCompound> send;
@@ -110,6 +110,8 @@ public final class StarmapEditorPanels {
     public StarmapEditorPanels(
             GuiStarmap screen, Consumer<AEItemKey> locate) {
         this.screen = screen;
+        uploadButton = new PatternUploadButton(this::upload,
+            () -> form != null && StarmapEncoders.PROCESSING.equals(form.type()));
         var container = screen.getContainer();
         picker = new ProviderSelectionOverlay<>(screen);
 

@@ -21,7 +21,7 @@ import ae2.util.inv.FilteredInternalInventory;
 import ae2.util.inv.filter.IAEItemFilter;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
@@ -148,32 +148,34 @@ public final class PatternProviderUploadService {
             return List.of();
         }
 
-        Set<ProviderReference> mappedReferenceSet = new ObjectLinkedOpenHashSet<>(mappedReferences);
-        List<PatternContainer> uploadTargets = new ObjectArrayList<>();
-        ActivePatternProviderDirectory directory = grid.getService(ActivePatternProviderDirectory.class);
-        for (ProviderDescriptor descriptor : directory.getSelectableProviderDescriptors()) {
-            ProviderReference reference = descriptor.reference();
-            PatternContainer container = directory.resolveSelectableProvider(descriptor.providerKey());
-            if (reference != null && mappedReferenceSet.contains(reference) && descriptor.emptySlots() > 0
-                && container != null) {
-                uploadTargets.add(container);
-            }
-        }
-        return Collections.unmodifiableList(uploadTargets);
+        return processingUploadCandidates(grid, mappedReferences, false);
     }
 
-    /** Mapped destinations first, followed by the remaining providers in terminal order. */
     public static Iterable<PatternContainer> processingUploadCandidates(IGrid grid, World world, @Nullable String category) {
-        var candidates = new ReferenceLinkedOpenHashSet<PatternContainer>();
-        if (category != null && !category.isEmpty() && PatternProviderMappingData.isMappingEnabled()) {
-            candidates.addAll(findProcessingPatternUploadTargets(PatternProviderMappingData.get(world), grid, category));
-        }
+        var mappings = category != null && !category.isEmpty() && PatternProviderMappingData.isMappingEnabled()
+            ? PatternProviderMappingData.get(world).getReferences(category) : List.<ProviderReference>of();
+        return processingUploadCandidates(grid, mappings, true);
+    }
+
+    private static List<PatternContainer> processingUploadCandidates(IGrid grid, List<ProviderReference> mappings,
+                                                                      boolean includeUnmapped) {
+        Set<ProviderReference> exact = mappings.isEmpty() ? Collections.emptySet() : new ObjectOpenHashSet<>(mappings);
+        var preferred = new ObjectArrayList<PatternContainer>();
+        var fallback = new ObjectArrayList<PatternContainer>();
         var directory = grid.getService(ActivePatternProviderDirectory.class);
-        for (var descriptor : directory.getSelectableProviderDescriptors()) {
+        var descriptors = directory.getSelectableProviderDescriptors();
+        for (int i = 0; i < descriptors.size(); i++) {
+            var descriptor = descriptors.get(i);
+            if (descriptor.emptySlots() == 0) continue;
+            boolean mapped = descriptor.reference() != null && exact.contains(descriptor.reference());
+            if (!mapped && !includeUnmapped) continue;
             var provider = directory.resolveSelectableProvider(descriptor.providerKey());
-            if (provider != null) candidates.add(provider);
+            if (provider != null && !provider.isReadOnly()) {
+                (mapped ? preferred : fallback).add(provider);
+            }
         }
-        return candidates;
+        preferred.addAll(fallback);
+        return Collections.unmodifiableList(preferred);
     }
 
     private record ProviderMappingReplacement(ProviderReference reference, List<String> recipeTypes) {
@@ -581,6 +583,10 @@ public final class PatternProviderUploadService {
                 throw new IllegalStateException("Cannot commit an unsuccessful provider upload preparation");
             }
             return Objects.requireNonNull(this.targetSlot, "targetSlot").addItems(this.encodedPattern.copy()).isEmpty();
+        }
+
+        boolean containsUploadedPattern() {
+            return this.targetSlot != null && ItemStack.areItemStacksEqual(this.targetSlot.getStackInSlot(0), this.encodedPattern);
         }
 
         public void restoreTargetSlot() {
