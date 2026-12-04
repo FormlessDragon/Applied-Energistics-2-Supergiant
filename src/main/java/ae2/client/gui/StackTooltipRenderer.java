@@ -5,13 +5,13 @@ import ae2.api.stacks.AmountFormat;
 import ae2.api.stacks.GenericStack;
 import ae2.api.storage.cells.IStackTooltipDataProvider;
 import ae2.client.gui.me.common.StackSizeRenderer;
+import ae2.core.AEConfig;
 import ae2.core.localization.GuiText;
 import ae2.integration.Integrations;
 import ae2.items.misc.GenericResourcePackageItem;
 import ae2.items.storage.StorageCellTooltipComponent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.RenderItem;
@@ -29,18 +29,15 @@ import java.util.List;
 @SideOnly(Side.CLIENT)
 public class StackTooltipRenderer {
     public static final StackTooltipRenderer INSTANCE = new StackTooltipRenderer();
-    private static final float TOOLTIP_IMAGE_Z_LEVEL = 600.0F;
-    private static final float TOOLTIP_CONTENT_TEXT_Z_LEVEL = 700.0F;
+    private static final float TOOLTIP_IMAGE_Z_LEVEL = GuiRenderLayers.TOOLTIP_IMAGE;
+    private static final float TOOLTIP_CONTENT_TEXT_Z_LEVEL = GuiRenderLayers.TOOLTIP_IMAGE_TEXT;
 
     private static final char SECTION_SIGN = 167;
     private static final String RESERVED_LINE_PREFIX = new String(
         new char[]{SECTION_SIGN, '0', SECTION_SIGN, 'r', SECTION_SIGN, '0', SECTION_SIGN, 'r'});
-    private static final int ROW_HEIGHT = 17;
+    private static final int ROW_HEIGHT = TooltipImageLayout.ROW_HEIGHT;
     private static final int SLOT_STEP = 17;
-    private static final int ELLIPSIS_WIDTH = 10;
     private static final int UPGRADES_LABEL_GAP = 2;
-    private ItemStack lastTooltipStack = ItemStack.EMPTY;
-    private int lastReservedLineStart = -1;
 
     private StackTooltipRenderer() {
     }
@@ -55,7 +52,7 @@ public class StackTooltipRenderer {
         if (!data.content().isEmpty()) {
             int contentWidth = data.content().size() * SLOT_STEP;
             if (data.hasMoreContent()) {
-                contentWidth += ELLIPSIS_WIDTH;
+                contentWidth += getEllipsisWidth(font);
             }
             width = Math.max(width, contentWidth);
         }
@@ -86,40 +83,37 @@ public class StackTooltipRenderer {
         return RESERVED_LINE_PREFIX + createSpacer(font, width);
     }
 
-    private static int findReservedLineStart(List<String> tooltipLines) {
-        for (int i = 0; i < tooltipLines.size(); i++) {
-            if (isReservedTooltipLine(tooltipLines.get(i))) {
-                return i;
-            }
-        }
-        return -1;
+    private static int getEllipsisWidth(FontRenderer font) {
+        return Math.max(1, font.getStringWidth("...") + 2);
     }
 
     public static boolean isReservedTooltipLine(String line) {
         return line != null && line.contains(RESERVED_LINE_PREFIX);
     }
 
-    private static void renderContentRow(Minecraft minecraft, FontRenderer font, int x, int y,
+    private static void renderContentRow(Minecraft minecraft, FontRenderer font, TooltipImageLayout layout,
                                          StorageCellTooltipComponent data) {
-        int xOffset = 0;
-        for (var stack : data.content()) {
-            AEKeyRendering.drawInGui(minecraft, x + xOffset, y, stack.what());
-            xOffset += SLOT_STEP;
+        for (int i = 0; i < data.content().size(); i++) {
+            AEKeyRendering.drawInGui(minecraft, layout.cellX(i), layout.cellY(i), data.content().get(i).what());
         }
 
         GlStateManager.pushMatrix();
         try {
             GlStateManager.translate(0.0F, 0.0F, TOOLTIP_CONTENT_TEXT_Z_LEVEL - TOOLTIP_IMAGE_Z_LEVEL);
             if (data.hasMoreContent()) {
-                font.drawStringWithShadow("...", x + xOffset + 2, y + 2, 0xFFFFFF);
+                int index = data.content().size();
+                int moreWidth = getEllipsisWidth(font);
+                font.drawStringWithShadow("...", layout.moreX(index, moreWidth) + 2,
+                    layout.moreY(index, moreWidth) + 2, 0xFFFFFF);
             }
 
             if (data.showAmounts()) {
-                xOffset = 0;
-                for (var stack : data.content()) {
-                    var amount = stack.what().formatAmount(stack.amount(), AmountFormat.SLOT);
-                    StackSizeRenderer.renderSizeLabel(font, x + xOffset, y, amount, false);
-                    xOffset += SLOT_STEP;
+                boolean useLargeFonts = AEConfig.instance().isUseLargeFonts();
+                AmountFormat format = useLargeFonts ? AmountFormat.SLOT_LARGE_FONT : AmountFormat.SLOT;
+                for (int i = 0; i < data.content().size(); i++) {
+                    var stack = data.content().get(i);
+                    var amount = stack.what().formatAmount(stack.amount(), format);
+                    StackSizeRenderer.renderSizeLabel(font, layout.cellX(i), layout.cellY(i), amount, useLargeFonts);
                 }
             }
         } finally {
@@ -162,8 +156,6 @@ public class StackTooltipRenderer {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void appendTooltipRows(ItemTooltipEvent event) {
         var stack = event.getItemStack();
-        this.lastTooltipStack = stack.copy();
-        this.lastReservedLineStart = -1;
 
         var unwrapped = GenericStack.unwrapItemStack(stack);
         if (unwrapped != null && !(stack.getItem() instanceof GenericResourcePackageItem)) {
@@ -188,7 +180,6 @@ public class StackTooltipRenderer {
         var font = Minecraft.getMinecraft().fontRenderer;
         String spacer = createReservedLine(font, getWidth(data, font));
         int lineCount = getReservedLineCount(data);
-        this.lastReservedLineStart = event.getToolTip().size();
         for (int i = 0; i < lineCount; i++) {
             event.getToolTip().add(spacer);
         }
@@ -197,15 +188,8 @@ public class StackTooltipRenderer {
 
     @SubscribeEvent
     public void drawTooltipImage(RenderTooltipEvent.PostText event) {
-        GuiScreen currentScreen = Minecraft.getMinecraft().currentScreen;
-        if (currentScreen instanceof AEBaseGui<?> gui) {
-            if (gui.isTooltipForHoveredSlot(event.getStack())) {
-                return;
-            }
-        }
-
-        drawTooltipImage(Minecraft.getMinecraft(), event.getFontRenderer(), event.getStack(), event.getX(), event.getY(),
-            event.getHeight(), event.getLines());
+        TooltipImageLayout layout = TooltipImageLayout.vanilla(event.getX(), event.getY(), event.getWidth(), event.getLines());
+        if (layout != null) drawTooltipImage(Minecraft.getMinecraft(), event.getFontRenderer(), event.getStack(), layout);
     }
 
     private static void setBlend(boolean enabled) {
@@ -250,6 +234,12 @@ public class StackTooltipRenderer {
 
     public void drawTooltipImage(Minecraft minecraft, FontRenderer font, ItemStack stack, int tooltipX, int tooltipY,
                                  int tooltipHeight, List<String> tooltipLines) {
+        TooltipImageLayout layout = TooltipImageLayout.vanilla(tooltipX, tooltipY,
+            tooltipLines.stream().mapToInt(font::getStringWidth).max().orElse(16), tooltipLines);
+        if (layout != null) drawTooltipImage(minecraft, font, stack, layout);
+    }
+
+    private void drawTooltipImage(Minecraft minecraft, FontRenderer font, ItemStack stack, TooltipImageLayout layout) {
         if (stack.isEmpty() || !(stack.getItem() instanceof IStackTooltipDataProvider provider)) {
             return;
         }
@@ -259,13 +249,6 @@ public class StackTooltipRenderer {
             return;
         }
 
-        int reservedLineStart = tooltipLines != null ? findReservedLineStart(tooltipLines) : -1;
-        if (reservedLineStart < 0 && ItemStack.areItemStacksEqual(this.lastTooltipStack, stack)) {
-            reservedLineStart = this.lastReservedLineStart;
-        }
-        int y = reservedLineStart >= 0
-            ? tooltipY + reservedLineStart * 10 + 2
-            : tooltipY + tooltipHeight - getReservedLineCount(data) * 10 + 2;
         TooltipGlState previousGlState = TooltipGlState.capture();
         var renderItem = minecraft.getRenderItem();
         float previousRenderItemZLevel = renderItem.zLevel;
@@ -280,11 +263,24 @@ public class StackTooltipRenderer {
             renderItem.zLevel = 0.0F;
 
             if (!data.content().isEmpty()) {
-                renderContentRow(minecraft, font, tooltipX, y, data);
-                y += ROW_HEIGHT;
+                renderContentRow(minecraft, font, layout, data);
             }
             if (!data.upgrades().isEmpty()) {
-                renderUpgradesRow(renderItem, font, tooltipX, y, data);
+                int y = data.content().isEmpty() ? layout.y()
+                    : layout.y() + layout.contentHeight(data.content().size(),
+                        data.hasMoreContent() ? getEllipsisWidth(font) : 0);
+                int rowWidth = font.getStringWidth(getUpgradesLabel()) + UPGRADES_LABEL_GAP
+                    + data.upgrades().size() * SLOT_STEP;
+                float scale = Math.min(1.0F, layout.width() / (float) Math.max(1, rowWidth));
+                GlStateManager.pushMatrix();
+                try {
+                    GlStateManager.translate(layout.x(), y, 0);
+                    // Only X/Y scale: the shared depth budget must stay independent of tooltip width.
+                    GlStateManager.scale(scale, scale, 1);
+                    renderUpgradesRow(renderItem, font, 0, 0, data);
+                } finally {
+                    GlStateManager.popMatrix();
+                }
             }
         } finally {
             renderItem.zLevel = previousRenderItemZLevel;

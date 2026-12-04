@@ -18,6 +18,7 @@
 
 package ae2.client.gui.me.common;
 
+import ae2.client.gui.GuiRenderLayers;
 import ae2.core.AEConfig;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.renderer.GlStateManager;
@@ -57,11 +58,12 @@ public class StackSizeRenderer {
         final float scaleFactor = largeFonts ? 0.85f : 0.666f;
 
         GlStateManager.pushMatrix();
-        GlStateManager.translate(0, 0, 200);
+        GlStateManager.translate(0, 0, GuiRenderLayers.ITEM_AMOUNT);
         GlStateManager.scale(scaleFactor, scaleFactor, scaleFactor);
 
         renderSizeLabelInternal(fontRenderer, xPos, yPos, text, largeFonts);
 
         GlStateManager.popMatrix();
     }
+
 }
