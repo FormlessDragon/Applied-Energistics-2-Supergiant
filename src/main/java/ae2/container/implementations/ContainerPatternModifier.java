@@ -1,10 +1,8 @@
 package ae2.container.implementations;
 
-import ae2.api.inventories.InternalInventory;
 import ae2.api.crafting.PatternDetailsHelper;
+import ae2.api.inventories.InternalInventory;
 import ae2.api.stacks.AEItemKey;
-import ae2.starmap.StarmapGrid;
-import ae2.me.service.CraftingService;
 import ae2.container.AEBaseContainer;
 import ae2.container.SlotSemantic;
 import ae2.container.SlotSemantics;
@@ -20,6 +18,8 @@ import ae2.helpers.patternprovider.PatternProviderCapacity;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.items.contents.PatternModifierGuiHost;
 import ae2.items.tools.PatternModifierItem;
+import ae2.me.service.CraftingService;
+import ae2.starmap.StarmapGrid;
 import it.unimi.dsi.fastutil.shorts.ShortSet;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
@@ -213,8 +213,12 @@ public class ContainerPatternModifier extends AEBaseContainer {
     }
 
     public void replace() {
+        replace(false);
+    }
+
+    public void replace(boolean matchAmount) {
         if (isClientSide()) {
-            sendClientAction(ACTION_REPLACE);
+            sendClientAction(ACTION_REPLACE, matchAmount);
             return;
         }
 
@@ -222,7 +226,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
         ItemStack replaceWith = this.host.getReplaceInventory().getStackInSlot(1);
         forEachPatternSlot(slot -> setPatternStackForOperation(slot,
             PatternModifierLogic.replace(getPatternStackForOperation(slot), getPlayer().world, replaceTarget,
-                replaceWith)));
+                replaceWith, matchAmount)));
     }
 
     public void setCraftingProperty(PatternModifierLogic.CraftingProperty property, boolean value) {
@@ -326,7 +330,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
         registerClientAction(ACTION_SET_PAGE, Integer.class, this::setPage);
         registerClientAction(ACTION_CLEAR, this::clearPatterns);
         registerClientAction(ACTION_CLONE, this::clonePattern);
-        registerClientAction(ACTION_REPLACE, this::replace);
+        registerClientAction(ACTION_REPLACE, Boolean.class, this::replace);
         registerClientAction(ACTION_MULTIPLY_2, () -> modifyAmounts(2, false));
         registerClientAction(ACTION_MULTIPLY_3, () -> modifyAmounts(3, false));
         registerClientAction(ACTION_MULTIPLY_5, () -> modifyAmounts(5, false));

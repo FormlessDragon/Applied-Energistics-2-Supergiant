@@ -2,18 +2,18 @@ package ae2.client.gui.starmap;
 
 import ae2.api.client.AEKeyRendering;
 import ae2.api.stacks.AmountFormat;
+import ae2.client.gui.style.GuiStyleManager;
+import ae2.client.gui.widgets.AETextField;
+import ae2.core.localization.GuiText;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
-import ae2.client.gui.widgets.AETextField;
-import ae2.client.gui.style.GuiStyleManager;
-import ae2.core.localization.GuiText;
-import net.minecraft.util.text.ITextComponent;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
@@ -79,12 +79,12 @@ public final class StarmapControls {
                           StarmapChart chart, BiConsumer<String, NBTTagCompound> send, Runnable closeEditor) {
         this.chart = chart;
         this.closeEditor = closeEditor;
-        modifier = new StarmapModifierPanel(screen, chart, args -> send.accept("modifySelection", args));
         this.setFilter = setFilter;
         this.toggleJei = toggleJei;
         this.setSearch = setSearch;
         this.send = send;
         var style = GuiStyleManager.loadStyleDoc("/screens/terminals/terminal.json");
+        modifier = new StarmapModifierPanel(screen, chart, style, args -> send.accept("modifySelection", args));
         for (int i = 0; i < searches.length; i++) {
             var search = new AETextField(style, font, 0, 0, FIELD_WIDTH, 12);
             search.setPlaceholder(tr(i == 0 ? "input" : "output"));
@@ -419,6 +419,7 @@ public final class StarmapControls {
         int x = mouseX / SCALE;
         int y = mouseY / SCALE;
         if (modifier.isOpen() && modifier.bounds().contains(x, y)) { modifier.click(x, y, button); return true; }
+        if (modifier.isOpen()) modifier.blur();
         for (int i = 0; i < selectionButtons.length; i++) {
             if (!selectionButtons[i].contains(x, y)) continue;
             if (button == 0) {
@@ -493,6 +494,7 @@ public final class StarmapControls {
     }
 
     public boolean key(char typed, int key) {
+        if (modifier.key(typed, key)) return true;
         if (key == Keyboard.KEY_ESCAPE && resultsOpen) {
             resultsOpen = false;
             return true;
@@ -531,10 +533,11 @@ public final class StarmapControls {
     public void tick() {
         updateResultBounds();
         for (var field : searches) field.updateCursorCounter();
+        if (modifier.typing()) modifier.tick();
     }
 
     public boolean isTyping() {
-        return searches[0].isFocused() || searches[1].isFocused();
+        return modifier.typing() || searches[0].isFocused() || searches[1].isFocused();
     }
 
     public void blurSearch() {
@@ -591,13 +594,9 @@ public final class StarmapControls {
         int x = mouseX / SCALE;
         int y = mouseY / SCALE;
         if (modifier.isOpen() && modifier.bounds().contains(x, y)) {
-            var item = modifier.ingredientAt(x, y);
-            if (item == null) return ObjectLists.emptyList();
-            var lines = new ObjectArrayList<String>();
-            for (var line : AEKeyRendering.getTooltip(item)) lines.add(line.getFormattedText());
-            return lines;
+            return modifier.tooltip(x, y);
         }
-        if (selectionButtons[1].contains(x, y)) return ObjectLists.singleton(tr("allVisible"));
+        if (selectionButtons[1].contains(x, y)) return ObjectLists.singleton(tr(chart.searching() ? "allMatches" : "allVisible"));
         if (jeiButton.contains(x, y)) return ObjectLists.singleton(tr("jei.tip"));
         if (helpButton.contains(x, y)) return ObjectLists.singleton(tr("help"));
         if (chart.hasMatches()) {

@@ -130,7 +130,11 @@ class StarmapChartTest {
         var apple = chart.find(key(Items.BOOK), false);
         var unrelated = chart.find(key(Items.MAP), false);
         double originalX = producer.x, originalY = producer.y;
+        chart.selectVisible();
+        assertEquals(3, chart.selectionSize());
         chart.setSearch("&minecraft:coal", "*apple|*potato");
+        chart.selectVisible();
+        assertArrayEquals(new int[]{7}, chart.selectedIds());
         assertEquals(1, chart.matchCount());
         assertTrue(unrelated.visible());
         chart.toggleSearchMode();
@@ -138,9 +142,9 @@ class StarmapChartTest {
         assertTrue(apple.visible());
         assertFalse(unrelated.visible());
         assertFalse(chart.findMaterial(key(Items.FEATHER)).visible());
-        chart.selectVisible();
-        assertEquals(2, chart.selectionSize());
         chart.toggleSelected(producer);
+        assertEquals(2, chart.selectionSize());
+        chart.selectVisible();
         assertArrayEquals(new int[]{7}, chart.selectedIds());
         chart.setSearch("", "*apple");
         assertFalse(producer.visible());
@@ -150,6 +154,8 @@ class StarmapChartTest {
         chart.setSearch("&nothing_here", "");
         assertEquals(0, chart.matchCount());
         assertFalse(apple.visible());
+        chart.selectVisible();
+        assertEquals(0, chart.selectionSize());
         chart.setSearch("", "");
         assertTrue(unrelated.visible());
         assertEquals(originalX, producer.x);

@@ -23,7 +23,7 @@ import java.util.List;
 
 /** The dispatcher's inventory uses the real container slots and vanilla's pickup/drag/quick-move state machine. */
 public final class StarmapInventoryPanel extends GuiContainer {
-    private static final float SCALE = StarmapViewport.PANEL_SCALE;
+    private float scale = StarmapViewport.PANEL_SCALE;
     private static final int SLOT_X = 8;
     private static final int SLOT_Y = 21;
     private static final int HOTBAR_Y = SLOT_Y + 58;
@@ -52,10 +52,15 @@ public final class StarmapInventoryPanel extends GuiContainer {
     }
 
     public void layout(int virtualWidth, int virtualHeight, float progress) {
-        int w = Math.round(WIDTH * SCALE);
-        int h = Math.round(HEIGHT * SCALE);
+        int w = Math.round(WIDTH * scale);
+        int h = Math.round(HEIGHT * scale);
         int y = virtualHeight - Math.round((h + 62) * MathHelper.clamp(progress, 0F, 1F));
         area.setBounds((virtualWidth - w) / 2, y, w, h);
+    }
+
+    void layoutGrid(int x, int y) {
+        scale = 1;
+        area.setBounds(x - SLOT_X + 1, y - SLOT_Y + 1, WIDTH, HEIGHT);
     }
 
     public Rectangle bounds() {
@@ -63,11 +68,11 @@ public final class StarmapInventoryPanel extends GuiContainer {
     }
 
     private int localX(int virtualX) {
-        return StarmapViewport.panelCoordinate(virtualX - area.x);
+        return (int) Math.floor((virtualX - area.x) / (double) scale);
     }
 
     private int localY(int virtualY) {
-        return StarmapViewport.panelCoordinate(virtualY - area.y);
+        return (int) Math.floor((virtualY - area.y) / (double) scale);
     }
 
     private static int rowY(int row) {
@@ -106,6 +111,10 @@ public final class StarmapInventoryPanel extends GuiContainer {
     }
 
     public void draw(int virtualX, int virtualY) {
+        draw(virtualX, virtualY, true);
+    }
+
+    void draw(int virtualX, int virtualY, boolean drawBackground) {
         if (area.isEmpty()) return;
         int x = localX(virtualX);
         int y = localY(virtualY);
@@ -113,10 +122,10 @@ public final class StarmapInventoryPanel extends GuiContainer {
         GlStateManager.pushMatrix();
         try {
             GlStateManager.translate(area.x, area.y, 0);
-            GlStateManager.scale(SCALE, SCALE, 1);
+            GlStateManager.scale(scale, scale, 1);
             RenderHelper.disableStandardItemLighting();
             GlStateManager.disableDepth();
-            drawGuiContainerBackgroundLayer(0, x, y);
+            if (drawBackground) drawGuiContainerBackgroundLayer(0, x, y);
             RenderHelper.enableGUIStandardItemLighting();
             GlStateManager.enableRescaleNormal();
             OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240F, 240F);

@@ -1176,8 +1176,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
-        this.drag_click.clear();
-        this.drag_click_sent.clear();
+        resetSlotDrag();
         Point mousePos = getMousePoint(mouseX, mouseY);
 
         if (handleSelectionPopupMouseClicked(mouseX, mouseY)) {
@@ -1222,13 +1221,17 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         super.mouseClicked(mouseX, mouseY, mouseButton);
     }
 
+    protected final void resetSlotDrag() {
+        this.drag_click.clear();
+        this.drag_click_sent.clear();
+    }
+
     protected final boolean handleSelectionPopupMouseClicked(int mouseX, int mouseY) {
         if (this.activeSelectionPopup == null) {
             return false;
         }
 
-        this.drag_click.clear();
-        this.drag_click_sent.clear();
+        resetSlotDrag();
         Point mousePos = getMousePoint(mouseX, mouseY);
         GridSelectionPopup<?> popup = this.activeSelectionPopup;
         closeSelectionPopup();

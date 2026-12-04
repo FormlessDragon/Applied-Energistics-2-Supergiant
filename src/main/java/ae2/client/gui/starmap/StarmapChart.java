@@ -742,7 +742,8 @@ public final class StarmapChart {
     }
 
     boolean resultsOnly() { return resultsOnly; }
-    private boolean compact() { return resultsOnly && (!inputSearch.isEmpty() || !outputSearch.isEmpty()); }
+    boolean searching() { return !inputSearch.isEmpty() || !outputSearch.isEmpty(); }
+    private boolean compact() { return resultsOnly && searching(); }
 
     void toggleSearchMode() {
         boolean wasCompact = compact();
@@ -855,6 +856,11 @@ public final class StarmapChart {
     }
 
     void selectVisible() {
+        if (searching()) {
+            selection.clear();
+            for (var match : matches) selection.add(match.rowId);
+            return;
+        }
         for (var n : nodes) if (n.visible && !n.material() && !n.inactive()) selection.add(n.rowId);
     }
 

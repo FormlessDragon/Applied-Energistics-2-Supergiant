@@ -5,11 +5,12 @@ import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.parts.IPartHost;
 import ae2.api.parts.SelectedPart;
-import ae2.api.stacks.GenericStack;
 import ae2.core.definitions.AEItems;
 import ae2.core.gui.locator.ItemGuiHostLocator;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.items.tools.PatternModifierItem;
+import ae2.util.ConfigGuiInventory;
+import ae2.util.ConfigInventory;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.InternalInventoryHost;
 import ae2.util.inv.filter.IAEItemFilter;
@@ -37,8 +38,10 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
         new AppEngInternalInventory(this, PatternModifierItem.BLANK_PATTERN_SLOTS, 64, PatternFilter.BLANK);
     private final AppEngInternalInventory clonePatternInventory =
         new AppEngInternalInventory(this, 1, 1, PatternFilter.ENCODED);
-    private final AppEngInternalInventory replaceInventory =
-        new AppEngInternalInventory(this, 2, 1, PatternFilter.ANY_FILTER);
+    private final ConfigGuiInventory replaceInventory = ConfigInventory.configStacks(2)
+        .allowOverstacking(true).changeListener(() -> {
+            if (!isClientSide()) writeInventories();
+        }).build().createGuiWrapper();
     @Nullable
     private final PatternProviderLogicHost patternProvider;
 
@@ -87,7 +90,7 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
         return this.clonePatternInventory;
     }
 
-    public AppEngInternalInventory getReplaceInventory() {
+    public ConfigGuiInventory getReplaceInventory() {
         return this.replaceInventory;
     }
 
@@ -121,7 +124,13 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
         this.targetInventory.readFromNBT(tag, TARGET_INVENTORY_TAG);
         this.blankPatternInventory.readFromNBT(tag, BLANK_PATTERN_INVENTORY_TAG);
         this.clonePatternInventory.readFromNBT(tag, CLONE_PATTERN_INVENTORY_TAG);
-        this.replaceInventory.readFromNBT(tag, REPLACE_INVENTORY_TAG);
+        if (tag.hasKey(REPLACE_INVENTORY_TAG)) {
+            var oldMarks = new AppEngInternalInventory(2);
+            oldMarks.readFromNBT(tag, REPLACE_INVENTORY_TAG);
+            for (int i = 0; i < oldMarks.size(); i++) replaceInventory.setItemDirect(i, oldMarks.getStackInSlot(i));
+        } else {
+            replaceInventory.getDelegate().readFromChildTag(tag, "replaceStacks");
+        }
     }
 
     private void writeInventories() {
@@ -140,7 +149,8 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
         this.targetInventory.writeToNBT(tag, TARGET_INVENTORY_TAG);
         this.blankPatternInventory.writeToNBT(tag, BLANK_PATTERN_INVENTORY_TAG);
         this.clonePatternInventory.writeToNBT(tag, CLONE_PATTERN_INVENTORY_TAG);
-        this.replaceInventory.writeToNBT(tag, REPLACE_INVENTORY_TAG);
+        tag.removeTag(REPLACE_INVENTORY_TAG);
+        replaceInventory.getDelegate().writeToChildTag(tag, "replaceStacks");
     }
 
     private enum PatternFilter implements IAEItemFilter {
@@ -154,12 +164,6 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
             @Override
             public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
                 return AEItems.BLANK_PATTERN.is(stack);
-            }
-        },
-        ANY_FILTER {
-            @Override
-            public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-                return stack.isEmpty() || GenericStack.unwrapItemStack(stack) == null;
             }
         }
     }

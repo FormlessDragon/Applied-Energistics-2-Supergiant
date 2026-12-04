@@ -1,6 +1,7 @@
 package ae2.integration.modules.hei;
 
 import ae2.api.stacks.GenericStack;
+import ae2.integration.modules.hei.target.FakeSlotTarget;
 import ae2.client.gui.starmap.GuiStarmap;
 import ae2.client.gui.style.Blitter;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -62,6 +63,7 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
         if (!screen.jeiEnabled()) return ObjectLists.emptyList();
         GenericStack stack = GenericIngredientHelper.ingredientToStack(ingredient);
         if (stack == null) return ObjectLists.emptyList();
+        if (doStart) HeiPlugin.GUI_HANDLER.beginGhost(ingredient);
         // A drag may begin while the editor is sliding, or before Minecraft changes GUI scale.
         // All targets in this drag share one updated bounds list per rendered frame.
         class SlotBounds {
@@ -91,7 +93,10 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
                     var value = GenericIngredientHelper.ingredientToStack(dropped);
                     var slot = getArea();
                     if (screen.jeiEnabled() && value != null && !slot.isEmpty()) {
-                        screen.acceptGhost(slot.x + slot.width / 2, slot.y + slot.height / 2, value);
+                        int x = slot.x + slot.width / 2, y = slot.y + slot.height / 2;
+                        var mark = screen.replacementMarkAt(x, y);
+                        if (mark != null) new FakeSlotTarget<I>(screen, mark).accept(dropped);
+                        else screen.acceptGhost(x, y, value);
                     }
                 }
             });
@@ -101,6 +106,7 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
 
     @Override
     public void onComplete() {
+        HeiPlugin.GUI_HANDLER.onComplete();
     }
 
     /** Called after the chart and before the panels, with the vanilla GUI matrix. */

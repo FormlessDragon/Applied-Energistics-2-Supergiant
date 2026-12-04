@@ -65,12 +65,14 @@ public final class AEGuiHandler implements IAdvancedGuiHandler<AEBaseGui<?>>, IG
     @NotNull
     @Override
     public <I> List<Target<I>> getTargets(@NotNull AEBaseGui<?> gui, @NotNull I ingredient, boolean doStart) {
-        if (doStart) {
-            this.currentGhostIngredient = ingredient;
-            this.currentGhostMouseButton = -1;
-            updateCurrentGhostMouseButton();
-        }
+        if (doStart) beginGhost(ingredient);
         return getTargetsForIngredient(gui, ingredient);
+    }
+
+    void beginGhost(Object ingredient) {
+        this.currentGhostIngredient = ingredient;
+        this.currentGhostMouseButton = -1;
+        updateCurrentGhostMouseButton();
     }
 
     @Override

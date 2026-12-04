@@ -9,22 +9,26 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.starmap.StarmapEncoders;
 import ae2.api.starmap.StarmapPatternForm;
 import ae2.container.GuiIds;
+import ae2.container.implementations.ContainerPatternModifier;
 import ae2.container.me.patternencode.ContainerProviderSelection;
 import ae2.container.me.patternencode.PatternProviderUploadService.ProcessingPatternUploadPreparation;
 import ae2.container.me.patternencode.PatternProviderUploadService.ProcessingPatternUploadResult;
 import ae2.container.me.patternencode.ProviderSelectionSession;
-import ae2.crafting.pattern.AEProcessingPattern;
-import ae2.me.service.ActivePatternProviderDirectory.ProviderDescriptor;
-import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
+import ae2.container.slot.FakeSlot;
 import ae2.core.AELog;
 import ae2.core.network.StarmapWindowMessage;
 import ae2.core.network.clientbound.StarmapUpdatePacket;
 import ae2.core.network.serverbound.StarmapCommandPacket;
+import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.me.service.ActivePatternProviderDirectory.ProviderDescriptor;
+import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.CraftingService;
 import ae2.starmap.StarmapGrid;
 import ae2.tile.crafting.TilePatternStarmapDispatcher;
+import ae2.util.ConfigGuiInventory;
+import ae2.util.ConfigInventory;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
@@ -50,6 +54,8 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     public final StarmapWindowMessage.Assembler incomingStarmap = new StarmapWindowMessage.Assembler();
     private final TilePatternStarmapDispatcher device;
     private final StarmapTransfers transfers;
+    private final ConfigGuiInventory replaceMarks = ConfigInventory.configStacks(2)
+        .allowOverstacking(true).build().createGuiWrapper();
 
     private long connection;
     private long editorToken;
@@ -87,6 +93,8 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         this.transfers = new StarmapTransfers(this);
         initProviderSelection(new DispatcherProviderHost());
         registerProviderSelectionActions();
+        addSlot(new FakeSlot(replaceMarks, 0, 0, 0), ContainerPatternModifier.PATTERN_MODIFIER_REPLACE_TARGET);
+        addSlot(new FakeSlot(replaceMarks, 1, 0, 0), ContainerPatternModifier.PATTERN_MODIFIER_REPLACE_WITH);
     }
 
     // Client-side import preference shared by the embedded editor and its JEI transfer handler.
@@ -465,7 +473,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             switch (action) {
                 case "modifySelection" -> {
                     var result = ((CraftingService) grid.getCraftingService()).batchPatternChanges(() ->
-                        StarmapBatchModifier.apply(args, sessionRows, device, grid, index, transfers, getPlayer().world));
+                        StarmapBatchModifier.apply(args, sessionRows, device, grid, index, transfers, getPlayer().world, replaceMarks));
                     report("batch", result);
                 }
                 case "detail", "edit", "extract", "remove" -> nodeAction(action, args, grid, index);
