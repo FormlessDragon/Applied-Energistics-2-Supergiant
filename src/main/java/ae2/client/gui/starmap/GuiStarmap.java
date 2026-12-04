@@ -20,12 +20,14 @@ import net.minecraft.client.resources.I18n;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraftforge.client.event.GuiContainerEvent;
+import net.minecraftforge.client.event.GuiScreenEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.client.config.GuiUtils;
 import net.minecraftforge.fml.common.Loader;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.GL11;
 
 import java.awt.Rectangle;
 import java.io.IOException;
@@ -330,6 +332,13 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         GlStateManager.popMatrix();
 
         GuiStarmap.overlay.draw(this);
+        // The fullscreen chart renders item models into the same depth buffer as overlay items.
+        GlStateManager.depthMask(true);
+        GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
+        GlStateManager.depthFunc(GL11.GL_LEQUAL);
+        GlStateManager.enableDepth();
+        GlStateManager.color(1, 1, 1, 1);
+        MinecraftForge.EVENT_BUS.post(new GuiScreenEvent.BackgroundDrawnEvent(this));
         GlStateManager.pushMatrix();
         GlStateManager.scale(viewport.renderScale(), viewport.renderScale(), 1);
         GlStateManager.color(1, 1, 1, 1);
@@ -346,13 +355,15 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         controls.draw(x, y, chart.filter(), jeiEnabled());
         editor.drawPicker(x, y);
         GlStateManager.popMatrix();
+        restoreStateForVanillaItemRender();
         MinecraftForge.EVENT_BUS.post(new GuiContainerEvent.DrawForeground(this, guiX, guiY));
         GlStateManager.pushMatrix();
         GlStateManager.scale(viewport.renderScale(), viewport.renderScale(), 1);
         drawCursor(x, y, overlay);
         GlStateManager.popMatrix();
+        GlStateManager.enableLighting();
         GlStateManager.enableDepth();
-        GlStateManager.disableLighting();
+        RenderHelper.enableStandardItemLighting();
         GlStateManager.color(1, 1, 1, 1);
     }
 

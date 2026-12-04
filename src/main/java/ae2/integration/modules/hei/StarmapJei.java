@@ -11,8 +11,6 @@ import mezz.jei.api.gui.IGuiProperties;
 import mezz.jei.gui.overlay.IngredientListOverlay;
 import mezz.jei.gui.overlay.bookmarks.BookmarkOverlay;
 import net.minecraft.client.gui.GuiScreen;
-import net.minecraftforge.client.event.GuiScreenEvent;
-import net.minecraftforge.common.MinecraftForge;
 import ae2.mixins.hei.AccessorOverlayArea;
 import org.jetbrains.annotations.Nullable;
 
@@ -118,8 +116,6 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
                 drawArea(area(bookmarks));
             }
         }
-        // Native background event updates the real slot grid (including live exclusions), then draws it.
-        MinecraftForge.EVENT_BUS.post(new GuiScreenEvent.BackgroundDrawnEvent(screen));
     }
 
     /** Keep unhandled clicks/scrolls on empty sidebar cells from reaching the map. */
