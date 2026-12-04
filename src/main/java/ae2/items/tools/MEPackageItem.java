@@ -2,6 +2,7 @@ package ae2.items.tools;
 
 import ae2.api.parts.IPart;
 import ae2.api.parts.IPartItem;
+import ae2.api.parts.PartHelper;
 import ae2.core.localization.InGameTooltip;
 import ae2.items.AEBaseItem;
 import ae2.parts.PartPlacement;
@@ -46,30 +47,32 @@ public class MEPackageItem extends AEBaseItem {
 
         ResourceLocation blockId = getResourceLocation(tag.getString(BLOCK_ID_TAG));
         Block block = blockId == null ? null : ForgeRegistries.BLOCKS.getValue(blockId);
-        if (block == null || !MEPackingTapeItem.BLOCK_WHITELIST.contains(blockId)
-            || !world.mayPlace(block, pos, false, EnumFacing.UP, null)) {
+        if (block == null || !world.mayPlace(block, pos, false, EnumFacing.UP, null)) {
             return false;
         }
         IBlockState state = NBTUtil.readBlockState(tag.getCompoundTag(STATE_TAG));
-        if (state.getBlock() != block) {
+        if (state.getBlock() != block || !block.hasTileEntity(state)) {
             return false;
         }
         if (world.isRemote) {
             return true;
         }
+        IBlockState previousState = world.getBlockState(pos);
         if (!world.setBlockState(pos, state, 3)) {
             return false;
         }
         TileEntity tile = world.getTileEntity(pos);
-        if (tile != null) {
-            NBTTagCompound data = tag.getCompoundTag(DATA_TAG).copy();
-            data.setInteger("x", pos.getX());
-            data.setInteger("y", pos.getY());
-            data.setInteger("z", pos.getZ());
-            tile.readFromNBT(data);
-            tile.markDirty();
-            world.notifyBlockUpdate(pos, state, state, 3);
+        if (tile == null) {
+            world.setBlockState(pos, previousState, 3);
+            return false;
         }
+        NBTTagCompound data = tag.getCompoundTag(DATA_TAG).copy();
+        data.setInteger("x", pos.getX());
+        data.setInteger("y", pos.getY());
+        data.setInteger("z", pos.getZ());
+        tile.readFromNBT(data);
+        tile.markDirty();
+        world.notifyBlockUpdate(pos, state, state, 3);
         return true;
     }
 
@@ -142,7 +145,7 @@ public class MEPackageItem extends AEBaseItem {
 
             ResourceLocation itemId = getResourceLocation(tag.getString(ID_TAG));
             Item item = itemId == null ? null : ForgeRegistries.ITEMS.getValue(itemId);
-            if (!(item instanceof IPartItem<?>) || !MEPackingTapeItem.PART_WHITELIST.contains(itemId)) {
+            if (!(item instanceof IPartItem<?>)) {
                 return EnumActionResult.FAIL;
             }
             ItemStack partStack = new ItemStack(item);
@@ -151,19 +154,32 @@ public class MEPackageItem extends AEBaseItem {
             if (placement == null) {
                 return EnumActionResult.FAIL;
             }
+            if (!world.isBlockModifiable(player, placement.pos())
+                || !player.canPlayerEdit(placement.pos(), placement.side(), stack)) {
+                return EnumActionResult.FAIL;
+            }
             if (!world.isRemote) {
                 IPart restoredPart = PartPlacement.placePart(player, world, partStack, placement.pos(), placement.side());
                 if (restoredPart == null) {
                     return EnumActionResult.FAIL;
                 }
                 restoredPart.readFromNBT(tag.getCompoundTag(DATA_TAG).copy());
+                var host = PartHelper.getPartHost(world, placement.pos());
+                if (host != null) {
+                    host.markForSave();
+                    host.markForUpdate();
+                }
             }
             if (!world.isRemote && !player.capabilities.isCreativeMode) {
                 stack.shrink(1);
             }
             return EnumActionResult.SUCCESS;
         }
-        boolean success = !tag.getBoolean(IS_PART_TAG) && restoreBlock(world, pos.offset(side), tag);
+        BlockPos target = pos.offset(side);
+        if (!world.isBlockModifiable(player, target) || !player.canPlayerEdit(target, side, stack)) {
+            return EnumActionResult.FAIL;
+        }
+        boolean success = restoreBlock(world, target, tag);
         if (!success) {
             return EnumActionResult.FAIL;
         }

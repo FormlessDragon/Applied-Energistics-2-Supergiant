@@ -2,9 +2,7 @@ package ae2.items.tools;
 
 import ae2.api.parts.IPart;
 import ae2.api.parts.IPartHost;
-import ae2.core.definitions.AEBlocks;
 import ae2.core.definitions.AEItems;
-import ae2.core.definitions.AEParts;
 import ae2.items.AEBaseItem;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
@@ -23,19 +21,7 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.common.registry.ForgeRegistries;
 
-import java.util.Set;
-
 public class MEPackingTapeItem extends AEBaseItem {
-    static final Set<ResourceLocation> PART_WHITELIST = Set.of(
-        AEParts.INTERFACE.id(),
-        AEParts.PATTERN_PROVIDER.id()
-    );
-    static final Set<ResourceLocation> BLOCK_WHITELIST = Set.of(
-        AEBlocks.INTERFACE.id(),
-        AEBlocks.PATTERN_PROVIDER.id(),
-        AEBlocks.DRIVE.id()
-    );
-
     public MEPackingTapeItem() {
         setMaxStackSize(1);
         setMaxDamage(64);
@@ -49,7 +35,7 @@ public class MEPackingTapeItem extends AEBaseItem {
         }
         Item partItem = part.getPartItem().asItem();
         ResourceLocation id = ForgeRegistries.ITEMS.getKey(partItem);
-        if (id == null || !PART_WHITELIST.contains(id)) {
+        if (id == null) {
             return ItemStack.EMPTY;
         }
         NBTTagCompound packageTag = new NBTTagCompound();
@@ -70,7 +56,7 @@ public class MEPackingTapeItem extends AEBaseItem {
         IBlockState state = world.getBlockState(pos);
         Block block = state.getBlock();
         ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(block);
-        if (blockId == null || !BLOCK_WHITELIST.contains(blockId)) {
+        if (blockId == null || !block.hasTileEntity(state) || state.getBlockHardness(world, pos) < 0) {
             return ItemStack.EMPTY;
         }
         NBTTagCompound packageTag = new NBTTagCompound();
@@ -80,7 +66,11 @@ public class MEPackingTapeItem extends AEBaseItem {
         packageTag.setTag(MEPackageItem.DATA_TAG, tile.writeToNBT(new NBTTagCompound()));
         if (!world.isRemote) {
             world.removeTileEntity(pos);
-            world.setBlockToAir(pos);
+            if (!world.setBlockToAir(pos)) {
+                tile.validate();
+                world.setTileEntity(pos, tile);
+                return ItemStack.EMPTY;
+            }
         }
         ItemStack result = AEItems.PACKAGE.stack();
         result.setTagCompound(packageTag);
@@ -97,11 +87,13 @@ public class MEPackingTapeItem extends AEBaseItem {
         if (tile == null) {
             return EnumActionResult.PASS;
         }
+        if (!world.isBlockModifiable(player, pos) || !player.canPlayerEdit(pos, side, player.getHeldItem(hand))) {
+            return EnumActionResult.FAIL;
+        }
         ItemStack packageStack = ItemStack.EMPTY;
         if (tile instanceof IPartHost partHost) {
             packageStack = packPart(world, partHost, new Vec3d(hitX, hitY, hitZ));
-        }
-        if (packageStack.isEmpty()) {
+        } else {
             packageStack = packBlock(world, pos, tile);
         }
         if (packageStack.isEmpty()) {
