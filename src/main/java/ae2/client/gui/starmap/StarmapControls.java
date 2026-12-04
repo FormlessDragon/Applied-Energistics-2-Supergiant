@@ -6,7 +6,10 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.gui.GuiTextField;
+import ae2.client.gui.widgets.AETextField;
+import ae2.client.gui.style.GuiStyleManager;
+import ae2.core.localization.GuiText;
+import net.minecraft.util.text.ITextComponent;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.nbt.NBTTagCompound;
@@ -53,7 +56,7 @@ public final class StarmapControls {
     private final Runnable closeEditor;
     private final Rectangle helpButton = new Rectangle();
     private final Rectangle[] fields = {new Rectangle(), new Rectangle()};
-    private final GuiTextField[] searches = new GuiTextField[2];
+    private final AETextField[] searches = new AETextField[2];
     private final Rectangle popup = new Rectangle();
     private final Rectangle closeButton = new Rectangle();
     private final Rectangle actionButton = new Rectangle();
@@ -72,20 +75,22 @@ public final class StarmapControls {
     private List<String> noticeLines = ObjectLists.emptyList();
     private long noticeUntil;
 
-    public StarmapControls(IntConsumer setFilter, Runnable toggleJei, BiConsumer<String, String> setSearch,
+    public StarmapControls(GuiStarmap screen, IntConsumer setFilter, Runnable toggleJei, BiConsumer<String, String> setSearch,
                           StarmapChart chart, BiConsumer<String, NBTTagCompound> send, Runnable closeEditor) {
         this.chart = chart;
         this.closeEditor = closeEditor;
-        modifier = new StarmapModifierPanel(chart, args -> send.accept("modifySelection", args));
+        modifier = new StarmapModifierPanel(screen, chart, args -> send.accept("modifySelection", args));
         this.setFilter = setFilter;
         this.toggleJei = toggleJei;
         this.setSearch = setSearch;
         this.send = send;
+        var style = GuiStyleManager.loadStyleDoc("/screens/terminals/terminal.json");
         for (int i = 0; i < searches.length; i++) {
-            var search = new GuiTextField(i, font, 0, 0, FIELD_WIDTH - 8, font.FONT_HEIGHT);
-            search.setEnableBackgroundDrawing(false);
+            var search = new AETextField(style, font, 0, 0, FIELD_WIDTH, 12);
+            search.setPlaceholder(tr(i == 0 ? "input" : "output"));
+            search.setTerminalSearchTooltip(i == 0 ? GuiText.PatternAccessTerminalSearchTooltipInput
+                : GuiText.PatternAccessTerminalSearchTooltipOutput);
             search.setMaxStringLength(128);
-            search.setTextColor(TEXT);
             searches[i] = search;
         }
     }
@@ -98,9 +103,8 @@ public final class StarmapControls {
         int x = centeredX(FIELD_WIDTH * 2 + 6);
         for (int i = 0; i < fields.length; i++) {
             var field = fields[i];
-            field.setBounds(x, 8, FIELD_WIDTH, FIELD_HEIGHT);
-            searches[i].x = field.x + 4;
-            searches[i].y = field.y + (FIELD_HEIGHT - font.FONT_HEIGHT) / 2;
+            field.setBounds(x, 10, FIELD_WIDTH, 12);
+            searches[i].move(field.x, field.y);
             x += FIELD_WIDTH + 6;
         }
         previous.setBounds(fields[0].x - FIELD_HEIGHT - 3, 8, FIELD_HEIGHT, FIELD_HEIGHT);
@@ -162,16 +166,7 @@ public final class StarmapControls {
         GlStateManager.pushMatrix();
         try {
             GlStateManager.scale(SCALE, SCALE, 1);
-            for (int i = 0; i < searches.length; i++) {
-                var input = searches[i];
-                StarmapChromeSkin.field(fields[i], input.isFocused());
-                input.drawTextBox();
-                if (!input.isFocused() && input.getText().isEmpty()) {
-                    String placeholder = tr(i == 0 ? "input" : "output");
-                    font.drawStringWithShadow(font.trimStringToWidth(placeholder, input.getWidth() - 1),
-                        input.x, input.y, MUTED);
-                }
-            }
+            for (var search : searches) search.drawTextBox();
             for (int i = 0; i < FILTERS.length; i++) {
                 drawButton(filterButtons[i], filterText[i], i == filter, x, y);
             }
@@ -458,7 +453,7 @@ public final class StarmapControls {
                 field.setText("");
                 searchChanged();
             } else if (button == 0) {
-                field.mouseClicked(Math.clamp(x, field.x, field.x + field.width - 1), field.y, button);
+                field.mouseClicked(x, y, button);
             }
             return true;
         }
@@ -617,8 +612,9 @@ public final class StarmapControls {
             if (previous.contains(x, y)) return ObjectLists.singleton(tr("previous"));
             if (next.contains(x, y)) return ObjectLists.singleton(tr("next"));
         }
-        if (fields[0].contains(x, y)) return ObjectLists.singleton(I18n.format("gui.ae2.PatternAccessTerminalSearchTooltipInput"));
-        if (fields[1].contains(x, y)) return ObjectLists.singleton(I18n.format("gui.ae2.PatternAccessTerminalSearchTooltipOutput"));
+        for (var search : searches) {
+            if (search.isMouseOver(x, y)) return search.getTooltipMessage().stream().map(ITextComponent::getFormattedText).toList();
+        }
         if (detail != null && !draft() && !material() && popup.contains(x, y)) {
             int offset = y - popup.y - 23 - SOURCE_HEIGHT;
             int index = sourceOffset + Math.floorDiv(offset, SOURCE_HEIGHT);

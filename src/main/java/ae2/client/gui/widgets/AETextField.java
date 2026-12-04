@@ -378,6 +378,11 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
         return this.tooltipMessage;
     }
 
+    public void setTerminalSearchTooltip(GuiText heading) {
+        setTooltipMessage(List.of(heading.text(), GuiText.SearchTooltipModId.text(), GuiText.SearchTooltipTag.text(),
+            GuiText.SearchTooltipToolTips.text(), GuiText.SearchTooltipItemId.text()));
+    }
+
     public void setTooltipMessage(List<ITextComponent> tooltipMessage) {
         this.tooltipMessage = Objects.requireNonNull(tooltipMessage);
     }

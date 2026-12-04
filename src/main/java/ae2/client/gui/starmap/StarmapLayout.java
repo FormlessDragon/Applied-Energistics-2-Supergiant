@@ -2,6 +2,7 @@ package ae2.client.gui.starmap;
 
 import ae2.api.stacks.AEKey;
 import ae2.util.ListIteration;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -380,7 +381,9 @@ final class StarmapLayout {
         Collection<StarmapChart.Node> removed, ObjectArrayList<StarmapChart.Node> added) {
         var result = new Object2ObjectOpenHashMap<StarmapChart.NodeId, StarmapChart.Node>();
         var byDefinition = new Object2ObjectOpenHashMap<AEKey, ObjectArrayList<StarmapChart.Node>>();
+        var anchors = new Int2ObjectOpenHashMap<StarmapChart.Node>();
         for (var old : removed) {
+            if (!old.material() && !old.inactive()) anchors.put(old.layoutId == 0 ? old.rowId : old.layoutId, old);
             if (!old.material()) byDefinition.computeIfAbsent(old.definition(), ignored -> new ObjectArrayList<>()).add(old);
         }
         var used = new ReferenceOpenHashSet<StarmapChart.Node>();
@@ -388,8 +391,20 @@ final class StarmapLayout {
         int size = added.size();
         for (int i = 0; i < size; i++) {
             var node = (StarmapChart.Node) additions[i];
+            var anchor = node.layoutId == 0 ? null : anchors.remove(node.layoutId);
+            if (anchor != null) {
+                node.layoutName = anchor.layoutName;
+                used.add(anchor);
+                result.put(node.id, anchor);
+            }
+        }
+        for (int i = 0; i < size; i++) {
+            var node = (StarmapChart.Node) additions[i];
+            if (result.containsKey(node.id)) continue;
             var candidates = node.material() ? null : byDefinition.get(node.definition());
-            if (candidates == null || candidates.isEmpty()) continue;
+            if (candidates == null) continue;
+            while (!candidates.isEmpty() && used.contains(candidates.getLast())) candidates.removeLast();
+            if (candidates.isEmpty()) continue;
             var old = candidates.remove(candidates.size() - 1);
             used.add(old);
             result.put(node.id, old);

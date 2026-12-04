@@ -10,11 +10,10 @@ import ae2.api.config.ViewItems;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
-import ae2.api.stacks.AmountFormat;
 import ae2.client.Point;
 import ae2.client.gui.me.common.Repo;
-import ae2.client.gui.me.common.StackSizeRenderer;
-import ae2.client.gui.style.Blitter;
+import ae2.client.gui.me.common.RepoSlot;
+import ae2.client.gui.me.common.TerminalGridRenderer;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.style.GuiStyleManager;
 import ae2.client.gui.style.TerminalStyle;
@@ -22,7 +21,6 @@ import ae2.client.gui.widgets.AETextField;
 import ae2.client.gui.widgets.ISortSource;
 import ae2.client.gui.widgets.Scrollbar;
 import ae2.container.me.common.ContainerMEStorage;
-import ae2.container.me.common.GridInventoryEntry;
 import ae2.core.AEConfig;
 import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.GuiText;
@@ -46,8 +44,9 @@ import java.util.Set;
 /** Embedded ME terminal. Layout, drawing, and hit tests use native terminal pixels inside the starmap canvas. */
 public final class StarmapTerminalPanel implements ISortSource {
     private static final float SCALE = StarmapViewport.PANEL_SCALE;
-    private static final int MAX_ROWS = 12;
+    private final ObjectArrayList<RepoSlot> slots = new ObjectArrayList<>();
     private final Minecraft mc = Minecraft.getMinecraft();
+    private final GuiStarmap screen;
     private final ContainerMEStorage container;
     private final GuiStyle style = GuiStyleManager.loadStyleDoc("/screens/terminals/starmap_storage.json");
     private final TerminalStyle terminal = style.getTerminalStyle();
@@ -65,7 +64,8 @@ public final class StarmapTerminalPanel implements ISortSource {
     private boolean visible;
     private boolean scrolling;
 
-    public StarmapTerminalPanel(ContainerMEStorage container) {
+    public StarmapTerminalPanel(GuiStarmap screen, ContainerMEStorage container) {
+        this.screen = screen;
         this.container = container;
         this.repo = new Repo(scrollbar, this);
         repo.setRowSize(columns);
@@ -77,6 +77,7 @@ public final class StarmapTerminalPanel implements ISortSource {
         this.search = new AETextField(style, mc.fontRenderer, point.x(), point.y(), field.getWidth(), field.getHeight());
         search.setMaxStringLength(128);
         search.setPlaceholder(GuiText.SearchPlaceholder.getLocal());
+        search.setTerminalSearchTooltip(GuiText.SearchTooltip);
         search.setResponder(this::setSearch);
         this.toolbar = new StarmapTerminalToolbar(container, this::refresh,
             style.getWidget("verticalToolbar").resolve(new Rectangle(bodyWidth, 0)));
@@ -116,7 +117,6 @@ public final class StarmapTerminalPanel implements ISortSource {
 
     private void refresh() {
         int available = (int)(StarmapViewport.from(mc).height() * .40 / SCALE);
-        // Match GuiMEStorage: the visible native toolbar determines the minimum number of rows.
         int minimumRows = Math.max(3, terminal.getMinimumRows(toolbar.minimumHeight()));
         int possibleRows = Math.max(minimumRows, terminal.getPossibleRows(available));
         rows = Math.max(minimumRows, AEConfig.instance().getTerminalStyle().getRows(possibleRows));
@@ -124,6 +124,13 @@ public final class StarmapTerminalPanel implements ISortSource {
         keyTypes.clear();
         keyTypes.addAll(container.getClientKeyTypeSelection().enabledSet());
         if (keyTypes.isEmpty()) keyTypes.addAll(AEKeyTypes.getAll());
+        if (slots.size() != rows * columns) {
+            slots.clear();
+            for (int i = 0; i < rows * columns; i++) {
+                var pos = terminal.getSlotPos(i / columns, i % columns);
+                slots.add(new RepoSlot(repo, i, pos.x(), pos.y()));
+            }
+        }
         repo.setTerminalRows(rows);
         repo.setPaused(AEConfig.instance().isTerminalDisplayFrozen() || GuiScreen.isShiftKeyDown());
         scrollbar.setPosition(style.getWidget("scrollbar").resolve(body()));
@@ -162,12 +169,7 @@ public final class StarmapTerminalPanel implements ISortSource {
         GlStateManager.color(1, 1, 1, 1);
         GlStateManager.disableLighting();
         GlStateManager.disableDepth();
-        int top = blitStrip(terminal.getHeader(), 0);
-        for (int row = 0; row < rows; row++) {
-            Blitter strip = row == 0 ? terminal.getFirstRow() : row == rows - 1 ? terminal.getLastRow() : terminal.getRow();
-            top = blitStrip(strip, top);
-        }
-        blitStrip(terminal.getBottom(), top);
+        TerminalGridRenderer.drawBackground(terminal, repo, slots, getPinDisplayMode(), rows, bodyWidth, 0, 0);
         toolbar.drawBackground(mouse.x(), mouse.y());
         var title = style.getText().get("dialog_title");
         if (title != null) {
@@ -175,12 +177,13 @@ public final class StarmapTerminalPanel implements ISortSource {
             mc.fontRenderer.drawString(title.getText().getFormattedText(), point.x(), point.y(), style.getColor(title.getColor()).toARGB());
         }
         if (container.getLinkStatus().connected()) {
-            for (int row = 0; row < rows; row++) {
-                for (int col = 0; col < columns; col++) {
-                    var entry = repo.get(row * columns + col);
-                    if (entry != null && entry.what() != null) drawEntry(entry, terminal.getSlotPos(row, col));
-                }
+            for (int i = 0; i < slots.size(); i++) {
+                if (slots.get(i).getEntry() == null) continue;
+                RenderHelper.enableGUIStandardItemLighting();
+                GlStateManager.enableDepth();
+                TerminalGridRenderer.drawSlot(mc, slots.get(i), getSortDisplay() == ViewItems.CRAFTABLE);
             }
+            if (repo.hasPinnedRow()) TerminalGridRenderer.drawPinDecorations(repo, slots, TerminalGridRenderer::renderRainbowBorder);
         } else if (container.getLinkStatus().statusDescription() != null) {
             var reason = container.getLinkStatus().statusDescription().getFormattedText();
             mc.fontRenderer.drawStringWithShadow(reason, (bodyWidth - mc.fontRenderer.getStringWidth(reason)) / 2f,
@@ -191,47 +194,15 @@ public final class StarmapTerminalPanel implements ISortSource {
         GlStateManager.color(1, 1, 1, 1);
         int hovered = slotAt(mouse);
         if (hovered >= 0 && container.getLinkStatus().connected()) {
-            Point pos = terminal.getSlotPos(hovered / columns, hovered % columns);
-            style.getImage("slotHover").color(.68f, .86f, 1f, .45f).blending(true)
-                .dest(pos.x() - 1, pos.y() - 1, 18, 18).blit();
+            screen.renderSlotHighlight(slots.get(hovered));
+            GlStateManager.disableLighting();
+            GlStateManager.disableDepth();
         }
         scrollbar.drawForegroundLayer(body(), mouse);
         search.drawTextBox();
         toolbar.draw(mouse.x(), mouse.y(), partialTicks);
         GlStateManager.popMatrix();
         GlStateManager.color(1, 1, 1, 1);
-    }
-
-    private int blitStrip(Blitter image, int top) {
-        if (image.getSrcWidth() == bodyWidth) image.copy().dest(0, top).blit();
-        else {
-            int sx = image.getSrcX(), sy = image.getSrcY(), w = image.getSrcWidth(), h = image.getSrcHeight();
-            image.copy().src(sx, sy, 4, h).dest(0, top).blit();
-            image.copy().src(sx + 4, sy, w - 8, h).dest(4, top, bodyWidth - 8, h).blit();
-            image.copy().src(sx + w - 4, sy, 4, h).dest(bodyWidth - 4, top).blit();
-        }
-        return top + image.getSrcHeight();
-    }
-
-    private void drawEntry(GridInventoryEntry entry, Point pos) {
-        AEKey key = entry.what();
-        RenderHelper.enableGUIStandardItemLighting();
-        GlStateManager.enableDepth();
-        AEKeyRendering.drawInGui(mc, pos.x(), pos.y(), key);
-        RenderHelper.disableStandardItemLighting();
-        GlStateManager.disableDepth();
-        GlStateManager.enableBlend();
-        GlStateManager.color(1, 1, 1, 1);
-        boolean large = AEConfig.instance().isUseLargeFonts();
-        String label = craftOnly(entry) ? "+" : key.formatAmount(entry.storedAmount(), large ? AmountFormat.SLOT_LARGE_FONT : AmountFormat.SLOT);
-        StackSizeRenderer.renderSizeLabel(mc.fontRenderer, pos.x(), pos.y(), label, large);
-        if (entry.craftable() && !craftOnly(entry)) {
-            StackSizeRenderer.renderSizeLabel(mc.fontRenderer, pos.x() - 11, pos.y() - 11, "+", false);
-        }
-    }
-
-    private boolean craftOnly(GridInventoryEntry entry) {
-        return entry.craftable() && (getSortDisplay() == ViewItems.CRAFTABLE || GuiScreen.isAltKeyDown() || entry.storedAmount() <= 0);
     }
 
     private int slotAt(Point mouse) {
@@ -288,7 +259,7 @@ public final class StarmapTerminalPanel implements ISortSource {
         var hand = container.getPlayerInventory().getItemStack();
         boolean shift = GuiScreen.isShiftKeyDown();
         long serial = entry == null ? -1 : entry.serial();
-        if (button == 0 && entry != null && !shift && hand.isEmpty() && craftOnly(entry)) {
+        if (button == 0 && entry != null && !shift && hand.isEmpty() && TerminalGridRenderer.craftOnly(entry, getSortDisplay() == ViewItems.CRAFTABLE)) {
             container.handleInteraction(serial, InventoryAction.AUTO_CRAFT);
         } else if (button == 0 && entry != null && ContainerItemStrategies.isKeySupported(entry.what())) {
             var action = !shift ? InventoryAction.FILL_ITEM : hand.isEmpty()
@@ -359,6 +330,9 @@ public final class StarmapTerminalPanel implements ISortSource {
         var mouse = local(mx, my);
         var buttonTip = toolbar.tooltip(mouse.x(), mouse.y());
         if (!buttonTip.isEmpty()) return buttonTip;
+        if (search.isMouseOver(mouse.x(), mouse.y())) {
+            return search.getTooltipMessage().stream().map(ITextComponent::getFormattedText).toList();
+        }
         var key = ingredientAt(mx, my);
         if (key == null) return ObjectLists.emptyList();
         var lines = new ObjectArrayList<String>();

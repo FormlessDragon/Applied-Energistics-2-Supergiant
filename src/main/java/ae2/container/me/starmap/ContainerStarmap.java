@@ -26,11 +26,13 @@ import ae2.me.service.CraftingService;
 import ae2.starmap.StarmapGrid;
 import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.entity.player.InventoryPlayer;
@@ -44,7 +46,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
-public final class ContainerStarmap extends ContainerProviderSelection {
+public final class ContainerStarmap extends ContainerProviderSelection implements StarmapGrid.EditListener {
     public final StarmapWindowMessage.Assembler incomingStarmap = new StarmapWindowMessage.Assembler();
     private final TilePatternStarmapDispatcher device;
     private final StarmapTransfers transfers;
@@ -58,6 +60,8 @@ public final class ContainerStarmap extends ContainerProviderSelection {
     private int nextPage;
     private final StarmapSessionRows sessionRows = new StarmapSessionRows();
     private final Object2ObjectOpenHashMap<AEItemKey, NBTTagCompound> draftRows = new Object2ObjectOpenHashMap<>();
+    private final Object2ObjectOpenHashMap<AEItemKey, AEItemKey> editedLive = new Object2ObjectOpenHashMap<>();
+    private final Object2ObjectOpenHashMap<AEItemKey, AEItemKey> editedDrafts = new Object2ObjectOpenHashMap<>();
     private int nextDraftId;
     private boolean fullSync;
     private boolean receivingFull;
@@ -216,7 +220,9 @@ public final class ContainerStarmap extends ContainerProviderSelection {
         var grid = activeGrid();
         if (connection == 0 || observedGrid != grid) {
             boolean initial = connection == 0;
+            if (observedGrid != null) observedGrid.getService(StarmapGrid.class).removeEditListener(this);
             observedGrid = grid;
+            if (grid != null) grid.getService(StarmapGrid.class).addEditListener(this);
             outgoing = ObjectLists.emptyList();
             nextPage = 0;
             connection = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
@@ -228,6 +234,8 @@ public final class ContainerStarmap extends ContainerProviderSelection {
             sentDrafts = Long.MIN_VALUE;
             fullSync = true;
             draftRows.clear();
+            editedLive.clear();
+            editedDrafts.clear();
             nextDraftId = 0;
             var hello = message("session");
             hello.setUniqueId("device", device.identity());
@@ -290,6 +298,11 @@ public final class ContainerStarmap extends ContainerProviderSelection {
             }
         }
         if (fullSync || sentDrafts != device.draftVersion()) omitted += collectDraftChanges(changed);
+        if (!editedLive.isEmpty() || !editedDrafts.isEmpty()) {
+            markReplacements(changed, index);
+            if (index != null && sentCrafting != observedGrid.getCraftingService().getCraftablesVersion()) editedLive.clear();
+            if (sentDrafts != device.draftVersion()) editedDrafts.clear();
+        }
         var patch = StarmapGrid.batch(changed);
         omitted += changed.size() - StarmapGrid.countRows(patch);
         pages.addAll(patch);
@@ -321,6 +334,44 @@ public final class ContainerStarmap extends ContainerProviderSelection {
             if (pages.isEmpty()) send(message("end"));
         }
         fullSync = false;
+    }
+
+    private void markReplacements(ObjectArrayList<NBTTagCompound> changes, @Nullable StarmapGrid index) {
+        var additions = new Object2IntOpenHashMap<AEItemKey>();
+        additions.defaultReturnValue(-1);
+        for (int i = 0; i < changes.size(); i++) {
+            var row = changes.get(i);
+            if (row.hasKey("definition")) additions.put(AEItemKey.fromTag(row.getCompoundTag("definition")), i);
+        }
+        var seen = new ObjectOpenHashSet<AEItemKey>();
+        for (int i = 0; i < changes.size(); i++) {
+            var change = changes.get(i);
+            if (change.hasKey("definition")) continue;
+            var old = sessionRows.activeRow(change.getInteger("id"));
+            if (old == null) continue;
+            var edits = old.getBoolean("draft") ? editedDrafts : editedLive;
+            var next = edits.get(AEItemKey.fromTag(old.getCompoundTag("definition")));
+            if (next == null) continue;
+            // A definition can be edited twice before this viewer receives the next delta.
+            seen.clear();
+            while (!additions.containsKey(next) && edits.containsKey(next) && seen.add(next)) next = edits.get(next);
+            int addedIndex = additions.removeInt(next);
+            if (addedIndex < 0 && !device.drafts().contains(next) && (index == null || index.find(next) == null)) continue;
+            var removal = change.copy();
+            removal.setBoolean("replaced", true);
+            changes.set(i, removal);
+            if (addedIndex >= 0) {
+                var successor = changes.get(addedIndex).copy();
+                successor.setInteger("layoutId", old.getInteger(old.hasKey("layoutId") ? "layoutId" : "id"));
+                changes.set(addedIndex, successor);
+            }
+        }
+    }
+
+    @Override
+    public void patternEdited(@Nullable TilePatternStarmapDispatcher draftOwner, AEItemKey from, AEItemKey to) {
+        if (draftOwner == null) editedLive.put(from, to);
+        else if (draftOwner == device) editedDrafts.put(from, to);
     }
 
     private int collectDraftChanges(List<NBTTagCompound> changed) {
@@ -610,9 +661,13 @@ public final class ContainerStarmap extends ContainerProviderSelection {
                     var result = ((CraftingService) grid.getCraftingService()).batchPatternChanges(
                         () -> transfers.replace(grid, original, encoded.stack(), encoded.details()));
                     report("modified", result);
-                    if (result.changed() > 0) openEncoded("live", encoded, null, false, index);
+                    if (result.changed() > 0) {
+                        if (result.skipped() == 0) index.patternEdited(null, original, key);
+                        openEncoded("live", encoded, null, false, index);
+                    }
                 } else {
                     boolean live = known(index, key);
+                    if (origin.equals("draft")) index.patternEdited(device, original, key);
                     device.replaceDraft(origin.equals("draft") ? original : null, live ? null : key);
                     openEncoded(live ? "live" : "draft", encoded, null, false, index);
                 }
@@ -634,6 +689,7 @@ public final class ContainerStarmap extends ContainerProviderSelection {
     }
 
     private void finishUpload(Encoded encoded, StarmapGrid index) {
+        if (origin.equals("draft")) index.patternEdited(device, original, encoded.details().getDefinition());
         device.replaceDraft(origin.equals("draft") ? original : encoded.details().getDefinition(), null);
         openEncoded("live", encoded, null, false, index);
     }
@@ -662,6 +718,7 @@ public final class ContainerStarmap extends ContainerProviderSelection {
 
     @Override
     public void onContainerClosed(EntityPlayer player) {
+        if (observedGrid != null) observedGrid.getService(StarmapGrid.class).removeEditListener(this);
         chooserPattern = null;
         providerSelectionSession.close();
         super.onContainerClosed(player);

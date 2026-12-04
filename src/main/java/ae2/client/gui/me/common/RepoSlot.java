@@ -18,6 +18,7 @@
 
 package ae2.client.gui.me.common;
 
+import ae2.api.stacks.AmountFormat;
 import ae2.container.me.common.GridInventoryEntry;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -26,6 +27,20 @@ public class RepoSlot extends ClientReadOnlySlot {
 
     private final Repo repo;
     private final int offset;
+
+    private String amountLabel;
+    private long labelSerial, labelAmount;
+    private AmountFormat labelFormat;
+
+    String formattedAmount(GridInventoryEntry entry, AmountFormat format) {
+        if (labelFormat != format || labelSerial != entry.serial() || labelAmount != entry.storedAmount()) {
+            labelFormat = format;
+            labelSerial = entry.serial();
+            labelAmount = entry.storedAmount();
+            amountLabel = entry.what().formatAmount(labelAmount, format);
+        }
+        return amountLabel;
+    }
 
     public RepoSlot(Repo repo, int offset, int displayX, int displayY) {
         super(displayX, displayY);

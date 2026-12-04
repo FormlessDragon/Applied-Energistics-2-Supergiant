@@ -134,7 +134,7 @@ public final class StarmapChart {
         private ObjectLinkedOpenHashSet<AEKey> searchInputs;
         private ObjectLinkedOpenHashSet<AEKey> searchOutputs;
         private double compactX, compactY;
-        private int rowId;
+        int rowId, layoutId;
         private double screenX, screenY;
         private float radius, detail, markerScale;
         private boolean visible, lit, matched;
@@ -383,6 +383,7 @@ public final class StarmapChart {
         for (var node : nodes) {
             var other = new Node(node.id, node.item, node.amount);
             other.rowId = node.rowId;
+            other.layoutId = node.layoutId;
             other.inputs = node.inputs;
             other.ingredients = node.ingredients;
             other.products = node.products;
@@ -484,6 +485,7 @@ public final class StarmapChart {
             while (byId.containsKey(id)) id = new NodeId(data.definition, kind, ++index);
             var node = new Node(id, data.output.what(), data.output.amount());
             node.rowId = row.getInteger("id");
+            node.layoutId = row.getInteger("layoutId");
             node.layoutName = data.order;
             node.inputs = data.inputs;
             node.ingredients = data.ingredients;

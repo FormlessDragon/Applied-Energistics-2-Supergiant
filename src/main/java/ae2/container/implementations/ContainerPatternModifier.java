@@ -1,6 +1,10 @@
 package ae2.container.implementations;
 
 import ae2.api.inventories.InternalInventory;
+import ae2.api.crafting.PatternDetailsHelper;
+import ae2.api.stacks.AEItemKey;
+import ae2.starmap.StarmapGrid;
+import ae2.me.service.CraftingService;
 import ae2.container.AEBaseContainer;
 import ae2.container.SlotSemantic;
 import ae2.container.SlotSemantics;
@@ -360,12 +364,19 @@ public class ContainerPatternModifier extends AEBaseContainer {
     }
 
     private void forEachPatternSlot(SlotConsumer consumer) {
-        int slots = this.providerInventoryMode && this.patternProvider != null
-            ? this.patternProvider.getLogic().getActivePatternSlots()
-            : PatternModifierItem.PATTERN_SLOTS;
-        for (int slot = 0; slot < slots; slot++) {
-            consumer.accept(slot);
-        }
+        if (providerInventoryMode && patternProvider != null) {
+            var grid = patternProvider.getGrid();
+            if (grid != null && grid.getCraftingService() instanceof CraftingService crafting) {
+                crafting.batchPatternChanges(() -> {
+                    applyToSlots(patternProvider.getLogic().getActivePatternSlots(), consumer);
+                    return null;
+                });
+            } else applyToSlots(patternProvider.getLogic().getActivePatternSlots(), consumer);
+        } else applyToSlots(PatternModifierItem.PATTERN_SLOTS, consumer);
+    }
+
+    private static void applyToSlots(int count, SlotConsumer consumer) {
+        for (int i = 0; i < count; i++) consumer.accept(i);
     }
 
     private ItemStack getPatternStackForOperation(int slot) {
@@ -377,7 +388,13 @@ public class ContainerPatternModifier extends AEBaseContainer {
 
     private void setPatternStackForOperation(int slot, ItemStack stack) {
         if (this.providerInventoryMode && this.patternProvider != null) {
-            this.patternProvider.getLogic().getPatternInv().setItemDirect(slot, stack);
+            var inventory = this.patternProvider.getLogic().getPatternInv();
+            var previous = inventory.getStackInSlot(slot);
+            inventory.setItemDirect(slot, stack);
+            var grid = this.patternProvider.getGrid();
+            if (grid != null && previous != stack && PatternDetailsHelper.isEncodedPattern(stack)) {
+                grid.getService(StarmapGrid.class).patternEdited(null, AEItemKey.of(previous), AEItemKey.of(stack));
+            }
         } else {
             this.host.getPatternInventory().setItemDirect(slot, stack);
         }

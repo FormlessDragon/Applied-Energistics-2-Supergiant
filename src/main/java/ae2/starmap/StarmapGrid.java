@@ -47,6 +47,11 @@ import java.util.RandomAccess;
 import java.util.function.ToIntFunction;
 
 public final class StarmapGrid implements IGridService, IGridServiceProvider {
+    public interface EditListener {
+        void patternEdited(@Nullable TilePatternStarmapDispatcher draftOwner, AEItemKey from, AEItemKey to);
+    }
+
+    private final ReferenceOpenHashSet<EditListener> editListeners = new ReferenceOpenHashSet<>();
     private final IGrid grid;
     private final Reference2IntOpenHashMap<PatternContainer> attachedOwners = new Reference2IntOpenHashMap<>();
     private final ReferenceOpenHashSet<TilePatternStarmapDispatcher> devices = new ReferenceOpenHashSet<>();
@@ -78,6 +83,15 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
 
     public StarmapGrid(IGrid grid) {
         this.grid = grid;
+    }
+
+    public void addEditListener(EditListener listener) { editListeners.add(listener); }
+    public void removeEditListener(EditListener listener) { editListeners.remove(listener); }
+
+    public void patternEdited(@Nullable TilePatternStarmapDispatcher draftOwner, AEItemKey from, AEItemKey to) {
+        if (!from.equals(to)) {
+            for (var listener : editListeners) listener.patternEdited(draftOwner, from, to);
+        }
     }
 
     public static NBTTagCompound row(IPatternDetails pattern, boolean draft) {

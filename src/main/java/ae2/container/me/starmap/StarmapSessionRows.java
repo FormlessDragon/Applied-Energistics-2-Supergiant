@@ -75,7 +75,11 @@ public final class StarmapSessionRows {
         } else {
             ListIteration.forEach(changes, change -> {
                 var old = active.remove(change.getInteger("id"));
-                if (old != null) retiring.add(old);
+                if (old == null) return;
+                if (change.getBoolean("replaced")) {
+                    visible.remove(old);
+                    removed.add(old);
+                } else retiring.add(old);
             });
         }
         var displaced = new Object2ObjectOpenHashMap<NBTTagCompound, ObjectArrayList<NBTTagCompound>>();

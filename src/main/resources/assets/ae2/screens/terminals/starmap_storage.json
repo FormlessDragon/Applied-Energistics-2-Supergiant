@@ -1,9 +1,6 @@
 {
   "$schema": "../schema.json",
   "includes": ["terminal.json"],
-  "images": {
-    "slotHover": {"texture": "guis/background.png", "srcRect": [4, 4, 1, 1]}
-  },
   "terminalStyle": {
     "bottom": {"texture": "guis/terminal.png", "srcRect": [0, 163, 176, 7]}
   }

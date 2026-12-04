@@ -18,6 +18,7 @@ import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.inventory.Slot;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraftforge.client.event.GuiContainerEvent;
 import net.minecraftforge.client.event.GuiScreenEvent;
@@ -101,10 +102,10 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     public GuiStarmap(ContainerStarmap container, InventoryPlayer inventory) {
         super(container, inventory);
         this.inventory = inventory;
-        terminal = new StarmapTerminalPanel(container);
+        terminal = new StarmapTerminalPanel(this, container);
         bag = new StarmapInventoryPanel(container, inventory);
         editor = new StarmapEditorPanels(this, this::locate);
-        controls = new StarmapControls(this::filter, this::toggleJei, this::search, chart, container::sendCommand, this::closeEditor);
+        controls = new StarmapControls(this, this::filter, this::toggleJei, this::search, chart, container::sendCommand, this::closeEditor);
     }
 
     @Override
@@ -370,9 +371,14 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         GlStateManager.color(1, 1, 1, 1);
     }
 
-    void drawEditorSlot(AppEngSlot slot, boolean hovered) {
-        // Slot positions and the cursor have already been transformed into panel-local GUI units.
-        drawAppEngSlotBackground(slot);
+    @Override
+    public void renderSlotHighlight(Slot slot) {
+        super.renderSlotHighlight(slot);
+    }
+
+    void drawEditorSlot(Slot slot, boolean hovered) {
+        if (slot instanceof AppEngSlot aeSlot) drawAppEngSlotBackground(aeSlot);
+        restoreStateForVanillaItemRender();
         drawSlot(slot);
         if (hovered) renderSlotHighlight(slot);
         RenderHelper.disableStandardItemLighting();

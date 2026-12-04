@@ -67,6 +67,30 @@ class StarmapChartTest {
     }
 
     @Test
+    void simultaneousEditsWithTheSameProductRetainTheirOwnPositions() {
+        var chart = new StarmapChart();
+        var first = row(Items.PAPER, Items.APPLE, false, Items.STICK);
+        var second = row(Items.BOOK, Items.APPLE, false, Items.FEATHER);
+        first.setInteger("id", 7);
+        second.setInteger("id", 8);
+        chart.setRows(java.util.List.of(first, second));
+        var a = chart.find(key(Items.PAPER), false);
+        var b = chart.find(key(Items.BOOK), false);
+        var nextA = row(Items.MAP, Items.APPLE, false, Items.STICK);
+        var nextB = row(Items.BREAD, Items.APPLE, false, Items.FEATHER);
+        nextA.setInteger("id", 9);
+        nextA.setInteger("layoutId", 7);
+        nextB.setInteger("id", 10);
+        nextB.setInteger("layoutId", 8);
+        chart.applyChange(new StarmapSessionRows.Change(java.util.List.of(first, second),
+            java.util.List.of(nextB, nextA)), Long.MAX_VALUE);
+        assertEquals(a.x, chart.find(key(Items.MAP), false).x);
+        assertEquals(a.y, chart.find(key(Items.MAP), false).y);
+        assertEquals(b.x, chart.find(key(Items.BREAD), false).x);
+        assertEquals(b.y, chart.find(key(Items.BREAD), false).y);
+    }
+
+    @Test
     void compactSearchTracksNewProducersAndIgnoresUnrelatedUpdates() {
         var chart = new StarmapChart();
         var recipe = row(Items.BOOK, Items.APPLE, false, Items.COAL);

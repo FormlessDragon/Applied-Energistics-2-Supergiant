@@ -73,6 +73,7 @@ final class StarmapBatchModifier {
                 if (target.draft) {
                     removed.add(key);
                     added.add(next);
+                    index.patternEdited(device, key, next);
                     changed++;
                     continue;
                 }
@@ -95,6 +96,7 @@ final class StarmapBatchModifier {
             for (int i = chain.size() - 1; i >= 0; i--) {
                 change = chain.get(i);
                 var result = transfers.replace(grid, change.original, change.replacement, change.details, change.sources);
+                if (result.changed() > 0 && result.skipped() == 0) index.patternEdited(null, change.original, change.details.getDefinition());
                 changed += result.changed();
                 skipped += result.changed() == 0 && result.skipped() == 0 ? copies(change.sources) : result.skipped();
             }

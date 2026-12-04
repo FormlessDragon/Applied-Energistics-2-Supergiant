@@ -40,6 +40,19 @@ class StarmapSessionRowsTest {
     }
 
     @Test
+    void editRemovesItsOriginalWhileUnrelatedRemovalsStillBecomeInactive() {
+        var rows = new StarmapSessionRows();
+        rows.apply(true, List.of(row(1, "original"), row(2, "removed")));
+        var edit = StarmapGrid.removal(1);
+        edit.setBoolean("replaced", true);
+        var replacement = row(3, "edited");
+        rows.apply(false, List.of(edit, replacement, StarmapGrid.removal(2)));
+        assertEquals(2, rows.rows().size());
+        assertSame(replacement, rows.activeRow(3));
+        assertTrue(rows.rows().stream().anyMatch(r -> r.getInteger("id") == 2 && r.getBoolean("inactive")));
+    }
+
+    @Test
     void deltaReadsOnlyLogicalRowsUsingTheSupportedAccessMethod() {
         var a = row(1, "first");
         var b = row(2, "second");
