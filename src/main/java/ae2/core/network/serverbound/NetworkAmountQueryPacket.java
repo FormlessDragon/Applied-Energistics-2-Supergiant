@@ -4,6 +4,7 @@ import ae2.api.implementations.items.WirelessTerminalApi;
 import ae2.api.networking.storage.IStorageService;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.ServerboundPacket;
@@ -25,6 +26,7 @@ import org.jetbrains.annotations.Nullable;
 public class NetworkAmountQueryPacket extends ServerboundPacket {
 
     private AEKey key;
+    private boolean useNBT;
     /**
      * Bit i is set while slot i of the player's inventory held a wireless terminal when the client looked.
      */
@@ -36,10 +38,11 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
 
     public NetworkAmountQueryPacket() {}
 
-    public NetworkAmountQueryPacket(AEKey what, long inventoryTerminals, long baubleTerminals) {
+    public NetworkAmountQueryPacket(AEKey what, long inventoryTerminals, long baubleTerminals, boolean useNBT) {
         this.key = what;
         this.inventoryTerminals = inventoryTerminals;
         this.baubleTerminals = baubleTerminals;
+        this.useNBT = useNBT;
     }
 
     @Override
@@ -48,31 +51,33 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
         this.key = AEKey.readKey(packetBuffer);
         this.inventoryTerminals = packetBuffer.readLong();
         this.baubleTerminals = packetBuffer.readLong();
+        this.useNBT = packetBuffer.readBoolean();
     }
 
     @Override
     protected void write(ByteBuf buf) {
-        writeBody(new PacketBuffer(buf), this.key, this.inventoryTerminals, this.baubleTerminals);
+        writeBody(new PacketBuffer(buf), this.key, this.inventoryTerminals, this.baubleTerminals, this.useNBT);
     }
 
-    public static boolean fitsInPacket(AEKey what) {
+    public static boolean fitsInPacket(AEKey what, boolean useNBT) {
         if (what == null) {
             return false;
         }
 
         PacketBuffer probe = new PacketBuffer(Unpooled.buffer());
         try {
-            writeBody(probe, what, 0L, 0L);
+            writeBody(probe, what, 0L, 0L, useNBT);
             return probe.readableBytes() <= AEConfig.instance().getNetworkAmountQueryPacketMaxBytes();
         } finally {
             probe.release();
         }
     }
 
-    private static void writeBody(PacketBuffer buffer, AEKey key, long inventoryTerminals, long baubleTerminals) {
+    private static void writeBody(PacketBuffer buffer, AEKey key, long inventoryTerminals, long baubleTerminals, boolean useNBT) {
         AEKey.writeKey(buffer, key);
         buffer.writeLong(inventoryTerminals);
         buffer.writeLong(baubleTerminals);
+        buffer.writeBoolean(useNBT);
     }
 
     @Override
@@ -98,7 +103,8 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
             return;
         }
 
-        long amount = service.getCachedInventory().get(this.key);
+        KeyCounter inv = service.getCachedInventory();
+        long amount = this.useNBT ? inv.get(this.key) : sumIgnoringNbt(inv, this.key);
         boolean craftable = this.key instanceof AEItemKey
             && context.node().grid().getCraftingService().isCraftable(this.key);
         InitNetwork.sendToClient(player, new NetworkAmountResultPacket(this.key, amount, craftable));
@@ -120,5 +126,17 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
             }
         }
         return null;
+    }
+
+    private static long sumIgnoringNbt(KeyCounter inventory, AEKey key) {
+        Object primary = key.getPrimaryKey();
+        long[] total = {0};
+        inventory.forEach((candidate, stored) -> {
+            if (!primary.equals(candidate.getPrimaryKey()) || !candidate.withoutExMsg().equals(key)) {
+                return;
+            }
+            total[0] = total[0] > Long.MAX_VALUE - stored ? Long.MAX_VALUE : total[0] + stored;
+        });
+        return total[0];
     }
 }
