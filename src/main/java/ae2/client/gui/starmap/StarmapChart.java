@@ -217,8 +217,8 @@ public final class StarmapChart {
         int variantCount() { return group.choices.size(); }
         boolean canSwitchVariant() { return visible && !inactive() && !material() && variantCount() > 1; }
         int variantIndex() { return choiceIndex; }
-        Node variant(int offset) {
-            return group.choices.get(Math.floorMod(variantIndex() + offset, variantCount()));
+        Node variantAt(int index) {
+            return group.choices.get(index);
         }
         public long amount() { return amount; }
         public double screenX() { return group.symbol.screenX; }

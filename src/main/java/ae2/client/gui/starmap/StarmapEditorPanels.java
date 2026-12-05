@@ -448,7 +448,7 @@ public final class StarmapEditorPanels {
                 .dest(4, 4).blit();
             mc.fontRenderer.drawString(I18n.format("gui.ae2.PatternEncoding"), 8, 7, 0x404040);
             var variant = variant();
-            if (variant != null) button(label("variant", variant.variantIndex() + 1, variant.variantCount()),
+            if (variant != null) button(label("variant", variant.variantCount()),
                 VARIANT, base.equals(form), mx, my);
             boolean menuCoversSlot = menu != Menu.NONE && popup().contains(mx, my);
             drawBoard(menuCoversSlot ? -100000 : mx, menuCoversSlot ? -100000 : my);
@@ -603,7 +603,7 @@ public final class StarmapEditorPanels {
         }
         var currentVariant = variant();
         if (currentVariant != null && VARIANT.contains(mx, my)) {
-            if (base.equals(form) && (button == 0 || button == 1)) screen.activate(currentVariant.variant(button == 0 ? 1 : -1), true);
+            if (base.equals(form) && (button == 0 || button == 1)) screen.choosePattern(currentVariant, virtual(VARIANT), true);
             return true;
         }
         if (MODE.contains(mx, my)) {
@@ -727,7 +727,7 @@ public final class StarmapEditorPanels {
                 return ObjectLists.singleton(
                         name(StarmapEncoders.all().get(i).id()));
         } else if (VARIANT.contains(mx, my) && variant() != null) {
-            return ObjectLists.singleton(label(base.equals(form) ? "cycleVariant" : "saveBeforeSwitch"));
+            return ObjectLists.singleton(label(base.equals(form) ? "chooseVariant" : "saveBeforeSwitch"));
         } else if (boardArea().contains(mx, my))
             return board.tooltip(context, mx - BOARD.x, my - BOARD.y);
         else if (MODE.contains(mx, my)) return ObjectArrayList.of(name(form.type()), label("mode"));

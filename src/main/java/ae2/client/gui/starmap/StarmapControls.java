@@ -302,7 +302,7 @@ public final class StarmapControls {
         StarmapChromeSkin.panel(popup);
         boolean variants = !help && detailNode.canSwitchVariant();
         String heading = help ? tr("help") : detailNode.item().getDisplayName().getFormattedText();
-        if (variants) drawButton(variantButton, tr("variant", detailNode.variantIndex() + 1, detailNode.variantCount()), false, x, y);
+        if (variants) drawButton(variantButton, tr("variant", detailNode.variantCount()), false, x, y);
         font.drawStringWithShadow(font.trimStringToWidth(heading, popup.width - (variants ? 101 : 29)), popup.x + 7, popup.y + 7, TEXT);
         drawButton(closeButton, "×", false, x, y);
         int rowY = popup.y + 23;
@@ -472,7 +472,7 @@ public final class StarmapControls {
         blurSearch();
         if ((detail != null || help) && popup.contains(x, y)) {
             if (!help && detailNode.canSwitchVariant() && variantButton.contains(x, y)) {
-                if (button == 0 || button == 1) screen.activate(detailNode.variant(button == 0 ? 1 : -1), false);
+                if (button == 0 || button == 1) screen.choosePattern(detailNode, virtual(variantButton), false);
             } else if (button == 0 && closeButton.contains(x, y)) closePopup();
             else if (button == 0 && detail != null && !material() && actionButton.contains(x, y)) {
                 var args = new NBTTagCompound();
@@ -629,7 +629,7 @@ public final class StarmapControls {
         for (var search : searches) {
             if (search.isMouseOver(x, y)) return search.getTooltipMessage().stream().map(ITextComponent::getFormattedText).toList();
         }
-        if (detail != null && detailNode.canSwitchVariant() && variantButton.contains(x, y)) return ObjectLists.singleton(tr("cycleVariant"));
+        if (detail != null && detailNode.canSwitchVariant() && variantButton.contains(x, y)) return ObjectLists.singleton(tr("chooseVariant"));
         if (detail != null && !draft() && !material() && popup.contains(x, y)) {
             int offset = y - popup.y - 23 - SOURCE_HEIGHT;
             int index = sourceOffset + Math.floorDiv(offset, SOURCE_HEIGHT);

@@ -80,8 +80,8 @@ class StarmapChartTest {
         var draft = chart.find(key(Items.BOOK), true);
         assertSame(live.geometry(), draft.geometry());
         assertEquals(2, live.variantCount());
-        assertSame(draft, live.variant(1));
-        assertSame(live, draft.variant(-1));
+        assertSame(draft, live.variantAt(1));
+        assertSame(live, draft.variantAt(0));
         assertEquals(9, draft.amount());
         assertEquals(3, live.amount());
         assertEquals(2, live.geometry().adjacent.size());

@@ -42,6 +42,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     private boolean openingSubScreen;
     private final StarmapChart chart = new StarmapChart();
     private final StarmapControls controls;
+    private final StarmapPatternPicker patterns = new StarmapPatternPicker(this::choosePattern);
     private final StarmapEditorPanels editor;
     private final StarmapTerminalPanel terminal;
     private final StarmapInventoryPanel bag;
@@ -284,6 +285,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     private void hideEditor() {
+        patterns.close();
         chart.clearWorkspace();
         editor.close();
         terminal.setVisible(false);
@@ -350,7 +352,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         }
         chart.animateZoom(System.nanoTime());
         boolean overlay = overJei(guiX, guiY);
-        boolean blocked = editor.choosingProvider() || overlay || controls.contains(x, y) || overPanels(x, y);
+        boolean blocked = patterns.isOpen() || editor.choosingProvider() || overlay || controls.contains(x, y) || overPanels(x, y);
         GlStateManager.pushMatrix();
         GlStateManager.scale(viewport.renderScale(), viewport.renderScale(), 1);
         GlStateManager.disableLighting();
@@ -375,12 +377,13 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
             editor.setBlankCount(terminal.amount(AEItemKey.of(AEItems.BLANK_PATTERN.asItem())));
             terminal.render(x, y, partialTicks);
             bag.draw(x, y);
-            boolean editorHover = !overlay && !controls.contains(x, y) && !editor.choosingProvider();
+            boolean editorHover = !patterns.isOpen() && !overlay && !controls.contains(x, y) && !editor.choosingProvider();
             editor.draw(editorHover ? x : -100000, editorHover ? y : -100000);
         }
         if (selected != null && selected.visible()) controls.anchorDetail(selected);
         controls.draw(x, y, chart.filter(), jeiEnabled());
         editor.drawPicker(x, y);
+        patterns.draw(x, y);
         GlStateManager.popMatrix();
         restoreStateForVanillaItemRender();
         MinecraftForge.EVENT_BUS.post(new GuiContainerEvent.DrawForeground(this, guiX, guiY));
@@ -433,6 +436,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     private List<String> tooltip(int x, int y) {
+        if (patterns.isOpen()) return patterns.tooltip(x, y);
         if (editor.choosingProvider()) return editor.tooltip(x, y);
         if (controls.contains(x, y)) return controls.tooltip(x, y);
         if (editor.isOpen()) {
@@ -485,6 +489,20 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         return chart.find(key, draft);
     }
 
+    void choosePattern(StarmapChart.Node node, Rectangle anchor, boolean edit) {
+        terminal.blur();
+        editor.blurText();
+        controls.blurSearch();
+        patterns.open(node, new Rectangle(anchor.x / 2, anchor.y / 2, anchor.width / 2, anchor.height / 2),
+            viewport.width() / 2, viewport.height() / 2, edit);
+    }
+
+    private void choosePattern(StarmapChart.Node choice, boolean edit) {
+        var node = chart.find(choice.definition(), choice.draft());
+        if (node != null && node.visible()) activate(node, edit);
+        else controls.notice(I18n.format("gui.ae2.Starmap.stale"));
+    }
+
     private void openBlankEditor(int x, int y) {
         var point = chart.pointAt(x, y);
         var args = new NBTTagCompound();
@@ -509,6 +527,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
             if (button == 0) toggleJei();
             return;
         }
+        if (patterns.isOpen()) { patterns.click(x, y, button); return; }
         if (overJei(guiX, guiY)) return;
         if (editor.choosingProvider()) {
             editor.click(x, y, button);
@@ -605,6 +624,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         int delta = Mouse.getEventDWheel();
         if (delta == 0 || viewport == null) return false;
         int x = eventX(), y = eventY();
+        if (patterns.isOpen()) { patterns.scroll(delta); return true; }
         if (overJei((int)(x * viewport.renderScale()), (int)(y * viewport.renderScale()))) return false;
         if (editor.choosingProvider()) return editor.scroll(x, y, delta);
         if (controls.scroll(x, y, delta) || controls.contains(x, y)) return true;
@@ -619,6 +639,10 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
 
     @Override
     protected void keyTyped(char typed, int key) throws IOException {
+        if (patterns.isOpen()) {
+            if (key == Keyboard.KEY_ESCAPE) patterns.close();
+            return;
+        }
         if (editor.choosingProvider() && editor.key(typed, key)) return;
         if (controls.key(typed, key)) return;
         int x = (int) viewport.mouseX(Mouse.getX()), y = (int) viewport.mouseY(Mouse.getY());
@@ -655,6 +679,10 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         if (viewport == null) return ObjectLists.emptyList();
         var rectangles = new ObjectArrayList<Rectangle>();
         for (var area : controls.exclusionAreas()) rectangles.add(viewport.guiBounds(area));
+        if (patterns.isOpen()) {
+            var area = patterns.bounds();
+            rectangles.add(viewport.guiBounds(new Rectangle(area.x * 2, area.y * 2, area.width * 2, area.height * 2)));
+        }
         if (editor.isOpen()) {
             rectangles.add(viewport.guiBounds(terminal.bounds()));
             rectangles.add(viewport.guiBounds(bag.bounds()));
@@ -667,6 +695,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         if (editor.choosingProvider()) return null;
         if (viewport == null) return null;
         int x = (int) viewport.fromGui(guiX), y = (int) viewport.fromGui(guiY);
+        if (patterns.isOpen()) return patterns.ingredient(x, y);
         if (controls.modifier.replacing() && controls.modifier.bounds().contains(x / 2, y / 2)) {
             return controls.modifier.ingredientAt(x / 2, y / 2);
         }
@@ -684,6 +713,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     public List<Rectangle> ghostAreas(GenericStack stack) {
+        if (patterns.isOpen()) return ObjectLists.emptyList();
         if (controls.modifier.replacing()) {
             var result = new ObjectArrayList<Rectangle>(2);
             for (int i = 0; i < 2; i++) {
@@ -699,10 +729,12 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     public @Nullable FakeSlot replacementMarkAt(int guiX, int guiY) {
+        if (patterns.isOpen()) return null;
         return controls.modifier.markAt((int) viewport.fromGui(guiX) / 2, (int) viewport.fromGui(guiY) / 2);
     }
 
     public void acceptGhost(int guiX, int guiY, GenericStack stack) {
+        if (patterns.isOpen()) return;
         var mark = replacementMarkAt(guiX, guiY);
         if (mark != null) mark.setFilterTo(GenericStack.wrapInItemStack(stack));
         else if (editor.isOpen()) editor.ghost((int) viewport.fromGui(guiX), (int) viewport.fromGui(guiY), stack);
