@@ -2,7 +2,7 @@
   "parent": "block/block",
   "textures": {
     "body": "ae2:block/pattern_starmap_dispatcher",
-    "particle": "#body"
+    "particle": "ae2:block/pattern_starmap_dispatcher"
   },
   "elements": [
     {
