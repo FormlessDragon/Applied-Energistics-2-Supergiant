@@ -149,6 +149,7 @@ final class StarmapTerminalToolbar {
         var mc = Minecraft.getMinecraft();
         for (var button : buttons) button.drawButton(mc, mouseX, mouseY, partialTicks);
         if (typeWindow != null && typeWindow.isVisible()) {
+            GuiStarmap.beginGuiLayer();
             typeWindow.updateBeforeRender();
             typeWindow.drawAbsoluteLayer(ORIGIN, mouse);
         }

@@ -6,7 +6,6 @@ import ae2.client.gui.me.items.GuiSetProcessingPatternAmount;
 import ae2.client.gui.style.Blitter;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.widgets.AETextField;
-import ae2.client.gui.widgets.GridSelectionPopup;
 import ae2.container.implementations.ContainerPatternModifier;
 import ae2.container.slot.FakeSlot;
 import ae2.container.slot.FakeSlotFilterSupport;
@@ -45,7 +44,6 @@ final class StarmapModifierPanel {
     private final FakeSlot[] replaceSlots;
     final StarmapInventoryPanel backpack;
     private final AETextField amount;
-    @Nullable private GridSelectionPopup<Boolean> operations;
     private boolean divide;
     private boolean matchAmount;
     private int mode;
@@ -68,7 +66,7 @@ final class StarmapModifierPanel {
             replaceSlots[i].yPos = 46;
         }
         backpack = new StarmapInventoryPanel(menu, menu.getPlayerInventory());
-        amount = new AETextField(style, Minecraft.getMinecraft().fontRenderer, 0, 0, 108, 12);
+        amount = new AETextField(style, Minecraft.getMinecraft().fontRenderer, 0, 0, 126, 12);
         amount.setMaxStringLength(19);
         amount.setValidator(value -> value.chars().allMatch(c -> c >= '0' && c <= '9'));
         this.submit = submit;
@@ -82,7 +80,6 @@ final class StarmapModifierPanel {
 
     void blur() {
         if (amount.isFocused()) amount.setFocused(false);
-        operations = null;
     }
 
     boolean typing() { return open && amount.isFocused(); }
@@ -90,10 +87,6 @@ final class StarmapModifierPanel {
 
     boolean key(char typed, int key) {
         if (!open) return false;
-        if (operations != null && key == Keyboard.KEY_ESCAPE) {
-            operations = null;
-            return true;
-        }
         if (!typing()) return false;
         if (key == Keyboard.KEY_ESCAPE || key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER) blur();
         else amount.textboxKeyTyped(typed, key);
@@ -114,7 +107,7 @@ final class StarmapModifierPanel {
     void layout(int width, int height) {
         int h = mode == 1 ? 177 : 112;
         bounds.setBounds((width - 246) / 2, (height - h) / 2, 246, h);
-        amount.move(bounds.x + 59, bounds.y + 52);
+        amount.move(bounds.x + 41, bounds.y + 52);
         backpack.layoutGrid(bounds.x + 42, bounds.y + 69);
     }
 
@@ -137,7 +130,10 @@ final class StarmapModifierPanel {
             button(7 + 58 * i, 21, 57, MODES[i].getLocal(), () -> selectMode(page), mode == i);
         }
         if (mode == 0) {
-            button(12, 49, 40, divide ? "÷ ▾" : "× ▾", this::openOperations, operations != null);
+            button(12, 49, 22, divide ? "÷" : "×", () -> {
+                divide = !divide;
+                choose(divide ? "divide" : "multiply", false);
+            }, false);
             button(178, 49, 61, GuiText.PatternModifierClear.getLocal(), () -> choose("clear", false), action.equals("clear"));
         } else if (mode == 1) {
             button(MATCH_AMOUNT.x, MATCH_AMOUNT.y, MATCH_AMOUNT.width, GuiText.PatternModifierMatchAmount.getLocal(), () -> {
@@ -152,16 +148,6 @@ final class StarmapModifierPanel {
 
     private void button(int x, int y, int width, String label, Runnable click, boolean selected) {
         buttons.add(new Button(new Rectangle(x, y, width, 17), label, click, selected));
-    }
-
-    private void openOperations() {
-        var entries = GridSelectionPopup.<Boolean>entries();
-        entries.add(GridSelectionPopup.Entry.text(false, "×", ObjectLists.emptyList()));
-        entries.add(GridSelectionPopup.Entry.text(true, "÷", ObjectLists.emptyList()));
-        operations = new GridSelectionPopup<>(bounds.x + 12, bounds.y + 66, entries, divide, value -> {
-            divide = value;
-            choose(value ? "divide" : "multiply", false);
-        });
     }
 
     private void choose(String operation, boolean value) {
@@ -214,8 +200,7 @@ final class StarmapModifierPanel {
         }
         int by = y + bounds.height - 24;
         StarmapPanelPaint.button(I18n.format("gui.cancel"), x + 100, by, 64, 17, true, new Rectangle(x + 100, by, 64, 17).contains(mx,my));
-        StarmapPanelPaint.button(I18n.format("gui.done"), x + 167, by, 72, 17, canApply(), new Rectangle(x + 167, by, 72, 17).contains(mx,my));
-        if (operations != null) operations.render(mc, mx, my);
+        StarmapPanelPaint.button(I18n.format("gui.ae2.starmap.controls.confirm"), x + 167, by, 72, 17, canApply(), new Rectangle(x + 167, by, 72, 17).contains(mx,my));
     }
 
     @Nullable GenericStack ingredientAt(int mx, int my) {
@@ -262,11 +247,6 @@ final class StarmapModifierPanel {
 
     void click(int mx, int my, int mouse) {
         int x = mx - bounds.x, y = my - bounds.y;
-        if (operations != null) {
-            var popup = operations;
-            operations = null;
-            if (mouse == 0 && popup.mousePressed(mx, my)) return;
-        }
         if (mode == 0 && mouse == 0 && amount.isMouseOver(mx, my)) {
             amount.setFocused(true);
             amount.mouseClicked(mx, my, mouse);

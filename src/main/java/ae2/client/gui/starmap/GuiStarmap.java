@@ -329,6 +329,15 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         super.onGuiClosed();
     }
 
+    static void beginGuiLayer() {
+        GlStateManager.depthMask(true);
+        GlStateManager.depthFunc(GL11.GL_LEQUAL);
+        GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
+        GlStateManager.disableDepth();
+        RenderHelper.disableStandardItemLighting();
+        GlStateManager.color(1, 1, 1, 1);
+    }
+
     @Override
     public void drawScreen(int guiX, int guiY, float partialTicks) {
         if (chart.gpu != null) chart.gpu.advance();
@@ -361,13 +370,12 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         GlStateManager.popMatrix();
 
         GuiStarmap.overlay.draw(this);
-        // The fullscreen chart renders item models into the same depth buffer as overlay items.
-        GlStateManager.depthMask(true);
-        GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
-        GlStateManager.depthFunc(GL11.GL_LEQUAL);
+        // Independent GUI layers share the framebuffer, but their item models must not share depth.
+        beginGuiLayer();
         GlStateManager.enableDepth();
         GlStateManager.color(1, 1, 1, 1);
         MinecraftForge.EVENT_BUS.post(new GuiScreenEvent.BackgroundDrawnEvent(this));
+        beginGuiLayer();
         GlStateManager.pushMatrix();
         GlStateManager.scale(viewport.renderScale(), viewport.renderScale(), 1);
         GlStateManager.color(1, 1, 1, 1);
@@ -422,15 +430,28 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         GlStateManager.pushMatrix();
         GlStateManager.scale(2, 2, 1);
         if (!carried.isEmpty()) {
-            RenderHelper.enableGUIStandardItemLighting();
-            itemRender.renderItemAndEffectIntoGUI(carried, x / 2 - 8, y / 2 - 8);
-            itemRender.renderItemOverlayIntoGUI(fontRenderer, carried, x / 2 - 8, y / 2 - 8, null);
-            RenderHelper.disableStandardItemLighting();
+            beginGuiLayer();
+            restoreStateForVanillaItemRender();
+            float previousItemZ = itemRender.zLevel;
+            try {
+                itemRender.zLevel = 0;
+                RenderHelper.enableGUIStandardItemLighting();
+                itemRender.renderItemAndEffectIntoGUI(carried, x / 2 - 8, y / 2 - 8);
+                itemRender.renderItemOverlayIntoGUI(fontRenderer, carried, x / 2 - 8, y / 2 - 8, null);
+            } finally {
+                itemRender.zLevel = previousItemZ;
+                RenderHelper.disableStandardItemLighting();
+                GlStateManager.disableDepth();
+                GlStateManager.color(1, 1, 1, 1);
+            }
         }
         if (!overlay && (carried.isEmpty() || controls.modifier.markAt(x / 2, y / 2) != null)) {
             var lines = tooltip(x, y);
-            if (!lines.isEmpty()) GuiUtils.drawHoveringText(lines, x / 2, y / 2,
-                viewport.width() / 2, viewport.height() / 2, -1, fontRenderer);
+            if (!lines.isEmpty()) {
+                beginGuiLayer();
+                GuiUtils.drawHoveringText(lines, x / 2, y / 2,
+                    viewport.width() / 2, viewport.height() / 2, -1, fontRenderer);
+            }
         }
         GlStateManager.popMatrix();
     }

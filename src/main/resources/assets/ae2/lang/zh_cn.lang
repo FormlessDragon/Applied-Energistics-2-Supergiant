@@ -784,6 +784,7 @@ gui.ae2.starmap.controls.onlyMatches=仅显示匹配
 gui.ae2.starmap.controls.selectAll=全选
 gui.ae2.starmap.controls.selectNone=全不选
 gui.ae2.starmap.controls.modify=修改 (%s)
+gui.ae2.starmap.controls.confirm=确认
 gui.ae2.starmap.controls.allVisible=选中当前可见的所有样板
 gui.ae2.starmap.controls.allMatches=选中所有匹配的样板
 gui.ae2.starmap.controls.help.select=Ctrl + 左键选择或取消选择样板。

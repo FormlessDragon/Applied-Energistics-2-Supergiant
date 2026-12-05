@@ -784,6 +784,7 @@ gui.ae2.starmap.controls.onlyMatches=Matches only
 gui.ae2.starmap.controls.selectAll=Select all
 gui.ae2.starmap.controls.selectNone=Deselect all
 gui.ae2.starmap.controls.modify=Modify (%s)
+gui.ae2.starmap.controls.confirm=Confirm
 gui.ae2.starmap.controls.allVisible=Select all visible patterns
 gui.ae2.starmap.controls.allMatches=Select all matching patterns
 gui.ae2.starmap.controls.help.select=Ctrl-click a pattern to select or deselect it.

@@ -170,6 +170,8 @@ public final class StarmapControls {
         GlStateManager.pushMatrix();
         try {
             GlStateManager.scale(SCALE, SCALE, 1);
+            GlStateManager.disableDepth();
+            GlStateManager.disableLighting();
             for (var search : searches) search.drawTextBox();
             for (int i = 0; i < FILTERS.length; i++) {
                 drawButton(filterButtons[i], filterText[i], i == filter, x, y);
@@ -190,9 +192,18 @@ public final class StarmapControls {
                 String text = tr("noMatch");
                 font.drawStringWithShadow(text, (width - font.getStringWidth(text)) / 2f, 48, MUTED);
             }
-            if (detail != null || help) drawPopup(x, y);
-            if (resultsOpen && chart.hasMatches()) drawResults(x, y);
-            if (modifier.isOpen()) modifier.draw(x, y);
+            if (detail != null || help) {
+                GuiStarmap.beginGuiLayer();
+                drawPopup(x, y);
+            }
+            if (resultsOpen && chart.hasMatches()) {
+                GuiStarmap.beginGuiLayer();
+                drawResults(x, y);
+            }
+            if (modifier.isOpen()) {
+                GuiStarmap.beginGuiLayer();
+                modifier.draw(x, y);
+            }
             if (System.currentTimeMillis() < noticeUntil) drawNotice();
         } finally {
             GlStateManager.popMatrix();
