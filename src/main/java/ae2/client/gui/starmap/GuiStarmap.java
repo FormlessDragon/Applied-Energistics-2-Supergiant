@@ -212,6 +212,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                         controls.detail(event, node, (int) node.screenX(), (int) node.screenY());
                     }
                 }
+                case "uploadTarget" -> editor.acceptUploadTarget(event.getInteger("revision"), event.getString("name"));
                 case "preview" -> editor.acceptPreview(event.getInteger("revision"), readDefinition(event, "definition"));
                 case "counts" -> editor.updateCounts(event.getInteger("writable"), event.getInteger("readonly"));
                 case "targets" -> editor.targets(event.getString("mapping"), event.getBoolean("processing"));

@@ -1,5 +1,6 @@
 package ae2.container.me.patternencode;
 
+import ae2.core.localization.ButtonToolTips;
 import ae2.api.config.Settings;
 import ae2.api.config.YesNo;
 import ae2.api.crafting.IAssemblerPattern;
@@ -47,6 +48,7 @@ import ae2.util.inv.filter.IAEItemFilter;
 import it.unimi.dsi.fastutil.ints.IntArraySet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.shorts.ShortSet;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.entity.player.EntityPlayer;
@@ -54,6 +56,7 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.InventoryCrafting;
 import net.minecraft.inventory.Slot;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.text.ITextComponent;
 import net.minecraft.item.crafting.CraftingManager;
 import net.minecraft.item.crafting.IRecipe;
 import net.minecraft.nbt.JsonToNBT;
@@ -99,6 +102,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
     private static final String ACTION_SET_HEI_CRAFTING_RECIPE = "setHeiCraftingRecipe";
     private static final String ACTION_SELECT_RECIPE = "selectRecipe";
     private static final String ACTION_UPLOAD_PATTERN = "uploadPattern";
+    private static final String ACTION_UPLOAD_TARGET = "uploadTarget";
     private static final String ACTION_SET_PATTERN_MODIFIER_PANEL_VISIBLE = "setPatternModifierPanelVisible";
     private static final int MAX_RENAME_PROCESSING_PATTERN_ITEM_PAYLOAD_LENGTH = 512;
     private static final int MAX_SET_HEI_PROCESSING_RECIPE_PAYLOAD_LENGTH = 16384;
@@ -120,6 +124,10 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
     private final ConfigInventory encodedInputsInv;
     private final ConfigInventory encodedOutputsInv;
     private final PatternModifierPanel patternModifierPanel;
+
+    @GuiSync(77)
+    private String automaticUploadTarget = "?";
+    private long nextUploadTargetQuery;
 
     private boolean patternModifierPanelVisible;
     @GuiSync(97)
@@ -299,6 +307,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             this::setHeiCraftingRecipeFromClient);
         registerClientAction(ACTION_SELECT_RECIPE, String.class, 256, this::selectRecipeFromClient);
         registerClientAction(ACTION_UPLOAD_PATTERN, Boolean.class, this::uploadPattern);
+        registerClientAction(ACTION_UPLOAD_TARGET, this::updateUploadTarget);
         registerClientAction(ACTION_SET_PATTERN_MODIFIER_PANEL_VISIBLE, Boolean.class,
             this::setPatternModifierPanelVisibleFromClient);
         if (registerProviderSelectionActions) {
@@ -771,6 +780,37 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
 
     private void insertEncodedPatternIntoOutputSlot(ItemStack encodedPattern) {
         putEncodedPatternStackFromContainer(encodedPattern);
+    }
+
+    public ITextComponent uploadTargetTooltip() {
+        long now = System.currentTimeMillis();
+        if (now >= nextUploadTargetQuery) {
+            nextUploadTargetQuery = now + 500;
+            sendClientAction(ACTION_UPLOAD_TARGET);
+        }
+        return "?".equals(automaticUploadTarget) ? ButtonToolTips.PatternUploadResolvingTarget.text()
+            : automaticUploadTarget.isEmpty() ? ButtonToolTips.PatternUploadNoTarget.text()
+            : ButtonToolTips.PatternUploadTarget.text(automaticUploadTarget);
+    }
+
+    private void updateUploadTarget() {
+        automaticUploadTarget = "";
+        var grid = getProviderSelectionGrid();
+        if (grid == null) return;
+        var encoded = currentUploadPattern();
+        if (encoded.isEmpty()) return;
+        var details = PatternDetailsHelper.decodePattern(encoded, getPlayer().world);
+        var key = AEItemKey.of(encoded);
+        if (details == null || key == null || details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(key)) return;
+        var candidates = details instanceof AEProcessingPattern processing
+            ? PatternProviderUploadService.processingUploadCandidates(grid, getPlayer().world, processing.getRecipeTypeUid())
+            : details instanceof IAssemblerPattern ? collectAssemblerPatternContainers(grid) : ObjectLists.<PatternContainer>emptyList();
+        for (var target : candidates) {
+            if (!target.containsPattern(key) && findUploadSlot(target, encoded) != null) {
+                automaticUploadTarget = target.getTerminalGroup().name().getFormattedText();
+                return;
+            }
+        }
     }
 
     public void uploadPattern(boolean chooseProvider) {

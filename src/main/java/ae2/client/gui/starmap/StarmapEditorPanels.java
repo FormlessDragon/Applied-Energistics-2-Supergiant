@@ -1,5 +1,6 @@
 package ae2.client.gui.starmap;
 
+import ae2.core.localization.ButtonToolTips;
 import ae2.api.client.AEKeyRendering;
 import ae2.api.client.starmap.StarmapClientEditors;
 import ae2.api.client.starmap.StarmapEditorPanel;
@@ -31,6 +32,7 @@ import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.text.ITextComponent;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -85,6 +87,11 @@ public final class StarmapEditorPanels {
     private final Minecraft mc = Minecraft.getMinecraft();
     private final PatternUploadButton uploadButton;
     private boolean uploadPressed;
+    private String uploadTarget;
+    private StarmapPatternForm targetForm;
+    private int targetRevision;
+    private long nextTargetQuery;
+
     private final ContainerStarmap container;
     private final BiConsumer<String, NBTTagCompound> send;
     private final Consumer<AEItemKey> locate;
@@ -112,8 +119,7 @@ public final class StarmapEditorPanels {
     public StarmapEditorPanels(
             GuiStarmap screen, Consumer<AEItemKey> locate) {
         this.screen = screen;
-        uploadButton = new PatternUploadButton(this::upload,
-            () -> form != null && StarmapEncoders.PROCESSING.equals(form.type()));
+        uploadButton = new PatternUploadButton(this::upload, this::uploadTargetTooltip);
         var container = screen.getContainer();
         picker = new ProviderSelectionOverlay<>(screen);
 
@@ -133,6 +139,9 @@ public final class StarmapEditorPanels {
             int writable,
             int readonly,
             @Nullable AEItemKey duplicate) {
+        uploadTarget = null;
+        targetForm = null;
+        targetRevision++;
         this.definition = definition;
         this.origin = origin;
         this.base = form;
@@ -534,6 +543,26 @@ public final class StarmapEditorPanels {
             StarmapPanelPaint.icon(type.icon(), r.x + 5, y + 1, 14, 14);
             StarmapPanelPaint.button(name(type.id()), r.x + 21, y, r.width - 25, 16, true, highlighted);
         }
+    }
+
+    private ITextComponent uploadTargetTooltip() {
+        long now = System.currentTimeMillis();
+        if (!form.equals(targetForm) || now >= nextTargetQuery) {
+            if (!form.equals(targetForm)) uploadTarget = null;
+            targetForm = form;
+            nextTargetQuery = now + 500;
+            var tag = new NBTTagCompound();
+            tag.setTag("form", form.save());
+            tag.setInteger("revision", ++targetRevision);
+            send.accept("uploadTarget", tag);
+        }
+        return uploadTarget == null ? ButtonToolTips.PatternUploadResolvingTarget.text()
+            : uploadTarget.isEmpty() ? ButtonToolTips.PatternUploadNoTarget.text()
+            : ButtonToolTips.PatternUploadTarget.text(uploadTarget);
+    }
+
+    void acceptUploadTarget(int revision, String name) {
+        if (isOpen() && revision == targetRevision && form.equals(targetForm)) uploadTarget = name;
     }
 
     private void upload(boolean chooseProvider) {

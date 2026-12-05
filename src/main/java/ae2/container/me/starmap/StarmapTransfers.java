@@ -46,6 +46,11 @@ final class StarmapTransfers {
         return StarmapTargets.available(grid, menu.getPlayer(), encoded, details).collect(ObjectArrayList.toList());
     }
 
+    @Nullable PatternContainer automaticTarget(IGrid grid, ItemStack encoded, IPatternDetails details) {
+        if (details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(details.getDefinition())) return null;
+        return StarmapTargets.available(grid, menu.getPlayer(), encoded, details).findFirst().orElse(null);
+    }
+
     Result upload(IGrid grid, ItemStack encoded, IPatternDetails details, @Nullable PatternContainer selected) {
         if (selected == null && details instanceof IAssemblerPattern
             && grid.getCraftingService().isKnownPattern(details.getDefinition())) {

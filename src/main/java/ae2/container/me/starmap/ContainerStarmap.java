@@ -522,6 +522,16 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                     boolean duplicate = live || device.drafts().contains(key);
                     openEncoded("unsaved", encoded, duplicate ? key : null, !live, index);
                 }
+                case "uploadTarget" -> {
+                    if (baseline == null || args.getLong("editor") != editorToken) return;
+                    var encoded = encode(readForm(args));
+                    var target = encoded == null ? null : transfers.automaticTarget(grid, encoded.stack(), encoded.details());
+                    var response = message("uploadTarget");
+                    response.setLong("editor", editorToken);
+                    response.setInteger("revision", args.getInteger("revision"));
+                    response.setString("name", target == null ? "" : target.getTerminalGroup().name().getFormattedText());
+                    send(response);
+                }
                 case "preview" -> {
                     if (baseline == null || args.getLong("editor") != editorToken) return;
                     var preview = message("preview");
