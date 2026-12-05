@@ -984,6 +984,103 @@ PartTooltips.addServerData(MyPart.class, (player, part, serverData) -> serverDat
 
 Both methods accept an optional priority that controls ordering. This API is experimental and may still change.
 
+### Block and Entity Tooltips and Common Elements
+
+Declare `TooltipProvider` implementations in `META-INF/services/ae2.api.integrations.igtooltip.TooltipProvider`.
+`registerCommon` supplies server data; `registerClient` supplies bodies. Despite the legacy name, TOP also loads and
+invokes body providers on dedicated servers. Build labels and graphics from the same `TooltipContext.serverData()`
+snapshot instead of re-reading live machine state.
+
+| Target | Common registration | Body registration | Callback object |
+| --- | --- | --- | --- |
+| Tile entity | `addBlockEntityData(id, tileClass, provider)` | `addBlockEntityBody(tileClass, blockClass, id, provider[, priority])` | The tile entity |
+| Block, including blocks without a tile entity | `addBlockData(id, blockClass, provider[, priority])` | `addBlockBody(blockClass, id, provider[, priority])` | `BlockTooltipTarget(world, pos, state, blockEntity)`; tile may be null |
+| Entity | `addEntityData(id, entityClass, provider[, priority])` | `addEntityBody(entityClass, id, provider[, priority])` | The entity |
+
+Class filters include subclasses. Lower priorities run first; equal priorities retain registration order. The default
+is `TooltipProvider.DEFAULT_PRIORITY` (1000). Tile bodies check both the tile and block class. Data providers share
+one compound per callback; use addon-specific NBT keys. TOP supports all these data and body paths. Waila supports
+block and entity bodies and entity data, but this version of Hwyla does not request server NBT for blocks without tile
+entities. Such Waila bodies cannot depend on server data; AE does not run server collectors on the client.
+
+`TooltipBuilder` offers `horizontal/vertical`, `text`, `item`, `itemLabel`, `entity(String/Entity)`, `icon` and
+`progress(long, long)`, each with a corresponding style overload. Layout methods return a child builder; elements
+append to the current node. Keep the parent builder to continue appending to its node.
+
+Styles in `ae2.api.integrations.igtooltip.styles` use fluent overrides, for example
+`new ProgressStyle().width(120).numberFormat(NumberFormat.NONE)`. Unset properties inherit backend defaults at
+insertion time; later style changes do not modify existing TOP elements.
+
+* `LayoutStyle`: border color, spacing, `Alignment.TOP_LEFT/CENTER/BOTTOM_RIGHT`. `borderColor(null)` disables a border.
+* `TextStyle`: backend default text style; formatting codes belong in the text itself.
+* `ItemStyle`: item width/height. `EntityStyle`: entity width/height and float scale. `IconStyle`: destination and
+  texture dimensions; `icon` arguments specify the source rectangle.
+* `ProgressStyle`: width/height, border/background/two fill colors, text visibility, prefix/suffix,
+  `FULL/COMPACT/COMMAS/NONE` number format, life and armor bar flags.
+
+TOP receives both long values unchanged, without int or double conversion. Waila flattens layouts in insertion
+order and displays progress as prefix + formatted current value + suffix; `showText(false)` omits that text. It
+preserves text and item labels, omitting graphical item/entity/texture images. Existing third-party builders inherit
+these text fallbacks. Use a complete label with `NumberFormat.NONE` to show the same label in both backends:
+
+```java
+long value = context.serverData().getLong("addon:progress");
+long maximum = context.serverData().getLong("addon:maximum");
+String percent = maximum > 0
+    ? java.math.BigDecimal.valueOf(value).multiply(java.math.BigDecimal.valueOf(100))
+        .divide(java.math.BigDecimal.valueOf(maximum), 2, java.math.RoundingMode.HALF_UP).toPlainString()
+    : "0.00";
+String label = tooltip.localize("addon.workstation.progress") + " " + percent + "%";
+tooltip.progress(value, maximum, new ProgressStyle().prefix(label).numberFormat(NumberFormat.NONE));
+```
+
+Energy stores can likewise pass the actual long stored energy and capacity from NBT directly to `progress`.
+
+### Full Native TOP Integration
+
+Verified dependency: Minecraft 1.12.2, `curse.maven:the-one-probe-245211:2667280`.
+Implement `ae2.api.integrations.theoneprobe.TopIntegration` and list implementation names in
+`META-INF/services/ae2.api.integrations.theoneprobe.TopIntegration`. AE discovers and instantiates this separate
+service only after receiving the loaded TOP mod's IMC callback. Each service receives `register(ITheOneProbe top)`
+once in ServiceLoader discovery order; duplicate IMC callbacks do not register again. Common `TooltipProvider`,
+`TooltipBuilder` and Waila do not need to load TOP classes.
+
+The actual native `ITheOneProbe` exposes the complete API:
+
+| Capability | Native entry points |
+| --- | --- |
+| Blocks with or without tiles; entities; modes and hits | `registerProvider`, `registerEntityProvider`; targets may implement `IProbeInfoAccessor/IProbeInfoEntityAccessor` |
+| Standard titles, preserving the boolean result | `registerBlockDisplayOverride`, `registerEntityDisplayOverride` |
+| Target-specific RF, tank and vanilla hint configuration | `createProbeConfig` (a default configuration copy), `registerProbeConfigProvider` |
+| Custom elements | `registerElementFactory` returns the runtime ID; `getElementFactory`; `IProbeInfo.element`; `IElementFactory.createElement(ByteBuf)`; `IElement` serialization, measurement and rendering |
+| Independent HUD | `getOverlayRenderer().createProbeInfo/createDefaultStyle/render`; `IOverlayStyle` location, background, border color, thickness and offset |
+
+Register element factories in the same order on clients and dedicated servers, without physical-side conditions:
+TOP 1.12.2 serializes runtime integer IDs. Store the assigned ID in the factory or an associated object and return it
+from `IElement.getID()`; never hard-code it. Keep Minecraft client fonts, textures and GL out of service constructors,
+factory initialization and body assembly. Put drawing in the client `IElement.render` path, and render independent
+HUDs only from client rendering events.
+
+In body callbacks, `tooltip.extension(TopBlockContext.class)` or `tooltip.extension(TopEntityContext.class)` exposes
+the actual mode (`NORMAL/EXTENDED/DEBUG`), player, world, target and original native hit. Block hits preserve side,
+hit vector and pick stack. `info()` is the current layout node, including on arbitrarily nested child builders:
+
+```java
+var row = tooltip.horizontal(new LayoutStyle().spacing(2));
+row.text(label);
+row.extension(TopBlockContext.class).ifPresent(top -> top.info().element(myElement));
+```
+
+Contexts and child builders are valid only for this body callback; do not cache them across ticks or threads.
+Builders without that context return `Optional.empty()`. Addons that also run without TOP should isolate these native
+class references in a separate TOP integration class and check that TOP is loaded before calling it from common
+body code. TOP-only addons can register native providers directly through `TopIntegration.register`.
+
+Acceptance paths cover an ordinary block without a tile entity, an entity title override, a nested row containing a
+custom element, and an independent HUD. Automated tests cover registration order and deduplication, native contexts,
+long values, element serialization, boolean override results, HUD access and Waila class loading without TOP.
+Verify actual font, texture and GL rendering in the game client.
+
 ### HEI Ingredient Converters
 
 When HEI is installed, `ae2.api.integrations.hei.IngredientConverters.register(converter)` teaches AE2's ghost-slot

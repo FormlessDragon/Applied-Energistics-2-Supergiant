@@ -18,18 +18,35 @@
 
 package ae2.integration.modules.theoneprobe;
 
+import ae2.api.integrations.theoneprobe.TopIntegration;
+import ae2.integration.modules.igtooltip.TooltipProviderRegistry;
 import mcjty.theoneprobe.api.ITheOneProbe;
 
+import java.util.ServiceLoader;
 import java.util.function.Function;
 
 @SuppressWarnings("unused")
 public class TheOneProbeModule implements Function<ITheOneProbe, Void> {
+    private static boolean registered;
+
+    private static synchronized void register(ITheOneProbe input) {
+        if (registered) {
+            return;
+        }
+        registered = true;
+        input.registerProbeConfigProvider(new AEConfigProvider());
+        var providers = new TooltipProviderRegistry(true, true);
+        input.registerProvider(new BlockEntityInfoProvider(providers));
+        input.registerEntityProvider(new EntityInfoProvider(providers));
+        // This class is reached only via TOP's guarded IMC callback. Never discover this service from common setup.
+        for (var integration : ServiceLoader.load(TopIntegration.class, TheOneProbeModule.class.getClassLoader())) {
+            integration.register(input);
+        }
+    }
 
     @Override
     public Void apply(ITheOneProbe input) {
-        input.registerProbeConfigProvider(new AEConfigProvider());
-        var provider = new BlockEntityInfoProvider();
-        input.registerProvider(provider);
+        register(input);
         return null;
     }
 }

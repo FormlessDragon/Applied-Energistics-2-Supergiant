@@ -24,7 +24,7 @@
 package ae2.api.integrations.igtooltip;
 
 /**
- * Implement this in your addon to register additional tile entity tooltips using AE2's in-game tooltip abstraction.
+ * Implement this in your addon to register block, tile entity and entity tooltips using AE2's in-game tooltip abstraction.
  * <p/>
  * AE2 uses the Java Service Loader mechanism to find your implementations.
  * <p/>
@@ -42,7 +42,8 @@ public interface TooltipProvider {
     }
 
     /**
-     * Called on clients to register providers that supply tooltip data.
+     * Registers body providers. Waila invokes bodies on the client; TOP can invoke them on the server as well.
+     * Do not access client fonts, textures or GL here or while assembling a body. Put native drawing in element renderers.
      */
     default void registerClient(ClientRegistration registration) {
     }

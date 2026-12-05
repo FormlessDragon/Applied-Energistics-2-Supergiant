@@ -20,12 +20,12 @@ package ae2.core.definitions;
 
 import ae2.api.ids.AEBlockIds;
 import ae2.core.AppEng;
-import ae2.debug.TileCraftingTreeTest;
-import ae2.debug.TileRecipeTest;
 import ae2.debug.TileCubeGenerator;
+import ae2.debug.TileCraftingTreeTest;
 import ae2.debug.TileEnergyGenerator;
 import ae2.debug.TileItemGen;
 import ae2.debug.TilePhantomNode;
+import ae2.debug.TileRecipeTest;
 import ae2.tile.crafting.TileCraftingMonitor;
 import ae2.tile.crafting.TileCraftingUnit;
 import ae2.tile.crafting.TileMolecularAssembler;

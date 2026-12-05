@@ -1,7 +1,7 @@
 package ae2.api.features;
 
-import com.google.common.base.Preconditions;
 import ae2.api.implementations.items.IChargeableItemAdapter;
+import com.google.common.base.Preconditions;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.item.ItemStack;
