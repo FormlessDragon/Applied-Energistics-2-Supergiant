@@ -159,7 +159,7 @@ public final class StarmapChart {
     private record Edge(Node producer, Node consumer) {}
     private record Prepared(AEItemKey definition, GenericStack output, boolean draft, ObjectLinkedOpenHashSet<AEKey> inputs,
                             ObjectLinkedOpenHashSet<AEKey> searchInputs, ObjectLinkedOpenHashSet<AEKey> searchOutputs,
-                            NBTTagCompound order) {}
+                            ObjectArrayList<String> providers, NBTTagCompound order) {}
 
     public static final class Node {
         final NodeId id;
@@ -248,6 +248,7 @@ public final class StarmapChart {
         private final Object2ObjectOpenHashMap<NBTTagCompound, AEKey> ingredientKeys = new Object2ObjectOpenHashMap<>();
         private final Object2ObjectOpenHashMap<NBTTagCompound, GenericStack> primaryOutputs = new Object2ObjectOpenHashMap<>();
         private final Object2ObjectOpenHashMap<NBTTagList, ObjectLinkedOpenHashSet<AEKey>> keyLists = new Object2ObjectOpenHashMap<>();
+        private final Object2ObjectOpenHashMap<NBTTagList, ObjectArrayList<String>> providerNames = new Object2ObjectOpenHashMap<>();
 
         private Prepared decode(NBTTagCompound row) {
             var definition = AEItemKey.fromTag(row.getCompoundTag("definition"));
@@ -261,7 +262,14 @@ public final class StarmapChart {
             var searchInputs = !row.hasKey("searchInputs") || searchable.equals(inputTag) ? inputs
                 : keyLists.computeIfAbsent(searchable, this::readKeys);
             return new Prepared(definition, output, row.getBoolean("draft"), inputs,
-                searchInputs, outputs, definition.toTagGeneric());
+                searchInputs, outputs, providerNames.computeIfAbsent(row.getTagList("providers", Constants.NBT.TAG_STRING), this::readProviderNames),
+                definition.toTagGeneric());
+        }
+
+        private ObjectArrayList<String> readProviderNames(NBTTagList names) {
+            var result = new ObjectArrayList<String>(names.tagCount());
+            for (int i = 0; i < names.tagCount(); i++) result.add(names.getStringTagAt(i).toLowerCase(Locale.ROOT));
+            return result;
         }
 
         private ObjectLinkedOpenHashSet<AEKey> readKeys(NBTTagList list) {
@@ -567,9 +575,7 @@ public final class StarmapChart {
             var id = new NodeId(data.definition, kind, index);
             while (byId.containsKey(id)) id = new NodeId(data.definition, kind, ++index);
             var node = new Node(id, data.output.what(), data.output.amount());
-            node.providers = new ObjectArrayList<>();
-            var providers = row.getTagList("providers", Constants.NBT.TAG_STRING);
-            for (int i = 0; i < providers.tagCount(); i++) node.providers.add(providers.getStringTagAt(i).toLowerCase(Locale.ROOT));
+            node.providers = data.providers;
             node.rowId = row.getInteger("id");
             node.layoutId = row.getInteger("layoutId");
             node.layoutName = data.order.toString();

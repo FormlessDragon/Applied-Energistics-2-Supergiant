@@ -231,6 +231,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     }
 
     private void advance(long deadline) {
+        var names = new Reference2ObjectOpenHashMap<PatternContainer, String>();
         while (buildingOutput != null || !pendingOutputs.isEmpty()) {
             if (buildingOutput == null) {
                 buildingOutput = pendingOutputs.removeFirst();
@@ -250,14 +251,14 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
                 var existing = oldEntries == null ? null : oldEntries.remove(pattern);
                 if (existing != null && existing.id != 0) {
                     var row = published.get(existing.id);
-                    var names = providerNames(pattern);
-                    if (!names.equals(row.getTagList("providers", 8))) {
+                    var providers = providerNames(pattern, names);
+                    if (!providers.equals(row.getTagList("providers", 8))) {
                         var updated = row.copy();
-                        updated.setTag("providers", names);
+                        updated.setTag("providers", providers);
                         publish(existing.id, updated);
                     }
                 }
-                newEntries.put(pattern, existing != null ? existing : add(pattern));
+                newEntries.put(pattern, existing != null ? existing : add(pattern, names));
             } else {
                 if (oldEntries != null) {
                     for (var it = Reference2ObjectMaps.fastIterator(oldEntries); it.hasNext();) {
@@ -277,13 +278,13 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         }
     }
 
-    private NBTTagList providerNames(IPatternDetails pattern) {
+    private NBTTagList providerNames(IPatternDetails pattern, Reference2ObjectOpenHashMap<PatternContainer, String> labels) {
         var names = new ObjectLinkedOpenHashSet<String>();
         if (grid.getCraftingService() instanceof CraftingService crafting) {
             for (var it = Reference2IntMaps.fastIterator(crafting.getSourceCounts(pattern)); it.hasNext();) {
                 var source = it.next().getKey();
                 if (source instanceof PatternContainer target && target.getGrid() == grid) {
-                    names.add(target.getTerminalGroup().name().getFormattedText());
+                    names.add(labels.computeIfAbsent(target, (PatternContainer provider) -> provider.getTerminalGroup().name().getFormattedText()));
                 } else names.add(source.getClass().getSimpleName());
             }
         }
@@ -300,13 +301,13 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         pages = null;
     }
 
-    private Entry add(IPatternDetails pattern) {
+    private Entry add(IPatternDetails pattern, Reference2ObjectOpenHashMap<PatternContainer, String> names) {
         AEItemKey definition = null;
         int id = 0;
         try {
             definition = pattern.getDefinition();
             var data = row(pattern, false);
-            data.setTag("providers", providerNames(pattern));
+            data.setTag("providers", providerNames(pattern, names));
             var previous = reuse(pattern, definition, data);
             if (previous != null) return previous;
             int number = Math.incrementExact(nextRowId);
