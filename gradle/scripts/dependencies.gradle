@@ -33,6 +33,22 @@ repositories {
     }
 }
 
+def revoUiDistribution = configurations.create('revoUiDistribution') {
+    canBeConsumed = false
+    canBeResolved = true
+    transitive = false
+}
+
+// The development launcher does not expose Revo UI's nested Tiqian jar.
+def revoUiTiqianJar = layout.buildDirectory.file(
+    'revo-ui-libraries/nfr-tiqian-jvm-jvm-0.1.0-d25567f.jar')
+def extractRevoUiTiqian = tasks.register('extractRevoUiTiqian', Sync) {
+    from({ revoUiDistribution.collect { zipTree(it) } }) {
+        include 'nfr-tiqian-jvm-jvm-0.1.0-d25567f.jar'
+    }
+    into layout.buildDirectory.dir('revo-ui-libraries')
+}
+
 dependencies {
     // 0.7.3+ recognizes DevLaunch through the SRG-to-MCP mapping property.
     // Keep the runtime and annotation processor on the same CleanMix version.
@@ -72,7 +88,7 @@ dependencies {
     modCompileOnly "curse.maven:inventory-tweaks-223094:2923460"
     // Inventory Bogo-Sorter
     modImplementation "curse.maven:inventory-bogosorter-632327:8231600"
-    modRuntimeOnly 'curse.maven:modularui-uf-1663175:9009826'
+    modRuntimeOnly("io.github.andreafrederica:modularui:3.2.0-nfr.2") {transitive = false}
     modRuntimeOnly "curse.maven:key-binding-patch-928895:5951859"
     // mouse tweaks
     modImplementation "curse.maven:mouse-tweaks-unofficial-461660:5876158"
@@ -83,5 +99,19 @@ dependencies {
     modRuntimeOnly 'curse.maven:thaumcraft-223628:2629023'
     modRuntimeOnly 'curse.maven:itemzoom-261725:2643616'
 
-    modRuntimeOnly 'curse.maven:revo-font-1617673:9712477'
+    modImplementation("io.github.andreafrederica:neofontrender:0.8.1")
+    modCompileOnly("io.github.andreafrederica:neofontrender-ui-enhancements:0.8.10")
+    add(revoUiDistribution.name, "io.github.andreafrederica:neofontrender-ui-enhancements:0.8.10")
+    // Revo UI's nested libraries must also be on the development runtime classpath.
+    runtimeOnly("org.jetbrains:annotations:13.0")
+    runtimeOnly("com.google.errorprone:error_prone_annotations:2.36.0")
+    runtimeOnly("com.google.code.gson:gson:2.12.1")
+    runtimeOnly("com.h2database:h2:2.3.232")
+    runtimeOnly("net.sf.jazzy:jazzy:0.5.2-rtext-1.4.1-2")
+    runtimeOnly("org.scilab.forge:jlatexmath:1.0.7")
+    runtimeOnly("org.scilab.forge:jlatexmath-font-cyrillic:1.0.7")
+    runtimeOnly("org.scilab.forge:jlatexmath-font-greek:1.0.7")
+    runtimeOnly("com.github.weisj:jsvg:2.1.0")
+    runtimeOnly("org.jetbrains.kotlin:kotlin-stdlib:2.3.20")
+    runtimeOnly(files(revoUiTiqianJar).builtBy(extractRevoUiTiqian))
 }

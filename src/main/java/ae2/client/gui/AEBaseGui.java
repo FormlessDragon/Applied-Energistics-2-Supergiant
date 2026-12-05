@@ -118,7 +118,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
      */
     public static final String TEXT_ID_DIALOG_TITLE = "dialog_title";
     private static final Point HIDDEN_SLOT_POS = new Point(-9999, -9999);
-    private static final float TOOLTIP_Z_LEVEL = 500.0F;
     protected final T container;
     protected final InventoryPlayer playerInventory;
     protected final WidgetContainer widgets;
@@ -577,38 +576,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         }
 
         drawHoveringTextAtTopZ(hoveredStack, anchorTooltipLines, mouseX, mouseY);
-        renderStorageCellTooltipImage(mouseX, mouseY, hoveredStack, anchorTooltipLines);
-    }
-
-    private void renderStorageCellTooltipImage(int mouseX, int mouseY, ItemStack hoveredStack, List<String> tooltipLines) {
-        int tooltipWidth = 0;
-        for (String line : tooltipLines) {
-            tooltipWidth = Math.max(tooltipWidth, this.fontRenderer.getStringWidth(line));
-        }
-
-        int tooltipX = mouseX + 12;
-        int tooltipY = mouseY - 12;
-        int lineCount = tooltipLines.size();
-        int tooltipHeight = 8;
-        if (lineCount > 1) {
-            tooltipHeight += 2 + (lineCount - 1) * 10;
-        }
-
-        if (tooltipX + tooltipWidth + 4 > this.width) {
-            tooltipX = mouseX - 16 - tooltipWidth;
-            if (tooltipX < 4) {
-                tooltipX = mouseX + 12;
-            }
-        }
-        if (tooltipY + tooltipHeight + 6 > this.height) {
-            tooltipY = this.height - tooltipHeight - 6;
-        }
-        if (tooltipY < 4) {
-            tooltipY = 4;
-        }
-
-        StackTooltipRenderer.INSTANCE.drawTooltipImage(this.mc, this.fontRenderer, hoveredStack, tooltipX, tooltipY,
-            tooltipHeight, tooltipLines);
     }
 
     public boolean isTooltipForHoveredSlot(ItemStack stack) {
@@ -650,7 +617,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         for (String line : visibleTooltipLines) {
             if (StackTooltipRenderer.isReservedTooltipLine(line)) {
                 drawHoveringTextAtTopZ(imageStack, visibleTooltipLines, mouseX, mouseY);
-                renderStorageCellTooltipImage(mouseX, mouseY, imageStack, visibleTooltipLines);
                 return;
             }
         }
@@ -675,7 +641,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         }
 
         drawHoveringTextAtTopZ(imageStack, imageTooltipLines, mouseX, mouseY);
-        renderStorageCellTooltipImage(mouseX, mouseY, imageStack, imageTooltipLines);
     }
 
     private ItemStack getImageTooltipStack(AEKey what) {
@@ -713,8 +678,8 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         RenderHelper.disableStandardItemLighting();
         GlStateManager.disableLighting();
         GlStateManager.disableDepth();
-        GlStateManager.translate(0.0F, 0.0F, TOOLTIP_Z_LEVEL);
-        this.zLevel = TOOLTIP_Z_LEVEL;
+        GlStateManager.translate(0.0F, 0.0F, GuiRenderLayers.TOOLTIP);
+        this.zLevel = GuiRenderLayers.TOOLTIP;
         this.itemRender.zLevel = 0.0F;
         try {
             GuiUtils.preItemToolTip(tooltipStack);

@@ -39,6 +39,7 @@ import ae2.api.util.IConfigManager;
 import ae2.client.ActionKey;
 import ae2.client.Point;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.Icon;
 import ae2.client.gui.me.items.WirelessUniversalTerminalSelectorWindow;
 import ae2.client.gui.style.GuiStyle;
@@ -526,7 +527,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
             int y = this.craftingStatusButton.y - offsetY + this.craftingStatusButton.height - 4;
 
             GlStateManager.pushMatrix();
-            GlStateManager.translate(x, y, 200);
+            GlStateManager.translate(x, y, GuiRenderLayers.BUTTON_BADGE);
             GlStateManager.scale(0.5F, 0.5F, 1.0F);
             this.fontRenderer.drawStringWithShadow(label,
                 -this.fontRenderer.getStringWidth(label),

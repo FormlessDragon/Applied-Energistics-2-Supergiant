@@ -96,6 +96,14 @@ public final class AEItemKey extends AEKey {
     }
 
     @Override
+    public AEItemKey withoutExMsg() {
+        if (this.stack.getTagCompound() == null) {
+            return this;
+        }
+        return of(new ItemStack(getItem(), 1, stack.getMetadata()));
+    }
+
+    @Override
     public boolean equals(Object o) {
         if (this == o) {
             return true;

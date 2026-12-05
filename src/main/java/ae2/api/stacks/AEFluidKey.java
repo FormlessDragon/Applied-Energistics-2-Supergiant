@@ -3,6 +3,7 @@ package ae2.api.stacks;
 import ae2.api.storage.AEKeyFilter;
 import ae2.core.AELog;
 import com.google.common.base.Preconditions;
+import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
@@ -94,6 +95,14 @@ public final class AEFluidKey extends AEKey {
 
     @Override
     public AEFluidKey dropSecondary() {
+        return of(new FluidStack(getFluid(), 1));
+    }
+
+    @Override
+    public AEFluidKey withoutExMsg() {
+        if (this.stack.tag == null) {
+            return this;
+        }
         return of(new FluidStack(getFluid(), 1));
     }
 

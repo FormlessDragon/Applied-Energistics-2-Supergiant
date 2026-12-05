@@ -18,6 +18,7 @@
 
 package ae2.client.gui.me.common;
 
+import ae2.client.gui.GuiRenderLayers;
 import ae2.api.client.AEKeyRendering;
 import ae2.api.config.PinDisplayMode;
 import ae2.api.stacks.AmountFormat;
@@ -120,7 +121,7 @@ public final class TerminalGridRenderer {
         GlStateManager.enableBlend();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
             GL11.GL_ONE, GL11.GL_ZERO);
-        GlStateManager.translate(0.0F, 0.0F, 180.0F);
+        GlStateManager.translate(0.0F, 0.0F, GuiRenderLayers.REPOSITORY_ITEM);
 
         Tessellator tessellator = Tessellator.getInstance();
         BufferBuilder buffer = tessellator.getBuffer();
@@ -204,7 +205,7 @@ public final class TerminalGridRenderer {
         restoreGuiStateAfterRepoItem();
 
         GlStateManager.pushMatrix();
-        GlStateManager.translate(0.0F, 0.0F, 300.0F);
+        GlStateManager.translate(0.0F, 0.0F, GuiRenderLayers.REPOSITORY_AMOUNT);
         GlStateManager.disableLighting();
         GlStateManager.disableDepth();
 

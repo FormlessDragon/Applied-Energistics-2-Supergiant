@@ -34,6 +34,7 @@ import ae2.api.upgrades.IUpgradeableObject;
 import ae2.api.upgrades.Upgrades;
 import ae2.cellterminal.server.CellTerminalNetworkToolOperation;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.Icon;
 import ae2.client.gui.cellterminal.widget.BusTextPartitionLine;
 import ae2.client.gui.cellterminal.widget.ButtonType;
@@ -243,7 +244,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     private static final int SEARCH_ERROR_MARGIN = 4;
     private static final int FEEDBACK_PADDING_X = 8;
     private static final int FEEDBACK_PADDING_Y = 5;
-    private static final float SEARCH_ASSIST_Z_LEVEL = 500.0F;
+    private static final float SEARCH_ASSIST_Z_LEVEL = GuiRenderLayers.SEARCH_ASSIST;
     private static final CellTerminalTab[] VISIBLE_TABS = {
         CellTerminalTab.OVERVIEW,
         CellTerminalTab.CELL_CONTENT,
@@ -3513,7 +3514,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     private void drawToolConfirmOverlay(int mouseX, int mouseY) {
         ToolConfirmLayout layout = toolConfirmLayout();
         GlStateManager.pushMatrix();
-        GlStateManager.translate(this.guiLeft, this.guiTop, SEARCH_ASSIST_Z_LEVEL + 50.0F);
+        GlStateManager.translate(this.guiLeft, this.guiTop, GuiRenderLayers.CONFIRMATION);
         try {
             GlStateManager.disableLighting();
             GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
