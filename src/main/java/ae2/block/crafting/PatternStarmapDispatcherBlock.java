@@ -1,5 +1,7 @@
 package ae2.block.crafting;
 
+import ae2.api.orientation.IOrientationStrategy;
+import ae2.api.orientation.OrientationStrategies;
 import ae2.block.AEBaseTileBlock;
 import ae2.container.GuiIds;
 import ae2.core.gui.GuiOpener;
@@ -15,9 +17,16 @@ import net.minecraft.world.World;
 public final class PatternStarmapDispatcherBlock extends AEBaseTileBlock<TilePatternStarmapDispatcher> {
     public PatternStarmapDispatcherBlock() {
         super(Material.IRON);
+        setOpaque();
+        setFullSize();
         setHardness(2.2F);
         setResistance(11);
         setTileEntity(TilePatternStarmapDispatcher.class);
+    }
+
+    @Override
+    public IOrientationStrategy getOrientationStrategy() {
+        return OrientationStrategies.full();
     }
 
     @Override

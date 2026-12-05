@@ -7,6 +7,8 @@ import ae2.api.config.ViewItems;
 import ae2.api.networking.GridFlags;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.storage.IStorageService;
+import ae2.api.orientation.BlockOrientation;
+import ae2.api.orientation.RelativeSide;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.storage.ILinkStatus;
 import ae2.api.storage.ITerminalHost;
@@ -26,8 +28,10 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.util.EnumFacing;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
 
@@ -44,6 +48,11 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
 
     public TilePatternStarmapDispatcher() {
         getMainNode().setFlags(GridFlags.REQUIRE_CHANNEL).setIdlePowerUsage(0);
+    }
+
+    @Override
+    public EnumSet<EnumFacing> getGridConnectableSides(BlockOrientation orientation) {
+        return EnumSet.of(orientation.getSide(RelativeSide.BACK), orientation.getSide(RelativeSide.BOTTOM));
     }
 
     public UUID identity() {
