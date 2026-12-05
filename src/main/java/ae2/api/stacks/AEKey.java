@@ -171,6 +171,15 @@ public abstract class AEKey {
     public abstract AEKey dropSecondary();
 
     /**
+     * This key without its secondary component, which is the NBT tag for items and fluids.
+     * <p>
+     * Key types that do not carry a secondary component return themselves.
+     */
+    public AEKey withoutExMsg() {
+        return this;
+    }
+
+    /**
      * Serialized keys MUST NOT contain keys that start with <code>#</code>, because this prefix can be used to add
      * additional data into the same tag as the key.
      */

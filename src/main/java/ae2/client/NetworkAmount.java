@@ -48,6 +48,7 @@ public class NetworkAmount {
     private static final WeakHashMap<AEKey, Long> AMOUNTS = new WeakHashMap<>();
     private static final WeakHashMap<AEKey, Integer> REFRESH_AT = new WeakHashMap<>();
     private static final WeakHashMap<AEKey, Boolean> CRAFTABLE = new WeakHashMap<>();
+    private static final WeakHashMap<AEKey, AEKey> FALLBACK = new WeakHashMap<>();
 
     private static int clientTicks;
     private static int scanCountdown = SCAN_TICKS;
@@ -67,36 +68,60 @@ public class NetworkAmount {
         AMOUNTS.clear();
         REFRESH_AT.clear();
         CRAFTABLE.clear();
+        FALLBACK.clear();
         scanCountdown = 0;
     }
 
     public static long knownAmount(AEKey what) {
-        return AMOUNTS.getOrDefault(what, NetworkAmountResultPacket.NO_ANSWER);
+        return AMOUNTS.getOrDefault(sent(what), NetworkAmountResultPacket.NO_ANSWER);
     }
 
     public static boolean knownCraftable(AEKey what) {
-        return Boolean.TRUE.equals(CRAFTABLE.get(what));
+        return Boolean.TRUE.equals(CRAFTABLE.get(sent(what)));
     }
 
     public static boolean isQueryPending(AEKey what) {
-        return hasWirelessTerminal() && !isUnqueryable(what) && !AMOUNTS.containsKey(what);
+        return hasWirelessTerminal() && !isUnqueryable(what) && !AMOUNTS.containsKey(sent(what));
     }
 
     public static void requestAmount(AEKey what) {
-        int refreshAt = REFRESH_AT.getOrDefault(what, 0);
-        if (!hasWirelessTerminal() || refreshAt < 0 || clientTicks < refreshAt) {
+        if (!hasWirelessTerminal()) {
             return;
         }
-        if (!NetworkAmountQueryPacket.fitsInPacket(what)) {
-            REFRESH_AT.put(what, -1);
+
+        AEKey sent = sent(what);
+        int refreshAt = REFRESH_AT.getOrDefault(sent, 0);
+        if (refreshAt < 0 || clientTicks < refreshAt) {
             return;
         }
-        REFRESH_AT.put(what, clientTicks + REFRESH_TICKS);
-        InitNetwork.sendToServer(new NetworkAmountQueryPacket(what, inventoryTerminals, baubleTerminals));
+
+        boolean useNBT = !FALLBACK.containsKey(what);
+        if (!NetworkAmountQueryPacket.fitsInPacket(sent, useNBT)) {
+            if (!useNBT) {
+                REFRESH_AT.put(sent, -1);
+                return;
+            }
+
+            AEKey reduced = what.withoutExMsg();
+            if (!NetworkAmountQueryPacket.fitsInPacket(reduced, false)) {
+                REFRESH_AT.put(sent, -1);
+                return;
+            }
+
+            FALLBACK.put(what, reduced);
+            sent = reduced;
+            useNBT = false;
+        }
+        REFRESH_AT.put(sent, clientTicks + REFRESH_TICKS);
+        InitNetwork.sendToServer(new NetworkAmountQueryPacket(sent, inventoryTerminals, baubleTerminals, useNBT));
+    }
+
+    private static AEKey sent(AEKey what) {
+        return FALLBACK.getOrDefault(what, what);
     }
 
     private static boolean isUnqueryable(AEKey what) {
-        return REFRESH_AT.getOrDefault(what, 0) < 0;
+        return REFRESH_AT.getOrDefault(sent(what), 0) < 0;
     }
 
     public static void acceptAmountResult(AEKey what, long amount, boolean craftable) {
@@ -153,12 +178,18 @@ public class NetworkAmount {
             return;
         }
 
-        if (AMOUNTS.containsKey(what)) {
-            long amount = AMOUNTS.get(what);
+        AEKey sent = sent(what);
+        if (AMOUNTS.containsKey(sent)) {
+            long amount = AMOUNTS.get(sent);
             if (amount == NetworkAmountResultPacket.NO_ANSWER) {
                 return;
             }
-            appendLine(tooltip, what, amount);
+            if (FALLBACK.containsKey(what)) {
+                tooltip.add(TextFormatting.GREEN + GuiText.AmountsInNetworkIgnoringNBT.getLocal(
+                    what.formatAmount(amount, AmountFormat.FULL)));
+            } else {
+                appendLine(tooltip, what, amount);
+            }
         } else {
             tooltip.add(TextFormatting.GRAY + GuiText.AmountsInNetworkQuerying.getLocal());
         }
