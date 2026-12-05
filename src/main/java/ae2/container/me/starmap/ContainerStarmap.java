@@ -61,6 +61,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     private long editorToken;
     private IGrid observedGrid;
     private long sentCrafting = Long.MIN_VALUE;
+    private long sentIndex = Long.MIN_VALUE, sentNames = Long.MIN_VALUE;
     private long sentDrafts = Long.MIN_VALUE;
     private List<NBTTagList> outgoing = ObjectLists.emptyList();
     private int nextPage;
@@ -260,12 +261,15 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         }
         if (chooserPattern != null) providerSelectionSession.onBroadcastChanges();
         long crafting = grid == null ? Long.MIN_VALUE : grid.getCraftingService().getCraftablesVersion();
-        if (outgoing.isEmpty() && (crafting != sentCrafting || device.draftVersion() != sentDrafts)) {
-            var index = grid == null ? null : grid.getService(StarmapGrid.class);
+        var index = grid == null ? null : grid.getService(StarmapGrid.class);
+        if (outgoing.isEmpty() && (crafting != sentCrafting || device.draftVersion() != sentDrafts
+            || index != null && index.namesRevision() != sentNames)) {
             if (index == null || index.prepare(getPlayer().world.getTotalWorldTime())) {
                 if (index != null) index.reconcileDevice(device);
                 synchronizeRows(index);
                 sentCrafting = crafting;
+                sentIndex = index == null ? Long.MIN_VALUE : index.revision();
+                sentNames = index == null ? Long.MIN_VALUE : index.namesRevision();
                 sentDrafts = device.draftVersion();
             }
         }
@@ -294,14 +298,14 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             if (fullSync) {
                 pages.addAll(index.pages());
             } else {
-                var delta = index.changesSince(sentCrafting);
+                var delta = index.changesSince(sentIndex);
                 if (delta != null) changed.addAll(delta);
                 else {
                     var ids = new IntOpenHashSet();
                     for (var row : index.rows()) {
                         int id = row.getInteger("id");
                         ids.add(id);
-                        if (!sessionRows.contains(id)) changed.add(row);
+                        if (!row.equals(sessionRows.activeRow(id))) changed.add(row);
                     }
                     for (int id : sessionRows.activeIds()) {
                         if (id > 0 && !ids.contains(id)) changed.add(StarmapGrid.removal(id));

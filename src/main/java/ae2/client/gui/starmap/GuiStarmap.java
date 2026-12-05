@@ -108,7 +108,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         terminal = new StarmapTerminalPanel(this, container);
         bag = new StarmapInventoryPanel(container, inventory);
         editor = new StarmapEditorPanels(this, this::locate);
-        controls = new StarmapControls(this, this::filter, this::toggleJei, this::search, chart, container::sendCommand, this::closeEditor);
+        controls = new StarmapControls(this, this::filter, this::toggleJei, this::searchFields, chart, container::sendCommand, this::closeEditor);
     }
 
     @Override
@@ -139,9 +139,9 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         checkDetail();
     }
 
-    private void search(String inputs, String outputs) {
+    private void searchFields() {
         stopGlide();
-        chart.setSearch(inputs, outputs);
+        chart.setSearch(controls.searchText(0), controls.searchText(1), controls.searchText(2));
         checkDetail();
     }
 

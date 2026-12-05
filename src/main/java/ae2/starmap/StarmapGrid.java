@@ -4,6 +4,7 @@ import ae2.api.crafting.IPatternDetails;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.inventories.VersionedInternalInventory;
 import ae2.api.networking.IGrid;
+import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.IGridService;
 import ae2.api.networking.IGridServiceProvider;
@@ -34,6 +35,7 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.nbt.NBTTagString;
 import net.minecraft.tileentity.TileEntity;
 import org.jetbrains.annotations.Nullable;
 
@@ -68,6 +70,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> pendingChanges = new Int2ObjectLinkedOpenHashMap<>();
     private List<NBTTagCompound> lastChanges = ObjectLists.emptyList();
     private long deltaBase = Long.MIN_VALUE, publishedVersion = Long.MIN_VALUE;
+    private long publishedCrafting = Long.MIN_VALUE, namesRevision;
     private Object2ObjectOpenHashMap<AEItemKey, ObjectArrayList<IPatternDetails>> previousDefinitions;
     private int nextRowId;
     private int omittedRows;
@@ -205,10 +208,19 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         return true;
     }
 
+    public long revision() { return publishedVersion; }
+    public long namesRevision() { return namesRevision; }
+
+    public void providerRenamed(ICraftingProvider provider) {
+        ListIteration.forEach(provider.getAvailablePatterns(), pattern -> pendingOutputs.add(pattern.getPrimaryOutput().what()));
+        namesRevision++;
+    }
+
     private void publishChanges() {
-        if (publishedVersion == version) return;
+        if (publishedCrafting == version && pendingChanges.isEmpty()) return;
         deltaBase = publishedVersion;
-        publishedVersion = version;
+        publishedVersion++;
+        publishedCrafting = version;
         lastChanges = new ObjectArrayList<>(pendingChanges.values());
         pendingChanges.clear();
     }
@@ -236,6 +248,15 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
             if (indexedPatterns != null ? patternIndex < indexedPatterns.size() : sequentialPatterns.hasNext()) {
                 var pattern = indexedPatterns != null ? indexedPatterns.get(patternIndex++) : sequentialPatterns.next();
                 var existing = oldEntries == null ? null : oldEntries.remove(pattern);
+                if (existing != null && existing.id != 0) {
+                    var row = published.get(existing.id);
+                    var names = providerNames(pattern);
+                    if (!names.equals(row.getTagList("providers", 8))) {
+                        var updated = row.copy();
+                        updated.setTag("providers", names);
+                        publish(existing.id, updated);
+                    }
+                }
                 newEntries.put(pattern, existing != null ? existing : add(pattern));
             } else {
                 if (oldEntries != null) {
@@ -256,12 +277,36 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         }
     }
 
+    private NBTTagList providerNames(IPatternDetails pattern) {
+        var names = new ObjectLinkedOpenHashSet<String>();
+        if (grid.getCraftingService() instanceof CraftingService crafting) {
+            for (var it = Reference2IntMaps.fastIterator(crafting.getSourceCounts(pattern)); it.hasNext();) {
+                var source = it.next().getKey();
+                if (source instanceof PatternContainer target && target.getGrid() == grid) {
+                    names.add(target.getTerminalGroup().name().getFormattedText());
+                } else names.add(source.getClass().getSimpleName());
+            }
+        }
+        var list = new NBTTagList();
+        for (var name : names) list.appendTag(new NBTTagString(name));
+        return list;
+    }
+
+    private void publish(int id, NBTTagCompound row) {
+        wireSizes.removeInt(published.put(id, row));
+        wireSizes.put(row, wireSize(row));
+        pendingChanges.put(id, row);
+        rows = null;
+        pages = null;
+    }
+
     private Entry add(IPatternDetails pattern) {
         AEItemKey definition = null;
         int id = 0;
         try {
             definition = pattern.getDefinition();
             var data = row(pattern, false);
+            data.setTag("providers", providerNames(pattern));
             var previous = reuse(pattern, definition, data);
             if (previous != null) return previous;
             int number = Math.incrementExact(nextRowId);

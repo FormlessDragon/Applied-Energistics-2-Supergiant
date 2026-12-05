@@ -512,6 +512,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     public void setTerminalCustomName(@Nullable String name) {
         setCustomName(name);
         saveChanges();
+        var grid = getGrid();
+        if (grid != null) grid.getService(ae2.starmap.StarmapGrid.class).providerRenamed(this);
     }
 
     private boolean preparePatternPush(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {

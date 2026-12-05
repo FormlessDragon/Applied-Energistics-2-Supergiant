@@ -110,6 +110,46 @@ class StarmapChartTest {
     }
 
     @Test
+    void providerSearchMatchesExactVariantsAndRefreshesAfterRename() {
+        var first = row(Items.PAPER, Items.APPLE, false, Items.COAL);
+        var second = row(Items.BOOK, Items.APPLE, false, Items.STICK);
+        first.setInteger("id", 1);
+        second.setInteger("id", 2);
+        var names = new NBTTagList();
+        names.appendTag(new net.minecraft.nbt.NBTTagString("Forge"));
+        names.appendTag(new net.minecraft.nbt.NBTTagString("Workshop"));
+        first.setTag("providers", names);
+        var other = new NBTTagList();
+        other.appendTag(new net.minecraft.nbt.NBTTagString("Assembler"));
+        second.setTag("providers", other);
+        var chart = new StarmapChart();
+        chart.setRows(java.util.List.of(first, second));
+        var node = chart.find(key(Items.PAPER), false);
+        chart.setSearch("", "", "  fORgE  ");
+        assertEquals(1, chart.matchCount());
+        assertSame(node, chart.matchAt(0));
+        chart.selectVisible();
+        assertArrayEquals(new int[]{1}, chart.selectedIds());
+        chart.setSearch("&minecraft:stick", "", "forge");
+        assertEquals(0, chart.matchCount());
+        chart.setSearch("", "", "work");
+        chart.toggleSearchMode();
+        assertTrue(node.visible());
+        assertFalse(chart.find(key(Items.BOOK), false).visible());
+        double x = node.geometry().x, y = node.geometry().y;
+        var renamed = first.copy();
+        renamed.setTag("providers", other);
+        chart.applyChange(new StarmapSessionRows.Change(java.util.List.of(first), java.util.List.of(renamed)), Long.MAX_VALUE);
+        assertEquals(0, chart.matchCount());
+        assertEquals(x, chart.find(key(Items.PAPER), false).geometry().x);
+        assertEquals(y, chart.find(key(Items.PAPER), false).geometry().y);
+        chart.setSearch("", "", "assembler");
+        assertEquals(2, chart.matchCount());
+        chart.setSearch("", "", "");
+        assertFalse(chart.searching());
+    }
+
+    @Test
     void distantEdgesRetainVisibleOpacity() {
         float near = StarmapChart.ambientOpacity(0, 240);
         float middle = StarmapChart.ambientOpacity(240 * 240, 240);

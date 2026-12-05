@@ -773,6 +773,7 @@ gui.ae2.starmap.controls.jei=JEI
 gui.ae2.starmap.controls.jei.tip=Toggle the JEI item list
 gui.ae2.starmap.controls.input=Pattern inputs
 gui.ae2.starmap.controls.output=Pattern outputs
+gui.ae2.starmap.controls.provider=Search pattern providers
 gui.ae2.starmap.controls.highlight=Highlight matches
 gui.ae2.starmap.controls.onlyMatches=Matches only
 gui.ae2.starmap.controls.selectAll=Select all

@@ -773,6 +773,7 @@ gui.ae2.starmap.controls.jei=JEI
 gui.ae2.starmap.controls.jei.tip=开关 JEI 物品列表
 gui.ae2.starmap.controls.input=搜索样板输入
 gui.ae2.starmap.controls.output=搜索样板输出
+gui.ae2.starmap.controls.provider=搜索样板供应器
 gui.ae2.starmap.controls.highlight=高亮匹配
 gui.ae2.starmap.controls.onlyMatches=仅显示匹配
 gui.ae2.starmap.controls.selectAll=全选

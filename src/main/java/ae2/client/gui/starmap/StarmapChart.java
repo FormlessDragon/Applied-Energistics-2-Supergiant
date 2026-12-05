@@ -83,6 +83,7 @@ public final class StarmapChart {
     private NodeId currentMatch;
     private String inputSearch = "";
     private String outputSearch = "";
+    private String providerSearch = "";
     private final AEKeySearch inputMatcher = new AEKeySearch(), outputMatcher = new AEKeySearch();
     private final Predicate<AEKey> testInput = inputMatcher::matches, testOutput = outputMatcher::matches;
     private final IntLinkedOpenHashSet selection = new IntLinkedOpenHashSet();
@@ -171,6 +172,7 @@ public final class StarmapChart {
         private final long amount;
         private String ingredients;
         private String products;
+        private ObjectArrayList<String> providers;
 
         private ObjectLinkedOpenHashSet<AEKey> searchInputs;
         private ObjectLinkedOpenHashSet<AEKey> searchOutputs;
@@ -467,6 +469,7 @@ public final class StarmapChart {
             other.group = copy.group(node.item);
             other.group.rows.add(other);
             other.inputs = node.inputs;
+            other.providers = node.providers;
             other.searchInputs = node.searchInputs;
             other.searchOutputs = node.searchOutputs;
             other.layoutName = node.layoutName;
@@ -564,6 +567,9 @@ public final class StarmapChart {
             var id = new NodeId(data.definition, kind, index);
             while (byId.containsKey(id)) id = new NodeId(data.definition, kind, ++index);
             var node = new Node(id, data.output.what(), data.output.amount());
+            node.providers = new ObjectArrayList<>();
+            var providers = row.getTagList("providers", Constants.NBT.TAG_STRING);
+            for (int i = 0; i < providers.tagCount(); i++) node.providers.add(providers.getStringTagAt(i).toLowerCase(Locale.ROOT));
             node.rowId = row.getInteger("id");
             node.layoutId = row.getInteger("layoutId");
             node.layoutName = data.order.toString();
@@ -735,8 +741,13 @@ public final class StarmapChart {
     public int count(int view) { return counts[Math.clamp(view, 0, 2)]; }
 
     public void setSearch(String inputs, String outputs) {
+        setSearch(inputs, outputs, "");
+    }
+
+    public void setSearch(String inputs, String outputs, String providers) {
         String in = inputs.trim().toLowerCase(Locale.ROOT), out = outputs.trim().toLowerCase(Locale.ROOT);
-        if (inputSearch.equals(in) && outputSearch.equals(out)) return;
+        String provider = providers.trim().toLowerCase(Locale.ROOT);
+        if (inputSearch.equals(in) && outputSearch.equals(out) && providerSearch.equals(provider)) return;
         boolean wasCompact = compact();
         if (!in.equals(inputSearch)) inputHits.clear();
         if (!out.equals(outputSearch)) outputHits.clear();
@@ -744,6 +755,7 @@ public final class StarmapChart {
         outputMatcher.setSearchString(out);
         inputSearch = in;
         outputSearch = out;
+        providerSearch = provider;
         switchCamera(wasCompact);
         if (focus != null && focus.id.equals(currentMatch)) focus = null;
         currentMatch = null;
@@ -780,10 +792,17 @@ public final class StarmapChart {
     }
 
     private void match(Node node) {
-        node.matched = (!inputSearch.isEmpty() || !outputSearch.isEmpty()) && node.visible && !node.material() && !node.inactive()
+        node.matched = searching() && node.visible && !node.material() && !node.inactive()
+            && (providerSearch.isEmpty() || matchesProvider(node))
             && (inputSearch.isEmpty() || anyMatch(testInput, inputHits, node.searchInputs))
             && (outputSearch.isEmpty() || anyMatch(testOutput, outputHits, node.searchOutputs));
         if (node.matched) matches.add(node);
+    }
+
+    private boolean matchesProvider(Node node) {
+        Object[] names = node.providers.elements();
+        for (int i = 0; i < node.providers.size(); i++) if (((String) names[i]).contains(providerSearch)) return true;
+        return false;
     }
 
     private void updateMatches() {
@@ -806,7 +825,7 @@ public final class StarmapChart {
     }
 
     boolean resultsOnly() { return resultsOnly; }
-    boolean searching() { return !inputSearch.isEmpty() || !outputSearch.isEmpty(); }
+    boolean searching() { return !inputSearch.isEmpty() || !outputSearch.isEmpty() || !providerSearch.isEmpty(); }
     private boolean compact() { return resultsOnly && searching(); }
 
     void toggleSearchMode() {

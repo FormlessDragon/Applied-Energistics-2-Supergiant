@@ -48,7 +48,7 @@ public final class StarmapControls {
     private boolean resultsOpen;
     private int resultOffset;
     private final Rectangle previous = new Rectangle(), next = new Rectangle();
-    private final BiConsumer<String, String> setSearch;
+    private final Runnable setSearch;
     private final BiConsumer<String, NBTTagCompound> send;
     private final Rectangle[] filterButtons = {new Rectangle(), new Rectangle(), new Rectangle()};
     private final Rectangle jeiButton = new Rectangle();
@@ -56,8 +56,8 @@ public final class StarmapControls {
     final StarmapModifierPanel modifier;
     private final Runnable closeEditor;
     private final Rectangle helpButton = new Rectangle();
-    private final Rectangle[] fields = {new Rectangle(), new Rectangle()};
-    private final AETextField[] searches = new AETextField[2];
+    private final Rectangle[] fields = {new Rectangle(), new Rectangle(), new Rectangle()};
+    private final AETextField[] searches = new AETextField[3];
     private final Rectangle popup = new Rectangle();
     private final Rectangle closeButton = new Rectangle();
     private final Rectangle actionButton = new Rectangle();
@@ -77,7 +77,7 @@ public final class StarmapControls {
     private List<String> noticeLines = ObjectLists.emptyList();
     private long noticeUntil;
 
-    public StarmapControls(GuiStarmap screen, IntConsumer setFilter, Runnable toggleJei, BiConsumer<String, String> setSearch,
+    public StarmapControls(GuiStarmap screen, IntConsumer setFilter, Runnable toggleJei, Runnable setSearch,
                           StarmapChart chart, BiConsumer<String, NBTTagCompound> send, Runnable closeEditor) {
         this.screen = screen;
         this.chart = chart;
@@ -90,8 +90,9 @@ public final class StarmapControls {
         modifier = new StarmapModifierPanel(screen, chart, style, args -> send.accept("modifySelection", args));
         for (int i = 0; i < searches.length; i++) {
             var search = new AETextField(style, font, 0, 0, FIELD_WIDTH, 12);
-            search.setPlaceholder(tr(i == 0 ? "input" : "output"));
-            search.setTerminalSearchTooltip(i == 0 ? GuiText.PatternAccessTerminalSearchTooltipInput
+            search.setPlaceholder(tr(i == 0 ? "input" : i == 1 ? "output" : "provider"));
+            if (i == 2) search.setTooltipMessage(ObjectLists.singleton(GuiText.PatternAccessTerminalProviderSearchTooltip.text()));
+            else search.setTerminalSearchTooltip(i == 0 ? GuiText.PatternAccessTerminalSearchTooltipInput
                 : GuiText.PatternAccessTerminalSearchTooltipOutput);
             search.setMaxStringLength(128);
             searches[i] = search;
@@ -103,7 +104,7 @@ public final class StarmapControls {
         this.virtualWidth = virtualWidth;
         width = virtualWidth / SCALE;
         height = virtualHeight / SCALE;
-        int x = centeredX(FIELD_WIDTH * 2 + 6);
+        int x = centeredX(FIELD_WIDTH * 3 + 12);
         for (int i = 0; i < fields.length; i++) {
             var field = fields[i];
             field.setBounds(x, 10, FIELD_WIDTH, 12);
@@ -111,9 +112,9 @@ public final class StarmapControls {
             x += FIELD_WIDTH + 6;
         }
         previous.setBounds(fields[0].x - FIELD_HEIGHT - 3, 8, FIELD_HEIGHT, FIELD_HEIGHT);
-        next.setBounds(fields[1].x + FIELD_WIDTH + 3, 8, FIELD_HEIGHT, FIELD_HEIGHT);
+        next.setBounds(fields[2].x + FIELD_WIDTH + 3, 8, FIELD_HEIGHT, FIELD_HEIGHT);
         resultButton.setBounds(next.x + next.width + 3, next.y, font.getStringWidth(tr("results")) + 10, FIELD_HEIGHT);
-        resultList.setBounds(fields[0].x, next.y + next.height + 2, FIELD_WIDTH * 2 + 6, 0);
+        resultList.setBounds(fields[0].x, next.y + next.height + 2, FIELD_WIDTH * 3 + 12, 0);
         int total = 0;
         for (int i = 0; i < selectionButtons.length; i++) {
             int w = switch (i) {
@@ -185,7 +186,7 @@ public final class StarmapControls {
                 drawButton(previous, "<", false, x, y);
                 drawButton(next, ">", false, x, y);
                 drawButton(resultButton, tr("results"), resultsOpen, x, y);
-            } else if (!searches[0].getText().trim().isEmpty() || !searches[1].getText().trim().isEmpty()) {
+            } else if (chart.searching()) {
                 String text = tr("noMatch");
                 font.drawStringWithShadow(text, (width - font.getStringWidth(text)) / 2f, 48, MUTED);
             }
@@ -457,7 +458,7 @@ public final class StarmapControls {
         }
         for (int i = 0; i < fields.length; i++) {
             if (!fields[i].contains(x, y)) continue;
-            if (searches[1 - i].isFocused()) searches[1 - i].setFocused(false);
+            blurSearch();
             var field = searches[i];
             field.setFocused(true);
             if (button == 1) {
@@ -499,8 +500,10 @@ public final class StarmapControls {
         return false;
     }
 
+    String searchText(int index) { return searches[index].getText(); }
+
     private void searchChanged() {
-        setSearch.accept(searches[0].getText(), searches[1].getText());
+        setSearch.run();
         resultOffset = 0;
         updateResultBounds();
     }
@@ -517,7 +520,7 @@ public final class StarmapControls {
             if (key == Keyboard.KEY_ESCAPE || key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER) blurSearch();
             else if (key == Keyboard.KEY_TAB) {
                 search.setFocused(false);
-                searches[1 - i].setFocused(true);
+                searches[Math.floorMod(i + (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT) ? -1 : 1), searches.length)].setFocused(true);
             } else {
                 String before = search.getText();
                 search.textboxKeyTyped(typed, key);
@@ -549,7 +552,7 @@ public final class StarmapControls {
     }
 
     public boolean isTyping() {
-        return modifier.typing() || searches[0].isFocused() || searches[1].isFocused();
+        return modifier.typing() || searches[0].isFocused() || searches[1].isFocused() || searches[2].isFocused();
     }
 
     public void blurSearch() {
