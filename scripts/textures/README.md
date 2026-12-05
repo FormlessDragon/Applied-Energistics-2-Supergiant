@@ -9,7 +9,7 @@ SVG and texture `.mcmeta` files are not converted or rewritten.
 ## Processing records
 
 The workflow creates or updates one **draft PR** from
-`codex/automated-lossless-textures` to `main`. It commits both optimized textures
+`automation/lossless-textures` to `main`. It commits both optimized textures
 and `.github/texture-optimization.json`. Each record contains the input and output
 SHA-256, byte sizes and winning optimizer. Records are committed even for textures
 that cannot be reduced, so those files do not get retried forever.
