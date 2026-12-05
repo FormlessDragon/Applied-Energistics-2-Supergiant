@@ -26,6 +26,12 @@ Runs are serialized and check out current `main`. An automatic PR merge produces
 a main-branch run that recognizes the recorded outputs, preventing an endless
 compression/PR loop. Record-only changes can also produce a PR.
 
+The PR action stages generated changes with its default `git add -A`. There are
+no per-extension Git globs: an absent optional format (for example, no APNG files)
+would make `git add` reject the entire pathspec list. Tests use temporary Git
+repositories, Python caches are ignored, and tools/reports stay outside the
+checkout, leaving only optimized images and the manifest to commit.
+
 ## Compression and exactness
 
 The job downloads the pinned Linux OxiPNG 10.2.1 binary and checks its SHA-256

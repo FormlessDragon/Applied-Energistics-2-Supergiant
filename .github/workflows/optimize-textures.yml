@@ -65,7 +65,6 @@ jobs:
           commit-message: 'chore: losslessly optimize textures and update records'
           title: 'chore: losslessly optimize textures'
           body-path: ${{ runner.temp }}/texture-report.md
-          add-paths: |
-            :(icase)*.png
-            :(icase)*.apng
-            .github/texture-optimization.json
+          # Use the default `git add -A`: optional PNG/APNG globs fail when
+          # that format is absent. This clean checkout only generates images
+          # and the manifest; reports and downloaded tools stay in RUNNER_TEMP.
