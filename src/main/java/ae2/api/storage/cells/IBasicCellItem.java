@@ -148,6 +148,9 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
         NBTTagCompound tag = cellItem.getTagCompound();
         if (tag != null) {
             tag.removeTag(CELL_RESTRICTION_TAG);
+            if (tag.isEmpty()) {
+                cellItem.setTagCompound(null);
+            }
         }
     }
 

@@ -106,6 +106,9 @@ public class NetworkToolItem extends AEBaseItem implements IGuiItem, IStackToolt
                     stack.setTagCompound(tag);
                 }
                 inv.writeToNBT(tag, INVENTORY_TAG);
+                if (tag.isEmpty()) {
+                    stack.setTagCompound(null);
+                }
             }
 
             @Override

@@ -164,6 +164,9 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
         this.clonePatternInventory.writeToNBT(tag, CLONE_PATTERN_INVENTORY_TAG);
         tag.removeTag(REPLACE_INVENTORY_TAG);
         replaceInventory.getDelegate().writeToChildTag(tag, "replaceStacks");
+        if (tag.isEmpty()) {
+            stack.setTagCompound(null);
+        }
     }
 
     private enum PatternFilter implements IAEItemFilter {

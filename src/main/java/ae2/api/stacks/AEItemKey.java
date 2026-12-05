@@ -28,6 +28,9 @@ public final class AEItemKey extends AEKey {
 
     private AEItemKey(ItemStack stack) {
         Preconditions.checkArgument(!stack.isEmpty(), "stack is empty");
+        if (stack.getTagCompound() != null && stack.getTagCompound().isEmpty()) {
+            stack.setTagCompound(null);
+        }
         this.stack = stack;
         this.stack.setCount(1);
         this.hashCode = hashStack(stack);
@@ -131,6 +134,9 @@ public final class AEItemKey extends AEKey {
         }
         var compare = stack.copy();
         compare.setCount(1);
+        if (compare.getTagCompound() != null && compare.getTagCompound().isEmpty()) {
+            compare.setTagCompound(null);
+        }
         return ItemStack.areItemStacksEqual(this.stack, compare);
     }
 

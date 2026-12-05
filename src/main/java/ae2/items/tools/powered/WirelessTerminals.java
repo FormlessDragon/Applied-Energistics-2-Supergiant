@@ -234,6 +234,10 @@ public final class WirelessTerminals {
                 }
             }
         }
-        root.setTag(TAG_TERMINAL_DATA, allData);
+        if (allData.isEmpty()) {
+            root.removeTag(TAG_TERMINAL_DATA);
+        } else {
+            root.setTag(TAG_TERMINAL_DATA, allData);
+        }
     }
 }
