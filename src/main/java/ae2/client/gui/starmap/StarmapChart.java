@@ -22,6 +22,7 @@ import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.nbt.NBTTagCompound;
@@ -963,6 +964,21 @@ public final class StarmapChart {
     void clearSelection() { selection.clear(); }
     int selectionSize() { return selection.size(); }
     int[] selectedIds() { return selection.toIntArray(); }
+
+    boolean selectionMatches(int[] ids) {
+        if (selection.size() != ids.length) return false;
+        for (int id : ids) if (!selection.contains(id)) return false;
+        return true;
+    }
+
+    int selectedPatternCount() {
+        var definitions = new ObjectOpenHashSet<NodeId>();
+        for (var node : nodes) {
+            if (node.material() || node.inactive() || !selection.contains(node.rowId)) continue;
+            definitions.add(node.id.occurrence == 0 ? node.id : new NodeId(node.id.key, node.id.kind, 0));
+        }
+        return definitions.size();
+    }
 
     private void validateSelection() {
         if (focus != null && !focus.visible) focus = null;

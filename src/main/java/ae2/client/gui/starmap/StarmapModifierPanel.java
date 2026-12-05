@@ -50,6 +50,8 @@ final class StarmapModifierPanel {
     private String action = "";
     private boolean enabled;
     private boolean open;
+    private int[] pendingCopies;
+    private int pendingCopyCount;
 
     private record Button(Rectangle bounds, String label, Runnable click, boolean selected) {}
 
@@ -76,6 +78,7 @@ final class StarmapModifierPanel {
     void close() {
         blur();
         open = false;
+        pendingCopies = null;
     }
 
     void blur() {
@@ -112,6 +115,7 @@ final class StarmapModifierPanel {
     }
 
     private void selectMode(int i) {
+        pendingCopies = null;
         mode = i;
         action = switch (i) {
             case 0 -> divide ? "divide" : "multiply";
@@ -170,6 +174,7 @@ final class StarmapModifierPanel {
     }
 
     void draw(int mx, int my) {
+        invalidateCopyConfirmation();
         var mc = Minecraft.getMinecraft();
         int x = bounds.x, y = bounds.y;
         StarmapPanelPaint.frame(x, y, bounds.width, bounds.height);
@@ -196,11 +201,14 @@ final class StarmapModifierPanel {
             mc.fontRenderer.drawString(GuiText.PatternModifierSubstitute.getLocal(), x + 8, y + 48, 0x404040);
             mc.fontRenderer.drawString(GuiText.PatternModifierFluidSubstitute.getLocal(), x + 8, y + 67, 0x404040);
         } else if (mode == 3) {
-            mc.fontRenderer.drawSplitString(I18n.format("gui.ae2.starmap.controls.cloneHint"), x + 8, y + 48, bounds.width - 16, 0x404040);
+            String text = pendingCopies == null ? I18n.format("gui.ae2.starmap.controls.cloneHint")
+                : I18n.format("gui.ae2.starmap.controls.confirmManyCopies", pendingCopyCount);
+            mc.fontRenderer.drawSplitString(text, x + 8, y + 48, bounds.width - 16, pendingCopies == null ? 0x404040 : 0xcc2222);
         }
         int by = y + bounds.height - 24;
         StarmapPanelPaint.button(I18n.format("gui.cancel"), x + 100, by, 64, 17, true, new Rectangle(x + 100, by, 64, 17).contains(mx,my));
-        StarmapPanelPaint.button(I18n.format("gui.ae2.starmap.controls.confirm"), x + 167, by, 72, 17, canApply(), new Rectangle(x + 167, by, 72, 17).contains(mx,my));
+        StarmapPanelPaint.button(I18n.format(pendingCopies == null ? "gui.ae2.starmap.controls.confirm"
+            : "gui.ae2.starmap.controls.confirmCopy"), x + 167, by, 72, 17, canApply(), new Rectangle(x + 167, by, 72, 17).contains(mx,my));
     }
 
     @Nullable GenericStack ingredientAt(int mx, int my) {
@@ -245,7 +253,12 @@ final class StarmapModifierPanel {
 
     boolean replacing() { return open && mode == 1; }
 
+    private void invalidateCopyConfirmation() {
+        if (pendingCopies != null && !chart.selectionMatches(pendingCopies)) pendingCopies = null;
+    }
+
     void click(int mx, int my, int mouse) {
+        invalidateCopyConfirmation();
         int x = mx - bounds.x, y = my - bounds.y;
         if (mode == 0 && mouse == 0 && amount.isMouseOver(mx, my)) {
             amount.setFocused(true);
@@ -273,8 +286,17 @@ final class StarmapModifierPanel {
         if (mouse != 0 || y < bounds.height - 24 || y >= bounds.height - 7) return;
         if (x >= 100 && x < 164) close();
         if (x < 167 || x >= 239 || !canApply()) return;
+        var rows = chart.selectedIds();
+        if (action.equals("clone") && pendingCopies == null) {
+            int copies = chart.selectedPatternCount();
+            if (copies > 200) {
+                pendingCopies = rows;
+                pendingCopyCount = copies;
+                return;
+            }
+        }
         var args = new NBTTagCompound();
-        args.setIntArray("rows", chart.selectedIds());
+        args.setIntArray("rows", rows);
         args.setString("operation", action);
         if (mode == 0 && !action.equals("clear")) args.setLong("factor", Long.parseLong(amount.getText()));
         if (mode == 1) args.setBoolean("matchAmount", matchAmount);
