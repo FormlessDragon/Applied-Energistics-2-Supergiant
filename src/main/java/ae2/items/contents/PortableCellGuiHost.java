@@ -80,6 +80,9 @@ public class PortableCellGuiHost<T extends AbstractPortableCell> extends ItemGui
                     stack.setTagCompound(tag);
                 }
                 inv.writeToNBT(tag, VIEW_CELL_TAG);
+                if (tag.isEmpty()) {
+                    stack.setTagCompound(null);
+                }
             }
 
             @Override

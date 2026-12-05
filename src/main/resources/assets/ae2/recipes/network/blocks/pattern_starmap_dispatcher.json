@@ -1,0 +1,32 @@
+{
+  "type": "forge:ore_shaped",
+  "pattern": [
+    "ici",
+    "aep",
+    "isi"
+  ],
+  "key": {
+    "i": {
+      "type": "forge:ore_dict",
+      "ore": "ingotIron"
+    },
+    "c": {
+      "item": "ae2:meteorite_compass"
+    },
+    "a": {
+      "item": "ae2:pattern_access_terminal"
+    },
+    "e": {
+      "item": "ae2:engineering_processor"
+    },
+    "p": {
+      "item": "ae2:pattern_encoding_terminal"
+    },
+    "s": {
+      "item": "ae2:sky_stone_block"
+    }
+  },
+  "result": {
+    "item": "ae2:pattern_starmap_dispatcher"
+  }
+}

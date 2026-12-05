@@ -2,7 +2,9 @@ package ae2.integration.modules.hei;
 
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.StackWithBounds;
+import ae2.client.gui.starmap.GuiStarmap;
 import ae2.integration.modules.hei.target.HeiGhostTargetSupport;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import mezz.jei.api.gui.IAdvancedGuiHandler;
 import mezz.jei.api.gui.IGhostIngredientHandler;
 import net.minecraft.item.ItemStack;
@@ -42,11 +44,12 @@ public final class AEGuiHandler implements IAdvancedGuiHandler<AEBaseGui<?>>, IG
 
     @Override
     public List<Rectangle> getGuiExtraAreas(@NotNull AEBaseGui<?> guiContainer) {
-        return guiContainer.getExclusionZones();
+        return guiContainer instanceof GuiStarmap ? ObjectLists.emptyList() : guiContainer.getExclusionZones();
     }
 
     @Override
     public @Nullable Object getIngredientUnderMouse(@NotNull AEBaseGui<?> guiContainer, int mouseX, int mouseY) {
+        if (guiContainer instanceof GuiStarmap) return null;
         StackWithBounds hoveredStack = guiContainer.getStackUnderMouse(mouseX, mouseY);
         if (hoveredStack != null) {
             return GenericIngredientHelper.stackToIngredient(hoveredStack.stack());
@@ -62,12 +65,14 @@ public final class AEGuiHandler implements IAdvancedGuiHandler<AEBaseGui<?>>, IG
     @NotNull
     @Override
     public <I> List<Target<I>> getTargets(@NotNull AEBaseGui<?> gui, @NotNull I ingredient, boolean doStart) {
-        if (doStart) {
-            this.currentGhostIngredient = ingredient;
-            this.currentGhostMouseButton = -1;
-            updateCurrentGhostMouseButton();
-        }
+        if (doStart) beginGhost(ingredient);
         return getTargetsForIngredient(gui, ingredient);
+    }
+
+    void beginGhost(Object ingredient) {
+        this.currentGhostIngredient = ingredient;
+        this.currentGhostMouseButton = -1;
+        updateCurrentGhostMouseButton();
     }
 
     @Override

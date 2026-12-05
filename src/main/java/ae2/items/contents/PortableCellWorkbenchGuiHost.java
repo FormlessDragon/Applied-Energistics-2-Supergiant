@@ -178,6 +178,9 @@ public class PortableCellWorkbenchGuiHost extends ItemGuiHost<PortableCellWorkbe
         }
         this.cell.writeToNBT(tag, CELL_TAG);
         this.config.writeToChildTag(tag, CONFIG_TAG);
+        if (tag.isEmpty()) {
+            stack.setTagCompound(null);
+        }
     }
 
     private void readFromStack() {

@@ -21,6 +21,7 @@ import ae2.util.inv.FilteredInternalInventory;
 import ae2.util.inv.filter.IAEItemFilter;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
@@ -147,18 +148,34 @@ public final class PatternProviderUploadService {
             return List.of();
         }
 
-        Set<ProviderReference> mappedReferenceSet = new ObjectLinkedOpenHashSet<>(mappedReferences);
-        List<PatternContainer> uploadTargets = new ObjectArrayList<>();
-        ActivePatternProviderDirectory directory = grid.getService(ActivePatternProviderDirectory.class);
-        for (ProviderDescriptor descriptor : directory.getSelectableProviderDescriptors()) {
-            ProviderReference reference = descriptor.reference();
-            PatternContainer container = directory.resolveSelectableProvider(descriptor.providerKey());
-            if (reference != null && mappedReferenceSet.contains(reference) && descriptor.emptySlots() > 0
-                && container != null) {
-                uploadTargets.add(container);
+        return processingUploadCandidates(grid, mappedReferences, false);
+    }
+
+    public static Iterable<PatternContainer> processingUploadCandidates(IGrid grid, World world, @Nullable String category) {
+        var mappings = category != null && !category.isEmpty() && PatternProviderMappingData.isMappingEnabled()
+            ? PatternProviderMappingData.get(world).getReferences(category) : List.<ProviderReference>of();
+        return processingUploadCandidates(grid, mappings, true);
+    }
+
+    private static List<PatternContainer> processingUploadCandidates(IGrid grid, List<ProviderReference> mappings,
+                                                                      boolean includeUnmapped) {
+        Set<ProviderReference> exact = mappings.isEmpty() ? Collections.emptySet() : new ObjectOpenHashSet<>(mappings);
+        var preferred = new ObjectArrayList<PatternContainer>();
+        var fallback = new ObjectArrayList<PatternContainer>();
+        var directory = grid.getService(ActivePatternProviderDirectory.class);
+        var descriptors = directory.getSelectableProviderDescriptors();
+        for (int i = 0; i < descriptors.size(); i++) {
+            var descriptor = descriptors.get(i);
+            if (descriptor.emptySlots() == 0) continue;
+            boolean mapped = descriptor.reference() != null && exact.contains(descriptor.reference());
+            if (!mapped && !includeUnmapped) continue;
+            var provider = directory.resolveSelectableProvider(descriptor.providerKey());
+            if (provider != null && !provider.isReadOnly()) {
+                (mapped ? preferred : fallback).add(provider);
             }
         }
-        return Collections.unmodifiableList(uploadTargets);
+        preferred.addAll(fallback);
+        return Collections.unmodifiableList(preferred);
     }
 
     private record ProviderMappingReplacement(ProviderReference reference, List<String> recipeTypes) {
@@ -251,7 +268,7 @@ public final class PatternProviderUploadService {
             return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_PROVIDER_TARGET);
         }
 
-        if (grid == null || !grid.getService(ActivePatternProviderDirectory.class).isSelectableActiveProvider(container)) {
+        if (container.isReadOnly() || grid == null || !grid.getService(ActivePatternProviderDirectory.class).isSelectableActiveProvider(container)) {
             player.sendStatusMessage(PlayerMessages.PatternUploadNoProviderTarget.text(), false);
             return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_PROVIDER_TARGET);
         }
@@ -540,14 +557,14 @@ public final class PatternProviderUploadService {
             this.encodedPattern = Objects.requireNonNull(encodedPattern, "encodedPattern").copy();
         }
 
-        static ProcessingPatternUploadPreparation failure(ProcessingPatternUploadResult result) {
+        public static ProcessingPatternUploadPreparation failure(ProcessingPatternUploadResult result) {
             if (result == ProcessingPatternUploadResult.SUCCESS) {
                 throw new IllegalArgumentException("Successful upload preparation requires a target slot");
             }
             return new ProcessingPatternUploadPreparation(result, null, ItemStack.EMPTY, ItemStack.EMPTY);
         }
 
-        static ProcessingPatternUploadPreparation ready(InternalInventory targetSlot, ItemStack encodedPattern) {
+        public static ProcessingPatternUploadPreparation ready(InternalInventory targetSlot, ItemStack encodedPattern) {
             Objects.requireNonNull(targetSlot, "targetSlot");
             return new ProcessingPatternUploadPreparation(ProcessingPatternUploadResult.SUCCESS, targetSlot,
                 targetSlot.getStackInSlot(0), encodedPattern);
@@ -566,6 +583,10 @@ public final class PatternProviderUploadService {
                 throw new IllegalStateException("Cannot commit an unsuccessful provider upload preparation");
             }
             return Objects.requireNonNull(this.targetSlot, "targetSlot").addItems(this.encodedPattern.copy()).isEmpty();
+        }
+
+        boolean containsUploadedPattern() {
+            return this.targetSlot != null && ItemStack.areItemStacksEqual(this.targetSlot.getStackInSlot(0), this.encodedPattern);
         }
 
         public void restoreTargetSlot() {

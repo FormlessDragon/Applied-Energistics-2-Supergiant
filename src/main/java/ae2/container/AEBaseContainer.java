@@ -20,7 +20,6 @@ package ae2.container;
 
 import ae2.api.behaviors.ContainerItemContext;
 import ae2.api.behaviors.ContainerItemStrategies;
-import ae2.api.behaviors.EmptyingAction;
 import ae2.api.config.Actionable;
 import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.networking.security.IActionHost;
@@ -639,7 +638,7 @@ public abstract class AEBaseContainer extends Container {
         }
 
         if (targetSlot instanceof FakeSlot fakeSlot) {
-            handleFakeSlotAction(fakeSlot, action);
+            fakeSlot.applyAction(action, getCarried());
             return;
         }
 
@@ -688,39 +687,6 @@ public abstract class AEBaseContainer extends Container {
                 }
             } else if (isValidQuickMoveSource(targetSlot, player)) {
                 transferStackInSlot(player, targetSlot.slotNumber);
-            }
-        }
-    }
-
-    private void handleFakeSlotAction(FakeSlot fakeSlot, InventoryAction action) {
-        ItemStack hand = getCarried();
-
-        switch (action) {
-            case PICKUP_OR_SET_DOWN -> fakeSlot.increase(hand);
-            case PLACE_SINGLE -> {
-                if (!hand.isEmpty()) {
-                    ItemStack stack = hand.copy();
-                    stack.setCount(1);
-                    fakeSlot.increase(stack);
-                }
-            }
-            case SPLIT_OR_PLACE_SINGLE -> {
-                ItemStack stack = fakeSlot.getStack();
-                if (!stack.isEmpty()) {
-                    fakeSlot.decrease(hand);
-                } else if (!hand.isEmpty()) {
-                    stack = hand.copy();
-                    stack.setCount(1);
-                    fakeSlot.putStack(stack);
-                }
-            }
-            case EMPTY_ITEM -> {
-                EmptyingAction emptyingAction = ContainerItemStrategies.getEmptyingAction(hand);
-                if (emptyingAction != null) {
-                    fakeSlot.setGenericFilter(new GenericStack(emptyingAction.what(), emptyingAction.maxAmount()));
-                }
-            }
-            default -> {
             }
         }
     }

@@ -1,5 +1,6 @@
 package ae2.client.gui.me.items;
 
+import ae2.api.client.AEKeyRendering;
 import ae2.api.stacks.GenericStack;
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.Icon;
@@ -14,12 +15,18 @@ import ae2.client.gui.widgets.NumberEntryWidget;
 import ae2.client.gui.widgets.TabButton;
 import ae2.container.AEBaseContainer;
 import ae2.container.SlotSemantics;
+import ae2.container.slot.FakeSlot;
+import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.GuiText;
+import ae2.core.localization.Tooltips;
 import ae2.text.TextComponentItemStack;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.inventory.Slot;
 import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentString;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.function.Consumer;
 
 public class GuiSetProcessingPatternAmount extends AEBaseGui<AEBaseContainer> {
@@ -29,6 +36,19 @@ public class GuiSetProcessingPatternAmount extends AEBaseGui<AEBaseContainer> {
     private final NumberEntryWidget amount;
     @Nullable
     private Slot displaySlot;
+
+    public static void openForSlot(AEBaseGui<?> parent, FakeSlot slot, ITextComponent backTooltip) {
+        var stack = GenericStack.fromItemStack(slot.getRawStack());
+        if (stack != null) parent.switchToScreen(new GuiSetProcessingPatternAmount(parent, stack,
+            value -> slot.setFilterTo(GenericStack.wrapInItemStack(value)), backTooltip));
+    }
+
+    public static List<ITextComponent> amountTooltip(GenericStack stack) {
+        var lines = new ObjectArrayList<>(AEKeyRendering.getTooltip(stack.what()));
+        lines.add(Tooltips.getAmountTooltip(ButtonToolTips.Amount, stack));
+        lines.add(new TextComponentString(Tooltips.getSetAmountTooltipLocal()));
+        return lines;
+    }
 
     public GuiSetProcessingPatternAmount(GuiPatternEncodingTerm parent, GenericStack currentStack,
                                          Consumer<GenericStack> setter) {

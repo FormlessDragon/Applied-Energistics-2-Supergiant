@@ -79,14 +79,16 @@
       "bottom": 166
     },
     "encodePattern": {
-      "left": 147,
-      "bottom": 145
+      "left": 141,
+      "bottom": 140,
+      "width": 12,
+      "height": 12
     },
     "uploadPattern": {
-      "left": 165,
+      "left": 157,
       "bottom": 140,
-      "width": 8,
-      "height": 8
+      "width": 12,
+      "height": 12
     },
     "providerSelectionOverlay": {
       "left": 0,

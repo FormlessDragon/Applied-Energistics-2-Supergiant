@@ -506,6 +506,9 @@ public class ColorApplicatorItem extends AEBasePoweredItem implements IBasicCell
         if (color == null) {
             tag.removeTag(SELECTED_COLOR);
             tag.removeTag("color");
+            if (tag.isEmpty()) {
+                stack.setTagCompound(null);
+            }
             return;
         }
 

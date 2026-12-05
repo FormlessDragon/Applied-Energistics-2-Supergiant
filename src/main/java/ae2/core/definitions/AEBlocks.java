@@ -25,6 +25,7 @@ import ae2.block.crafting.CraftingUnitBlock;
 import ae2.block.crafting.CraftingUnitType;
 import ae2.block.crafting.MolecularAssemblerBlock;
 import ae2.block.crafting.PatternProviderBlock;
+import ae2.block.crafting.PatternStarmapDispatcherBlock;
 import ae2.block.crafting.RequesterBlock;
 import ae2.block.misc.AEDecorativeBlock;
 import ae2.block.misc.BuddingCertusQuartzBlock;
@@ -72,11 +73,12 @@ import ae2.block.storage.SkyChestBlock;
 import ae2.block.storage.SkyStoneTankBlock;
 import ae2.core.AppEng;
 import ae2.core.DebugCreativeTab;
-import ae2.debug.CraftingTreeTestBlock;
 import ae2.debug.CubeGeneratorBlock;
+import ae2.debug.CraftingTreeTestBlock;
 import ae2.debug.EnergyGeneratorBlock;
 import ae2.debug.ItemGenBlock;
 import ae2.debug.PhantomNodeBlock;
+import ae2.debug.RecipeTestBlock;
 import ae2.decorative.slab.AEDoubleSlabBlock;
 import ae2.decorative.slab.AEHalfSlabBlock;
 import ae2.decorative.slab.AESlabItemBlock;
@@ -369,6 +371,8 @@ public final class AEBlocks {
     public static final BlockDefinition<PatternProviderBlock> PATTERN_PROVIDER = new BlockDefinition<>(
         AppEng.makeId("pattern_provider"),
         new PatternProviderBlock());
+    public static final BlockDefinition<PatternStarmapDispatcherBlock> PATTERN_STARMAP_DISPATCHER =
+        new BlockDefinition<>(AEBlockIds.PATTERN_STARMAP_DISPATCHER, new PatternStarmapDispatcherBlock());
     public static final BlockDefinition<RequesterBlock> REQUESTER = new BlockDefinition<>(
         AEBlockIds.REQUESTER,
         new RequesterBlock());
@@ -452,6 +456,8 @@ public final class AEBlocks {
     public static final BlockDefinition<CraftingTreeTestBlock> CRAFTING_TREE_TEST = new BlockDefinition<>(
         AEBlockIds.CRAFTING_TREE_TEST,
         new CraftingTreeTestBlock(), DebugCreativeTab.INSTANCE);
+    public static final BlockDefinition<RecipeTestBlock> RECIPE_TEST = new BlockDefinition<>(
+        AEBlockIds.RECIPE_TEST, new RecipeTestBlock(), DebugCreativeTab.INSTANCE);
     private static final SlabDefinitions SKY_STONE_SLABS = createSlab("Sky Stone Slab", AEBlockIds.SKY_STONE_SLAB,
         MapColor.BLACK, 50.0F, 150.0F);
     public static final BlockDefinition<AEHalfSlabBlock> SKY_STONE_SLAB = SKY_STONE_SLABS.half;
@@ -603,6 +609,7 @@ public final class AEBlocks {
         CANER,
         PATTERN_PROVIDER,
         REQUESTER,
+        PATTERN_STARMAP_DISPATCHER,
         CRAFTING_UNIT,
         CRAFTING_ACCELERATOR,
         CRAFTING_ACCELERATOR_4X,
@@ -627,7 +634,8 @@ public final class AEBlocks {
         DEBUG_ITEM_GEN,
         DEBUG_CUBE_GEN,
         DEBUG_PHANTOM_NODE,
-        CRAFTING_TREE_TEST
+        CRAFTING_TREE_TEST,
+        RECIPE_TEST
     };
 
     private AEBlocks() {

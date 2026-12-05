@@ -125,6 +125,9 @@ public class VoidCellItem extends AEBaseItem implements ICellWorkbenchItem, ISta
 
         if (mode == CondenserOutput.TRASH) {
             tag.removeTag(VOID_CELL_MODE);
+            if (tag.isEmpty()) {
+                stack.setTagCompound(null);
+            }
         } else {
             tag.setString(VOID_CELL_MODE, mode.name());
         }

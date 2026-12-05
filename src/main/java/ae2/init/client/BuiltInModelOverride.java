@@ -39,6 +39,7 @@ public final class BuiltInModelOverride {
         "cell_workbench", BlockOrientation.NORTH_UP,
         "inscriber", BlockOrientation.NORTH_UP,
         "io_port", BlockOrientation.NORTH_UP,
+        "pattern_starmap_dispatcher", BlockOrientation.NORTH_UP,
         "spatial_anchor", BlockOrientation.NORTH_UP,
         "spatial_io_port", BlockOrientation.NORTH_UP,
         "vibration_chamber", BlockOrientation.SOUTH_UP

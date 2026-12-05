@@ -336,7 +336,7 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
         return result;
     }
 
-    private static void addOrMerge(List<PatternRecipeTransferSlot> slots, GenericStack newStack) {
+    static void addOrMerge(List<PatternRecipeTransferSlot> slots, GenericStack newStack) {
         if (!isValidStack(newStack)) {
             return;
         }

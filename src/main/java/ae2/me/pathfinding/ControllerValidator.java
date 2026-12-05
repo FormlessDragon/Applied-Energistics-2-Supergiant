@@ -21,6 +21,7 @@ package ae2.me.pathfinding;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.IGridVisitor;
 import ae2.api.networking.pathing.ControllerState;
+import ae2.core.AEConfig;
 import ae2.tile.networking.TileController;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
@@ -34,11 +35,9 @@ import java.util.Collection;
  */
 public class ControllerValidator implements IGridVisitor {
 
-    /**
-     * Maximum size of controller structure on each axis.
-     */
-    public static final int MAX_SIZE = 7;
-
+    private final int maxSizeX;
+    private final int maxSizeY;
+    private final int maxSizeZ;
     private boolean valid = true;
     private int found = 0;
     private int minX;
@@ -48,10 +47,11 @@ public class ControllerValidator implements IGridVisitor {
     private int maxY;
     private int maxZ;
 
-    /**
-     * @param pos The position of the controller this visitor is first applied to.
-     */
     private ControllerValidator(BlockPos pos) {
+        var config = AEConfig.instance();
+        this.maxSizeX = config.getControllerMaxSizeX();
+        this.maxSizeY = config.getControllerMaxSizeY();
+        this.maxSizeZ = config.getControllerMaxSizeZ();
         this.minX = pos.getX();
         this.maxX = pos.getX();
         this.minY = pos.getY();
@@ -60,11 +60,6 @@ public class ControllerValidator implements IGridVisitor {
         this.maxZ = pos.getZ();
     }
 
-    /**
-     * Conditions for valid controllers in grids: 1) The controller structure must not exceed max size (isValid()) 2)
-     * All controllers of this grid must be connected to the first controller. This is true if the validator could reach
-     * all controllers from the first. 3) There must not be any crosses.
-     */
     public static ControllerState calculateState(Collection<TileController> controllers) {
         if (controllers.isEmpty()) {
             return ControllerState.NO_CONTROLLER;
@@ -132,9 +127,9 @@ public class ControllerValidator implements IGridVisitor {
             this.minZ = Math.min(pos.getZ(), this.minZ);
             this.maxZ = Math.max(pos.getZ(), this.maxZ);
 
-            if (this.maxX - this.minX < MAX_SIZE
-                && this.maxY - this.minY < MAX_SIZE
-                && this.maxZ - this.minZ < MAX_SIZE) {
+            if (this.maxX - this.minX < this.maxSizeX
+                && this.maxY - this.minY < this.maxSizeY
+                && this.maxZ - this.minZ < this.maxSizeZ) {
                 this.found++;
                 return true;
             }

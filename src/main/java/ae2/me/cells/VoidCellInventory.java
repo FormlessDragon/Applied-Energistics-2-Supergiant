@@ -170,6 +170,9 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
         } else {
             tag.setDouble(VoidCellItem.VOID_CELL_ENERGY, this.voidEnergy);
         }
+        if (tag.isEmpty()) {
+            stack.setTagCompound(null);
+        }
         this.persisted = true;
     }
 

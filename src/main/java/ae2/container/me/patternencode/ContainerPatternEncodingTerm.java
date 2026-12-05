@@ -1,5 +1,6 @@
 package ae2.container.me.patternencode;
 
+import ae2.core.localization.ButtonToolTips;
 import ae2.api.config.Settings;
 import ae2.api.config.YesNo;
 import ae2.api.crafting.IAssemblerPattern;
@@ -20,7 +21,6 @@ import ae2.container.crafting.DeferredRecipeLookup;
 import ae2.container.crafting.RecipeSelection;
 import ae2.container.guisync.GuiSync;
 import ae2.container.implementations.PatternModifierPanel;
-import ae2.container.me.common.ContainerMEStorage;
 import ae2.container.me.patternencode.PatternProviderUploadService.ProcessingPatternUploadPreparation;
 import ae2.container.me.patternencode.PatternProviderUploadService.ProcessingPatternUploadResult;
 import ae2.container.slot.FakeSlot;
@@ -31,14 +31,12 @@ import ae2.core.AELog;
 import ae2.core.definitions.AEItems;
 import ae2.core.localization.PlayerMessages;
 import ae2.core.network.NetworkPacketHelper;
-import ae2.core.network.clientbound.ProviderDirectoryPagePacket;
-import ae2.core.network.clientbound.ProviderMappingPagePacket;
-import ae2.core.worlddata.PatternProviderMappingData;
 import ae2.crafting.CraftingEventSimulation;
 import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.IPatternTerminalGuiHost;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
 import ae2.parts.encoding.EncodingMode;
 import ae2.parts.encoding.PatternEncodingLogic;
@@ -50,6 +48,7 @@ import ae2.util.inv.filter.IAEItemFilter;
 import it.unimi.dsi.fastutil.ints.IntArraySet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.shorts.ShortSet;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.entity.player.EntityPlayer;
@@ -57,6 +56,7 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.InventoryCrafting;
 import net.minecraft.inventory.Slot;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.text.ITextComponent;
 import net.minecraft.item.crafting.CraftingManager;
 import net.minecraft.item.crafting.IRecipe;
 import net.minecraft.nbt.JsonToNBT;
@@ -72,8 +72,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
-public class ContainerPatternEncodingTerm extends ContainerMEStorage
-    implements PatternModifierPanel.Host, IProviderSelectionEndpoint {
+public class ContainerPatternEncodingTerm extends ContainerProviderSelection
+    implements PatternModifierPanel.Host {
     private static final int CRAFTING_GRID_WIDTH = 3;
     private static final int CRAFTING_GRID_HEIGHT = 3;
     private static final int CRAFTING_GRID_SLOTS = CRAFTING_GRID_WIDTH * CRAFTING_GRID_HEIGHT;
@@ -102,23 +102,10 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
     private static final String ACTION_SET_HEI_CRAFTING_RECIPE = "setHeiCraftingRecipe";
     private static final String ACTION_SELECT_RECIPE = "selectRecipe";
     private static final String ACTION_UPLOAD_PATTERN = "uploadPattern";
+    private static final String ACTION_UPLOAD_TARGET = "uploadTarget";
     private static final String ACTION_SET_PATTERN_MODIFIER_PANEL_VISIBLE = "setPatternModifierPanelVisible";
-    private static final String ACTION_UPLOAD_PROCESSING_PATTERN_TO_PROVIDER = "uploadProcessingPatternToProvider";
-    private static final String ACTION_BIND_PROVIDER_MAPPING = "bindProviderMapping";
-    private static final String ACTION_BIND_AND_UPLOAD_PROVIDER_MAPPING = "bindAndUploadProviderMapping";
-    private static final String ACTION_UNBIND_PROVIDER_MAPPING = "unbindProviderMapping";
-    private static final String ACTION_REQUEST_PROVIDER_DIRECTORY_PAGE = "requestProviderDirectoryPage";
-    private static final String ACTION_REQUEST_PROVIDER_MAPPING_PAGE = "requestProviderMappingPage";
-    private static final String ACTION_REBUILD_MAPPINGS_FROM_ACTIVE_PROVIDERS = "rebuildMappingsFromActiveProviders";
     private static final int MAX_RENAME_PROCESSING_PATTERN_ITEM_PAYLOAD_LENGTH = 512;
     private static final int MAX_SET_HEI_PROCESSING_RECIPE_PAYLOAD_LENGTH = 16384;
-    static final int MAX_PROVIDER_MAPPING_ACTION_PAYLOAD_LENGTH = MAX_SET_HEI_PROCESSING_RECIPE_PAYLOAD_LENGTH;
-    // Fixed JSON syntax, field names and the longest decimal forms in a valid focused request.
-    private static final int MAX_PROVIDER_DIRECTORY_PAGE_REQUEST_FIXED_JSON_LENGTH = 158;
-    private static final int MAX_PROVIDER_DIRECTORY_PAGE_REQUEST_PAYLOAD_LENGTH =
-        MAX_PROVIDER_DIRECTORY_PAGE_REQUEST_FIXED_JSON_LENGTH
-            + ProviderPageLimits.MAX_QUERY_UTF16_LENGTH * 6;
-    private static final int MAX_PROVIDER_MAPPING_PAGE_REQUEST_PAYLOAD_LENGTH = 128;
     private static final int MAX_CUSTOM_NAME_LENGTH = 32;
     private static final int MAX_HEI_PROCESSING_RECIPE_INPUT_SLOTS = AEProcessingPattern.MAX_INPUT_SLOTS;
     private static final int MAX_HEI_PROCESSING_RECIPE_CANDIDATES_PER_SLOT = 256;
@@ -137,7 +124,11 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
     private final ConfigInventory encodedInputsInv;
     private final ConfigInventory encodedOutputsInv;
     private final PatternModifierPanel patternModifierPanel;
-    private final ProviderSelectionSession providerSelectionSession;
+
+    @GuiSync(77)
+    private String automaticUploadTarget = "?";
+    private long nextUploadTargetQuery;
+
     private boolean patternModifierPanelVisible;
     @GuiSync(97)
     public EncodingMode mode;
@@ -153,14 +144,6 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
     public long networkBlankPatternCount;
     @GuiSync(82)
     public boolean mergeHeiProcessingInputs;
-    @GuiSync(86)
-    private long providerDirectoryRevision;
-    @GuiSync(85)
-    private int providerSelectionOverlayRequestNonce;
-    @GuiSync(84)
-    private String providerSelectionOverlaySearchText = "";
-    @GuiSync(83)
-    private String providerSelectionOverlayMappingText = "";
     @Nullable
     private IRecipe currentRecipe;
     private List<RecipeSelection.Candidate> recipeCandidates = List.of();
@@ -185,6 +168,7 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
     private HeiProcessingRecipeSnapshot heiProcessingRecipeSnapshot;
     private boolean changingEncodedPatternSlotInternally;
     private boolean clearOnClose;
+    private ItemStack providerSelectionPattern = ItemStack.EMPTY;
     @GuiSync(SYNC_CRAFTING_OUTPUT)
     @Nullable
     private GenericStack syncedCraftingOutput;
@@ -234,58 +218,52 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
         this.addSlot(this.encodedPatternSlot = new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.ENCODED_PATTERN,
             this.encodingLogic.getEncodedPatternInv(), 0), SlotSemantics.ENCODED_PATTERN);
         this.encodedPatternSlot.setStackLimit(1);
-        this.providerSelectionSession = new ProviderSelectionSession(new ProviderSelectionSession.Host() {
-            @Override
-            public boolean isLinkConnected() {
-                return ContainerPatternEncodingTerm.this.getHost().getLinkStatus().connected();
-            }
-
-            @Override
-            public IGrid getProviderSelectionGrid() {
-                return ContainerPatternEncodingTerm.this.getProviderSelectionGrid();
-            }
-
-            @Override
-            public IGrid requireProviderSelectionGrid() {
-                return ContainerPatternEncodingTerm.this.requireProviderSelectionGrid();
-            }
-
-            @Override
-            public PatternProviderMappingData getProviderMappingData() {
-                return ContainerPatternEncodingTerm.this.getPatternProviderMappingData();
-            }
-
-            @Override
-            public EntityPlayer getPlayer() {
-                return ContainerPatternEncodingTerm.this.getPlayer();
-            }
-
-            @Override
-            public World getWorld() {
-                return ContainerPatternEncodingTerm.this.getPlayer().world;
-            }
-
-            @Override
-            public int getWindowId() {
-                return ContainerPatternEncodingTerm.this.windowId;
-            }
+        initProviderSelection(new ProviderHost() {
+            private Runnable refund;
 
             @Override
             public ItemStack getEncodedPattern() {
-                return ContainerPatternEncodingTerm.this.encodedPatternSlot.getStack().copy();
+                return ItemStack.areItemStacksEqual(providerSelectionPattern, currentUploadPattern())
+                    ? providerSelectionPattern.copy() : ItemStack.EMPTY;
             }
 
             @Override
-            public void setEncodedPattern(ItemStack encodedPattern) {
-                ContainerPatternEncodingTerm.this.putEncodedPatternStackFromContainer(encodedPattern);
+            public boolean canUploadToAssembler(PatternContainer provider) {
+                var stack = providerSelectionPattern;
+                var key = AEItemKey.of(stack);
+                return mode != EncodingMode.PROCESSING && key != null && !provider.containsPattern(key)
+                    && findUploadSlot(provider, stack) != null;
+            }
+
+            @Override
+            public boolean consumeUploadSource(ItemStack pattern) {
+                refund = payForUpload(pattern);
+                return refund != null;
+            }
+
+            @Override
+            public void restoreUploadSource() {
+                if (refund != null) refund.run();
+                refund = null;
+            }
+
+            @Override
+            public void boundUploadComplete() {
+                refund = null;
             }
 
             @Override
             public ProcessingPatternUploadResult uploadProcessingPattern(ItemStack encodedPattern, IGrid grid,
                                                                          ProviderKey target) {
-                return PatternProviderUploadService.tryUploadProcessingPatternToProvider(
-                    ContainerPatternEncodingTerm.this.getPlayer(),
-                    (IPatternTerminalGuiHost) ContainerPatternEncodingTerm.this.getHost(), grid, target, encodedPattern);
+                if (encodedPattern.isEmpty()) {
+                    getPlayer().sendStatusMessage(PlayerMessages.PatternUploadInvalidRecipe.text(), false);
+                    return ProcessingPatternUploadResult.NO_ENCODED_PATTERN;
+                }
+                var provider = grid.getService(ActivePatternProviderDirectory.class)
+                    .resolveSelectableProvider(target, mode != EncodingMode.PROCESSING);
+                if (provider != null) return uploadToProvider(encodedPattern, grid, provider);
+                getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);
+                return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
             }
 
             @Override
@@ -295,28 +273,6 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
                 return PatternProviderUploadService.prepareProcessingPatternUpload(
                     ContainerPatternEncodingTerm.this.getPlayer(),
                     (IPatternTerminalGuiHost) ContainerPatternEncodingTerm.this.getHost(), grid, target, encodedPattern);
-            }
-
-            @Override
-            public void sendProviderDirectoryPage(ProviderDirectoryPage page) {
-                ContainerPatternEncodingTerm.this.sendProviderDirectoryPage(page);
-            }
-
-            @Override
-            public void sendProviderMappingPage(ProviderMappingPage page) {
-                ContainerPatternEncodingTerm.this.sendProviderMappingPage(page);
-            }
-
-            @Override
-            public void syncProviderDirectoryRevision(long revision) {
-                ContainerPatternEncodingTerm.this.providerDirectoryRevision = revision;
-            }
-
-            @Override
-            public void syncProviderSelectionOverlay(ProviderSelectionSession.ProviderSelectionOverlayOpenRequest request) {
-                ContainerPatternEncodingTerm.this.providerSelectionOverlayRequestNonce = request.nonce();
-                ContainerPatternEncodingTerm.this.providerSelectionOverlaySearchText = request.searchText();
-                ContainerPatternEncodingTerm.this.providerSelectionOverlayMappingText = request.mappingText();
             }
         });
 
@@ -351,6 +307,7 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
             this::setHeiCraftingRecipeFromClient);
         registerClientAction(ACTION_SELECT_RECIPE, String.class, 256, this::selectRecipeFromClient);
         registerClientAction(ACTION_UPLOAD_PATTERN, Boolean.class, this::uploadPattern);
+        registerClientAction(ACTION_UPLOAD_TARGET, this::updateUploadTarget);
         registerClientAction(ACTION_SET_PATTERN_MODIFIER_PANEL_VISIBLE, Boolean.class,
             this::setPatternModifierPanelVisibleFromClient);
         if (registerProviderSelectionActions) {
@@ -366,65 +323,6 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
         }
 
         tryAutoFillBlankPatterns();
-    }
-
-    private void registerProviderSelectionActions() {
-        registerClientAction(ACTION_UPLOAD_PROCESSING_PATTERN_TO_PROVIDER,
-            ProviderSelectionSession.ProviderEntryAction.class, this::handleProviderEntryUpload);
-        registerClientAction(ACTION_BIND_PROVIDER_MAPPING, ProviderSelectionSession.ProviderMappingAction.class,
-            MAX_PROVIDER_MAPPING_ACTION_PAYLOAD_LENGTH, this::handleProviderMappingBind);
-        registerClientAction(ACTION_BIND_AND_UPLOAD_PROVIDER_MAPPING, ProviderSelectionSession.ProviderMappingAction.class,
-            MAX_PROVIDER_MAPPING_ACTION_PAYLOAD_LENGTH, this::handleProviderMappingBindAndUpload);
-        registerClientAction(ACTION_UNBIND_PROVIDER_MAPPING, ProviderSelectionSession.ProviderMappingAction.class,
-            MAX_PROVIDER_MAPPING_ACTION_PAYLOAD_LENGTH, this::handleProviderMappingUnbind);
-        registerClientAction(ACTION_REQUEST_PROVIDER_DIRECTORY_PAGE, ProviderDirectoryPageRequest.class,
-            MAX_PROVIDER_DIRECTORY_PAGE_REQUEST_PAYLOAD_LENGTH, this::handleProviderDirectoryPageRequest);
-        registerClientAction(ACTION_REQUEST_PROVIDER_MAPPING_PAGE, ProviderMappingPageRequest.class,
-            MAX_PROVIDER_MAPPING_PAGE_REQUEST_PAYLOAD_LENGTH, this::handleProviderMappingPageRequest);
-        registerClientAction(ACTION_REBUILD_MAPPINGS_FROM_ACTIVE_PROVIDERS,
-            this::handleRebuildMappingsFromActiveProviders);
-    }
-
-    private void handleProviderEntryUpload(ProviderSelectionSession.ProviderEntryAction action) {
-        if (isServerSide()) {
-            this.providerSelectionSession.uploadProcessingPatternToProvider(action);
-        }
-    }
-
-    private void handleProviderMappingBind(ProviderSelectionSession.ProviderMappingAction action) {
-        if (isServerSide()) {
-            this.providerSelectionSession.bindProviderMapping(action);
-        }
-    }
-
-    private void handleProviderMappingBindAndUpload(ProviderSelectionSession.ProviderMappingAction action) {
-        if (isServerSide()) {
-            this.providerSelectionSession.bindAndUploadProcessingPatternToProvider(action);
-        }
-    }
-
-    private void handleProviderMappingUnbind(ProviderSelectionSession.ProviderMappingAction action) {
-        if (isServerSide()) {
-            this.providerSelectionSession.unbindProviderMapping(action);
-        }
-    }
-
-    private void handleProviderDirectoryPageRequest(ProviderDirectoryPageRequest request) {
-        if (isServerSide()) {
-            this.providerSelectionSession.requestProviderDirectoryPage(request);
-        }
-    }
-
-    private void handleProviderMappingPageRequest(ProviderMappingPageRequest request) {
-        if (isServerSide()) {
-            this.providerSelectionSession.requestProviderMappingPage(request);
-        }
-    }
-
-    private void handleRebuildMappingsFromActiveProviders() {
-        if (isServerSide()) {
-            this.providerSelectionSession.rebuildMappingsFromActiveProviders();
-        }
     }
 
     private static String actionForProcessingAmountOperation(ProcessingPatternAmountHelper.Operation operation) {
@@ -884,9 +782,40 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
         putEncodedPatternStackFromContainer(encodedPattern);
     }
 
-    public void uploadPattern(boolean shiftDown) {
+    public ITextComponent uploadTargetTooltip() {
+        long now = System.currentTimeMillis();
+        if (now >= nextUploadTargetQuery) {
+            nextUploadTargetQuery = now + 500;
+            sendClientAction(ACTION_UPLOAD_TARGET);
+        }
+        return "?".equals(automaticUploadTarget) ? ButtonToolTips.PatternUploadResolvingTarget.text()
+            : automaticUploadTarget.isEmpty() ? ButtonToolTips.PatternUploadNoTarget.text()
+            : ButtonToolTips.PatternUploadTarget.text(automaticUploadTarget);
+    }
+
+    private void updateUploadTarget() {
+        automaticUploadTarget = "";
+        var grid = getProviderSelectionGrid();
+        if (grid == null) return;
+        var encoded = currentUploadPattern();
+        if (encoded.isEmpty()) return;
+        var details = PatternDetailsHelper.decodePattern(encoded, getPlayer().world);
+        var key = AEItemKey.of(encoded);
+        if (details == null || details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(key)) return;
+        var candidates = details instanceof AEProcessingPattern processing
+            ? PatternProviderUploadService.processingUploadCandidates(grid, getPlayer().world, processing.getRecipeTypeUid())
+            : details instanceof IAssemblerPattern ? collectAssemblerPatternContainers(grid) : ObjectLists.<PatternContainer>emptyList();
+        for (var target : candidates) {
+            if (!target.containsPattern(key) && findUploadSlot(target, encoded) != null) {
+                automaticUploadTarget = target.getTerminalGroup().name().getFormattedText();
+                return;
+            }
+        }
+    }
+
+    public void uploadPattern(boolean chooseProvider) {
         if (isClientSide()) {
-            sendClientAction(ACTION_UPLOAD_PATTERN, shiftDown);
+            sendClientAction(ACTION_UPLOAD_PATTERN, chooseProvider);
             return;
         }
 
@@ -898,14 +827,17 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
             return;
         }
 
-        if (this.mode == EncodingMode.PROCESSING && shiftDown) {
-            openProcessingPatternProviderSelection("", getValidHeiProcessingRecipeTypeUid());
+        ItemStack encodedPattern = currentUploadPattern();
+        if (chooseProvider) providerSelectionPattern = encodedPattern.copy();
+        if (this.mode == EncodingMode.PROCESSING && chooseProvider) {
+            var processing = PatternDetailsHelper.decodePattern(encodedPattern, getPlayer().world);
+            openProcessingPatternProviderSelection("", processing instanceof AEProcessingPattern pattern
+                ? pattern.getRecipeTypeUid() : getValidHeiProcessingRecipeTypeUid());
             return;
         }
 
-        ItemStack encodedPattern = this.encodedPatternSlot.getStack();
-        if (!PatternDetailsHelper.isEncodedPattern(encodedPattern)) {
-            getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoEncodedPattern.text(), false);
+        if (encodedPattern.isEmpty()) {
+            getPlayer().sendStatusMessage(PlayerMessages.PatternUploadInvalidRecipe.text(), false);
             return;
         }
 
@@ -931,18 +863,22 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
             return;
         }
 
-        uploadAssemblerPattern(encodedPattern, grid, shiftDown);
+        if (chooseProvider) {
+            this.providerSelectionSession.open("", "", true);
+        } else {
+            uploadAssemblerPattern(encodedPattern, grid);
+        }
     }
 
-    private void uploadAssemblerPattern(ItemStack encodedPattern, IGrid grid, boolean shiftDown) {
+    private void uploadAssemblerPattern(ItemStack encodedPattern, IGrid grid) {
         AEItemKey patternKey = AEItemKey.of(encodedPattern);
         if (patternKey == null) {
             getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoEncodedPattern.text(), false);
             return;
         }
 
-        if (!shiftDown && grid.getCraftingService().isKnownPattern(patternKey)) {
-            handleDuplicateUploadFailure(PlayerMessages.PatternUploadDuplicateInNetwork);
+        if (grid.getCraftingService().isKnownPattern(patternKey)) {
+            handleDuplicateUploadFailure(encodedPattern, PlayerMessages.PatternUploadDuplicateInNetwork);
             return;
         }
 
@@ -956,14 +892,15 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
             }
 
             nonDuplicateCandidateFound = true;
-            if (movePatternToFirstAvailableSlot(container, encodedPattern.copy())) {
-                putEncodedPatternStackFromContainer(ItemStack.EMPTY);
+            var slot = findUploadSlot(container, encodedPattern);
+            if (slot != null) {
+                commitUpload(ProcessingPatternUploadPreparation.ready(slot, encodedPattern), encodedPattern);
                 return;
             }
         }
 
         if (duplicateInContainer && !nonDuplicateCandidateFound) {
-            handleDuplicateUploadFailure(PlayerMessages.PatternUploadDuplicateInContainer);
+            handleDuplicateUploadFailure(encodedPattern, PlayerMessages.PatternUploadDuplicateInContainer);
             return;
         }
 
@@ -972,202 +909,66 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
 
     private void uploadProcessingPattern(ItemStack encodedPattern, AEProcessingPattern processingPattern,
                                          @Nullable IGrid grid) {
-        uploadProcessingPattern(encodedPattern, grid, processingPattern.getRecipeTypeUid(),
-            processingPattern.getRecipeType(), new ProcessingPatternUploadActions() {
-                @Override
-                public List<PatternContainer> findProcessingPatternUploadTargets(IGrid grid, String recipeTypeUid) {
-                    return PatternProviderUploadService.findProcessingPatternUploadTargets(
-                        getPatternProviderMappingData(), grid, recipeTypeUid);
-                }
-
-                @Override
-                public ProcessingPatternUploadResult uploadProcessingPatternToProvider(ItemStack encodedPattern,
-                                                                                       IGrid grid,
-                                                                                       PatternContainer uploadTarget) {
-                    return ContainerPatternEncodingTerm.this.uploadProcessingPatternToProvider(encodedPattern, grid,
-                        uploadTarget);
-                }
-
-                @Override
-                public void openProcessingPatternProviderSelection(String initialSearchText, String initialMappingText) {
-                    ContainerPatternEncodingTerm.this.openProcessingPatternProviderSelection(initialSearchText,
-                        initialMappingText);
-                }
-
-                @Override
-                public void sendNoProviderTargetMessage() {
-                    getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoProviderTarget.text(), false);
-                }
-            });
+        if (grid != null) {
+            var key = AEItemKey.of(encodedPattern);
+            for (var provider : PatternProviderUploadService.processingUploadCandidates(grid, getPlayer().world,
+                processingPattern.getRecipeTypeUid())) {
+                if (provider.containsPattern(key)) continue;
+                var slot = findUploadSlot(provider, encodedPattern);
+                if (slot == null) continue;
+                var result = tryCommitUpload(ProcessingPatternUploadPreparation.ready(slot, encodedPattern), encodedPattern);
+                if (result != ProcessingPatternUploadResult.NO_PROVIDER_TARGET) return;
+            }
+        }
+        getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoProviderTarget.text(), false);
     }
 
-    static void uploadProcessingPattern(ItemStack encodedPattern, @Nullable IGrid grid,
-                                        @Nullable String recipeTypeUid, @Nullable String recipeTypeTitle,
-                                        ProcessingPatternUploadActions actions) {
-        Objects.requireNonNull(actions, "actions");
-        PatternProviderUploadService.UploadPlan uploadPlan =
-            PatternProviderUploadService.getImmediateProcessingPatternUploadPlan(recipeTypeUid, recipeTypeTitle);
-        if (uploadPlan.openProviderSelection()) {
-            actions.openProcessingPatternProviderSelection(uploadPlan.initialSearchText(),
-                uploadPlan.initialMappingText());
-            return;
-        }
-
-        String automaticRecipeTypeUid = uploadPlan.recipeTypeUid();
-
-        if (grid == null) {
-            PatternProviderUploadService.UploadPlan fallbackPlan =
-                PatternProviderUploadService.getProcessingPatternFallbackPlan(recipeTypeUid, recipeTypeTitle, true);
-            actions.openProcessingPatternProviderSelection(fallbackPlan.initialSearchText(),
-                fallbackPlan.initialMappingText());
-            return;
-        }
-
-        List<PatternContainer> uploadTargets = actions.findProcessingPatternUploadTargets(grid,
-            automaticRecipeTypeUid);
-        if (uploadTargets.isEmpty()) {
-            handleNoProcessingPatternAutomaticTarget(grid, automaticRecipeTypeUid, recipeTypeTitle, actions);
-            return;
-        }
-
-        uploadProcessingPatternToProviders(encodedPattern, grid, uploadTargets, automaticRecipeTypeUid,
-            recipeTypeTitle, actions);
-    }
-
-    protected void openProcessingPatternProviderSelection(@Nullable String initialSearchText,
-                                                          @Nullable String initialMappingText) {
+    protected void openProcessingPatternProviderSelection(@Nullable String initialSearchText, @Nullable String initialMappingText) {
         openProviderSelection(initialSearchText, initialMappingText);
     }
 
-    private static void handleNoProcessingPatternAutomaticTarget(@Nullable IGrid grid, String recipeTypeUid,
-                                                                 @Nullable String recipeTypeTitle,
-                                                                 ProcessingPatternUploadActions actions) {
-        PatternProviderUploadService.UploadPlan fallbackPlan =
-            PatternProviderUploadService.getProcessingPatternUploadTargetPlan(0, recipeTypeUid, recipeTypeTitle,
-                grid != null && PatternProviderUploadService.hasAvailableProvider(grid));
-        if (!fallbackPlan.openProviderSelection()) {
-            actions.sendNoProviderTargetMessage();
-            return;
-        }
-        actions.openProcessingPatternProviderSelection(fallbackPlan.initialSearchText(),
-            fallbackPlan.initialMappingText());
+    protected ProcessingPatternUploadResult uploadProcessingPatternToProvider(ItemStack pattern, IGrid grid,
+                                                                              PatternContainer target) {
+        return commitUpload(PatternProviderUploadService.prepareProcessingPatternUpload(getPlayer(),
+            (IPatternTerminalGuiHost) getHost(), grid, target, pattern), pattern);
     }
 
-    private static void uploadProcessingPatternToProviders(ItemStack encodedPattern, IGrid grid,
-                                                           List<PatternContainer> uploadTargets,
-                                                           String recipeTypeUid,
-                                                           @Nullable String recipeTypeTitle,
-                                                           ProcessingPatternUploadActions actions) {
-        PatternProviderUploadService.UploadPlan uploadPlan =
-            PatternProviderUploadService.getProcessingPatternUploadTargetPlan(uploadTargets.size(), recipeTypeUid,
-                recipeTypeTitle, PatternProviderUploadService.hasAvailableProvider(grid));
-        if (uploadPlan.openProviderSelection()) {
-            actions.openProcessingPatternProviderSelection(uploadPlan.initialSearchText(),
-                uploadPlan.initialMappingText());
-            return;
+    private ProcessingPatternUploadResult uploadToProvider(ItemStack pattern, IGrid grid, PatternContainer target) {
+        if (mode == EncodingMode.PROCESSING) return uploadProcessingPatternToProvider(pattern, grid, target);
+        var key = AEItemKey.of(pattern);
+        if (key != null && !target.containsPattern(key)) {
+            var slot = findUploadSlot(target, pattern);
+            if (slot != null) return commitUpload(ProcessingPatternUploadPreparation.ready(slot, pattern), pattern);
         }
-
-        if (uploadTargets.size() != 1) {
-            actions.sendNoProviderTargetMessage();
-            return;
-        }
-
-        ProcessingPatternUploadResult result = actions.uploadProcessingPatternToProvider(encodedPattern, grid,
-            uploadTargets.getFirst());
-        if (result == ProcessingPatternUploadResult.NO_PROVIDER_TARGET
-            && PatternProviderUploadService.hasAvailableProvider(grid)) {
-            PatternProviderUploadService.UploadPlan fallbackPlan =
-                PatternProviderUploadService.getProcessingPatternFallbackPlan(recipeTypeUid, recipeTypeTitle, true);
-            actions.openProcessingPatternProviderSelection(fallbackPlan.initialSearchText(),
-                fallbackPlan.initialMappingText());
-        }
+        getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);
+        return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
     }
 
-    protected ProcessingPatternUploadResult uploadProcessingPatternToProvider(ItemStack encodedPattern, IGrid grid,
-                                                                              PatternContainer uploadTarget) {
-        return PatternProviderUploadService.tryUploadProcessingPatternToProvider(getPlayer(),
-            (IPatternTerminalGuiHost) getHost(), grid, uploadTarget, encodedPattern);
-    }
-
-    @Override
-    public void uploadProcessingPatternToProvider(long directoryRevision, long providerEntryId) {
-        ProviderSelectionSession.ProviderEntryAction action =
-            new ProviderSelectionSession.ProviderEntryAction(directoryRevision, providerEntryId);
-        if (isClientSide()) {
-            sendClientAction(ACTION_UPLOAD_PROCESSING_PATTERN_TO_PROVIDER, action);
-            return;
+    private ProcessingPatternUploadResult commitUpload(ProcessingPatternUploadPreparation target, ItemStack pattern) {
+        if (!target.ready()) return target.result();
+        var result = tryCommitUpload(target, pattern);
+        if (result == ProcessingPatternUploadResult.NO_PROVIDER_TARGET) {
+            getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);
         }
-        this.providerSelectionSession.uploadProcessingPatternToProvider(action);
+        return result;
     }
 
-    @Override
-    public void bindProviderMapping(long directoryRevision, long providerEntryId, String mappingText) {
-        ProviderSelectionSession.ProviderMappingAction action =
-            new ProviderSelectionSession.ProviderMappingAction(directoryRevision, providerEntryId, mappingText);
-        if (isClientSide()) {
-            sendClientAction(ACTION_BIND_PROVIDER_MAPPING, action);
-            return;
+    private ProcessingPatternUploadResult tryCommitUpload(ProcessingPatternUploadPreparation target, ItemStack pattern) {
+        Runnable refund = payForUpload(pattern);
+        if (refund == null) return ProcessingPatternUploadResult.NO_ENCODED_PATTERN;
+        try {
+            if (target.commit()) return ProcessingPatternUploadResult.SUCCESS;
+        } catch (RuntimeException e) {
+            AELog.warn(e, "Failed to insert pattern into upload target");
         }
-        this.providerSelectionSession.bindProviderMapping(action);
-    }
-
-    @Override
-    public void bindAndUploadProcessingPatternToProvider(long directoryRevision, long providerEntryId,
-                                                         String recipeTypeUid) {
-        ProviderSelectionSession.ProviderMappingAction action =
-            new ProviderSelectionSession.ProviderMappingAction(directoryRevision, providerEntryId, recipeTypeUid);
-        if (isClientSide()) {
-            sendClientAction(ACTION_BIND_AND_UPLOAD_PROVIDER_MAPPING, action);
-            return;
+        if (target.containsUploadedPattern()) return ProcessingPatternUploadResult.SUCCESS;
+        try {
+            target.restoreTargetSlot();
+        } catch (RuntimeException e) {
+            AELog.warn(e, "Failed to restore provider slot after rejected upload");
         }
-        this.providerSelectionSession.bindAndUploadProcessingPatternToProvider(action);
-    }
-
-    @Override
-    public void unbindProviderMapping(long directoryRevision, long providerEntryId) {
-        unbindProviderMapping(directoryRevision, providerEntryId, null);
-    }
-
-    @Override
-    public void unbindProviderMapping(long directoryRevision, long providerEntryId, @Nullable String recipeType) {
-        ProviderSelectionSession.ProviderMappingAction action =
-            new ProviderSelectionSession.ProviderMappingAction(directoryRevision, providerEntryId, recipeType);
-        if (isClientSide()) {
-            sendClientAction(ACTION_UNBIND_PROVIDER_MAPPING, action);
-            return;
-        }
-        this.providerSelectionSession.unbindProviderMapping(action);
-    }
-
-    @Override
-    public void rebuildMappingsFromActiveProviders() {
-        if (isClientSide()) {
-            sendClientAction(ACTION_REBUILD_MAPPINGS_FROM_ACTIVE_PROVIDERS);
-            return;
-        }
-        this.providerSelectionSession.rebuildMappingsFromActiveProviders();
-    }
-
-    @Override
-    public void requestProviderDirectoryPage(long nonce, String query, int page,
-                                             @Nullable ProviderDirectoryPageRequest.Focus focus) {
-        ProviderDirectoryPageRequest request = new ProviderDirectoryPageRequest(nonce, query, page, focus);
-        if (isClientSide()) {
-            sendClientAction(ACTION_REQUEST_PROVIDER_DIRECTORY_PAGE, request);
-            return;
-        }
-        this.providerSelectionSession.requestProviderDirectoryPage(request);
-    }
-
-    @Override
-    public void requestProviderMappingPage(long nonce, long directoryRevision, long providerEntryId, int page) {
-        ProviderMappingPageRequest request =
-            new ProviderMappingPageRequest(nonce, directoryRevision, providerEntryId, page);
-        if (isClientSide()) {
-            sendClientAction(ACTION_REQUEST_PROVIDER_MAPPING_PAGE, request);
-            return;
-        }
-        this.providerSelectionSession.requestProviderMappingPage(request);
+        refund.run();
+        return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
     }
 
     private void openProviderSelection(@Nullable String initialSearchText, @Nullable String initialMappingText) {
@@ -1192,7 +993,7 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
     }
 
     @Nullable
-    private IGrid requireProviderSelectionGrid() {
+    protected IGrid requireProviderSelectionGrid() {
         ILinkStatus linkStatus = getHost().getLinkStatus();
         if (!linkStatus.connected()) {
             getPlayer().sendStatusMessage(linkStatus.statusDescription() != null
@@ -1207,20 +1008,8 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
         return grid;
     }
 
-    protected PatternProviderMappingData getPatternProviderMappingData() {
-        return PatternProviderMappingData.get(getPlayer().world);
-    }
-
-    protected void sendProviderDirectoryPage(ProviderDirectoryPage page) {
-        sendPacketToClient(new ProviderDirectoryPagePacket(page));
-    }
-
-    protected void sendProviderMappingPage(ProviderMappingPage page) {
-        sendPacketToClient(new ProviderMappingPagePacket(page));
-    }
-
     private List<PatternContainer> collectAssemblerPatternContainers(IGrid grid) {
-        List<PatternContainer> containers = new ArrayList<>();
+        List<PatternContainer> containers = new ObjectArrayList<>();
         for (Class<?> machineClass : grid.getMachineClasses()) {
             if (!PatternContainer.class.isAssignableFrom(machineClass)) {
                 continue;
@@ -1237,26 +1026,22 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
         return containers;
     }
 
-    private boolean movePatternToFirstAvailableSlot(PatternContainer container, ItemStack encodedPattern) {
+    @Nullable
+    private InternalInventory findUploadSlot(PatternContainer container, ItemStack encodedPattern) {
+        if (container.isReadOnly()) return null;
         InternalInventory inventory = container.getTerminalPatternInventory();
         for (int slot = 0; slot < inventory.size(); slot++) {
-            if (!inventory.getStackInSlot(slot).isEmpty()) {
-                continue;
-            }
-
-            InternalInventory targetSlot = new FilteredInternalInventory(inventory.getSlotInv(slot),
-                new PatternSlotFilter(container, getPlayer().world));
-            ItemStack remainder = targetSlot.addItems(encodedPattern.copy());
-            if (remainder.isEmpty()) {
-                return true;
+            if (inventory.getStackInSlot(slot).isEmpty()) {
+                InternalInventory target = new FilteredInternalInventory(inventory.getSlotInv(slot),
+                    new PatternSlotFilter(container, getPlayer().world));
+                if (target.simulateAdd(encodedPattern.copy()).isEmpty()) return target;
             }
         }
-        return false;
+        return null;
     }
 
-    private void handleDuplicateUploadFailure(PlayerMessages message) {
-        ItemStack encodedPattern = this.encodedPatternSlot.getStack();
-        if (encodedPattern.isEmpty()) {
+    private void handleDuplicateUploadFailure(ItemStack encodedPattern, PlayerMessages message) {
+        if (!ItemStack.areItemStacksEqual(encodedPattern, this.encodedPatternSlot.getStack())) {
             getPlayer().sendStatusMessage(message.text(), false);
             return;
         }
@@ -1320,14 +1105,59 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
         }
     }
 
+    private @Nullable InternalInventory findEncodingBlank() {
+        return AEItems.BLANK_PATTERN.is(blankPatternSlot.getStack())
+            ? blankPatternSlot.getSlotInv() : patternModifierPanel.findBlankPatternSlot();
+    }
+
     private boolean consumeBlankPatternForEncoding() {
-        ItemStack blankPattern = this.blankPatternSlot.getStack().copy();
-        if (AEItems.BLANK_PATTERN.is(blankPattern)) {
-            blankPattern.shrink(1);
-            this.blankPatternSlot.putStack(blankPattern);
-            return true;
+        var slot = findEncodingBlank();
+        return slot != null && !slot.extractItem(0, 1, false).isEmpty();
+    }
+
+    private @Nullable Runnable payForUpload(ItemStack pattern) {
+        ItemStack output = encodedPatternSlot.getStack();
+        if (!output.isEmpty() && (ItemStack.areItemStacksEqual(output, pattern) || AEItems.BLANK_PATTERN.is(output))) {
+            var before = output.copy();
+            putEncodedPatternStackFromContainer(ItemStack.EMPTY);
+            return () -> putEncodedPatternStackFromContainer(before);
         }
-        return this.patternModifierPanel.consumeBlankPattern();
+        tryAutoFillBlankPatterns();
+        var blank = findEncodingBlank();
+        if (blank != null) {
+            var before = blank.getStackInSlot(0).copy();
+            if (!blank.extractItem(0, 1, false).isEmpty()) return () -> blank.setItemDirect(0, before);
+        }
+        getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNeedsBlank.text(), false);
+        return null;
+    }
+
+    private ItemStack currentUploadPattern() {
+        ItemStack encoded = encodePattern();
+        if (encoded == null) return ItemStack.EMPTY;
+        ItemStack output = encodedPatternSlot.getStack();
+        if (!ItemStack.areItemsEqual(encoded, output)) return encoded;
+        var details = PatternDetailsHelper.decodePattern(output, getPlayer().world);
+        if (details instanceof AEProcessingPattern processing) {
+            String category = getValidHeiProcessingRecipeTypeUid();
+            if ((category == null || category.equals(processing.getRecipeTypeUid()))
+                && matchesSlots(encodedInputsInv, processing.getSparseInputs())
+                && matchesSlots(encodedOutputsInv, processing.getSparseOutputs())) return output.copy();
+        } else if (details instanceof AECraftingPattern) {
+            var recipeTag = encoded.getTagCompound();
+            var outputTag = output.getTagCompound();
+            if (recipeTag != null && outputTag != null && recipeTag.getKeySet().stream()
+                .allMatch(key -> Objects.equals(recipeTag.getTag(key), outputTag.getTag(key)))) return output.copy();
+        }
+        return encoded;
+    }
+
+    private static boolean matchesSlots(ConfigInventory inventory, List<GenericStack> slots) {
+        for (int i = 0; i < Math.max(inventory.size(), slots.size()); i++) {
+            if (!Objects.equals(i < inventory.size() ? inventory.getStack(i) : null,
+                i < slots.size() ? slots.get(i) : null)) return false;
+        }
+        return true;
     }
 
     private void tryAutoFillBlankPatterns() {
@@ -1676,26 +1506,6 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
 
     public long getSyncedNetworkBlankPatternCount() {
         return this.networkBlankPatternCount;
-    }
-
-    @Override
-    public long getProviderDirectoryRevision() {
-        return this.providerDirectoryRevision;
-    }
-
-    @Override
-    public int getProviderSelectionOverlayRequestNonce() {
-        return this.providerSelectionOverlayRequestNonce;
-    }
-
-    @Override
-    public String getProviderSelectionOverlaySearchText() {
-        return this.providerSelectionOverlaySearchText;
-    }
-
-    @Override
-    public String getProviderSelectionOverlayMappingText() {
-        return this.providerSelectionOverlayMappingText;
     }
 
     private record PatternSlotFilter(PatternContainer container, World level) implements IAEItemFilter {
@@ -2181,17 +1991,6 @@ public class ContainerPatternEncodingTerm extends ContainerMEStorage
             this.recipeTypeUid = recipeTypeUid;
             this.inputCandidateKeyTags = inputCandidateKeyTags;
         }
-    }
-
-    interface ProcessingPatternUploadActions {
-        List<PatternContainer> findProcessingPatternUploadTargets(IGrid grid, String recipeTypeUid);
-
-        ProcessingPatternUploadResult uploadProcessingPatternToProvider(ItemStack encodedPattern, IGrid grid,
-                                                                        PatternContainer uploadTarget);
-
-        void openProcessingPatternProviderSelection(String initialSearchText, String initialMappingText);
-
-        void sendNoProviderTargetMessage();
     }
 
     private record HeiProcessingRecipeSnapshot(String recipeTypeUid, List<List<AEKey>> inputCandidatesBySlot) {

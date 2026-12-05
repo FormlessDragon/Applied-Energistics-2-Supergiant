@@ -3,20 +3,21 @@ package ae2.helpers.patternmodifier;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.stacks.AEItemKey;
-import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
+import ae2.api.starmap.StarmapEncoders;
+import ae2.api.starmap.StarmapPatternForm;
 import ae2.core.AELog;
 import ae2.core.definitions.AEItems;
 import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
 import com.google.common.primitives.Ints;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
-import java.util.ArrayList;
 import java.util.List;
 
 public final class PatternModifierLogic {
@@ -48,7 +49,11 @@ public final class PatternModifierLogic {
     }
 
     public static ItemStack modifyAmounts(ItemStack stack, World world, int factor, boolean divide) {
-        if (factor <= 0) {
+        return modifyAmounts(stack, world, (long) factor, divide);
+    }
+
+    public static ItemStack modifyAmounts(ItemStack stack, World world, long factor, boolean divide) {
+        if (factor <= 1) {
             return stack;
         }
 
@@ -67,51 +72,53 @@ public final class PatternModifierLogic {
             modifyStacks(inputs, factor, divide),
             modifyStacks(outputs, factor, divide),
             pattern.getRecipeTypeUid());
-        return isValidPattern(newPattern, world) ? newPattern : stack;
+        return validatedReplacement(stack, newPattern, world);
     }
 
     public static ItemStack replace(ItemStack stack, World world, ItemStack replacementTarget, ItemStack replacement) {
-        if (replacementTarget.isEmpty()) {
-            return stack;
-        }
+        return replace(stack, world, replacementTarget, replacement, false);
+    }
 
-        IPatternDetails details = PatternDetailsHelper.decodePattern(stack, world);
-        AEItemKey targetKey = AEItemKey.of(replacementTarget);
-        AEItemKey replacementKey = AEItemKey.of(replacement);
-        if (targetKey == null) {
-            return stack;
-        }
+    public static ItemStack replace(ItemStack stack, World world, ItemStack replacementTarget, ItemStack replacement,
+                                    boolean matchAmount) {
+        var from = GenericStack.fromItemStack(replacementTarget);
+        var to = GenericStack.fromItemStack(replacement);
+        if (from == null || (matchAmount ? from.equals(to) : to != null && from.what().equals(to.what()))) return stack;
 
+        var details = PatternDetailsHelper.decodePattern(stack, world);
+        List<GenericStack> oldInputs, oldOutputs;
         if (details instanceof AEProcessingPattern pattern) {
-            try {
-                ItemStack newPattern = PatternDetailsHelper.encodeProcessingPattern(
-                    replaceStacks(pattern.getSparseInputs(), targetKey, replacementKey),
-                    replaceStacks(pattern.getSparseOutputs(), targetKey, replacementKey),
-                    pattern.getRecipeTypeUid());
-                return isValidPattern(newPattern, world) ? newPattern : stack;
-            } catch (RuntimeException exception) {
-                warnReencodeFailure("replacing processing-pattern contents", exception);
-                return stack;
-            }
+            oldInputs = pattern.getSparseInputs();
+            oldOutputs = pattern.getSparseOutputs();
+        } else if (details instanceof AECraftingPattern pattern) {
+            oldInputs = pattern.getSparseInputs();
+            oldOutputs = pattern.getSparseOutputs();
+        } else {
+            return stack;
         }
 
-        if (details instanceof AECraftingPattern pattern) {
-            ItemStack[] inputs = itemize(replaceStacks(pattern.getSparseInputs(), targetKey, replacementKey));
-            try {
-                ItemStack newPattern = PatternDetailsHelper.encodeCraftingPattern(
-                    pattern.getRecipe(),
-                    inputs,
-                    itemize(pattern.getSparseOutputs().getFirst()),
-                    pattern.canSubstitute(),
-                    pattern.canSubstituteFluids());
-                return isValidPattern(newPattern, world) ? newPattern : stack;
-            } catch (RuntimeException exception) {
-                warnReencodeFailure("replacing crafting-pattern contents", exception);
-                return stack;
+        var inputs = replaceStacks(oldInputs, from, to, matchAmount);
+        var outputs = replaceStacks(oldOutputs, from, to, matchAmount);
+        if (inputs == oldInputs && outputs == oldOutputs) return stack;
+        try {
+            if (details instanceof AEProcessingPattern processing) {
+                var updated = PatternDetailsHelper.encodeProcessingPattern(inputs, outputs, processing.getRecipeTypeUid());
+                return validatedReplacement(stack, updated, world);
             }
-        }
 
-        return stack;
+            var encoder = StarmapEncoders.get(StarmapEncoders.CRAFTING);
+            var form = encoder.open(details);
+            if (outputs.getFirst() == null) return stack;
+            var updated = encoder.encode(world, new StarmapPatternForm(form.type(), inputs, outputs, form.options()));
+            var decoded = PatternDetailsHelper.decodePattern(updated, world);
+            if (!(decoded instanceof AECraftingPattern crafting) || !outputs.getFirst().equals(crafting.getPrimaryOutput())
+                || !inputs.equals(crafting.getSparseInputs())) return stack;
+            updated.setCount(stack.getCount());
+            return updated;
+        } catch (RuntimeException exception) {
+            warnReencodeFailure("replacing pattern contents", exception);
+            return stack;
+        }
     }
 
     public static ItemStack setCraftingProperty(ItemStack stack, World world, CraftingProperty property, boolean value) {
@@ -129,14 +136,14 @@ public final class PatternModifierLogic {
                 itemize(pattern.getSparseOutputs().getFirst()),
                 substitute,
                 substituteFluids);
-            return isValidPattern(newPattern, world) ? newPattern : stack;
+            return validatedReplacement(stack, newPattern, world);
         } catch (RuntimeException exception) {
             warnReencodeFailure("changing a crafting-pattern property", exception);
             return stack;
         }
     }
 
-    private static boolean canModify(List<GenericStack> stacks, int factor, boolean divide) {
+    private static boolean canModify(List<GenericStack> stacks, long factor, boolean divide) {
         for (GenericStack stack : stacks) {
             if (stack == null) {
                 continue;
@@ -154,8 +161,8 @@ public final class PatternModifierLogic {
         return true;
     }
 
-    private static List<GenericStack> modifyStacks(List<GenericStack> stacks, int factor, boolean divide) {
-        List<GenericStack> result = new ArrayList<>(stacks.size());
+    private static List<GenericStack> modifyStacks(List<GenericStack> stacks, long factor, boolean divide) {
+        List<GenericStack> result = new ObjectArrayList<>(stacks.size());
         for (GenericStack stack : stacks) {
             if (stack == null) {
                 result.add(null);
@@ -167,17 +174,14 @@ public final class PatternModifierLogic {
         return result;
     }
 
-    private static List<GenericStack> replaceStacks(List<GenericStack> stacks, AEKey target,
-                                                    @Nullable AEKey replacement) {
-        List<GenericStack> result = new ArrayList<>(stacks.size());
-        for (GenericStack stack : stacks) {
-            if (stack == null) {
-                result.add(null);
-            } else if (stack.what().equals(target)) {
-                result.add(replacement == null ? null : new GenericStack(replacement, stack.amount()));
-            } else {
-                result.add(stack);
-            }
+    private static List<GenericStack> replaceStacks(List<GenericStack> stacks, GenericStack from,
+                                                    @Nullable GenericStack to, boolean matchAmount) {
+        var result = stacks;
+        for (int i = 0; i < stacks.size(); i++) {
+            var value = stacks.get(i);
+            if (value == null || !from.what().equals(value.what()) || matchAmount && from.amount() != value.amount()) continue;
+            if (result == stacks) result = new ObjectArrayList<>(stacks);
+            result.set(i, to == null || matchAmount ? to : new GenericStack(to.what(), value.amount()));
         }
         return result;
     }
@@ -197,8 +201,10 @@ public final class PatternModifierLogic {
         return ItemStack.EMPTY;
     }
 
-    private static boolean isValidPattern(ItemStack stack, World world) {
-        return PatternDetailsHelper.decodePattern(stack, world) != null;
+    private static ItemStack validatedReplacement(ItemStack original, ItemStack updated, World world) {
+        if (PatternDetailsHelper.decodePattern(updated, world) == null) return original;
+        updated.setCount(original.getCount());
+        return updated;
     }
 
     private static void warnReencodeFailure(String operation, RuntimeException exception) {

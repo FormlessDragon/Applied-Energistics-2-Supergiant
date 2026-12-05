@@ -81,21 +81,18 @@ public final class PatternModifierPanel {
     }
 
     public boolean consumeBlankPattern() {
-        if (!isPatternInventoryEnabled()) {
-            return false;
-        }
-        InternalInventory inventory = getHost().getPatternInventory();
-        for (int slot = 0; slot < inventory.size(); slot++) {
-            ItemStack stack = inventory.getStackInSlot(slot);
-            if (!AEItems.BLANK_PATTERN.is(stack)) {
-                continue;
+        var slot = findBlankPatternSlot();
+        return slot != null && !slot.extractItem(0, 1, false).isEmpty();
+    }
+
+    public @Nullable InternalInventory findBlankPatternSlot() {
+        if (isPatternInventoryEnabled()) {
+            InternalInventory inventory = getHost().getPatternInventory();
+            for (int slot = 0; slot < inventory.size(); slot++) {
+                if (AEItems.BLANK_PATTERN.is(inventory.getStackInSlot(slot))) return inventory.getSlotInv(slot);
             }
-            ItemStack copy = stack.copy();
-            copy.shrink(1);
-            inventory.setItemDirect(slot, copy.isEmpty() ? ItemStack.EMPTY : copy);
-            return true;
         }
-        return false;
+        return null;
     }
 
     public void updateSlotState(boolean visible) {

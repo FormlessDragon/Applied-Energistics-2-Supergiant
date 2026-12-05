@@ -67,6 +67,7 @@ public final class AEBlockIds {
     public static final ResourceLocation DEBUG_PHANTOM_NODE = id("debug_phantom_node");
     public static final ResourceLocation DEBUG_ENERGY_GEN = id("debug_energy_gen");
     public static final ResourceLocation CRAFTING_TREE_TEST = id("crafting_tree_test");
+    public static final ResourceLocation RECIPE_TEST = id("recipe_test");
 
     ///
     /// ME NETWORK
@@ -121,6 +122,7 @@ public final class AEBlockIds {
     public static final ResourceLocation CRAFTING_MONITOR = id("crafting_monitor");
     public static final ResourceLocation PATTERN_PROVIDER = id("pattern_provider");
     public static final ResourceLocation REQUESTER = id("requester");
+    public static final ResourceLocation PATTERN_STARMAP_DISPATCHER = id("pattern_starmap_dispatcher");
     public static final ResourceLocation MOLECULAR_ASSEMBLER = id("molecular_assembler");
 
     ///

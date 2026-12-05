@@ -24,6 +24,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.awt.Rectangle;
 import java.util.List;
+import java.util.function.Consumer;
 
 public class ProcessingEncodingPanel extends EncodingModePanel {
     private static final Blitter BG = Blitter.texture("guis/pattern_modes.png").src(0, 70, 124, 66);
@@ -86,17 +87,7 @@ public class ProcessingEncodingPanel extends EncodingModePanel {
         this.scrollbar.setRange(0, Math.max(0, this.container.getProcessingInputSlots().length / 3 - 3), 3);
         this.scrollbar.setCaptureMouseWheel(false);
 
-        this.amountButtons = new SmallTextTooltipButton[]{
-            amountButton("/2", ProcessingPatternAmountHelper.Operation.DIVIDE_2, GuiText.ProcessingPatternDivideDescription),
-            amountButton("x2", ProcessingPatternAmountHelper.Operation.MULTIPLY_2,
-                GuiText.ProcessingPatternMultiplyDescription),
-            amountButton("/3", ProcessingPatternAmountHelper.Operation.DIVIDE_3, GuiText.ProcessingPatternDivideDescription),
-            amountButton("x3", ProcessingPatternAmountHelper.Operation.MULTIPLY_3,
-                GuiText.ProcessingPatternMultiplyDescription),
-            amountButton("/5", ProcessingPatternAmountHelper.Operation.DIVIDE_5, GuiText.ProcessingPatternDivideDescription),
-            amountButton("x5", ProcessingPatternAmountHelper.Operation.MULTIPLY_5,
-                GuiText.ProcessingPatternMultiplyDescription)
-        };
+        this.amountButtons = createAmountButtons(this.container::modifyProcessingPatternAmounts);
         for (int index = 0; index < this.amountButtons.length; index++) {
             widgets.add("processingAmountButton" + index, this.amountButtons[index]);
         }
@@ -202,11 +193,25 @@ public class ProcessingEncodingPanel extends EncodingModePanel {
         updateTooltipVisibility();
     }
 
-    private SmallTextTooltipButton amountButton(String label, ProcessingPatternAmountHelper.Operation operation,
+    public static SmallTextTooltipButton[] createAmountButtons(Consumer<ProcessingPatternAmountHelper.Operation> action) {
+        return new SmallTextTooltipButton[]{
+            amountButton(action, "/2", ProcessingPatternAmountHelper.Operation.DIVIDE_2, GuiText.ProcessingPatternDivideDescription),
+            amountButton(action, "x2", ProcessingPatternAmountHelper.Operation.MULTIPLY_2,
+                GuiText.ProcessingPatternMultiplyDescription),
+            amountButton(action, "/3", ProcessingPatternAmountHelper.Operation.DIVIDE_3, GuiText.ProcessingPatternDivideDescription),
+            amountButton(action, "x3", ProcessingPatternAmountHelper.Operation.MULTIPLY_3,
+                GuiText.ProcessingPatternMultiplyDescription),
+            amountButton(action, "/5", ProcessingPatternAmountHelper.Operation.DIVIDE_5, GuiText.ProcessingPatternDivideDescription),
+            amountButton(action, "x5", ProcessingPatternAmountHelper.Operation.MULTIPLY_5,
+                GuiText.ProcessingPatternMultiplyDescription)
+        };
+    }
+
+    private static SmallTextTooltipButton amountButton(Consumer<ProcessingPatternAmountHelper.Operation> action, String label, ProcessingPatternAmountHelper.Operation operation,
                                                 GuiText tooltip) {
         return new SmallTextTooltipButton(8, 8, label,
             () -> List.of(tooltip.text(amountForOperation(operation))),
-            () -> this.container.modifyProcessingPatternAmounts(operation),
+            () -> action.accept(operation),
             SmallTextTooltipButton.BackgroundStyle.TOOLBAR);
     }
 

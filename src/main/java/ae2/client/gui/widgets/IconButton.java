@@ -44,6 +44,7 @@ public abstract class IconButton extends GuiButton implements ITooltip {
     private final RenderItem itemRenderer;
 
     private boolean halfSize;
+    private boolean fitIconToBounds;
     private boolean disableClickSound;
     private boolean disableBackground;
     private boolean focused;
@@ -113,7 +114,16 @@ public abstract class IconButton extends GuiButton implements ITooltip {
         var item = this.getItemStackOverlay();
         int yOffset = this.hovered ? 1 : 0;
 
-        if (this.halfSize) {
+        if (this.fitIconToBounds) {
+            var background = this.hovered ? Icon.TOOLBAR_BUTTON_BACKGROUND_HOVER
+                : this.isFocused() ? Icon.TOOLBAR_BUTTON_BACKGROUND_FOCUS : Icon.TOOLBAR_BUTTON_BACKGROUND;
+            background.getBlitter().dest(this.x, this.y, this.width, this.height).zOffset(2).blit();
+            if (icon != null) {
+                int side = Math.max(1, Math.min(this.width, this.height) - 2);
+                icon.getBlitter().dest(this.x + (this.width - side) / 2, this.y + (this.height - side) / 2, side, side)
+                    .opacity(this.enabled ? 1F : 0.5F).zOffset(3).blit();
+            }
+        } else if (this.halfSize) {
             float contentX = this.disableBackground ? this.x : this.x + 0.25F;
             float contentY = this.disableBackground ? this.y : this.y + 0.5F;
             if (!disableBackground) {
@@ -176,6 +186,7 @@ public abstract class IconButton extends GuiButton implements ITooltip {
 
     @Override
     public Rectangle getTooltipArea() {
+        if (fitIconToBounds) return new Rectangle(x, y, width, height);
         return new Rectangle(
             this.x,
             this.y,
@@ -193,7 +204,14 @@ public abstract class IconButton extends GuiButton implements ITooltip {
         return this.halfSize;
     }
 
+    public void setFittedIconSize(int size) {
+        this.fitIconToBounds = true;
+        this.width = size;
+        this.height = size;
+    }
+
     public void setHalfSize(boolean halfSize) {
+        this.fitIconToBounds = false;
         this.halfSize = halfSize;
         this.width = halfSize ? 8 : 16;
         this.height = halfSize ? 8 : 16;

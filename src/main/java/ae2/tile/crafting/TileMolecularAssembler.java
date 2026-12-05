@@ -47,6 +47,7 @@ import ae2.helpers.externalstorage.GenericStackInv;
 import ae2.helpers.patternprovider.PatternContainer;
 import ae2.helpers.patternprovider.PatternProviderCapacity;
 import ae2.me.helpers.MachineSource;
+import ae2.me.service.CraftingService;
 import ae2.text.TextComponentItemStack;
 import ae2.tile.grid.AENetworkedTile;
 import ae2.util.inv.AppEngInternalInventory;
@@ -511,6 +512,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     public void setTerminalCustomName(@Nullable String name) {
         setCustomName(name);
         saveChanges();
+        var grid = getGrid();
+        if (grid != null) grid.getService(ae2.starmap.StarmapGrid.class).providerRenamed(this);
     }
 
     private boolean preparePatternPush(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
@@ -748,6 +751,10 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     }
 
     private void updatePatterns() {
+        if (!CraftingService.deferPatternRebuild(getMainNode().getGrid(), this, this::rebuildPatterns)) rebuildPatterns();
+    }
+
+    private void rebuildPatterns() {
         var generation = new Object();
         this.patternGeneration = generation;
         this.craftGeneration = new Object();

@@ -140,6 +140,9 @@ public abstract class AEBasePoweredItem extends AEBaseItem implements IAEItemPow
             data.setDouble(STORED_ENERGY, power);
             data.removeTag(CURRENT_POWER_NBT_KEY);
         }
+        if (data.isEmpty()) {
+            stack.setTagCompound(null);
+        }
     }
 
     protected final void setAEMaxPower(ItemStack stack, double maxPower) {
@@ -154,6 +157,9 @@ public abstract class AEBasePoweredItem extends AEBaseItem implements IAEItemPow
 
         if (getAECurrentPower(stack) > maxPower) {
             setAECurrentPower(stack, maxPower);
+        }
+        if (data.isEmpty()) {
+            stack.setTagCompound(null);
         }
     }
 

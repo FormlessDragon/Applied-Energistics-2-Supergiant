@@ -177,10 +177,15 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         }
         if (stacks.isEmpty()) {
             tag.removeTag(STORAGE_CELL_INV_TAG);
+            tag.removeTag(ITEM_COUNT_TAG);
+            tag.removeTag(ITEM_SLOT_TAG);
         } else {
             tag.setTag(STORAGE_CELL_INV_TAG, GenericStack.writeList(stacks));
+            tag.setTag(ITEM_SLOT_TAG, legacyList);
         }
-        tag.setTag(ITEM_SLOT_TAG, legacyList);
+        if (tag.isEmpty()) {
+            itemStack.setTagCompound(null);
+        }
     }
 
     private NBTTagCompound getOrCreateTag() {
@@ -317,7 +322,10 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         storedItems = 0;
         storedItemCountSaturated = false;
 
-        NBTTagCompound tag = getOrCreateTag();
+        NBTTagCompound tag = itemStack.getTagCompound();
+        if (tag == null) {
+            return;
+        }
         if (tag.hasKey(STORAGE_CELL_INV_TAG, 9)) {
             for (GenericStack stack : GenericStack.readList(tag.getTagList(STORAGE_CELL_INV_TAG, 10))) {
                 if (stack != null && stack.amount() > 0) {

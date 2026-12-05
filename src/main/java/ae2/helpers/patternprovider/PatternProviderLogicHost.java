@@ -154,5 +154,7 @@ public interface PatternProviderLogicHost
     default void setTerminalCustomName(@Nullable String name) {
         setCustomName(name);
         saveChanges();
+        var grid = getGrid();
+        if (grid != null) grid.getService(ae2.starmap.StarmapGrid.class).providerRenamed(getLogic());
     }
 }
