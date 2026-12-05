@@ -300,7 +300,7 @@ public final class StarmapControls {
 
     private void drawPopup(int x, int y) {
         StarmapChromeSkin.panel(popup);
-        boolean variants = !help && detailNode != null && detailNode.canSwitchVariant();
+        boolean variants = !help && detailNode.canSwitchVariant();
         String heading = help ? tr("help") : detailNode.item().getDisplayName().getFormattedText();
         if (variants) drawButton(variantButton, tr("variant", detailNode.variantIndex() + 1, detailNode.variantCount()), false, x, y);
         font.drawStringWithShadow(font.trimStringToWidth(heading, popup.width - (variants ? 101 : 29)), popup.x + 7, popup.y + 7, TEXT);
@@ -471,7 +471,7 @@ public final class StarmapControls {
         }
         blurSearch();
         if ((detail != null || help) && popup.contains(x, y)) {
-            if (!help && detailNode != null && detailNode.canSwitchVariant() && variantButton.contains(x, y)) {
+            if (!help && detailNode.canSwitchVariant() && variantButton.contains(x, y)) {
                 if (button == 0 || button == 1) screen.activate(detailNode.variant(button == 0 ? 1 : -1), false);
             } else if (button == 0 && closeButton.contains(x, y)) closePopup();
             else if (button == 0 && detail != null && !material() && actionButton.contains(x, y)) {

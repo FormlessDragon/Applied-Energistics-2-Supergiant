@@ -801,7 +801,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         if (encoded.isEmpty()) return;
         var details = PatternDetailsHelper.decodePattern(encoded, getPlayer().world);
         var key = AEItemKey.of(encoded);
-        if (details == null || key == null || details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(key)) return;
+        if (details == null || details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(key)) return;
         var candidates = details instanceof AEProcessingPattern processing
             ? PatternProviderUploadService.processingUploadCandidates(grid, getPlayer().world, processing.getRecipeTypeUid())
             : details instanceof IAssemblerPattern ? collectAssemblerPatternContainers(grid) : ObjectLists.<PatternContainer>emptyList();

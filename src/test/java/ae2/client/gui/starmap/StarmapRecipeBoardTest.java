@@ -38,7 +38,7 @@ class StarmapRecipeBoardTest {
         try (var stream = Objects.requireNonNull(StarmapRecipeBoardTest.class.getResourceAsStream(path));
              var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
             var style = GuiStyle.GSON.fromJson(reader, GuiStyle.class);
-            return new StarmapRecipeBoard(crafting, result, null, null, style, new Rectangle(-8, -15, 195, 180));
+            return new StarmapRecipeBoard(crafting, result, new Context(crafting ? StarmapEncoders.CRAFTING : StarmapEncoders.PROCESSING), null, style, new Rectangle(-8, -15, 195, 180));
         }
     }
 

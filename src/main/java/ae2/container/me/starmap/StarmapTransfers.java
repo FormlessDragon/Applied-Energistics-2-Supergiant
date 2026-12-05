@@ -209,7 +209,6 @@ final class StarmapTransfers {
             restoreSlot(inv, slot, original);
             return 0;
         }
-        if (extracted.isEmpty()) return 0;
         if (!key.matches(extracted)) {
             restoreSlot(inv, slot, original);
             return 0;
@@ -217,7 +216,6 @@ final class StarmapTransfers {
         int total = extracted.getCount();
         var excess = backpack.addItems(clear ? AEItems.BLANK_PATTERN.stack(total) : extracted);
         if (!excess.isEmpty()) {
-            // Restore precisely the unplaced part to the slot it came from.
             inv.setItemDirect(slot, key.toStack(inv.getStackInSlot(slot).getCount() + excess.getCount()));
         }
         return total - excess.getCount();

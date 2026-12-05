@@ -19,7 +19,6 @@ import ae2.util.ConfigGuiInventory;
 import ae2.util.ConfigInventory;
 import ae2.client.gui.me.patternencode.ProcessingEncodingPanel;
 import ae2.client.gui.widgets.SmallTextTooltipButton;
-import ae2.container.me.starmap.ContainerStarmap;
 import ae2.core.localization.Tooltips;
 import ae2.integration.Integrations;
 import ae2.parts.encoding.ProcessingPatternAmountHelper;
@@ -50,13 +49,11 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     private FakeSlot editing, dragged;
     private GuiTextField amount;
     private boolean scrolling;
-    private final ContainerStarmap container;
     private final SmallTextTooltipButton[] amounts;
 
     StarmapRecipeBoard(boolean crafting, Supplier<GenericStack> craftingResult, Context context,
                       GuiStarmap screen, GuiStyle style, Rectangle footerBounds) {
         this.screen = screen;
-        this.container = screen == null ? null : screen.getContainer();
         this.footerBounds = footerBounds;
         inputPosition = style.getSlots().get((crafting ? SlotSemantics.CRAFTING_GRID : SlotSemantics.PROCESSING_INPUTS).id());
         outputPosition = style.getSlots().get((crafting ? SlotSemantics.CRAFTING_RESULT : SlotSemantics.PROCESSING_OUTPUTS).id());
@@ -64,7 +61,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
             .allowOverstacking(true).build().createGuiWrapper();
         outputs = ConfigInventory.configStacks(crafting ? 1 : AEProcessingPattern.MAX_OUTPUT_SLOTS)
             .allowOverstacking(true).build().createGuiWrapper();
-        amounts = crafting || context == null ? new SmallTextTooltipButton[0]
+        amounts = crafting ? new SmallTextTooltipButton[0]
             : ProcessingEncodingPanel.createAmountButtons(op -> scaleAmounts(context, op));
         for (int i = 0; i < amounts.length; i++) {
             amounts[i].x = i % 2 == 0 ? 91 : 120;
@@ -145,14 +142,14 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     private boolean showControl(Context ctx, int i) {
         if (crafting || i == 0) return true;
         if (i == 1) return ctx.form().outputs().stream().filter(java.util.Objects::nonNull).limit(2).count() > 1;
-        return container != null && Integrations.hei().isEnabled();
+        return Integrations.hei().isEnabled();
     }
 
     private Icon controlIcon(Context ctx, int i) {
         if (i == 0) return Icon.S_CLEAR;
         if (!crafting) {
             if (i == 1) return GuiScreen.isShiftKeyDown() ? Icon.S_CLEAR : Icon.S_CYCLE;
-            return container.mergeProcessingInputs() ? Icon.S_MERGE_ENABLED : Icon.S_MERGE_DISABLED;
+            return screen.getContainer().mergeProcessingInputs() ? Icon.S_MERGE_ENABLED : Icon.S_MERGE_DISABLED;
         }
         var opts = ctx.form().options();
         if (i == 1)
@@ -273,7 +270,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
                 opts.setBoolean(name, !opts.getBoolean(name));
                 ctx.setForm(new StarmapPatternForm(f.type(), f.inputs(), f.outputs(), opts));
             } else if (i == 2) {
-                container.toggleProcessingMerge();
+                screen.getContainer().toggleProcessingMerge();
             } else {
                 var outputs = new ObjectArrayList<>(f.outputs());
                 outputs.removeIf(java.util.Objects::isNull);
