@@ -183,6 +183,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                 selected = selected.material() ? chart.findMaterial(selected.item())
                     : chart.find(selected.definition(), selected.draft());
                 if (selected == null) controls.closeDetail();
+                else if (editor.isOpen()) chart.prefer(selected);
                 checkDetail();
             }
         }
@@ -208,7 +209,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                     var node = def == null ? null : chart.find(def, event.getBoolean("draft"));
                     if (node != null && node.visible()) {
                         selected = node;
-                        controls.detail(event, node.item().getDisplayName().getFormattedText(), (int) node.screenX(), (int) node.screenY());
+                        controls.detail(event, node, (int) node.screenX(), (int) node.screenY());
                     }
                 }
                 case "preview" -> editor.acceptPreview(event.getInteger("revision"), readDefinition(event, "definition"));
@@ -227,6 +228,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
             var node = chart.find(follow, followDraft);
             if (node != null) {
                 selected = node;
+                chart.prefer(node);
                 if (node.visible()) { stopGlide(); chart.center(node); }
                 follow = null;
             } else if (ticks > followDeadline) follow = null;
@@ -375,7 +377,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
             boolean editorHover = !overlay && !controls.contains(x, y) && !editor.choosingProvider();
             editor.draw(editorHover ? x : -100000, editorHover ? y : -100000);
         }
-        if (selected != null && selected.visible()) controls.anchorDetail((int) selected.screenX(), (int) selected.screenY());
+        if (selected != null && selected.visible()) controls.anchorDetail(selected);
         controls.draw(x, y, chart.filter(), jeiEnabled());
         editor.drawPicker(x, y);
         GlStateManager.popMatrix();
@@ -441,6 +443,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         if (node == null) return ObjectLists.emptyList();
         var lines = new ObjectArrayList<String>();
         for (var component : AEKeyRendering.getTooltip(node.item())) lines.add(component.getFormattedText());
+        if (node.variantCount() > 1) lines.add(I18n.format("gui.ae2.starmap.compound", node.variantCount()));
         if (node.inactive()) lines.add(I18n.format("gui.ae2.Starmap.inactive"));
         return lines;
     }
@@ -453,8 +456,9 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         return jeiEnabled() && overlay.over(this, x, y);
     }
 
-    private void activate(StarmapChart.Node node, boolean edit) {
+    void activate(StarmapChart.Node node, boolean edit) {
         selected = node;
+        chart.prefer(node);
         controls.closeDetail();
         if (node.inactive()) return;
         var args = new NBTTagCompound();
@@ -466,7 +470,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                 closeEditor();
                 args.setBoolean("material", true);
                 args.setLong("stock", terminal.amount(node.item()));
-                controls.detail(args, node.item().getDisplayName().getFormattedText(), (int) node.screenX(), (int) node.screenY());
+                controls.detail(args, node, (int) node.screenX(), (int) node.screenY());
             }
         } else {
             if (!edit) closeEditor();
@@ -474,6 +478,10 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
             args.setBoolean("draft", node.draft());
             container.sendCommand(edit ? "edit" : "detail", args);
         }
+    }
+
+    @Nullable StarmapChart.Node editorVariant(AEItemKey key, boolean draft) {
+        return chart.find(key, draft);
     }
 
     private void openBlankEditor(int x, int y) {

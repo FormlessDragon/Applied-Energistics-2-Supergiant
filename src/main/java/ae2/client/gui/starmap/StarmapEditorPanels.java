@@ -50,6 +50,7 @@ public final class StarmapEditorPanels {
     private static final int WIDTH = 176, HEIGHT = 108, MENU_ROWS = 7;
     // Local y=4 is the first row of the native encoding footer (pattern.png, y=71).
     private static final Rectangle BOARD = new Rectangle(8, 19, 124, 66);
+    private static final Rectangle VARIANT = new Rectangle(102, 4, 63, 12);
     private static final Rectangle MODE = new Rectangle(173, 10, 22, 22);
     private static final Rectangle LOCATE = new Rectangle(120, 89, 47, 12);
     private final Rectangle body = new Rectangle(0, 0, WIDTH, HEIGHT);
@@ -89,6 +90,7 @@ public final class StarmapEditorPanels {
     private final Consumer<AEItemKey> locate;
     private StarmapPatternForm base, form;
     private StarmapEditorPanel board;
+    private AEItemKey definition;
     private AEItemKey duplicate;
     private boolean duplicateDraft;
     private int writable, readOnly;
@@ -131,6 +133,7 @@ public final class StarmapEditorPanels {
             int writable,
             int readonly,
             @Nullable AEItemKey duplicate) {
+        this.definition = definition;
         this.origin = origin;
         this.base = form;
         this.form = form;
@@ -186,6 +189,12 @@ public final class StarmapEditorPanels {
         if (blanks == count) return;
         blanks = Math.max(0, count);
         footerInventory.setStack(0, blanks > 0 ? new GenericStack(AEItemKey.of(AEItems.BLANK_PATTERN.asItem()), blanks) : null);
+    }
+
+    private @Nullable StarmapChart.Node variant() {
+        if (definition == null || !("live".equals(origin) || "readonly".equals(origin) || "draft".equals(origin))) return null;
+        var node = screen.editorVariant(definition, "draft".equals(origin));
+        return node != null && node.canSwitchVariant() ? node : null;
     }
 
     private boolean locked() {
@@ -429,6 +438,9 @@ public final class StarmapEditorPanels {
             encodingFooter.copy().src(encodingFooter.getSrcX() + 4, encodingFooter.getSrcY(), WIDTH - 8, 84)
                 .dest(4, 4).blit();
             mc.fontRenderer.drawString(I18n.format("gui.ae2.PatternEncoding"), 8, 7, 0x404040);
+            var variant = variant();
+            if (variant != null) button(label("variant", variant.variantIndex() + 1, variant.variantCount()),
+                VARIANT, base.equals(form), mx, my);
             boolean menuCoversSlot = menu != Menu.NONE && popup().contains(mx, my);
             drawBoard(menuCoversSlot ? -100000 : mx, menuCoversSlot ? -100000 : my);
             int statusWidth = (duplicate == null ? WIDTH - 7 : LOCATE.x - 3) - 9;
@@ -560,6 +572,11 @@ public final class StarmapEditorPanels {
                 choose(first + (my - r.y - 4) / 17);
             return true;
         }
+        var currentVariant = variant();
+        if (currentVariant != null && VARIANT.contains(mx, my)) {
+            if (base.equals(form) && (button == 0 || button == 1)) screen.activate(currentVariant.variant(button == 0 ? 1 : -1), true);
+            return true;
+        }
         if (MODE.contains(mx, my)) {
             if (button == 1) {
                 boolean show = menu != Menu.TYPES;
@@ -680,6 +697,8 @@ public final class StarmapEditorPanels {
             if (i < count())
                 return ObjectLists.singleton(
                         name(StarmapEncoders.all().get(i).id()));
+        } else if (VARIANT.contains(mx, my) && variant() != null) {
+            return ObjectLists.singleton(label(base.equals(form) ? "cycleVariant" : "saveBeforeSwitch"));
         } else if (boardArea().contains(mx, my))
             return board.tooltip(context, mx - BOARD.x, my - BOARD.y);
         else if (MODE.contains(mx, my)) return ObjectArrayList.of(name(form.type()), label("mode"));

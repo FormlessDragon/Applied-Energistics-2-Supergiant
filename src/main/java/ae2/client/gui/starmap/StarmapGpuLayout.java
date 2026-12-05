@@ -41,7 +41,8 @@ final class StarmapGpuLayout {
         final int[] adjacency;
         final int passes;
         final int[] buffers = new int[3];
-        int pass;
+        final int[] timestamps = new int[2];
+        int pass, batchSize;
         long fence;
 
         Job(int[][] neighbors, double[] x, double[] y) {
@@ -59,6 +60,7 @@ final class StarmapGpuLayout {
             }
             adjacency[n] = cursor;
             passes = n <= 2000 ? 80 : 40;
+            batchSize = Math.clamp(8192 / n, 1, 8);
         }
     }
 
@@ -75,6 +77,11 @@ final class StarmapGpuLayout {
             }
             glDeleteSync(job.fence);
             job.fence = 0;
+            if (job.pass < job.passes) {
+                long elapsed = glGetQueryObjecti64(job.timestamps[1], GL_QUERY_RESULT)
+                    - glGetQueryObjecti64(job.timestamps[0], GL_QUERY_RESULT);
+                if (elapsed > 0) job.batchSize = Math.clamp(2_000_000L * job.batchSize / elapsed, 1, 16);
+            }
         }
         int originalProgram = glGetInteger(GL_CURRENT_PROGRAM);
         int originalBuffer = glGetInteger(GL_SHADER_STORAGE_BUFFER_BINDING);
@@ -98,6 +105,7 @@ final class StarmapGpuLayout {
                 }
                 if (program == 0) program = compile();
                 glGenBuffers(job.buffers);
+                glGenQueries(job.timestamps);
                 glBindBuffer(GL_SHADER_STORAGE_BUFFER, job.buffers[0]);
                 glBufferData(GL_SHADER_STORAGE_BUFFER, job.positions, GL_DYNAMIC_COPY);
                 glBindBuffer(GL_SHADER_STORAGE_BUFFER, job.buffers[1]);
@@ -116,7 +124,8 @@ final class StarmapGpuLayout {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, job.buffers[2]);
             glUniform1i(0, n);
             glUniform1i(2, job.passes);
-            int end = Math.min(job.passes, job.pass + Math.clamp(8192 / n, 1, 8));
+            int end = Math.min(job.passes, job.pass + job.batchSize);
+            glQueryCounter(job.timestamps[0], GL_TIMESTAMP);
             while (job.pass < end) {
                 glUniform1i(1, job.pass);
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, job.buffers[job.pass & 1]);
@@ -125,6 +134,7 @@ final class StarmapGpuLayout {
                 glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
                 job.pass++;
             }
+            glQueryCounter(job.timestamps[1], GL_TIMESTAMP);
             job.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             glFlush();
         } catch (IOException | RuntimeException e) {
@@ -165,6 +175,7 @@ final class StarmapGpuLayout {
 
     private void release(Job job, boolean success) {
         if (job.fence != 0) glDeleteSync(job.fence);
+        glDeleteQueries(job.timestamps);
         glDeleteBuffers(job.buffers);
         pending = null;
         job.done.complete(success);

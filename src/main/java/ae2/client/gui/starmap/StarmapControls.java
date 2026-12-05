@@ -40,6 +40,7 @@ public final class StarmapControls {
     private final FontRenderer font = Minecraft.getMinecraft().fontRenderer;
     private final IntConsumer setFilter;
     private final Runnable toggleJei;
+    private final GuiStarmap screen;
     private final StarmapChart chart;
     private static final int RESULT_HEIGHT = 24;
     private static final int PAGE_SIZE = 7;
@@ -67,7 +68,8 @@ public final class StarmapControls {
     private int height;
     private boolean help;
     @Nullable private NBTTagCompound detail;
-    private String title = "";
+    private StarmapChart.Node detailNode;
+    private final Rectangle variantButton = new Rectangle();
     private int anchorX;
     private int anchorY;
     private int sourceOffset;
@@ -77,6 +79,7 @@ public final class StarmapControls {
 
     public StarmapControls(GuiStarmap screen, IntConsumer setFilter, Runnable toggleJei, BiConsumer<String, String> setSearch,
                           StarmapChart chart, BiConsumer<String, NBTTagCompound> send, Runnable closeEditor) {
+        this.screen = screen;
         this.chart = chart;
         this.closeEditor = closeEditor;
         this.setFilter = setFilter;
@@ -218,19 +221,22 @@ public final class StarmapControls {
         noticeUntil = System.currentTimeMillis() + 3500L + Math.min(6500L, noticeLines.size() * 650L);
     }
 
-    public void detail(NBTTagCompound event, String title, int x, int y) {
+    public void detail(NBTTagCompound event, StarmapChart.Node node, int x, int y) {
         resultsOpen = false;
         this.help = false;
         this.detail = event;
-        this.title = title;
+        this.detailNode = node;
         this.sourceOffset = 0;
         anchorX = x / SCALE;
         anchorY = y / SCALE;
         placePopup();
     }
 
-    public void anchorDetail(int x, int y) {
-        if (detail == null || (anchorX == x / SCALE && anchorY == y / SCALE)) return;
+    public void anchorDetail(StarmapChart.Node node) {
+        if (detail == null) return;
+        detailNode = node;
+        int x = (int) node.screenX(), y = (int) node.screenY();
+        if (anchorX == x / SCALE && anchorY == y / SCALE) return;
         anchorX = x / SCALE;
         anchorY = y / SCALE;
         placePopup();
@@ -238,6 +244,7 @@ public final class StarmapControls {
 
     public void closeDetail() {
         detail = null;
+        detailNode = null;
     }
 
     public boolean closePopup() {
@@ -285,14 +292,17 @@ public final class StarmapControls {
         } else {
             return;
         }
+        variantButton.setBounds(popup.x + popup.width - 90, popup.y + 4, 68, 13);
         closeButton.setBounds(popup.x + popup.width - 18, popup.y + 4, 14, 12);
         actionButton.setBounds(popup.x + 8, popup.y + popup.height - BUTTON_HEIGHT - 6, popup.width - 16, BUTTON_HEIGHT);
     }
 
     private void drawPopup(int x, int y) {
         StarmapChromeSkin.panel(popup);
-        String heading = help ? tr("help") : title;
-        font.drawStringWithShadow(font.trimStringToWidth(heading, popup.width - 29), popup.x + 7, popup.y + 7, TEXT);
+        boolean variants = !help && detailNode != null && detailNode.canSwitchVariant();
+        String heading = help ? tr("help") : detailNode.item().getDisplayName().getFormattedText();
+        if (variants) drawButton(variantButton, tr("variant", detailNode.variantIndex() + 1, detailNode.variantCount()), false, x, y);
+        font.drawStringWithShadow(font.trimStringToWidth(heading, popup.width - (variants ? 101 : 29)), popup.x + 7, popup.y + 7, TEXT);
         drawButton(closeButton, "×", false, x, y);
         int rowY = popup.y + 23;
         int left = popup.x + 8;
@@ -360,7 +370,7 @@ public final class StarmapControls {
             String name = node.item().getDisplayName().getUnformattedText() + " ×" + node.item().formatAmount(node.amount(), AmountFormat.SLOT);
             int color = resultAt(x, y) == index || chart.isCurrentMatch(node) ? GOLD : TEXT;
             font.drawStringWithShadow(font.trimStringToWidth(name, labelX - left - 24), left + 20, top + 1, color);
-            String inputs = tr("resultInputs", node.ingredients);
+            String inputs = tr("resultInputs", node.ingredients());
             font.drawStringWithShadow(font.trimStringToWidth(inputs, right - left - 20), left + 20, top + 12, MUTED);
         }
         if (chart.matchCount() > PAGE_SIZE) {
@@ -460,7 +470,9 @@ public final class StarmapControls {
         }
         blurSearch();
         if ((detail != null || help) && popup.contains(x, y)) {
-            if (button == 0 && closeButton.contains(x, y)) closePopup();
+            if (!help && detailNode != null && detailNode.canSwitchVariant() && variantButton.contains(x, y)) {
+                if (button == 0 || button == 1) screen.activate(detailNode.variant(button == 0 ? 1 : -1), false);
+            } else if (button == 0 && closeButton.contains(x, y)) closePopup();
             else if (button == 0 && detail != null && !material() && actionButton.contains(x, y)) {
                 var args = new NBTTagCompound();
                 args.setTag("definition", detail.getCompoundTag("definition").copy());
@@ -604,8 +616,8 @@ public final class StarmapControls {
             if (row >= 0) {
                 var node = chart.matchAt(row);
                 var lines = new ObjectArrayList<String>();
-                lines.addAll(font.listFormattedStringToWidth(tr("resultOutputs", node.products), width / 2));
-                lines.addAll(font.listFormattedStringToWidth(tr("resultInputs", node.ingredients), width / 2));
+                lines.addAll(font.listFormattedStringToWidth(tr("resultOutputs", node.products()), width / 2));
+                lines.addAll(font.listFormattedStringToWidth(tr("resultInputs", node.ingredients()), width / 2));
                 return lines;
             }
             if (previous.contains(x, y)) return ObjectLists.singleton(tr("previous"));
@@ -614,6 +626,7 @@ public final class StarmapControls {
         for (var search : searches) {
             if (search.isMouseOver(x, y)) return search.getTooltipMessage().stream().map(ITextComponent::getFormattedText).toList();
         }
+        if (detail != null && detailNode.canSwitchVariant() && variantButton.contains(x, y)) return ObjectLists.singleton(tr("cycleVariant"));
         if (detail != null && !draft() && !material() && popup.contains(x, y)) {
             int offset = y - popup.y - 23 - SOURCE_HEIGHT;
             int index = sourceOffset + Math.floorDiv(offset, SOURCE_HEIGHT);
