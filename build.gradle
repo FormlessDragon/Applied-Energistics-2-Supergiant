@@ -434,7 +434,7 @@ test {
     // runtime dependencies of the produced mod.
     classpath += sourceSets.main.compileClasspath.filter {
         def name = it.name.toLowerCase(Locale.ROOT)
-        name.contains('cofh') || name.contains('enderio') || name.contains('ender-core')
+        name.contains('cofh') || name.contains('enderio') || name.contains('ender-core') || name.contains('hwyla')
     }
     if (propertyBool('show_testing_output')) {
         testLogging {

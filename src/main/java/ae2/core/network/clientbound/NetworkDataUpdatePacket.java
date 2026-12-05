@@ -1,7 +1,7 @@
 package ae2.core.network.clientbound;
 
-import ae2.core.network.ClientboundPacket;
 import ae2.client.render.NetworkDataHandler;
+import ae2.core.network.ClientboundPacket;
 import ae2.me.NetworkData;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.client.Minecraft;

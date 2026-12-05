@@ -657,6 +657,90 @@ PartTooltips.addServerData(MyPart.class, (player, part, serverData) -> serverDat
 
 两个方法都接受可选的优先级参数，用于控制顺序。该 API 仍处于实验阶段，可能发生变化。
 
+### 方块、实体正文和通用绘制元素
+
+通过 `META-INF/services/ae2.api.integrations.igtooltip.TooltipProvider` 声明 `TooltipProvider` 实现。
+`registerCommon` 注册服务端数据，`registerClient` 注册正文；虽然后者沿用原有名称，TOP 也会在专用服务端加载并调用正文提供方。
+正文应从 `TooltipContext.serverData()` 的当次快照同时生成标签和图形，不要再次查询机器进度。
+
+| 注册对象 | 服务端数据入口 | 正文入口 | 回调目标 |
+| --- | --- | --- | --- |
+| TileEntity | `addBlockEntityData(id, tileClass, provider)` | `addBlockEntityBody(tileClass, blockClass, id, provider[, priority])` | 指定 TileEntity 子类 |
+| 普通方块（包括无 TileEntity 方块） | `addBlockData(id, blockClass, provider[, priority])` | `addBlockBody(blockClass, id, provider[, priority])` | `BlockTooltipTarget(world, pos, state, blockEntity)`，其中 `blockEntity` 可为 null |
+| 实体 | `addEntityData(id, entityClass, provider[, priority])` | `addEntityBody(entityClass, id, provider[, priority])` | 指定 Entity 子类 |
+
+类型筛选包含子类。优先级越小越先调用，相同优先级保持注册顺序；默认值为 `TooltipProvider.DEFAULT_PRIORITY`（1000）。
+TileEntity 正文同时检查 TileEntity 类型与方块类型。数据提供方共享本次的 NBT，请使用附加模组自己的键名。
+TOP 对上述三类目标均支持数据采集及正文。Waila 支持上述正文和实体数据；本分支所用的 1.12.2 Hwyla 不为无 TileEntity 的方块请求服务端 NBT，
+因此此类目标的 Waila 正文不能依赖服务端数据。Waila 不会在客户端补跑服务端采集器。
+
+`TooltipBuilder` 增加 `horizontal/vertical`、`text`、`item`、`itemLabel`、`entity(String/Entity)`、`icon` 和 `progress(long, long)`，
+每个方法都有接收对应样式的重载。布局返回子 builder，元素写入当前节点；保留父 builder 可继续向父节点追加元素。
+样式位于 `ae2.api.integrations.igtooltip.styles`，使用 `new ProgressStyle().width(120).numberFormat(NumberFormat.NONE)` 这样的链式设置。
+未设置的属性采用后端默认值，每次插入元素时应用；修改样式不会修改已经插入的 TOP 元素。
+
+* `LayoutStyle`：边框色、间距及 `Alignment.TOP_LEFT/CENTER/BOTTOM_RIGHT`；`borderColor(null)` 明确关闭边框。
+* `TextStyle`：使用后端默认文本样式；文本本身支持格式化代码。
+* `ItemStyle`：物品宽高。`EntityStyle`：实体宽高与 `scale(float)`。`IconStyle`：目标宽高和纹理宽高，`icon` 参数指定源矩形。
+* `ProgressStyle`：宽高、边框色、背景色、填充色、交替填充色、文本开关、前后缀、`FULL/COMPACT/COMMAS/NONE` 数字格式、生命和护甲样式。
+
+TOP 原样接收两个 long 参数，不经 int 或 double 转换。Waila 按插入顺序展开布局，以文本显示进度的前缀、格式化当前值和后缀；
+`showText(false)` 不输出文字。Waila 保留文本和物品名称，省略物品、实体及纹理图片。旧的 builder 实现也可继承这些文本回退行为。
+完整标签可放在前缀并使用 `NumberFormat.NONE`，从而在两个后端显示相同标签。例如在工位正文中：
+
+```java
+long value = context.serverData().getLong("addon:progress");
+long maximum = context.serverData().getLong("addon:maximum");
+String percent = maximum > 0
+    ? java.math.BigDecimal.valueOf(value).multiply(java.math.BigDecimal.valueOf(100))
+        .divide(java.math.BigDecimal.valueOf(maximum), 2, java.math.RoundingMode.HALF_UP).toPlainString()
+    : "0.00";
+String label = tooltip.localize("addon.workstation.progress") + " " + percent + "%";
+tooltip.progress(value, maximum, new ProgressStyle().prefix(label).numberFormat(NumberFormat.NONE));
+```
+
+能源仓同样可把 NBT 中的真实 long 电量和容量直接传给 `progress`，无需把数值转换成百分比。
+
+### TOP 完整原生接口
+
+核对依赖：Minecraft 1.12.2，`curse.maven:the-one-probe-245211:2667280`。
+实现 `ae2.api.integrations.theoneprobe.TopIntegration` 并把实现类名逐行写入
+`META-INF/services/ae2.api.integrations.theoneprobe.TopIntegration`。AE 只在收到已加载 TOP 的 IMC 回调后发现和实例化该服务，
+按 ServiceLoader 发现顺序对每个实现调用一次 `register(ITheOneProbe top)`，重复 IMC 回调不会重复注册。
+这个独立服务不要求普通 `TooltipProvider`、通用 builder 或 Waila 加载 TOP 类型。
+
+扩展拿到的是实际的 `ITheOneProbe`，可直接使用全部原生入口：
+
+| 能力 | 原生入口 |
+| --- | --- |
+| 普通方块、TileEntity、实体及模式和命中参数 | `registerProvider`、`registerEntityProvider`；目标也可实现 `IProbeInfoAccessor/IProbeInfoEntityAccessor` |
+| 标准标题替换，保留 boolean 返回值 | `registerBlockDisplayOverride`、`registerEntityDisplayOverride` |
+| 按目标调整 RF、储罐和原版提示配置 | `createProbeConfig`（读取默认配置副本）、`registerProbeConfigProvider` |
+| 自定义元素 | `registerElementFactory` 返回运行时 ID；`getElementFactory`；`IProbeInfo.element`；`IElementFactory.createElement(ByteBuf)`；`IElement` 编码、测量和绘制 |
+| 独立 HUD | `getOverlayRenderer().createProbeInfo/createDefaultStyle/render`；通过 `IOverlayStyle` 设置屏幕位置、背景、边框、粗细及偏移 |
+
+元素工厂必须在客户端和专用服务端以相同顺序注册，不得按物理侧跳过工厂；TOP 1.12.2 以分配的整数 ID 编解码元素。
+把返回的 ID 保存在工厂或其关联对象中，并由 `IElement.getID()` 返回，不要写死 ID。元素的正文组装、工厂和服务构造器不得调用 Minecraft 客户端字体、纹理或 GL；
+这些调用放入客户端的 `IElement.render` 路径，独立 HUD 的 `render` 也只在客户端绘制事件中调用。
+
+正文中 `tooltip.extension(TopBlockContext.class)` 或 `tooltip.extension(TopEntityContext.class)` 返回实际的 TOP 回调参数，
+包含 `NORMAL/EXTENDED/DEBUG` 模式、玩家、世界、目标和原始 hit（方块的面、命中向量、pick stack 均保留）。
+`info()` 始终指向当前节点，嵌套子 builder 返回子容器的 `IProbeInfo`，可在同一行混排通用元素与原生元素：
+
+```java
+var row = tooltip.horizontal(new LayoutStyle().spacing(2));
+row.text(label);
+row.extension(TopBlockContext.class).ifPresent(top -> top.info().element(myElement));
+```
+
+上下文和子 builder 只在本次正文回调内有效，不可缓存到后续 tick 或跨线程使用。没有对应上下文的 builder 返回 `Optional.empty()`。
+需要支持未安装 TOP 的附加模组，应把这些 TOP 类引用放在独立的 TOP 集成类中；从公共正文调用此类前先检查 TOP 是否已加载。
+只需要 TOP 的扩展可完全通过 `TopIntegration.register` 注册原生提供器，不必使用通用注册 API。
+
+验收路径包括：无 TileEntity 普通方块、实体标准标题替换、混有自定义元素的嵌套行，以及独立 HUD。
+自动化测试验证注册顺序与去重、命中上下文、long 传递、元素编解码、原生 boolean 结果、HUD 入口，以及不含 TOP 的 Waila 类加载。
+实际字体、纹理和 GL 的视觉效果需在游戏客户端验收。
+
 ### HEI 材料转换器
 
 安装 HEI 后，`ae2.api.integrations.hei.IngredientConverters.register(converter)` 教会 AE2 的幽灵槽拖放如何把第三方 HEI 材料类型与 AE2 `GenericStack` 相互转换。转换器声明其 `IIngredientType`，每种材料类型只接受一个转换器：AE2 内置的物品与流体转换器先注册，之后针对已被覆盖类型的注册会被忽略。

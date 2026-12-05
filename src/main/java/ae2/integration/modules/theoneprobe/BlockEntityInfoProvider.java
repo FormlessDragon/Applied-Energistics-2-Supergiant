@@ -18,63 +18,34 @@
 
 package ae2.integration.modules.theoneprobe;
 
-import ae2.api.integrations.igtooltip.ClientRegistration;
-import ae2.api.integrations.igtooltip.CommonRegistration;
-import ae2.api.integrations.igtooltip.TooltipBuilder;
+import ae2.api.integrations.igtooltip.BlockTooltipTarget;
 import ae2.api.integrations.igtooltip.TooltipContext;
-import ae2.api.integrations.igtooltip.providers.BodyProvider;
-import ae2.api.integrations.igtooltip.providers.ServerDataProvider;
+import ae2.api.integrations.theoneprobe.TopBlockContext;
 import ae2.core.AppEng;
-import ae2.integration.modules.igtooltip.TooltipProviders;
 import ae2.integration.modules.igtooltip.NetworkDebugProvider;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
+import ae2.integration.modules.igtooltip.TooltipProviderRegistry;
 import mcjty.theoneprobe.api.IProbeHitData;
 import mcjty.theoneprobe.api.IProbeInfo;
 import mcjty.theoneprobe.api.IProbeInfoProvider;
 import mcjty.theoneprobe.api.ProbeMode;
-import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.tileentity.TileEntity;
-import net.minecraft.util.ResourceLocation;
-import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
-import java.util.Comparator;
-
+/**
+ * Handles both ordinary blocks and tile entities.
+ */
 public final class BlockEntityInfoProvider implements IProbeInfoProvider {
-    private final ObjectList<ServerDataCollector> dataCollectors = new ObjectArrayList<>();
-    private final ObjectList<BodyCustomizer<?>> bodyCustomizers = new ObjectArrayList<>();
+    private final TooltipProviderRegistry providers;
 
     public BlockEntityInfoProvider() {
-        TooltipProviders.loadCommon(new CommonRegistration() {
-            @Override
-            public <T extends TileEntity> void addBlockEntityData(ResourceLocation id, Class<T> blockEntityClass,
-                                                                  ServerDataProvider<? super T> provider) {
-                dataCollectors.add((blockEntity, player, serverData) -> {
-                    if (blockEntityClass.isInstance(blockEntity)) {
-                        provider.provideServerData(player, blockEntityClass.cast(blockEntity), serverData);
-                    }
-                });
-            }
-        });
-        TooltipProviders.loadClient(new ClientRegistration() {
-            @Override
-            public <T extends TileEntity> void addBlockEntityBody(Class<T> blockEntityClass,
-                                                                  Class<? extends Block> blockClass, ResourceLocation id, BodyProvider<? super T> provider,
-                                                                  int priority) {
-                bodyCustomizers.add(new BodyCustomizer<>(blockEntityClass, provider, priority));
-            }
-        });
-        bodyCustomizers.sort(Comparator.comparingInt(BodyCustomizer::priority));
+        this(new TooltipProviderRegistry(true, true));
     }
 
-    private static TooltipContext getContext(EntityPlayer player, IProbeHitData data, NBTTagCompound serverData) {
-        Vec3d hitLocation = data.getHitVec();
-        return new TooltipContext(serverData, hitLocation, player);
+    public BlockEntityInfoProvider(TooltipProviderRegistry providers) {
+        this.providers = providers;
     }
 
     @Override
@@ -83,40 +54,21 @@ public final class BlockEntityInfoProvider implements IProbeInfoProvider {
     }
 
     @Override
-    public void addProbeInfo(ProbeMode mode, IProbeInfo probeInfo, EntityPlayer player, World level,
-                             IBlockState blockState, IProbeHitData data) {
-        var blockEntity = level.getTileEntity(data.getPos());
-        if (blockEntity != null) {
-            var serverData = getServerData(player, blockEntity);
-            var context = getContext(player, data, serverData);
-            TopTooltipBuilder tooltipBuilder = new TopTooltipBuilder(probeInfo);
-            for (var customizer : bodyCustomizers) {
-                customizer.buildTooltip(blockEntity, context, tooltipBuilder);
-            }
-            NetworkDebugProvider.addProbeInfo(player, blockEntity, data.getHitVec(), tooltipBuilder);
-        }
-    }
-
-    private NBTTagCompound getServerData(EntityPlayer player, TileEntity blockEntity) {
-        NBTTagCompound serverData = new NBTTagCompound();
-        if (player instanceof EntityPlayerMP serverPlayer) {
-            for (ServerDataCollector dataCollector : dataCollectors) {
-                dataCollector.collect(blockEntity, serverPlayer, serverData);
+    public void addProbeInfo(ProbeMode mode, IProbeInfo probeInfo, EntityPlayer player, World world,
+                             IBlockState state, IProbeHitData hit) {
+        var target = new BlockTooltipTarget(world, hit.getPos(), state, world.getTileEntity(hit.getPos()));
+        var serverData = new NBTTagCompound();
+        if (player instanceof EntityPlayerMP) {
+            providers.collectBlockData(player, target, serverData);
+            if (target.blockEntity() != null) {
+                NetworkDebugProvider.provideServerData(player, target.blockEntity(), serverData);
             }
         }
-        return serverData;
-    }
-
-    @FunctionalInterface
-    private interface ServerDataCollector {
-        void collect(TileEntity blockEntity, EntityPlayerMP player, NBTTagCompound serverData);
-    }
-
-    private record BodyCustomizer<T>(Class<T> beClass, BodyProvider<? super T> provider, int priority) {
-        public void buildTooltip(TileEntity blockEntity, TooltipContext context, TooltipBuilder tooltipBuilder) {
-            if (this.beClass.isInstance(blockEntity)) {
-                this.provider.buildTooltip(this.beClass.cast(blockEntity), context, tooltipBuilder);
-            }
+        var context = new TooltipContext(serverData, hit.getHitVec(), player);
+        var builder = new TopTooltipBuilder(new TopBlockContext(mode, probeInfo, player, world, state, hit));
+        providers.buildBlockBody(target, context, builder);
+        if (target.blockEntity() != null) {
+            NetworkDebugProvider.addProbeInfoFromServerData(target.blockEntity(), hit.getHitVec(), serverData, builder);
         }
     }
 }

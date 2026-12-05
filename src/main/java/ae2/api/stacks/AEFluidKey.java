@@ -3,7 +3,6 @@ package ae2.api.stacks;
 import ae2.api.storage.AEKeyFilter;
 import ae2.core.AELog;
 import com.google.common.base.Preconditions;
-import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
