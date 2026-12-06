@@ -968,6 +968,30 @@ class StarmapChartTest {
     }
 
     @Test
+    void returningToCompactSearchRestoresItsCameraInsteadOfTheFullGraphCamera() {
+        var chart = new StarmapChart();
+        chart.setViewport(1536, 864);
+        chart.setRows(List.of(row(Items.PAPER, Items.STICK, false, Items.COAL, Items.APPLE)));
+        chart.setSearch("&coal", "");
+        chart.toggleSearchMode();
+        chart.zoom(768, 432, 1);
+        chart.pan(768, 432, 833, 412);
+        var node = requireNonNull(chart.find(key(Items.PAPER), false));
+        var current = chart.currentView();
+        double x = node.screenX(), y = node.screenY();
+        assertNotEquals(chart.saveView().getDouble("z"), current.getDouble("z"));
+
+        chart.zoom(768, 432, 1);
+        chart.pan(768, 432, 950, 520);
+        chart.restoreView(current);
+
+        assertTrue(chart.resultsOnly());
+        assertEquals(current.getDouble("z"), chart.currentView().getDouble("z"), .0001);
+        assertEquals(x, node.screenX(), .001);
+        assertEquals(y, node.screenY(), .001);
+    }
+
+    @Test
     void panAndZoomKeepTheSameProjectedItemUnderThePointerAndSurviveReopen() {
         var rows = new ObjectArrayList<NBTTagCompound>();
         rows.add(row(Items.PAPER, Items.STICK, false, Items.COAL, Items.APPLE));

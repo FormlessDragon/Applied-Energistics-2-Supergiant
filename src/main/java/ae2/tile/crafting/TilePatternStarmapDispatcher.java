@@ -165,7 +165,7 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
 
     @Override
     public void returnToMainContainer(EntityPlayer player, ISubGui previous) {
-        GuiOpener.openGui(player, GuiIds.GuiKey.PATTERN_STARMAP_DISPATCHER, this);
+        GuiOpener.openGui(player, GuiIds.GuiKey.PATTERN_STARMAP_DISPATCHER, this, true);
     }
 
     @Override

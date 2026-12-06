@@ -1067,6 +1067,14 @@ public final class StarmapChart {
     }
 
     public NBTTagCompound saveView() {
+        return saveView(false);
+    }
+
+    NBTTagCompound currentView() {
+        return saveView(true);
+    }
+
+    private NBTTagCompound saveView(boolean currentCamera) {
         if (pendingView != null) return pendingView.copy();
         var view = new NBTTagCompound();
         view.setInteger("filter", filter);
@@ -1074,10 +1082,11 @@ public final class StarmapChart {
         view.setLong("layout", layout.signature());
         view.setInteger("patterns", rowNodes.size());
         if (positioned) {
-            double z = compact() ? fullZoom : zoom;
+            boolean fullCamera = compact() && !currentCamera;
+            double z = fullCamera ? fullZoom : zoom;
             double toSavedScale = markerScale(z) / chartScale(z);
-            view.setDouble("x", (compact() ? fullPanX : panX) * toSavedScale);
-            view.setDouble("y", (compact() ? fullPanY : panY) * toSavedScale);
+            view.setDouble("x", (fullCamera ? fullPanX : panX) * toSavedScale);
+            view.setDouble("y", (fullCamera ? fullPanY : panY) * toSavedScale);
             view.setDouble("z", z);
         }
         return view;
@@ -1214,6 +1223,10 @@ public final class StarmapChart {
         centeringWorkspace = true;
         positioned = true;
         startFocus();
+    }
+
+    @Nullable MapPoint workspacePoint() {
+        return workspace;
     }
 
     void clearWorkspace() {

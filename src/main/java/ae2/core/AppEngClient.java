@@ -311,6 +311,9 @@ public final class AppEngClient extends AppEngServer {
 
     @SubscribeEvent
     public void guiOpen(GuiOpenEvent event) {
+        if (event.getGui() != null && Minecraft.getMinecraft().currentScreen instanceof GuiStarmap starmap) {
+            starmap.prepareLocalSubScreen();
+        }
         NetworkAmount.clear();
         RecipeTransferPendingClientState.clearSession();
     }

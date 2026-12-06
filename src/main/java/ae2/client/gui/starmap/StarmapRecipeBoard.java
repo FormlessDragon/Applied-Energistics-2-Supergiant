@@ -7,6 +7,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.starmap.StarmapPatternForm;
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.Icon;
+import ae2.client.gui.me.items.GuiSetProcessingPatternAmount;
 import ae2.client.gui.me.patternencode.ProcessingEncodingPanel;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.style.SlotPosition;
@@ -26,15 +27,15 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
-import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.resources.I18n;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.input.Keyboard;
 
 import java.awt.Rectangle;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** The same two 124x66 slot layouts as the encoding terminal's pattern_modes texture. */
@@ -48,13 +49,21 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     private final boolean crafting;
     private final ObjectArrayList<FakeSlot> slots = new ObjectArrayList<>();
     private int row;
-    private FakeSlot editing, dragged;
-    private GuiTextField amount;
+    private final BiConsumer<GenericStack, Consumer<GenericStack>> editAmount;
+    private FakeSlot dragged;
     private boolean scrolling;
     private final SmallTextTooltipButton[] amounts;
 
     StarmapRecipeBoard(boolean crafting, Supplier<GenericStack> craftingResult, Context context,
                       GuiStarmap screen, GuiStyle style, Rectangle footerBounds) {
+        this(crafting, craftingResult, context, screen, style, footerBounds,
+            screen::editPatternAmount);
+    }
+
+    StarmapRecipeBoard(boolean crafting, Supplier<GenericStack> craftingResult, Context context,
+                       GuiStarmap screen, GuiStyle style, Rectangle footerBounds,
+                       BiConsumer<GenericStack, Consumer<GenericStack>> editAmount) {
+        this.editAmount = editAmount;
         this.screen = screen;
         this.footerBounds = footerBounds;
         inputPosition = style.getSlots().get((crafting ? SlotSemantics.CRAFTING_GRID : SlotSemantics.PROCESSING_INPUTS).id());
@@ -176,7 +185,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     @Override
     public void draw(Context ctx, int mx, int my, float partialTicks) {
         StarmapPanelPaint.board(crafting, 0, 0);
-        var hovered = amount == null ? slotAt(mx, my) : null;
+        var hovered = slotAt(mx, my);
         for (var slot : slots) {
             syncSlot(ctx, slot);
             screen.drawEditorSlot(slot, slot == hovered);
@@ -191,61 +200,10 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
             button.enabled = !ctx.readOnly();
             button.drawButton(mc, mx, my, partialTicks);
         }
-        if (amount != null) {
-            StarmapPanelPaint.frame(2, 2, 120, 62);
-            mc.fontRenderer.drawString(I18n.format("gui.ae2.StarmapEditor.amount"), 9, 8, 0x404040);
-            StarmapPanelPaint.field(8, 20, 108, 16, amount.isFocused());
-            amount.drawTextBox();
-            StarmapPanelPaint.button(
-                    I18n.format("gui.done"),
-                    68,
-                    43,
-                    45,
-                    14,
-                    parsedAmount() > 0,
-                    mx >= 68 && mx < 113 && my >= 43 && my < 57);
-        }
-    }
-
-    private long parsedAmount() {
-        try {
-            return Long.parseLong(amount.getText());
-        } catch (NumberFormatException ex) {
-            return 0;
-        }
-    }
-
-    private void closeAmount() {
-        if (amount != null && amount.isFocused()) amount.setFocused(false);
-        amount = null;
-        editing = null;
-    }
-
-    @Override
-    public void blurText(Context ctx) {
-        closeAmount();
-    }
-
-    private void acceptAmount(Context ctx) {
-        long n = parsedAmount();
-        var old = get(ctx, editing);
-        if (n > 0 && old != null) {
-            put(ctx, editing, new GenericStack(old.what(), n));
-            closeAmount();
-        }
     }
 
     @Override
     public boolean mouseClicked(Context ctx, int x, int y, int button) {
-        if (amount != null) {
-            if (ctx.readOnly()) {
-                closeAmount();
-                return true;
-            }
-            if (button == 0 && new Rectangle(68, 43, 45, 14).contains(x, y)) acceptAmount(ctx);
-            else amount.mouseClicked(x, y, button);
-            return true;
-        }
         if (!crafting && x >= 6 && x < 14 && button == 0) {
             scrolling = true;
             positionSlots(Math.round((y - 10) * maxRow() / 45f));
@@ -293,15 +251,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
         if (!editable(slot, ctx)) return false;
         var old = get(ctx, slot);
         if (button == 2 && !crafting && old != null) {
-            editing = slot;
-            amount = new GuiTextField(0, mc.fontRenderer, 11, 24, 101, 9);
-            amount.setEnableBackgroundDrawing(false);
-            amount.setTextColor(0xffeeeeee);
-            amount.setMaxStringLength(19);
-            amount.setValidator(text -> text != null && text.chars().allMatch(Character::isDigit));
-            amount.setText(Long.toString(old.amount()));
-            amount.setFocused(true);
-            amount.setSelectionPos(0);
+            editAmount.accept(old, value -> put(ctx, slot, value));
         } else if (button == 0 || button == 1) {
             dragged = slot;
             applyHand(ctx, slot, button, false);
@@ -332,8 +282,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
             return true;
         }
         var slot = slotAt(x, y);
-        if (amount == null
-                && dragged != null
+        if (dragged != null
                 && editable(slot, ctx)
                 && !slot.equals(dragged)
                 && !mc.player.inventory.getItemStack().isEmpty()) {
@@ -354,29 +303,15 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
 
     @Override
     public boolean mouseScrolled(Context ctx, int x, int y, int delta) {
-        if (crafting || amount != null) return false;
+        if (crafting) return false;
         positionSlots(row - Integer.signum(delta));
-        return true;
-    }
-
-    @Override
-    public boolean typing(Context ctx) {
-        return amount != null && amount.isFocused();
-    }
-
-    @Override
-    public boolean keyTyped(Context ctx, char typed, int key) {
-        if (amount == null) return false;
-        if (ctx.readOnly() || key == Keyboard.KEY_ESCAPE) closeAmount();
-        else if (key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER) acceptAmount(ctx);
-        else amount.textboxKeyTyped(typed, key);
         return true;
     }
 
     @Override
     public GenericStack ingredientAt(Context ctx, int x, int y) {
         var slot = slotAt(x, y);
-        return slot == null || amount != null ? null : get(ctx, slot);
+        return slot == null ? null : get(ctx, slot);
     }
 
     @Override
@@ -384,11 +319,11 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
         var ingredient = ingredientAt(ctx, x, y);
         var lines = new ObjectArrayList<String>();
         if (ingredient != null) {
-            for (var text : AEKeyRendering.getTooltip(ingredient.what()))
-                lines.add(text.getFormattedText());
-            if (!crafting && !ctx.readOnly())
-                lines.add(I18n.format("gui.ae2.StarmapEditor.changeAmount"));
-        } else if (amount == null) {
+            var tooltip = !crafting && !ctx.readOnly()
+                ? GuiSetProcessingPatternAmount.amountTooltip(ingredient)
+                : AEKeyRendering.getTooltip(ingredient.what());
+            for (var text : tooltip) lines.add(text.getFormattedText());
+        } else {
             for (var button : amounts) {
                 if (button.getTooltipArea().contains(x, y)) {
                     for (var text : button.getTooltipMessage()) lines.add(text.getFormattedText());
@@ -419,7 +354,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     @Override
     public List<Rectangle> ghostAreas(Context ctx, GenericStack ingredient) {
         var areas = new ObjectArrayList<Rectangle>();
-        if (amount != null || (crafting && !(ingredient.what() instanceof AEItemKey))) return areas;
+        if (crafting && !(ingredient.what() instanceof AEItemKey)) return areas;
         for (var slot : slots) if (editable(slot, ctx)) areas.add(new Rectangle(slot.xPos, slot.yPos, 16, 16));
         return areas;
     }
@@ -427,8 +362,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     @Override
     public boolean placeGhost(Context ctx, int x, int y, GenericStack ingredient) {
         var slot = slotAt(x, y);
-        if (amount != null
-                || !editable(slot, ctx)
+        if (!editable(slot, ctx)
                 || (crafting && !(ingredient.what() instanceof AEItemKey))) return false;
         put(ctx, slot, crafting ? new GenericStack(ingredient.what(), 1) : ingredient);
         return true;

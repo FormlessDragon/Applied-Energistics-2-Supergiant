@@ -98,6 +98,7 @@ public final class StarmapControls {
             else search.setTerminalSearchTooltip(i == 0 ? GuiText.PatternAccessTerminalSearchTooltipInput
                 : GuiText.PatternAccessTerminalSearchTooltipOutput);
             search.setMaxStringLength(128);
+            search.setResponder(_ -> searchChanged());
             searches[i] = search;
         }
     }
@@ -545,9 +546,7 @@ public final class StarmapControls {
                 screen.prefetchSearch();
                 searches[Math.floorMod(i + (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT) ? -1 : 1), searches.length)].setFocused(true);
             } else {
-                String before = search.getText();
                 search.textboxKeyTyped(typed, key);
-                if (!before.equals(search.getText())) searchChanged();
             }
             return true;
         }

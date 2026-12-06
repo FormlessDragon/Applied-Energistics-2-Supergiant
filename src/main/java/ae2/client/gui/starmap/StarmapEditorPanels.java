@@ -162,6 +162,27 @@ public final class StarmapEditorPanels {
         }
     }
 
+    @Nullable State snapshot() {
+        return isOpen() ? new State(origin, definition, base, form, duplicate) : null;
+    }
+
+    boolean restore(State state, boolean scratch) {
+        if (!scratch && (!Objects.equals(definition, state.definition()) || !base.equals(state.base()))) return false;
+        if (scratch) base = state.base();
+        form = state.form();
+        duplicate = state.duplicate();
+        createBoard();
+        preview();
+        return true;
+    }
+
+    record State(String origin, @Nullable AEItemKey definition, StarmapPatternForm base,
+                 StarmapPatternForm form, @Nullable AEItemKey duplicate) {
+        boolean resumesSource() {
+            return "live".equals(origin) || "readonly".equals(origin) || "draft".equals(origin);
+        }
+    }
+
     public void close() {
         blurText();
         base = null;

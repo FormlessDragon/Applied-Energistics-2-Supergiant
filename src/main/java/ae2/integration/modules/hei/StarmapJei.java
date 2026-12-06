@@ -5,6 +5,7 @@ import ae2.client.gui.starmap.GuiStarmap;
 import ae2.client.gui.style.Blitter;
 import ae2.integration.modules.hei.target.FakeSlotTarget;
 import ae2.integration.modules.hei.target.HeiGhostTargetSupport;
+import ae2.integration.modules.hei.target.TextFieldTarget;
 import ae2.mixins.hei.AccessorOverlayArea;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
@@ -13,14 +14,15 @@ import mezz.jei.api.gui.IGhostIngredientHandler;
 import mezz.jei.api.gui.IGuiProperties;
 import mezz.jei.gui.overlay.IngredientListOverlay;
 import mezz.jei.gui.overlay.bookmarks.BookmarkOverlay;
-import net.minecraft.client.gui.GuiScreen;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.awt.Rectangle;
 import java.util.List;
 
-/** Integration boundary. All rectangles crossing JEI's API use vanilla GUI coordinates. */
+/**
+ * Integration boundary. All rectangles crossing JEI's API use vanilla GUI coordinates.
+ */
 public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhostIngredientHandler<GuiStarmap> {
     private static final Blitter BACKGROUND = Blitter.texture("guis/starmap/jei_background.png", 1, 1).src(0, 0, 1, 1);
 
@@ -34,13 +36,40 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
     }
 
     private record OverlaySpace(int sideWidth, int screenWidth, int screenHeight) implements IGuiProperties {
-        @Override public @NotNull Class<? extends GuiScreen> getGuiClass() { return GuiStarmap.class; }
-        @Override public int getGuiLeft() { return sideWidth; }
-        @Override public int getGuiTop() { return 0; }
-        @Override public int getGuiXSize() { return screenWidth - 2 * sideWidth; }
-        @Override public int getGuiYSize() { return screenHeight; }
-        @Override public int getScreenWidth() { return screenWidth; }
-        @Override public int getScreenHeight() { return screenHeight; }
+        @Override
+        public @NotNull Class<GuiStarmap> getGuiClass() {
+            return GuiStarmap.class;
+        }
+
+        @Override
+        public int getGuiLeft() {
+            return sideWidth;
+        }
+
+        @Override
+        public int getGuiTop() {
+            return 0;
+        }
+
+        @Override
+        public int getGuiXSize() {
+            return screenWidth - 2 * sideWidth;
+        }
+
+        @Override
+        public int getGuiYSize() {
+            return screenHeight;
+        }
+
+        @Override
+        public int getScreenWidth() {
+            return screenWidth;
+        }
+
+        @Override
+        public int getScreenHeight() {
+            return screenHeight;
+        }
     }
 
     @Override
@@ -63,9 +92,25 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
     @Override
     public <I> @NotNull List<Target<I>> getTargets(GuiStarmap screen, @NotNull I ingredient, boolean doStart) {
         if (!screen.jeiEnabled()) return ObjectLists.emptyList();
-        GenericStack stack = GenericIngredientHelper.ingredientToStack(ingredient);
-        if (stack == null) return ObjectLists.emptyList();
         if (doStart) HeiPlugin.GUI_HANDLER.beginGhost(ingredient);
+        var targets = new ObjectArrayList<Target<I>>();
+        for (var field : screen.getTextFields()) {
+            if (!field.getVisible()) continue;
+            var target = new TextFieldTarget<I>(screen, field);
+            targets.add(new Target<>() {
+                @Override
+                public @NotNull Rectangle getArea() {
+                    return screen.textFieldBounds(target.getArea());
+                }
+
+                @Override
+                public void accept(@NotNull I dropped) {
+                    target.accept(dropped);
+                }
+            });
+        }
+        GenericStack stack = GenericIngredientHelper.ingredientToStack(ingredient);
+        if (stack == null) return targets;
         // A drag may begin while the editor is sliding, or before Minecraft changes GUI scale.
         // All targets in this drag share one updated bounds list per rendered frame.
         class SlotBounds {
@@ -81,7 +126,6 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
             }
         }
         var bounds = new SlotBounds();
-        var targets = new ObjectArrayList<Target<I>>(bounds.slots.size());
         for (int i = 0; i < bounds.slots.size(); i++) {
             final int index = i;
             targets.add(new Target<>() {
@@ -114,7 +158,9 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
         HeiPlugin.GUI_HANDLER.onComplete();
     }
 
-    /** Called after the chart and before the panels, with the vanilla GUI matrix. */
+    /**
+     * Called after the chart and before the panels, with the vanilla GUI matrix.
+     */
     public static void drawBackground(GuiStarmap screen) {
         frame++;
         var runtime = HeiPlugin.getRuntime();
@@ -129,7 +175,9 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
         }
     }
 
-    /** Keep unhandled clicks/scrolls on empty sidebar cells from reaching the map. */
+    /**
+     * Keep unhandled clicks/scrolls on empty sidebar cells from reaching the map.
+     */
     public static boolean overOverlay(GuiStarmap screen, int x, int y) {
         var runtime = HeiPlugin.getRuntime();
         if (!screen.jeiEnabled() || runtime == null) return false;

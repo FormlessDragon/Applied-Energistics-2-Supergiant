@@ -10,7 +10,6 @@ import net.minecraft.client.Minecraft;
 final class StarmapPanelPaint {
     private static final Blitter CRAFTING = Blitter.texture("guis/pattern_modes.png").src(0, 0, 124, 66);
     private static final Blitter PROCESSING = Blitter.texture("guis/pattern_modes.png").src(0, 70, 124, 66);
-    private static final Blitter TEXT_FIELD = Blitter.texture("guis/text_field.png", 128, 128);
     private static final int HANDLE_HEIGHT = 15;
     private static final Blitter HANDLE = Blitter.texture("guis/sprites/small_scroller.png", 7, HANDLE_HEIGHT)
         .src(0, 0, 7, HANDLE_HEIGHT);
@@ -40,14 +39,6 @@ final class StarmapPanelPaint {
     @SuppressWarnings("SameParameterValue")
     static void board(boolean crafting, int x, int y) {
         (crafting ? CRAFTING : PROCESSING).dest(x, y).blit();
-    }
-
-    @SuppressWarnings("SameParameterValue")
-    static void field(int x, int y, int w, int h, boolean focus) {
-        int v = focus ? 24 : 0;
-        TEXT_FIELD.src(0, v, 1, 12).dest(x, y, 1, h).blit();
-        TEXT_FIELD.src(1, v, 126, 12).dest(x + 1, y, w - 2, h).blit();
-        TEXT_FIELD.src(127, v, 1, 12).dest(x + w - 1, y, 1, h).blit();
     }
 
     @SuppressWarnings("SameParameterValue")
