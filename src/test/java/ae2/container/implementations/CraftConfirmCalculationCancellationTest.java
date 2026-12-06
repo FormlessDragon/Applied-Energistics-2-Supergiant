@@ -1,5 +1,7 @@
 package ae2.container.implementations;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.CpuSelectionMode;
 import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.networking.IGrid;
@@ -746,9 +748,9 @@ class CraftConfirmCalculationCancellationTest {
             return child;
         }));
         assertEquals(children, get(container, "batchJobs"));
-        assertTrue(children.stream().noneMatch(Future::isCancelled));
+        assertTrue(CollectionLoops.noneMatch(children, Future::isCancelled));
         cancel(container);
-        assertTrue(children.stream().allMatch(Future::isCancelled));
+        assertTrue(CollectionLoops.allMatch(children, Future::isCancelled));
         assertNull(get(container, "batchJobs"));
     }
 

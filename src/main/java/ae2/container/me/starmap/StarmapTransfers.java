@@ -14,6 +14,7 @@ import ae2.core.definitions.AEItems;
 import ae2.helpers.patternprovider.PatternContainer;
 import ae2.starmap.StarmapGrid;
 import ae2.util.inv.PlayerInternalInventory;
+import com.google.common.collect.Iterators;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -43,12 +44,13 @@ final class StarmapTransfers {
     }
 
     List<PatternContainer> targets(IGrid grid, ItemStack encoded, IPatternDetails details) {
-        return StarmapTargets.available(grid, menu.getPlayer(), encoded, details).collect(ObjectArrayList.toList());
+        return new ObjectArrayList<>(StarmapTargets.available(grid, menu.getPlayer(), encoded, details));
     }
 
     @Nullable PatternContainer automaticTarget(IGrid grid, ItemStack encoded, IPatternDetails details) {
         if (details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(details.getDefinition())) return null;
-        return StarmapTargets.available(grid, menu.getPlayer(), encoded, details).findFirst().orElse(null);
+        var available = StarmapTargets.available(grid, menu.getPlayer(), encoded, details);
+        return available.hasNext() ? available.next() : null;
     }
 
     Result upload(IGrid grid, ItemStack encoded, IPatternDetails details, @Nullable PatternContainer selected) {
@@ -56,8 +58,9 @@ final class StarmapTransfers {
             && grid.getCraftingService().isKnownPattern(details.getDefinition())) {
             return Result.failed("duplicate");
         }
-        var available = StarmapTargets.available(grid, menu.getPlayer(), encoded, details)
-            .filter(provider -> selected == null || selected == provider).iterator();
+        var available = Iterators.filter(
+            StarmapTargets.available(grid, menu.getPlayer(), encoded, details),
+            provider -> selected == null || selected == provider);
         if (!available.hasNext()) return Result.failed("no_target");
         if (withdrawBlanks(grid, 1) == 0) return Result.failed("no_blank");
 

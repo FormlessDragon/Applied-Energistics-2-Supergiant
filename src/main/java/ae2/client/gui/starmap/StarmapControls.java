@@ -5,6 +5,7 @@ import ae2.api.stacks.AmountFormat;
 import ae2.client.gui.style.GuiStyleManager;
 import ae2.client.gui.widgets.AETextField;
 import ae2.core.localization.GuiText;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.Minecraft;
@@ -646,7 +647,7 @@ public final class StarmapControls {
             if (next.contains(x, y)) return ObjectLists.singleton(tr("next"));
         }
         for (var search : searches) {
-            if (search.isMouseOver(x, y)) return search.getTooltipMessage().stream().map(ITextComponent::getFormattedText).toList();
+            if (search.isMouseOver(x, y)) return CollectionLoops.mapImmutable(search.getTooltipMessage(), ITextComponent::getFormattedText);
         }
         if (detail != null && detailNode.canSwitchVariant() && variantButton.contains(x, y)) return ObjectLists.singleton(tr("chooseVariant"));
         if (detail != null && !draft() && !material() && popup.contains(x, y)) {

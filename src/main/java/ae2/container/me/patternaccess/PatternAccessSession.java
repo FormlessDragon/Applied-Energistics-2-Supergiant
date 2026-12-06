@@ -1,5 +1,7 @@
 package ae2.container.me.patternaccess;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.ShowPatternProviders;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
@@ -425,7 +427,7 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
             }
         }
 
-        if (targets.stream().map(target -> target.container().group).distinct().count() != 1) {
+        if (targets.isEmpty() || CollectionLoops.anyMatch(targets, target -> !Objects.equals(target.container().group, targets.getFirst().container().group))) {
             return;
         }
 

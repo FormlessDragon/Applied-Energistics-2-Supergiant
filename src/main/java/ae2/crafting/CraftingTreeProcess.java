@@ -18,6 +18,8 @@
 
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
@@ -151,8 +153,7 @@ public class CraftingTreeProcess {
             new Object2ObjectLinkedOpenHashMap<>(sourceGroups.size());
         for (int i = 0, size = sourceGroups.size(); i < size; i++) {
             var sourceGroup = sourceGroups.get(i);
-            var tooltip = sourceGroup.tooltip().stream().map(ITextComponent::createCopy)
-                                     .collect(ObjectArrayList.toList());
+            var tooltip = CollectionLoops.map(sourceGroup.tooltip(), ITextComponent::createCopy);
             var group = new PatternContainerGroup(sourceGroup.icon(), sourceGroup.name().createCopy(), tooltip);
             groups.add(group);
             locations.put(group,
@@ -340,7 +341,7 @@ public class CraftingTreeProcess {
 
     boolean hasReturnedPrimaryOutput(AEKey key) {
         if (this.assemblerSimulation == null || this.assemblerSimulation.defaultRemainderAmount(key) <= 0) return false;
-        for (int i = 0; i < this.outputs.size(); i++) {
+        for (int i = 0, iLimit = this.outputs.size(); i < iLimit; i++) {
             if (this.outputs.get(i).what().equals(key)) return true;
         }
         return false;
@@ -575,7 +576,7 @@ public class CraftingTreeProcess {
             }
 
             // add crafting results.
-            for (int outputIndex = 0; outputIndex < this.outputs.size(); outputIndex++) {
+            for (int outputIndex = 0, outputIndexLimit = this.outputs.size(); outputIndex < outputIndexLimit; outputIndex++) {
                 var out = this.outputs.get(outputIndex);
                 if (!isCatalyst(out.what())) {
                     insertOutput(inv, out.what(), KeyAmounts.multiply(out.what(), out.amount(), times));
@@ -670,9 +671,8 @@ public class CraftingTreeProcess {
                     var node = new CraftingTreeNode(this.craftingService, this.job, key, 1, null, -1);
                     int inputSlot = findSelectedInputSlot(result, key);
                     if (inputSlot >= 0) node.setRemainderRequestContext(this, inputSlot, true);
-                    boolean boundary = this.job.interceptLocalBoundaryAvailability(key);
                     node.request(step, amount, null);
-                    if (!boundary) step.insert(key, amount, Actionable.MODULATE);
+                    step.insert(key, amount, Actionable.MODULATE);
                 }
                 result = this.assemblerSimulation.select(step, false);
                 if (result == null) throw new CraftBranchFailure(this.parent.getWhat(), requested - done);
@@ -696,7 +696,7 @@ public class CraftingTreeProcess {
     }
 
     private int findSelectedInputSlot(CraftingAssemblerSimulation.Result result, AEKey key) {
-        for (int slot = 0; slot < result.inputs().size(); slot++) {
+        for (int slot = 0, slotLimit = result.inputs().size(); slot < slotLimit; slot++) {
             for (var input : result.inputs().get(slot)) {
                 if (input.what().equals(key)) return slot;
             }
@@ -740,9 +740,8 @@ public class CraftingTreeProcess {
                 long amount = batch.required(key, repeats);
                 if (expanded.getAvailableAmount(key) >= amount) continue;
                 var node = new CraftingTreeNode(this.craftingService, this.job, key, 1, null, -1);
-                boolean boundary = this.job.interceptLocalBoundaryAvailability(key);
                 node.request(expanded, amount, null);
-                if (!boundary) expanded.insert(key, amount, Actionable.MODULATE);
+                expanded.insert(key, amount, Actionable.MODULATE);
             }
             if (batch.repeats(expanded, repeats) == repeats) {
                 expanded.applyDiff(inventory);

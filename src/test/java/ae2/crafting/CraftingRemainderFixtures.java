@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
@@ -230,8 +232,8 @@ final class CraftingRemainderFixtures {
                 if (!seen.add(new Signature(state.inventory, state.pending, state.allocation))) continue;
                 assertTrue(seen.size() <= 20_000, "oracle fixture exceeded its small-state budget");
                 if (state.inventory.getOrDefault(target, 0L) >= requested
-                    && (plan == null || state.pending.stream().allMatch(n -> n == 0))
-                    && (state.allocation == null || state.allocation.values().stream().allMatch(Map::isEmpty)))
+                    && (plan == null || CollectionLoops.allMatch(state.pending, n -> n == 0))
+                    && (state.allocation == null || CollectionLoops.allMatch(state.allocation.values(), Map::isEmpty)))
                     return true;
                 if (!exhaustive && state.depth >= 14) continue;
                 for (int ruleIndex = 0; ruleIndex < rules.size(); ruleIndex++) {

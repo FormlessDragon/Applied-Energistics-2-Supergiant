@@ -33,6 +33,11 @@ public class AEProcessingPattern implements IPatternDetails {
         return AEItemKey.of(AEItems.BLANK_PATTERN.asItem());
     }
 
+    @Override
+    public boolean supportsStaticExecution() {
+        return getClass() == AEProcessingPattern.class;
+    }
+
     public static final int MAX_INPUT_SLOTS = 9 * 9;
     public static final int MAX_OUTPUT_SLOTS = 3 * 9;
     private static final String ENCODED_PROCESSING_PATTERN = "encoded_processing_pattern";
@@ -106,14 +111,14 @@ public class AEProcessingPattern implements IPatternDetails {
         if (encoded != null && encoded.hasKey(ENCODED_PROCESSING_PATTERN, 10)) {
             var tag = encoded.getCompoundTag(ENCODED_PROCESSING_PATTERN);
             var inputs = readGenericStackList(tag.getTagList("inputs", 10));
-            for (int i = 0; i < inputs.size(); i++) {
+            for (int i = 0, iLimit = inputs.size(); i < iLimit; i++) {
                 var input = inputs.get(i);
                 if (input != null) {
                     tooltip.addInput(input);
                 }
             }
             var outputs = readGenericStackList(tag.getTagList("outputs", 10));
-            for (int i = 0; i < outputs.size(); i++) {
+            for (int i = 0, iLimit = outputs.size(); i < iLimit; i++) {
                 var output = outputs.get(i);
                 if (output != null) {
                     tooltip.addOutput(output);
@@ -167,7 +172,7 @@ public class AEProcessingPattern implements IPatternDetails {
 
     private static boolean hasAnyStack(List<GenericStack> stacks) {
         if (stacks instanceof RandomAccess) {
-            for (int i = 0; i < stacks.size(); i++) {
+            for (int i = 0, iLimit = stacks.size(); i < iLimit; i++) {
                 if (stacks.get(i) != null) {
                     return true;
                 }
@@ -189,7 +194,7 @@ public class AEProcessingPattern implements IPatternDetails {
         }
 
         if (stacks instanceof RandomAccess) {
-            for (int i = 0; i < stacks.size(); i++) {
+            for (int i = 0, iLimit = stacks.size(); i < iLimit; i++) {
                 var stack = stacks.get(i);
                 if (stack != null && stack.amount() <= 0) {
                     throw new IllegalArgumentException("Processing pattern " + role + " amount is out of range.");
@@ -267,7 +272,7 @@ public class AEProcessingPattern implements IPatternDetails {
         }
 
         long multiplier = getInputPushMultiplier(inputHolder);
-        for (int i = 0; i < sparseInputs.size(); i++) {
+        for (int i = 0, iLimit = sparseInputs.size(); i < iLimit; i++) {
             var sparseInput = sparseInputs.get(i);
             if (sparseInput == null) {
                 continue;

@@ -1,5 +1,7 @@
 package ae2.container.implementations;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.cellterminal.CellTerminalBusPartitionMode;
 import ae2.api.cellterminal.CellTerminalBusTarget;
 import ae2.api.cellterminal.CellTerminalCapability;
@@ -3116,7 +3118,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
                                          @Nullable CellTerminalCellSlotHandle cellSlotHandle,
                                          List<ItemStack> upgrades) {
         private SelectedTargetUpgrade {
-            upgrades = upgrades.stream().map(ItemStack::copy).toList();
+            upgrades = CollectionLoops.mapImmutable(upgrades, ItemStack::copy);
         }
 
         static SelectedTargetUpgrade bus(CellTerminalTargetHandle handle, List<ItemStack> upgrades) {
@@ -3341,7 +3343,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
                 slots.add(SlotAction.fromStorageSlot(selection.storage(), selection.slot()));
             }
             return new ToolAction(operation.name(), slots,
-                buses.stream().map(TargetAction::fromBus).toList());
+                CollectionLoops.mapImmutable(buses, TargetAction::fromBus));
         }
 
         private static ToolAction fromPayload(String payload) {
@@ -3368,11 +3370,11 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         }
 
         private List<CellTerminalCellSlotHandle> toCellSlotHandles() {
-            return this.cellSlots.stream().map(SlotAction::toCellSlotHandle).toList();
+            return CollectionLoops.mapImmutable(this.cellSlots, SlotAction::toCellSlotHandle);
         }
 
         private List<CellTerminalTargetHandle> toTargetHandles() {
-            return this.targets.stream().map(TargetAction::toTargetHandle).toList();
+            return CollectionLoops.mapImmutable(this.targets, TargetAction::toTargetHandle);
         }
     }
 

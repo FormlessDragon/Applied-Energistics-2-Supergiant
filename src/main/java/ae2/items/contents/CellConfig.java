@@ -18,6 +18,8 @@
 
 package ae2.items.contents;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
 import ae2.api.stacks.GenericStack;
@@ -101,7 +103,7 @@ public final class CellConfig {
             }
 
             List<GenericStack> list = inv.toList();
-            if (list.stream().allMatch(Objects::isNull)) {
+            if (CollectionLoops.allMatch(list, Objects::isNull)) {
                 tag.removeTag(STORAGE_CELL_CONFIG_INV);
             } else {
                 tag.setTag(STORAGE_CELL_CONFIG_INV, GenericStack.writeList(list));

@@ -57,7 +57,7 @@ public final class CraftingPlanDisplay {
             return null;
         }
         var processes = new ObjectArrayList<LocalDisplayFragment.Process>(fragment.processes().size());
-        for (int processIndex = 0; processIndex < fragment.processes().size(); processIndex++) {
+        for (int processIndex = 0, processIndexLimit = fragment.processes().size(); processIndex < processIndexLimit; processIndex++) {
             var process = fragment.processes().get(processIndex);
             var machines = process.machines();
             var locations = process.locations();
@@ -67,7 +67,7 @@ public final class CraftingPlanDisplay {
                 locations = info.locations();
             }
             var inputs = new ObjectArrayList<LocalDisplayFragment>(process.inputs().size());
-            for (int inputIndex = 0; inputIndex < process.inputs().size(); inputIndex++) {
+            for (int inputIndex = 0, inputIndexLimit = process.inputs().size(); inputIndex < inputIndexLimit; inputIndex++) {
                 var input = process.inputs().get(inputIndex);
                 inputs.add(hydrateMachineInfo(input, calculation));
             }
@@ -162,7 +162,7 @@ public final class CraftingPlanDisplay {
             return snapshot;
         }
         var nodes = new ObjectArrayList<CraftingGraphDisplaySnapshot.Node>(snapshot.nodes().size());
-        for (int nodeIndex = 0; nodeIndex < snapshot.nodes().size(); nodeIndex++) {
+        for (int nodeIndex = 0, nodeIndexLimit = snapshot.nodes().size(); nodeIndex < nodeIndexLimit; nodeIndex++) {
             var node = snapshot.nodes().get(nodeIndex);
             var machines = node.machines();
             var locations = node.machineLocations();

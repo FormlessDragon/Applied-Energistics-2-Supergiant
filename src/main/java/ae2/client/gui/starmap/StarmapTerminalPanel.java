@@ -31,6 +31,7 @@ import ae2.core.network.InitNetwork;
 import ae2.core.network.serverbound.InventoryActionPacket;
 import ae2.helpers.InventoryAction;
 import ae2.integration.abstraction.ItemListMod;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -456,7 +457,7 @@ public final class StarmapTerminalPanel implements ISortSource {
         var buttonTip = toolbar.tooltip(mouse.x(), mouse.y());
         if (!buttonTip.isEmpty() || toolbar.hasSettingPopup()) return buttonTip;
         if (search.getVisible() && search.isMouseOver(mouse.x(), mouse.y())) {
-            return search.getTooltipMessage().stream().map(ITextComponent::getFormattedText).toList();
+            return CollectionLoops.mapImmutable(search.getTooltipMessage(), ITextComponent::getFormattedText);
         }
         var key = ingredientAt(mx, my);
         if (key == null) return ObjectLists.emptyList();

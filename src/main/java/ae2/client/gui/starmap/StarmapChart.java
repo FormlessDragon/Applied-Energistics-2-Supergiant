@@ -1285,7 +1285,7 @@ public final class StarmapChart {
         n.screenY = height / 2d + y * k;
         double spacing = compact() ? n.compactClearance : n.clearance;
         double naturalScale = itemScale * (.62 + .38 * k);
-        float outerRadius = (float) Math.clamp(17 * naturalScale + 11, 22, .37 * spacing * stride);
+        float outerRadius = (float) Math.min(.37 * spacing * stride, Math.max(22, 17 * naturalScale + 11));
         n.outerRadius = outerRadius;
         n.starRadius = Math.min(10, outerRadius * .87f);
         n.markerScale = (float) Math.min(outerRadius * .88 / 17, naturalScale);

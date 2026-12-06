@@ -1,5 +1,7 @@
 package ae2.integration.modules.hei;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.client.PatternImportPriorityContext;
 import ae2.api.client.PatternRecipeTransferSlot;
 import ae2.api.stacks.AEItemKey;
@@ -182,10 +184,7 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
     }
 
     private static Ingredient createIngredient(List<ItemStack> stacks) {
-        ItemStack[] matchingStacks = stacks.stream()
-                                           .filter(stack -> stack != null && !stack.isEmpty())
-                                           .map(ItemStack::copy)
-                                           .toArray(ItemStack[]::new);
+        ItemStack[] matchingStacks = CollectionLoops.filterMap(stacks, stack -> stack != null && !stack.isEmpty(), ItemStack::copy).toArray(ItemStack[]::new);
         return matchingStacks.length == 0 ? Ingredient.EMPTY : Ingredient.fromStacks(matchingStacks);
     }
 

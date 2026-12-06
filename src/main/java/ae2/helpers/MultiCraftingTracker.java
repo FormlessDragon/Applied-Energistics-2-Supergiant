@@ -18,6 +18,8 @@
 
 package ae2.helpers;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.crafting.CalculationStrategy;
@@ -641,7 +643,7 @@ public class MultiCraftingTracker {
 
         // Callbacks can change earlier slots in the same array as well.
         if (!hasStuff && this.links == published
-            && Arrays.stream(published).allMatch(Objects::isNull)) {
+            && CollectionLoops.allMatch(published, Objects::isNull)) {
             this.links = null;
         }
     }

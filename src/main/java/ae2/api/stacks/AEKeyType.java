@@ -33,7 +33,7 @@ import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 
 import java.text.NumberFormat;
-import java.util.stream.Stream;
+import java.util.List;
 
 /**
  * Defines the properties of a specific subclass of {@link AEKey}. I.e. for {@link AEItemKey}, there is
@@ -173,7 +173,7 @@ public abstract class AEKeyType {
         }
     }
 
-    public Stream<String> getTagNames() {
-        return Stream.empty();
+    public List<String> getTagNames() {
+        return it.unimi.dsi.fastutil.objects.ObjectLists.emptyList();
     }
 }

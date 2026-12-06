@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
@@ -31,8 +33,7 @@ class CraftingMutualAmplificationTest extends CraftingPlanningTestSupport {
     @CsvSource({"0,64", "1,3"})
     void fourStoneVariantsGrowFromTheirSharedSeeds(int targetIndex, long stock) throws Exception {
         var net = new CraftingTestNetwork();
-        var stones = List.of(0, 1, 3, 2).stream()
-            .map(meta -> AEItemKey.of(new ItemStack(Blocks.STONE, 1, meta))).toList();
+        var stones = CollectionLoops.mapImmutable(List.of(0, 1, 3, 2), meta -> AEItemKey.of(new ItemStack(Blocks.STONE, 1, meta)));
         var target = stones.get(targetIndex);
         for (var output : stones) {
             var inputs = new ArrayList<GenericStack>();
@@ -82,12 +83,12 @@ class CraftingMutualAmplificationTest extends CraftingPlanningTestSupport {
             assertEquals(amounts(plan.usedItems()), external, "internal transfers must not appear as extra stock");
             var ring = CraftingTreeCycleView.ring(region, new ReferenceOpenHashSet<>(), contracted.entries());
             assertEquals(region.feedbacks(), ring.feedback().size(), "all shared and ancestral sources must resolve");
-            assertTrue(ring.feedback().values().stream().allMatch(process -> process.sourceId() >= 0));
+            assertTrue(CollectionLoops.allMatch(ring.feedback().values(), process -> process.sourceId() >= 0));
             var shownStock = new HashMap<ae2.api.stacks.AEKey, Long>();
             CraftingTreeAudit.walk(ring.root(), ignored -> {}, process -> {
-                assertEquals(process.inputs().size(), process.inputs().stream().map(n -> n.output().what()).distinct().count(),
+                assertEquals(process.inputs().size(), CollectionLoops.distinct(CollectionLoops.map(process.inputs(), n -> n.output().what())).size(),
                     "stored seeds and circulating inputs of the same material must share one icon per recipe");
-                var original = region.procs().stream().filter(p -> p.sourceId() == process.sourceId()).findFirst().orElseThrow();
+                var original = CollectionLoops.findFirst(region.procs(), p -> p.sourceId() == process.sourceId()).orElseThrow();
                 var expected = new HashMap<ae2.api.stacks.AEKey, Long>();
                 var shown = new HashMap<ae2.api.stacks.AEKey, Long>();
                 original.inputs().forEach(n -> expected.merge(n.output().what(), n.output().amount(), Math::addExact));
@@ -122,6 +123,6 @@ class CraftingMutualAmplificationTest extends CraftingPlanningTestSupport {
             }
         });
         assertTrue(balance.get(target).compareTo(BigInteger.valueOf(amount)) >= 0, balance::toString);
-        assertTrue(balance.values().stream().allMatch(value -> value.signum() >= 0), balance::toString);
+        assertTrue(CollectionLoops.allMatch(balance.values(), value -> value.signum() >= 0), balance::toString);
     }
 }

@@ -492,8 +492,11 @@ class StarmapChartTest {
         var coal = chart.findMaterial(key(Items.COAL));
         var iron = chart.findMaterial(key(Items.IRON_INGOT));
         var anchors = new StarmapChart.Node[]{a, b, coal, iron};
-        double[] x = Arrays.stream(anchors).mapToDouble(node -> node.geometry().x).toArray();
-        double[] y = Arrays.stream(anchors).mapToDouble(node -> node.geometry().y).toArray();
+        double[] x = new double[anchors.length], y = new double[anchors.length];
+        for (int i = 0; i < anchors.length; i++) {
+            x[i] = anchors[i].geometry().x;
+            y[i] = anchors[i].geometry().y;
+        }
 
         rows.add(row(Items.BOOK, Items.DIAMOND, true, Items.STICK, Items.APPLE));
         chart.setRows(rows);
@@ -539,12 +542,14 @@ class StarmapChartTest {
             {7}, {8, 9}, {6}, {10, 12}, {10}, {11}, {12}, {14}};
         var rows = new ObjectArrayList<NBTTagCompound>();
         for (int i = 0; i < items.length; i++) {
-            var ingredients = Arrays.stream(inputs[i]).mapToObj(j -> items[j]).toArray(Item[]::new);
+            var ingredients = new Item[inputs[i].length];
+            for (int j = 0; j < ingredients.length; j++) ingredients[j] = items[inputs[i][j]];
             rows.add(row(items[i], items[i], false, ingredients));
         }
         var chart = new StarmapChart();
         chart.setRows(rows);
-        var nodes = Arrays.stream(items).map(item -> chart.find(key(item), false)).toArray(StarmapChart.Node[]::new);
+        var nodes = new StarmapChart.Node[items.length];
+        for (int i = 0; i < items.length; i++) nodes[i] = chart.find(key(items[i]), false);
         var lines = new ObjectArrayList<Line2D.Double>();
         int crossings = 0;
         for (int i = 0; i < inputs.length; i++) {

@@ -137,6 +137,7 @@ chat.ae2.CraftingMissingIngredient=无法从网络库存或可用样板中提供
 chat.ae2.CraftingPlanRebuildFailed=比较备选配方后，无法重建此前找到的 %s × %s 可行计划。
 chat.ae2.CraftingPlanUnbalanced=物料收支校验失败：%s × %s 的计划仍缺少 %s × %s。
 chat.ae2.CraftingReplayLimit=执行验证超出上限：%s × %s 的计划经过 %s 轮模拟后，仍有配方未完成。
+chat.ae2.CraftingLocalPlanningLimit=局部配方规划超出上限：%s × %s 经过 %s 次运算后仍未收敛。
 chat.ae2.CraftingRecipeStalled=执行验证停滞：%s × %s 的计划中，产出 %s 的配方仍需执行 %s 次，但补充输入材料也无法使其运行。
 chat.ae2.CraftingShortageResolutionLimit=执行验证未能收敛：%s × %s 的计划经过 %s 次补充缺失材料后，仍无法完成。
 chat.ae2.CraftingCalculationCancelled=合成计算已被取消或中断。

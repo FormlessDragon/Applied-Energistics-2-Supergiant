@@ -1,5 +1,9 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
+import ae2.util.IterationTestData;
+
 import ae2.api.config.Actionable;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEFluidKey;
@@ -37,8 +41,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static ae2.crafting.CraftingTestNetwork.crafts;
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -126,28 +128,27 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
         var encoded = new ItemStack(Items.PAPER);
         AECraftingPattern.encode(encoded, recipe, grid, new ItemStack(Items.CARROT), substitutes, false);
         var pattern = new AECraftingPattern(AEItemKey.of(encoded), CraftingTestNetwork.world());
-        assertEquals(slots, Arrays.stream(pattern.getInputs())
-                                  .filter(input -> input.possibleInputs()[0].what().equals(tool(0)))
-                                  .mapToLong(input -> input.getMultiplier() * input.possibleInputs()[0].amount()).sum(),
+        assertEquals(slots, CollectionLoops.sumLong(pattern.getInputs(), input -> input.possibleInputs()[0].what().equals(tool(0))
+            ? input.getMultiplier() * input.possibleInputs()[0].amount() : 0),
             "fixture lost simultaneous tool slots");
         return pattern;
     }
 
-    static Stream<Arguments> reusableToolCases() {
+    static List<Arguments> reusableToolCases() {
         var cases = new ArrayList<Arguments>();
         for (int cache : new int[]{0, 10_000}) {
             for (boolean substitutes : new boolean[]{false, true}) {
                 for (int slots : new int[]{1, 2, 8}) {
-                    for (int stored : IntStream.of(0, 1, slots).distinct().toArray()) {
+                    for (int stored : IterationTestData.distinctInts(0, 1, slots)) {
                         cases.add(Arguments.of(cache, substitutes, slots, stored));
                     }
                 }
             }
         }
-        return cases.stream();
+        return cases;
     }
 
-    static Stream<Arguments> wearingToolCases() {
+    static List<Arguments> wearingToolCases() {
         var cases = new ArrayList<Arguments>();
         // slots, stored, initial damage, crafts, additional NEW tools. Wooden pickaxes have 59 uses here.
         int[][] rows = {
@@ -162,7 +163,7 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
         for (int cache : new int[]{0, 10_000}) {
             for (var row : rows) cases.add(Arguments.of(cache, row[0], row[1], row[2], row[3], row[4]));
         }
-        return cases.stream();
+        return cases;
     }
 
     static long craftingAllocatedBytes() {
@@ -221,8 +222,7 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
         // durability flow, rather than requiring this one replay's arbitrary ordering of fuzzy candidates.
         assertEquals(consumed.get(AEItemKey.of(Items.APPLE)), displayed.get(AEItemKey.of(Items.APPLE)));
         long toolUses = 0;
-        boolean wears = !tool(0).equals(Arrays.stream(pattern.getInputs())
-                                              .filter(i -> i.possibleInputs()[0].what().equals(tool(0))).findFirst().orElseThrow().getRemainingKey(tool(0)));
+        boolean wears = !tool(0).equals(CollectionLoops.findFirst(pattern.getInputs(), i -> i.possibleInputs()[0].what().equals(tool(0))).orElseThrow().getRemainingKey(tool(0)));
         for (int damage = 0; damage < Items.WOODEN_PICKAXE.getMaxDamage(); damage++) {
             long uses = displayed.get(tool(damage));
             long initial = plan.usedItems().get(tool(damage)) + plan.missingItems().get(tool(damage));
@@ -457,7 +457,7 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
             var apple = AEItemKey.of(Items.APPLE);
             var golden = AEItemKey.of(Items.GOLDEN_APPLE);
             var carrot = AEItemKey.of(Items.CARROT);
-            assertEquals(2, Arrays.stream(pattern.getInputs()).mapToLong(input -> input.getMultiplier()).sum());
+            assertEquals(2, CollectionLoops.sumLong(pattern.getInputs(), input -> input.getMultiplier()));
             if (substitutes) assertTrue(pattern.getInputs()[0].isValid(golden, CraftingTestNetwork.world()));
             net.store(apple, substitutes ? 3 : 8);
             net.store(golden, 5);
@@ -545,8 +545,8 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
         var carrot = AEItemKey.of(Items.CARROT);
         // Establish the fixture's distinction: each substitution works against the encoded template, but their pair
         // is impossible. These calls validate the fixture; assertions below inspect planning only.
-        assertTrue(Arrays.stream(pattern.getInputs()).anyMatch(input -> input.isValid(golden, CraftingTestNetwork.world())));
-        assertTrue(Arrays.stream(pattern.getInputs()).anyMatch(input -> input.isValid(baked, CraftingTestNetwork.world())));
+        assertTrue(CollectionLoops.anyMatch(pattern.getInputs(), input -> input.isValid(golden, CraftingTestNetwork.world())));
+        assertTrue(CollectionLoops.anyMatch(pattern.getInputs(), input -> input.isValid(baked, CraftingTestNetwork.world())));
         var invalid = new InventoryCrafting(ContainerConstants.EMPTY_CONTAINER, 3, 3);
         invalid.setInventorySlotContents(0, golden.toStack());
         invalid.setInventorySlotContents(1, baked.toStack());

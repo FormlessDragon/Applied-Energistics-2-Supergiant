@@ -18,6 +18,8 @@
 
 package ae2.client.gui.widgets;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.client.AEKeyRendering;
 import ae2.api.config.CpuSelectionMode;
 import ae2.api.config.Setting;
@@ -699,7 +701,7 @@ public class CPUSelectionList implements ICompositeWidget {
             }
         }
 
-        if (activeRenameCpuSerial != -1 && visibleCpus.stream().noneMatch(cpu -> cpu.serial() == activeRenameCpuSerial)) {
+        if (activeRenameCpuSerial != -1 && CollectionLoops.noneMatch(visibleCpus, cpu -> cpu.serial() == activeRenameCpuSerial)) {
             finishRename(false);
         }
     }
@@ -1061,7 +1063,7 @@ public class CPUSelectionList implements ICompositeWidget {
             return;
         }
 
-        var cpu = visibleCpus.stream().filter(entry -> entry.serial() == activeRenameCpuSerial).findFirst().orElse(null);
+        var cpu = CollectionLoops.findFirst(visibleCpus, entry -> entry.serial() == activeRenameCpuSerial).orElse(null);
         if (cpu == null) {
             activeRenameField.setVisible(false);
             return;
@@ -1391,16 +1393,8 @@ public class CPUSelectionList implements ICompositeWidget {
             Int2ObjectMap<String> nameCache = new Int2ObjectOpenHashMap<>();
             Int2ObjectMap<String> outputCache = new Int2ObjectOpenHashMap<>();
             Comparator<ContainerCraftingStatus.CraftingCpuListEntry> comparator = comparator(nameCache);
-            List<ContainerCraftingStatus.CraftingCpuListEntry> filtered = cpus.stream()
-                                                                              .filter(cpu -> matchesSearch(
-                                                                                  normalizedSearch,
-                                                                                  cpu,
-                                                                                  nameCache,
-                                                                                  outputCache))
-                                                                              .filter(cpu -> modeFilter.matches(cpu.mode()))
-                                                                              .filter(activityFilter::matches)
-                                                                              .sorted(comparator)
-                                                                              .toList();
+            List<ContainerCraftingStatus.CraftingCpuListEntry> filtered = CollectionLoops.sorted(CollectionLoops.filter(cpus, cpu -> matchesSearch(normalizedSearch, cpu, nameCache, outputCache)
+                && modeFilter.matches(cpu.mode()) && activityFilter.matches(cpu)), comparator);
 
             // Keep CPUs of the same group together no matter which sort mode is active.
             filtered = ContiguousGrouping.groupContiguously(
@@ -1408,7 +1402,7 @@ public class CPUSelectionList implements ICompositeWidget {
                 ContainerCraftingStatus.CraftingCpuListEntry::groupId,
                 ContainerCraftingStatus.CraftingCpuListEntry::groupMemberOrdinal);
 
-            int resolvedSelectedCpuSerial = filtered.stream().anyMatch(cpu -> cpu.serial() == selectedCpuSerial)
+            int resolvedSelectedCpuSerial = CollectionLoops.anyMatch(filtered, cpu -> cpu.serial() == selectedCpuSerial)
                 ? selectedCpuSerial
                 : filtered.isEmpty() ? -1 : filtered.getFirst().serial();
 

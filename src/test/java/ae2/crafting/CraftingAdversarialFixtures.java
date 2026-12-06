@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
@@ -192,8 +194,7 @@ final class CraftingAdversarialFixtures {
         }
 
         String name(AEKey key) {
-            return keys.entrySet().stream().filter(e -> e.getValue().equals(key)).map(Map.Entry::getKey)
-                       .findFirst().orElse(key.toString());
+            return CollectionLoops.findFirst(keys.entrySet(), e -> e.getValue().equals(key)).map(Map.Entry::getKey).orElse(key.toString());
         }
 
         Map<String, Long> named(KeyCounter counter) {

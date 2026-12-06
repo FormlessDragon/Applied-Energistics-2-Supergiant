@@ -24,9 +24,8 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.oredict.OreDictionary;
 
-import java.util.Arrays;
 import java.util.Objects;
-import java.util.stream.Stream;
+import java.util.List;
 
 final class AEItemKeys extends AEKeyType {
     static final AEItemKeys INSTANCE = new AEItemKeys();
@@ -53,7 +52,8 @@ final class AEItemKeys extends AEKeyType {
     }
 
     @Override
-    public Stream<String> getTagNames() {
-        return Arrays.stream(OreDictionary.getOreNames());
+    public List<String> getTagNames() {
+        return it.unimi.dsi.fastutil.objects.ObjectLists.unmodifiable(
+            it.unimi.dsi.fastutil.objects.ObjectArrayList.wrap(OreDictionary.getOreNames()));
     }
 }

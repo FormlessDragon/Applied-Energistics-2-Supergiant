@@ -1,5 +1,7 @@
 package ae2.recipes.transform;
 
+import ae2.util.CollectionLoops;
+
 import ae2.recipes.AERecipeTypes;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -120,7 +122,7 @@ public final class TransformLogic {
             consumed.defaultReturnValue(0);
 
             if (recipe.getCircumstance().isExplosion()) {
-                if (missing.stream().noneMatch(ingredient -> ingredient.apply(entity.getItem()))) {
+                if (CollectionLoops.noneMatch(missing, ingredient -> ingredient.apply(entity.getItem()))) {
                     continue;
                 }
             } else if (!missing.getFirst().apply(entity.getItem())) {

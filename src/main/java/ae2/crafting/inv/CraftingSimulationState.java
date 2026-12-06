@@ -18,6 +18,7 @@
 
 package ae2.crafting.inv;
 
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import ae2.api.config.Actionable;
 import ae2.api.config.FuzzyMode;
 import ae2.api.crafting.IPatternDetails;
@@ -70,6 +71,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
      * Inputs supplied by graph boundaries while previewing a local compatibility unit.
      */
     private final KeyCounter boundaryItems;
+    private final KeyCounter boundaryRequests;
     private @Nullable Set<AEKey> recordedReads;
     /**
      * Minimum amount of each item that needs to be extracted from the network. This is the maximum of (unmodified -
@@ -88,6 +90,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
         this.emittedItems = KeyCounter.checked();
         this.pseudoItems = KeyCounter.checked();
         this.boundaryItems = KeyCounter.checked();
+        this.boundaryRequests = KeyCounter.checked();
         this.requiredExtract = KeyCounter.checked();
         this.crafts.defaultReturnValue(0);
     }
@@ -222,6 +225,16 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
         }
     }
 
+    public void recordBoundaryRequest(AEKey key, long amount) {
+        if (amount > 0) this.boundaryRequests.add(key, amount);
+    }
+
+    public KeyCounter getBoundaryDemands() {
+        var result = KeyCounter.checked();
+        result.addAll(this.boundaryRequests);
+        return result;
+    }
+
     /**
      * Extracts virtual pseudo outputs. This intentionally does not update requiredExtract because pseudo outputs are
      * never pulled from network storage.
@@ -250,6 +263,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
 
     @Override
     public void addCrafting(IPatternDetails details, long crafts) {
+        if (crafts == 0) return;
         this.crafts.put(details, KeyAmounts.add(details.getPrimaryOutput().what(), this.crafts.getLong(details), crafts));
     }
 
@@ -283,6 +297,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
         parent.applyRequiredExtract(this.requiredExtract);
         this.modifiableCache.forEach((ObjLongConsumer<? super AEKey>) (key, amount) ->
             parent.applyInventoryDelta(key, amount - this.unmodifiedCache.get(key)));
+        parent.boundaryRequests.addAll(this.boundaryRequests);
         parent.applyAdditionalChanges(this.emittedItems, this.pseudoItems, this.crafts, this.bytes);
     }
 
@@ -318,7 +333,8 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
      */
     public long getNetCraftedAmount(AEKey what) {
         long amount = 0;
-        for (Object2LongMap.Entry<IPatternDetails> entry : this.crafts.object2LongEntrySet()) {
+        for (var entryIterator = Object2LongMaps.fastIterator(this.crafts); entryIterator.hasNext();) {
+            var entry = entryIterator.next();
             var pattern = entry.getKey();
             long net = 0;
             for (var output : pattern.getOutputs()) {
@@ -404,7 +420,8 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
 
         this.addBytes(addedBytes);
 
-        for (Object2LongMap.Entry<IPatternDetails> entry : addedCrafts.object2LongEntrySet()) {
+        for (var entryIterator = Object2LongMaps.fastIterator(addedCrafts); entryIterator.hasNext();) {
+            var entry = entryIterator.next();
             this.addCrafting(entry.getKey(), entry.getLongValue());
         }
     }
@@ -425,7 +442,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
             for (var entry : this.amounts) {
                 if (inventory.getAvailableAmount(entry.getKey()) != entry.getLongValue()) return false;
             }
-            for (int i = 0; i < this.probes.size(); i++) {
+            for (int i = 0, iLimit = this.probes.size(); i < iLimit; i++) {
                 var probe = this.probes.get(i);
                 for (var key : Objects.requireNonNull(inventory.findFuzzyTemplates(probe))) {
                     if (inventory.getAvailableAmount(key) != this.amounts.get(key)) return false;

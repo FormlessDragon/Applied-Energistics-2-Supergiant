@@ -1,5 +1,7 @@
 package ae2.items.tools.powered;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.implementations.items.WirelessTerminalDefinition;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
@@ -34,7 +36,7 @@ public final class WirelessTerminalRegistry {
 
     public static synchronized void freeze() {
         frozenDefinitions = List.copyOf(BY_ID.values());
-        frozenItems = frozenDefinitions.stream().map(WirelessTerminalDefinition::item).toList();
+        frozenItems = CollectionLoops.mapImmutable(frozenDefinitions, WirelessTerminalDefinition::item);
         frozen = true;
     }
 
@@ -43,7 +45,7 @@ public final class WirelessTerminalRegistry {
     }
 
     public static synchronized Collection<WirelessTerminalItem> all() {
-        return frozen ? frozenItems : BY_ID.values().stream().map(WirelessTerminalDefinition::item).toList();
+        return frozen ? frozenItems : CollectionLoops.mapImmutable(BY_ID.values(), WirelessTerminalDefinition::item);
     }
 
     public static synchronized int indexOf(WirelessTerminalDefinition definition) {
@@ -64,7 +66,7 @@ public final class WirelessTerminalRegistry {
         if (definitions instanceof List<WirelessTerminalDefinition> list) {
             return list.get(index);
         }
-        return definitions.stream().skip(index).findFirst().orElse(null);
+        return CollectionLoops.nthOrNull(definitions, index);
     }
 
     @Nullable

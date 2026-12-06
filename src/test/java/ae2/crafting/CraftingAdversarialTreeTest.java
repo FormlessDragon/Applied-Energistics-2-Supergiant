@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.IterationTestData;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
@@ -19,8 +21,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static ae2.crafting.CraftingAdversarialFixtures.Fixture;
 import static ae2.crafting.CraftingAdversarialFixtures.ceil;
@@ -32,15 +32,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CraftingAdversarialTreeTest extends CraftingPlanningTestSupport {
-    static Stream<Arguments> generatedCases() {
+    static List<Arguments> generatedCases() {
         return CraftingAdversarialPlanningTest.generatedCases();
     }
 
     @Test
     void oversizedInputTablesAreRejectedBeforeBuildingTheDisplayTree() {
         var net = new CraftingTestNetwork();
-        var inputs = IntStream.rangeClosed(0, CraftingTreeStackRegistry.MAX_CHILDREN_PER_PROCESS)
-                              .mapToObj(i -> net.input(1, new GenericStack(CraftingTestNetwork.key("tree-budget-" + i), 1)))
+        var inputs = IterationTestData.map(IterationTestData.rangeClosed(0, CraftingTreeStackRegistry.MAX_CHILDREN_PER_PROCESS), i -> net.input(1, new GenericStack(CraftingTestNetwork.key("tree-budget-" + i), 1)))
                               .toArray(IPatternDetails.IInput[]::new);
         var output = new GenericStack(CraftingTestNetwork.key("tree-budget-result"), 1);
         var pattern = new IPatternDetails() {
@@ -68,7 +67,7 @@ class CraftingAdversarialTreeTest extends CraftingPlanningTestSupport {
         memo(cache);
         var scenario = generated(seed);
         var f = scenario.fixture();
-        assertAll("seed=" + seed, IntStream.range(0, 2).mapToObj(attempt -> (Executable) () -> {
+        assertAll("seed=" + seed, IterationTestData.map(IterationTestData.range(0, 2), attempt -> (Executable) () -> {
             var plan = f.net.plan(f.key(scenario.output()), scenario.amount());
             CraftingTreeAudit.audit(f, plan, tree(plan));
         }));
@@ -99,7 +98,7 @@ class CraftingAdversarialTreeTest extends CraftingPlanningTestSupport {
         f.net.addPattern(grow, 0);
         f.stock("a", 1);
         f.net.plan(f.key("result"), 17);
-        assertAll(IntStream.range(0, plans.size()).mapToObj(i -> (Executable) () -> {
+        assertAll(IterationTestData.map(IterationTestData.range(0, plans.size()), i -> (Executable) () -> {
             var plan = plans.get(i);
             assertEquals(savedMissing.get(i), amounts(plan.missingItems()), "later plans rewrote an earlier plan");
             var displayed = tree(plan);

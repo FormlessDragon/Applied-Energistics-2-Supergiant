@@ -1,5 +1,7 @@
 package ae2.client.gui.me.patternencode;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.behaviors.ContainerItemStrategies;
 import ae2.api.behaviors.EmptyingAction;
 import ae2.api.config.ActionItems;
@@ -173,7 +175,7 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
             return;
         }
 
-        if(this.providerSelectionOverlay.getTextFields().stream().anyMatch(tf -> tf.isMouseOver(mouseX, mouseY))) {
+        if(CollectionLoops.anyMatch(this.providerSelectionOverlay.getTextFields(), tf -> tf.isMouseOver(mouseX, mouseY))) {
             renderTextFieldInsertionTooltip(mouseX, mouseY);
         }
 

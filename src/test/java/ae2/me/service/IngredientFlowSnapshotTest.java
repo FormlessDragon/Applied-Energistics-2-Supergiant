@@ -1,5 +1,7 @@
 package ae2.me.service;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEItemKey;
@@ -114,8 +116,8 @@ class IngredientFlowSnapshotTest {
 
         var result = service.getRecentFlow(key);
         assertEquals(2, result.size());
-        var first = result.stream().filter(flow -> Objects.equals(flow.location, firstLocation)).findFirst().orElseThrow();
-        var second = result.stream().filter(flow -> Objects.equals(flow.location, secondLocation)).findFirst().orElseThrow();
+        var first = CollectionLoops.findFirst(result, flow -> Objects.equals(flow.location, firstLocation)).orElseThrow();
+        var second = CollectionLoops.findFirst(result, flow -> Objects.equals(flow.location, secondLocation)).orElseThrow();
         assertEquals(7, first.dimension);
         assertEquals(firstLocation.getPos(), first.position);
         assertEquals(7, second.dimension);
@@ -126,8 +128,7 @@ class IngredientFlowSnapshotTest {
         assertEquals(Long.MAX_VALUE, second.out);
 
         first.in = 100;
-        assertEquals(9, service.getRecentFlow(key).stream()
-                               .filter(flow -> Objects.equals(flow.location, firstLocation)).findFirst().orElseThrow().in);
+        assertEquals(9, CollectionLoops.findFirst(service.getRecentFlow(key), flow -> Objects.equals(flow.location, firstLocation)).orElseThrow().in);
         assertTrue(service.getRecentFlow(AEItemKey.of(new ItemStack(Items.STICK))).isEmpty());
     }
 

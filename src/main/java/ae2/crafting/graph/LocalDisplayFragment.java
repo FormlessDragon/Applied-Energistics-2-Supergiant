@@ -1,5 +1,6 @@
 package ae2.crafting.graph;
 
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.stacks.AEKey;
@@ -39,13 +40,14 @@ public record LocalDisplayFragment(AEKey output, long amount, long missing, List
                 return new LocalDisplayFragment(node.getWhat(), amount, missing, List.of());
             }
             var captured = new ObjectArrayList<Process>(processes.size());
-            for (int i = 0; i < processes.size(); i++) {
+            for (int i = 0, iLimit = processes.size(); i < iLimit; i++) {
                 var process = processes.get(i);
                 long processTimes = process.getTreeDisplayTimes();
                 if (processTimes <= 0) continue;
                 var processNodes = process.getNodes();
                 var inputs = new ObjectArrayList<LocalDisplayFragment>(processNodes.size());
-                for (var entry : processNodes.object2LongEntrySet()) {
+                for (var entryIterator = Object2LongMaps.fastIterator(processNodes); entryIterator.hasNext();) {
+                    var entry = entryIterator.next();
                     var child = entry.getKey();
                     if (boundaryKeys.contains(child.getWhat())) {
                         // Boundary leaves are supplied by the graph snapshot and are not duplicated here.

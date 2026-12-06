@@ -1,5 +1,9 @@
 package ae2.container.me.patternencode;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
+import java.util.List;
+
 import ae2.me.service.ActivePatternProviderDirectory;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -11,15 +15,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProviderWarningThrottleTest {
-    private static Stream<Arguments> warningFields() {
-        return Stream.of(
+    private static List<Arguments> warningFields() {
+        return ObjectArrayList.of(
             Arguments.of(PatternProviderUploadService.class, "LAST_PROVIDER_SCAN_WARNING", "shouldLog", true),
             Arguments.of(PatternProviderUploadService.class, "LAST_PROVIDER_UPLOAD_WARNING", "shouldLog", true),
             Arguments.of(ActivePatternProviderDirectory.class, "LAST_DIRECTORY_TEXT_WARNING",

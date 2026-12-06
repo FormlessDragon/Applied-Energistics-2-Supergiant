@@ -68,6 +68,10 @@ public final class CraftingSimulationDiff {
         return this.bytes;
     }
 
+    public long consumedAmount(ae2.api.stacks.AEKey key) {
+        return Math.max(0, -this.inventoryDelta.get(key));
+    }
+
     /**
      * A memoized snapshot remains frozen; each application receives its own single-use diff.
      */

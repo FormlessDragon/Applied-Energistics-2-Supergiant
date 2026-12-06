@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.crafting.ICraftingPlan;
@@ -17,7 +19,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,12 +32,12 @@ import static ae2.crafting.CraftingAdversarialFixtures.balanced;
 
 /** Zero-slack conversion plans must also survive machine timing and restored pattern instances. */
 class CraftingConversionDispatchTest extends CraftingPlanningTestSupport {
-    static Stream<Arguments> cases() {
+    static List<Arguments> cases() {
         var cases = new ArrayList<Arguments>();
         for (int budget : new int[]{1, 13})
             for (boolean merge : new boolean[]{false, true}) for (boolean reload : new boolean[]{false, true})
                 for (int order : new int[]{0, 2}) cases.add(Arguments.of(18, budget, merge, reload, order));
-        return cases.stream();
+        return cases;
     }
 
     @ParameterizedTest(name = "seed={0}, budget={1}, merge={2}, reload={3}, returns={4}")
@@ -114,10 +115,10 @@ class CraftingConversionDispatchTest extends CraftingPlanningTestSupport {
         var order = CraftingDispatchOrder.forPlan(plan);
         assertFalse(order.isEmpty());
         assertTrue(order.size() < 20, "repeated passes must not allocate one step per craft");
-        assertTrue(order.stream().anyMatch(batch -> batch.repetitions() > 1));
+        assertTrue(CollectionLoops.anyMatch(order, batch -> batch.repetitions() > 1));
         var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
         cpu.saveAndRestore();
-        assertEquals(plan.patternTimes().values().longStream().sum(), cpu.remaining());
+        assertEquals(CollectionLoops.sumLong(plan.patternTimes().keySet(), plan.patternTimes()::getLong), cpu.remaining());
         if (count == 65) drive(f, plan, 13, true, true, 1, null);
     }
 

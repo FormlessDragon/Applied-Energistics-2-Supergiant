@@ -5,14 +5,14 @@ import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.crafting.inv.ICraftingInventory;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraftforge.common.util.Constants;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.HashSet;
 import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 
@@ -33,8 +33,11 @@ public final class CraftingDispatchOrder {
         public Batch {
             steps = List.copyOf(steps);
             if (steps.isEmpty() || repetitions <= 0) throw new IllegalArgumentException("Invalid dispatch batch");
-            if (!ordered && new HashSet<>(steps.stream().map(Step::pattern).toList()).size() != steps.size()) {
-                throw new IllegalArgumentException("Duplicate unordered dispatch task");
+            if (!ordered) {
+                var patterns = new ObjectOpenHashSet<IPatternDetails>();
+                for (int i = 0, size = steps.size(); i < size; i++) {
+                    if (!patterns.add(steps.get(i).pattern())) throw new IllegalArgumentException("Duplicate unordered dispatch task");
+                }
             }
         }
     }
@@ -59,7 +62,7 @@ public final class CraftingDispatchOrder {
     }
 
     public static List<Batch> unordered(Iterable<? extends IPatternDetails> patterns, ToLongFunction<IPatternDetails> count) {
-        var steps = new ArrayList<Step>();
+        var steps = new ObjectArrayList<Step>();
         for (var pattern : patterns) {
             long crafts = count.applyAsLong(pattern);
             if (crafts > 0) steps.add(new Step(pattern, crafts));
@@ -84,9 +87,9 @@ public final class CraftingDispatchOrder {
             this.repetitions = 0;
             return;
         }
-        this.remaining = batch.steps.stream().mapToLong(Step::crafts).toArray();
+        this.remaining = stepCounts(batch.steps);
         this.repetitions = batch.repetitions;
-        if (!batch.ordered) for (int i = 0; i < batch.steps.size(); i++) this.indices.put(batch.steps.get(i).pattern, i);
+        if (!batch.ordered) for (int i = 0, iLimit = batch.steps.size(); i < iLimit; i++) this.indices.put(batch.steps.get(i).pattern, i);
     }
 
     private int index(IPatternDetails pattern) {
@@ -107,7 +110,9 @@ public final class CraftingDispatchOrder {
         // undispatched tail can split the original cycle and forbid a step proven safe by the replay.
         if (batch == null || batch.ordered) return inventory;
         if (this.seeds == null) {
-            this.seeds = new CraftingSeedReservations(batch.steps.stream().map(Step::pattern).toList(), p -> {
+            var patterns = new ObjectArrayList<IPatternDetails>(batch.steps.size());
+            for (int i = 0, size = batch.steps.size(); i < size; i++) patterns.add(batch.steps.get(i).pattern());
+            this.seeds = new CraftingSeedReservations(patterns, p -> {
                 int index = index(p);
                 return index < 0 ? 0 : this.remaining[index];
             });
@@ -124,7 +129,7 @@ public final class CraftingDispatchOrder {
         while (this.cursor < this.remaining.length && this.remaining[this.cursor] == 0) this.cursor++;
         if (this.cursor < this.remaining.length) return;
         if (--this.repetitions > 0) {
-            this.remaining = this.batches.getFirst().steps.stream().mapToLong(Step::crafts).toArray();
+            this.remaining = stepCounts(this.batches.getFirst().steps);
             this.cursor = 0;
             this.seeds = null;
         } else {
@@ -133,12 +138,19 @@ public final class CraftingDispatchOrder {
         }
     }
 
+    private static long[] stepCounts(List<Step> steps) {
+        var counts = new long[steps.size()];
+        // Batch copies its steps into the JDK's immutable, random-access list.
+        for (int i = 0; i < counts.length; i++) counts[i] = steps.get(i).crafts();
+        return counts;
+    }
+
     public NBTTagList writeToNBT(ToIntFunction<IPatternDetails> patternIndex) {
         var list = new NBTTagList();
         boolean first = true;
         for (var batch : this.batches) {
             if (first) {
-                var tail = new ArrayList<Step>();
+                var tail = new ObjectArrayList<Step>();
                 for (int i = 0; i < this.remaining.length; i++) {
                     if (this.remaining[i] > 0) tail.add(new Step(batch.steps.get(i).pattern, this.remaining[i]));
                 }
@@ -155,7 +167,8 @@ public final class CraftingDispatchOrder {
         tag.setLong("repetitions", batch.repetitions);
         tag.setBoolean("ordered", batch.ordered);
         var steps = new NBTTagList();
-        for (var step : batch.steps) {
+        for (int i = 0, stepCount = batch.steps.size(); i < stepCount; i++) {
+            var step = batch.steps.get(i);
             var item = new NBTTagCompound();
             int index = patternIndex.applyAsInt(step.pattern);
             if (index < 0) throw new IllegalStateException("Dispatch certificate refers to an unknown task");
@@ -169,29 +182,38 @@ public final class CraftingDispatchOrder {
 
     public static CraftingDispatchOrder readFromNBT(NBTTagList list, List<IPatternDetails> patterns,
                                                     ToLongFunction<IPatternDetails> remaining) {
-        var batches = new ArrayList<Batch>();
+        Object[] patternElements = patterns instanceof ObjectArrayList<?> arrayList ? arrayList.elements() : patterns.toArray();
+        int patternCount = patterns.size();
+        var batches = new ObjectArrayList<Batch>();
         var counts = new Object2LongOpenHashMap<IPatternDetails>();
-        for (int i = 0; i < list.tagCount(); i++) {
+        for (int i = 0, batchCount = list.tagCount(); i < batchCount; i++) {
             var tag = list.getCompoundTagAt(i);
             if (!tag.hasKey("ordered", Constants.NBT.TAG_BYTE) || !tag.hasKey("repetitions", Constants.NBT.TAG_LONG)
                 || !tag.hasKey("steps", Constants.NBT.TAG_LIST)) throw new IllegalArgumentException("Incomplete dispatch batch");
             var entries = tag.getTagList("steps", Constants.NBT.TAG_COMPOUND);
-            var steps = new ArrayList<Step>();
-            for (int j = 0; j < entries.tagCount(); j++) {
+            var steps = new ObjectArrayList<Step>();
+            for (int j = 0, entryCount = entries.tagCount(); j < entryCount; j++) {
                 var item = entries.getCompoundTagAt(j);
                 if (!item.hasKey("task", Constants.NBT.TAG_INT) || !item.hasKey("crafts", Constants.NBT.TAG_LONG)) {
                     throw new IllegalArgumentException("Incomplete dispatch step");
                 }
                 int index = item.getInteger("task");
-                if (index < 0 || index >= patterns.size()) throw new IllegalArgumentException("Invalid dispatch task index");
-                steps.add(new Step(patterns.get(index), item.getLong("crafts")));
+                if (index < 0 || index >= patternCount) throw new IllegalArgumentException("Invalid dispatch task index");
+                steps.add(new Step(((IPatternDetails) patternElements[index]), item.getLong("crafts")));
             }
             var batch = new Batch(steps, tag.getLong("repetitions"), tag.getBoolean("ordered"));
-            for (var step : steps) counts.put(step.pattern, Math.addExact(counts.getLong(step.pattern), Math.multiplyExact(step.crafts, batch.repetitions)));
+            Object[] stepElements = steps.elements();
+            for (int stepIndex = 0, stepCount = steps.size(); stepIndex < stepCount; stepIndex++) {
+                var step = (Step) stepElements[stepIndex];
+                long crafts = Math.multiplyExact(step.crafts, batch.repetitions);
+                Math.addExact(counts.addTo(step.pattern, crafts), crafts);
+            }
             batches.add(batch);
         }
-        for (var pattern : patterns) if (counts.getLong(pattern) != remaining.applyAsLong(pattern)) {
-            throw new IllegalArgumentException("Dispatch certificate does not match remaining tasks");
+        for (int i = 0; i < patternCount; i++) {
+            var pattern = (IPatternDetails) patternElements[i];
+            if (counts.getLong(pattern) != remaining.applyAsLong(pattern))
+                throw new IllegalArgumentException("Dispatch certificate does not match remaining tasks");
         }
         return new CraftingDispatchOrder(batches);
     }

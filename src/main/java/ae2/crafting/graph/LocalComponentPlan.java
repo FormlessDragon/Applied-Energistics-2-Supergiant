@@ -22,6 +22,7 @@ public final class LocalComponentPlan {
 
     private final List<Entry> entries;
     private final KeyCounter boundaryDemands;
+    private final KeyCounter boundarySupply;
     private final CraftingSimulationDiff diff;
     private final CraftingCalculation.CalculationDelta delta;
     private boolean committed;
@@ -31,7 +32,9 @@ public final class LocalComponentPlan {
         // Entries are built by the caller and never shared afterwards; a single shallow freeze is enough.
         // Each LocalDisplayFragment is an immutable record already frozen by its compact constructor.
         this.entries = Collections.unmodifiableList(entries);
+        this.boundarySupply = copy(boundaryDemands);
         this.boundaryDemands = copy(boundaryDemands);
+        for (var entry : boundaryDemands) this.boundaryDemands.add(entry.getKey(), diff.consumedAmount(entry.getKey()));
         this.diff = diff;
         this.delta = copy(delta);
     }
@@ -43,6 +46,13 @@ public final class LocalComponentPlan {
     public KeyCounter boundaryDemands() {
         return copy(boundaryDemands);
     }
+
+    public boolean canApplyTo(CraftingSimulationState inventory) {
+        return this.diff.canApplyTo(inventory);
+    }
+
+    public KeyCounter boundarySupply() { return copy(this.boundarySupply); }
+    public long realConsumption(ae2.api.stacks.AEKey key) { return this.diff.consumedAmount(key); }
 
     public void commit(CraftingCalculation calculation, CraftingSimulationState inventory) {
         if (committed) throw new IllegalStateException("Local component plan was already committed");

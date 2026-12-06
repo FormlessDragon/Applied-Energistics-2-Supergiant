@@ -1,5 +1,7 @@
 package ae2.items.tools.advancedmemorycard;
 
+import ae2.util.CollectionLoops;
+
 import net.minecraft.network.PacketBuffer;
 
 import java.util.ArrayList;
@@ -30,10 +32,7 @@ public record AdvancedMemoryCardP2PSnapshot(List<AdvancedMemoryCardP2PEntry> ent
     }
 
     public static AdvancedMemoryCardP2PSnapshot of(List<AdvancedMemoryCardP2PEntry> entries, int initialFocusEntryId) {
-        List<AdvancedMemoryCardP2PEntry> sortedEntries = entries.stream()
-                                                                .sorted(ENTRY_COMPARATOR)
-                                                                .limit(MAX_ENTRIES)
-                                                                .toList();
+        List<AdvancedMemoryCardP2PEntry> sortedEntries = CollectionLoops.sortedLimited(entries, ENTRY_COMPARATOR, MAX_ENTRIES);
         return new AdvancedMemoryCardP2PSnapshot(sortedEntries, normalizeFocus(sortedEntries, initialFocusEntryId));
     }
 

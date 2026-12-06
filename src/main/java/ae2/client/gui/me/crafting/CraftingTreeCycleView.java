@@ -1,5 +1,7 @@
 package ae2.client.gui.me.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
@@ -299,7 +301,7 @@ public final class CraftingTreeCycleView {
             inputs.clear();
             for (var group : grouped.values()) {
                 var first = group.getFirst();
-                var structural = group.stream().filter(n -> !isStock(n)).toList();
+                var structural = CollectionLoops.filter(group, n -> !isStock(n));
                 // Distinct production/return routes must retain their own identity.
                 if (group.size() == 1 || structural.size() > 1) {
                     inputs.addAll(group);
@@ -315,7 +317,7 @@ public final class CraftingTreeCycleView {
                     contributions = contributions.add(key, this.amounts.remove(node));
                 }
                 var merged = new LiteCraftTreeNode(parent, new GenericStack(key, total), source.inputs(), missing, source.feedback());
-                if (group.stream().anyMatch(LiteCraftTreeNode::isMissing)) merged.markMissing();
+                if (CollectionLoops.anyMatch(group, LiteCraftTreeNode::isMissing)) merged.markMissing();
                 move(this.feedback, source, merged);
                 move(this.sharedSources, source, merged);
                 if (this.folds.containsKey(source)) {

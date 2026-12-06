@@ -1,5 +1,7 @@
 package ae2.integration.modules.hei;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.features.P2PTunnelAttunementInternal;
 import ae2.core.localization.ItemModText;
 import mezz.jei.api.ingredients.IIngredients;
@@ -27,10 +29,7 @@ class P2PAttunementRecipeWrapper implements IRecipeWrapper {
     }
 
     static P2PAttunementRecipeWrapper forApi(P2PTunnelAttunementInternal.Resultant entry, List<ItemStack> allStacks) {
-        List<ItemStack> inputs = allStacks.stream()
-                                          .filter(entry.stackPredicate())
-                                          .map(ItemStack::copy)
-                                          .toList();
+        List<ItemStack> inputs = it.unimi.dsi.fastutil.objects.ObjectLists.unmodifiable(CollectionLoops.filterMap(allStacks, entry.stackPredicate(), ItemStack::copy));
         ITextComponent entryDescription = entry.description();
         return new P2PAttunementRecipeWrapper(inputs, entry.tunnelType(), List.of(
             ItemModText.P2P_API_ATTUNEMENT.getLocal(),
@@ -38,9 +37,7 @@ class P2PAttunementRecipeWrapper implements IRecipeWrapper {
     }
 
     static P2PAttunementRecipeWrapper forTag(String oreName, Item output) {
-        List<ItemStack> inputs = OreDictionary.getOres(oreName).stream()
-                                              .map(ItemStack::copy)
-                                              .toList();
+        List<ItemStack> inputs = CollectionLoops.mapImmutable(OreDictionary.getOres(oreName), ItemStack::copy);
         return new P2PAttunementRecipeWrapper(inputs, output, List.of(
             ItemModText.P2P_TAG_ATTUNEMENT.getLocal()));
     }

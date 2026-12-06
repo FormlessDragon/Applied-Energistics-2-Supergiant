@@ -1,5 +1,6 @@
 package ae2.container.me.patternencode;
 
+import ae2.util.CollectionLoops;
 import ae2.core.localization.ButtonToolTips;
 import ae2.api.config.Settings;
 import ae2.api.config.YesNo;
@@ -1146,8 +1147,8 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         } else if (details instanceof AECraftingPattern) {
             var recipeTag = encoded.getTagCompound();
             var outputTag = output.getTagCompound();
-            if (recipeTag != null && outputTag != null && recipeTag.getKeySet().stream()
-                .allMatch(key -> Objects.equals(recipeTag.getTag(key), outputTag.getTag(key)))) return output.copy();
+            if (recipeTag != null && outputTag != null && CollectionLoops.allMatch(recipeTag.getKeySet(),
+                key -> Objects.equals(recipeTag.getTag(key), outputTag.getTag(key)))) return output.copy();
         }
         return encoded;
     }

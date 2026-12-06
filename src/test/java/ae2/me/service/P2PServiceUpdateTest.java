@@ -35,7 +35,7 @@ class P2PServiceUpdateTest {
             outputs[i] = new Tunnel(true, (short) 7);
             service.addNode(outputs[i].node, null);
         }
-        assertEquals(1000, service.getOutputs((short) 7, Tunnel.class).count());
+        assertEquals(1000, service.getOutputs((short) 7, Tunnel.class).size());
         assertEquals(0, input.networkChanges);
         service.onServerEndTick();
         assertEquals(1, input.networkChanges);
@@ -46,7 +46,7 @@ class P2PServiceUpdateTest {
         for (int i = 500; i < 1000; i++) {
             service.updateFreq(outputs[i], (short) 9);
         }
-        assertEquals(0, service.getOutputs((short) 7, Tunnel.class).count());
+        assertEquals(0, service.getOutputs((short) 7, Tunnel.class).size());
         assertEquals(1, input.networkChanges);
         service.onServerEndTick();
         assertEquals(2, input.networkChanges);
@@ -75,7 +75,7 @@ class P2PServiceUpdateTest {
         service.onServerEndTick();
         assertEquals(1, first.networkChanges);
         assertEquals(0, removed.networkChanges);
-        assertEquals(1, service.getOutputs((short) 1, Tunnel.class).count());
+        assertEquals(1, service.getOutputs((short) 1, Tunnel.class).size());
         service.onServerEndTick();
         assertEquals(1, first.networkChanges);
     }

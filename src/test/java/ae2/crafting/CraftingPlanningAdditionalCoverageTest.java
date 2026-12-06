@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.ICraftingProvider;
@@ -42,7 +44,7 @@ class CraftingPlanningAdditionalCoverageTest extends CraftingPlanningTestSupport
             new CraftingAdversarialFixtures.Step(f.patterns.get("c_from_x"), 1),
             new CraftingAdversarialFixtures.Step(f.patterns.get("root"), 1))).verifyWitness();
         var plans = List.of(f.net.plan(f.key("result"), 1), f.net.plan(f.key("result"), 1));
-        assertAll(plans.stream().map(plan -> () -> complete(f.net, plan, f.key("result"), 1)));
+        assertAll(CollectionLoops.map(plans, plan -> (org.junit.jupiter.api.function.Executable) () -> complete(f.net, plan, f.key("result"), 1)));
     }
 
     @ParameterizedTest

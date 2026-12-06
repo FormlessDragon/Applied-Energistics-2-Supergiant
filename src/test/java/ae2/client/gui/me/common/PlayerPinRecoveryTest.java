@@ -1,5 +1,7 @@
 package ae2.client.gui.me.common;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.core.AEConfig;
@@ -87,7 +89,7 @@ class PlayerPinRecoveryTest {
         var original = Files.readAllBytes(file.toPath());
         var data = PlayerPinStorage.load(file);
         assertFalse(data.writable());
-        assertEquals(List.of(0, 2), data.slots().stream().map(PlayerPinStorage.PinSlot::slotIndex).toList());
+        assertEquals(List.of(0, 2), CollectionLoops.mapImmutable(data.slots(), PlayerPinStorage.PinSlot::slotIndex));
         assertEquals(3, data.diagnostics().size());
         PlayerPinStorage.save(file, data.rows(), data.slots());
         assertArrayEquals(original, Files.readAllBytes(file.toPath()));

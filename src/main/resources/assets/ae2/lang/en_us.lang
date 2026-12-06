@@ -137,6 +137,7 @@ chat.ae2.CraftingMissingIngredient=Cannot supply %s × %s from network storage o
 chat.ae2.CraftingPlanRebuildFailed=The previously feasible plan for %s × %s could not be rebuilt after comparing alternative recipes.
 chat.ae2.CraftingPlanUnbalanced=Material balance failed for %s × %s: the planned recipes still lack %s × %s.
 chat.ae2.CraftingReplayLimit=Execution validation for %s × %s exceeded %s simulation passes before all recipes finished.
+chat.ae2.CraftingLocalPlanningLimit=Local recipe planning for %s × %s exceeded %s operations.
 chat.ae2.CraftingRecipeStalled=Execution validation for %s × %s stalled: the recipe producing %s still has %s crafts remaining, but adding input materials cannot make it run.
 chat.ae2.CraftingShortageResolutionLimit=Execution validation for %s × %s still cannot finish after %s attempts to supply missing inputs.
 chat.ae2.CraftingCalculationCancelled=The crafting calculation was cancelled or interrupted.

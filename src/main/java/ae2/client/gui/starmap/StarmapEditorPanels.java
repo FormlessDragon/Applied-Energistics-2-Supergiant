@@ -1,5 +1,6 @@
 package ae2.client.gui.starmap;
 
+import ae2.util.CollectionLoops;
 import ae2.core.localization.ButtonToolTips;
 import ae2.api.client.AEKeyRendering;
 import ae2.api.client.starmap.StarmapClientEditors;
@@ -673,7 +674,7 @@ public final class StarmapEditorPanels {
     }
 
     public boolean typing() {
-        if (picker.isVisible()) return picker.getTextFields().stream().anyMatch(net.minecraft.client.gui.GuiTextField::isFocused);
+        if (picker.isVisible()) return CollectionLoops.anyMatch(picker.getTextFields(), net.minecraft.client.gui.GuiTextField::isFocused);
         return isOpen() && menu == Menu.NONE && board.typing(context);
     }
 

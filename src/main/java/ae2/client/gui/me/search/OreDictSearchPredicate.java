@@ -1,5 +1,7 @@
 package ae2.client.gui.me.search;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -20,7 +22,7 @@ final class OreDictSearchPredicate implements Predicate<AEKey> {
 
     private List<String> getOreDictEntriesMatchingTerm(AEKeyType keyType) {
         var matches = new ObjectArrayList<String>();
-        keyType.getTagNames().forEach(tagName -> {
+        CollectionLoops.forEach(keyType.getTagNames(), tagName -> {
             if (matchesTerm(tagName)) {
                 matches.add(tagName);
             }

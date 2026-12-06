@@ -10,7 +10,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 import java.util.Collection;
-import java.util.stream.Stream;
+import java.util.List;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 
 /**
  * Specifies how a block determines its orientation and stores it in the blockstate. For use with
@@ -29,10 +31,15 @@ public interface IOrientationStrategy {
         return OrientationStrategies.none();
     }
 
-    private static <T extends Comparable<T>> Stream<IBlockState> enumerateValues(Stream<IBlockState> stream,
+    private static <T extends Comparable<T>> ObjectArrayList<IBlockState> enumerateValues(ObjectArrayList<IBlockState> states,
                                                                                  IProperty<T> property) {
-        return stream.flatMap(
-            baseState -> property.getAllowedValues().stream().map(value -> baseState.withProperty(property, value)));
+        var result = new ObjectArrayList<IBlockState>();
+        Object[] elements = states.elements();
+        for (int i = 0, size = states.size(); i < size; i++) {
+            var baseState = (IBlockState) elements[i];
+            for (var value : property.getAllowedValues()) result.add(baseState.withProperty(property, value));
+        }
+        return result;
     }
 
     default EnumFacing getFacing(IBlockState state) {
@@ -74,12 +81,12 @@ public interface IOrientationStrategy {
         return state;
     }
 
-    default Stream<IBlockState> getAllStates(IBlockState baseState) {
-        var result = Stream.of(baseState);
+    default List<IBlockState> getAllStates(IBlockState baseState) {
+        var result = ObjectArrayList.of(baseState);
         for (var property : getProperties()) {
             result = enumerateValues(result, property);
         }
-        return result;
+        return ObjectLists.unmodifiable(result);
     }
 
     /**

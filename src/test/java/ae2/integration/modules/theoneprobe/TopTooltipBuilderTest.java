@@ -1,5 +1,7 @@
 package ae2.integration.modules.theoneprobe;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.integrations.igtooltip.styles.Alignment;
 import ae2.api.integrations.igtooltip.styles.EntityStyle;
 import ae2.api.integrations.igtooltip.styles.IconStyle;
@@ -61,7 +63,7 @@ class TopTooltipBuilderTest {
         assertEquals(ProbeMode.EXTENDED, nativeContext.mode());
         var rowNode = root.calls.getFirst().child();
         assertSame(rowNode.info, nativeContext.info());
-        assertEquals(java.util.List.of("text", "text", "vertical"), rowNode.calls.stream().map(ProbeInfoRecorder.Call::method).toList());
+        assertEquals(java.util.List.of("text", "text", "vertical"), CollectionLoops.mapImmutable(rowNode.calls, ProbeInfoRecorder.Call::method));
         assertSame(rowNode.calls.get(2).child().info, column.extension(TopBlockContext.class).orElseThrow().info());
         var style = (ILayoutStyle) root.calls.getFirst().arguments().getFirst();
         assertEquals(3, style.getSpacing());

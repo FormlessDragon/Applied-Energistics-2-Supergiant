@@ -15,7 +15,6 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 
-import java.util.Arrays;
 import java.util.PrimitiveIterator;
 
 final class WirelessUniversalTerminalUpgradeInventory extends AppEngInternalInventory
@@ -100,7 +99,9 @@ final class WirelessUniversalTerminalUpgradeInventory extends AppEngInternalInve
                 perTerminalMax[count++] = Upgrades.getMaxInstallable(upgradeCard, definition.item());
             }
         }
-        return combineMaxInstalled(upgradeCard, Arrays.stream(perTerminalMax, 0, count).iterator());
+        int max = 0;
+        for (int i = 0; i < count; i++) max += perTerminalMax[i];
+        return isUniqueWirelessUpgrade(upgradeCard) ? Math.min(1, max) : max;
     }
 
     @Override

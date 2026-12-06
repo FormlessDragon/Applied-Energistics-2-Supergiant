@@ -10,27 +10,28 @@ import ae2.core.AELog;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.patternprovider.PatternContainer;
 import ae2.me.service.ActivePatternProviderDirectory;
+import com.google.common.collect.Iterators;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectIterators;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 
 import java.util.Comparator;
-import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
+import java.util.Iterator;
 
 final class StarmapTargets {
     private StarmapTargets() {
     }
 
-    static Stream<PatternContainer> available(IGrid grid, EntityPlayer player, ItemStack encoded, IPatternDetails details) {
+    static Iterator<PatternContainer> available(IGrid grid, EntityPlayer player, ItemStack encoded, IPatternDetails details) {
         var key = details.getDefinition();
         var form = StarmapEncoders.open(details);
         if (form == null) {
-            return Stream.empty();
+            return ObjectIterators.emptyIterator();
         }
         var encoder = StarmapEncoders.get(form.type());
         if (encoder == null) {
-            return Stream.empty();
+            return ObjectIterators.emptyIterator();
         }
 
         Iterable<PatternContainer> candidates;
@@ -43,7 +44,7 @@ final class StarmapTargets {
             candidates = ordered;
         }
 
-        return StreamSupport.stream(candidates.spliterator(), false).filter(target ->
+        return Iterators.filter(candidates.iterator(), target ->
             target.getGrid() == grid && target.isVisibleInTerminal() && !target.isReadOnly()
                 && encoder.accepts(target, details) && !target.containsPattern(key)
                 && firstAcceptingSlot(target.getTerminalPatternInventory(), encoded) >= 0);

@@ -1,5 +1,7 @@
 package ae2.crafting.pattern;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.behaviors.ContainerItemStrategies;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.PatternDetailsTooltip;
@@ -130,7 +132,7 @@ public class AECraftingPattern implements IAssemblerPattern {
         var encoded = tag != null && tag.hasKey(ENCODED_CRAFTING_PATTERN, 10) ? tag.getCompoundTag(ENCODED_CRAFTING_PATTERN) : null;
         if (encoded != null) {
             var inputs = readItemStackList(encoded.getTagList("in", 10));
-            for (int i = 0; i < inputs.size(); i++) {
+            for (int i = 0, iLimit = inputs.size(); i < iLimit; i++) {
                 var input = inputs.get(i);
                 if (!input.isEmpty()) {
                     tooltip.addInput(AEItemKey.of(input), input.getCount());
@@ -165,7 +167,7 @@ public class AECraftingPattern implements IAssemblerPattern {
 
     public static List<GenericStack> getCraftingInputs(List<ItemStack> stacks) {
         var result = new GenericStack[stacks.size()];
-        for (int x = 0; x < stacks.size(); ++x) {
+        for (int x = 0, xLimit = stacks.size(); x < xLimit; ++x) {
             if (!stacks.get(x).isEmpty()) {
                 result[x] = GenericStack.fromItemStack(stacks.get(x));
             }
@@ -448,7 +450,7 @@ public class AECraftingPattern implements IAssemblerPattern {
     }
 
     private boolean matchesFixedPatternInputs(InventoryCrafting input) {
-        for (int i = 0; i < sparseInputs.size(); i++) {
+        for (int i = 0, iLimit = sparseInputs.size(); i < iLimit; i++) {
             var item = input.getStackInSlot(i);
             var stack = GenericStack.unwrapItemStack(item);
             var validFluid = getValidFluid(i);
@@ -523,7 +525,7 @@ public class AECraftingPattern implements IAssemblerPattern {
     }
 
     public boolean hasRemainders() {
-        return getDefaultRemainingItems().stream().anyMatch(stack -> !stack.isEmpty());
+        return CollectionLoops.anyMatch(getDefaultRemainingItems(), stack -> !stack.isEmpty());
     }
 
     private List<ItemStack> getDefaultRemainingItems() {
@@ -575,7 +577,7 @@ public class AECraftingPattern implements IAssemblerPattern {
 
     private InventoryCrafting makeCraftingInventory() {
         var crafting = createCraftingInventory(CRAFTING_GRID_DIMENSION, CRAFTING_GRID_DIMENSION);
-        for (int i = 0; i < sparseInputs.size(); i++) {
+        for (int i = 0, iLimit = sparseInputs.size(); i < iLimit; i++) {
             var stack = sparseInputs.get(i);
             crafting.setInventorySlotContents(i,
                 stack != null && stack.what() instanceof AEItemKey itemKey ? itemKey.toStack((int) stack.amount())

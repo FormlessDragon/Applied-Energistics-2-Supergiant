@@ -1,5 +1,7 @@
 package ae2.integration.modules.itemlists.transfer;
 
+import ae2.util.CollectionLoops;
+
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
@@ -76,6 +78,6 @@ class TransferCustodyTest {
             () -> custody.settle(held, InsertionReceipt.accepted(new ItemStack(Items.CARROT, 3))));
         custody.refundAll();
 
-        assertEquals(5, returned.stream().mapToInt(ItemStack::getCount).sum());
+        assertEquals(5, CollectionLoops.sumInt(returned, ItemStack::getCount));
     }
 }

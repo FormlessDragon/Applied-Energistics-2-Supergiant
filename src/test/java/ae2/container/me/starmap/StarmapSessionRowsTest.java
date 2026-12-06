@@ -1,5 +1,6 @@
 package ae2.container.me.starmap;
 
+import ae2.util.CollectionLoops;
 import ae2.starmap.StarmapGrid;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.nbt.NBTTagCompound;
@@ -45,15 +46,15 @@ class StarmapSessionRowsTest {
         for (var menu : List.of(server, client)) {
             menu.apply(true, List.of(a, b));
             menu.apply(false, List.of(StarmapGrid.removal(1)));
-            assertTrue(menu.rows().stream().anyMatch(r -> r.getBoolean("inactive")));
+            assertTrue(CollectionLoops.anyMatch(menu.rows(), r -> r.getBoolean("inactive")));
             assertSame(b, menu.rows().getFirst());
             assertEquals(1, menu.lastChange().removed().size());
             assertFalse(a.hasKey("inactive"));
             menu.apply(false, List.of(row(3, "first")));
             assertEquals(2, menu.rows().size());
-            assertFalse(menu.rows().stream().anyMatch(r -> r.getBoolean("inactive")));
+            assertFalse(CollectionLoops.anyMatch(menu.rows(), r -> r.getBoolean("inactive")));
             menu.apply(true, List.of(row(1, "second")));
-            assertTrue(menu.rows().stream().anyMatch(r -> r.getBoolean("inactive")
+            assertTrue(CollectionLoops.anyMatch(menu.rows(), r -> r.getBoolean("inactive")
                 && r.getCompoundTag("definition").equals(a.getCompoundTag("definition"))));
         }
         assertEquals(server.rows(), client.rows());
@@ -72,7 +73,7 @@ class StarmapSessionRowsTest {
         rows.apply(false, List.of(edit, replacement, StarmapGrid.removal(2)));
         assertEquals(2, rows.rows().size());
         assertSame(replacement, rows.activeRow(3));
-        assertTrue(rows.rows().stream().anyMatch(r -> r.getInteger("id") == 2 && r.getBoolean("inactive")));
+        assertTrue(CollectionLoops.anyMatch(rows.rows(), r -> r.getInteger("id") == 2 && r.getBoolean("inactive")));
     }
 
     @Test

@@ -141,7 +141,11 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
 
     private boolean showControl(Context ctx, int i) {
         if (crafting || i == 0) return true;
-        if (i == 1) return ctx.form().outputs().stream().filter(java.util.Objects::nonNull).limit(2).count() > 1;
+        if (i == 1) {
+            int count = 0;
+            for (var stack : ctx.form().outputs()) if (stack != null && ++count == 2) return true;
+            return false;
+        }
         return Integrations.hei().isEnabled();
     }
 

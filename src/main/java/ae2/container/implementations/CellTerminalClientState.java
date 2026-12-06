@@ -1,5 +1,7 @@
 package ae2.container.implementations;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.cellterminal.CellTerminalBusPartitionMode;
 import ae2.api.cellterminal.CellTerminalBusTarget;
 import ae2.api.cellterminal.CellTerminalBusTextPartitionSnapshot;
@@ -393,8 +395,8 @@ public record CellTerminalClientState(String contextId,
             this.enabledTabs,
             this.connected,
             this.linkStatus,
-            this.storages.stream().map(StorageEntry::lightSnapshot).toList(),
-            this.buses.stream().map(BusEntry::lightSnapshot).toList(),
+            CollectionLoops.mapImmutable(this.storages, StorageEntry::lightSnapshot),
+            CollectionLoops.mapImmutable(this.buses, BusEntry::lightSnapshot),
             this.subnets,
             null,
             null,
@@ -592,7 +594,7 @@ public record CellTerminalClientState(String contextId,
             cellStack = cellStack.copy();
             content = List.copyOf(content);
             partition = ObjectLists.unmodifiable(new ObjectArrayList<>(partition));
-            upgrades = upgrades.stream().map(ItemStack::copy).collect(ObjectArrayList.toList());
+            upgrades = CollectionLoops.map(upgrades, ItemStack::copy);
         }
 
         static CellSlotEntry fromTarget(CellTerminalCellSlotTarget slot, CellTerminalTab tab,
@@ -756,10 +758,8 @@ public record CellTerminalClientState(String contextId,
                 target.getPriority(),
                 target.getCellSlotCount(),
                 target.getMountedCellCount(),
-                target.getCellSlots().stream()
-                      .map(slot -> CellSlotEntry.fromTarget(slot, tab, selectedTargetId, selectedTargetLocator,
-                          selectedSlotIndex, target.stableTargetId(), target.locator()))
-                      .toList(),
+                CollectionLoops.mapImmutable(target.getCellSlots(), slot -> CellSlotEntry.fromTarget(slot, tab, selectedTargetId, selectedTargetLocator,
+                          selectedSlotIndex, target.stableTargetId(), target.locator())),
                 content == null ? List.of() : displayContentEntries(content.entries()),
                 content == null ? UNLOADED_COUNT : content.entries().size(),
                 content != null && content.entries().size() > MAX_DISPLAY_CONTENT_ENTRIES,
@@ -837,7 +837,7 @@ public record CellTerminalClientState(String contextId,
                 this.priority,
                 this.cellSlotCount,
                 this.mountedCellCount,
-                this.cellSlots.stream().map(CellSlotEntry::lightSnapshot).toList(),
+                CollectionLoops.mapImmutable(this.cellSlots, CellSlotEntry::lightSnapshot),
                 List.of(),
                 this.contentEntryCount,
                 this.contentEntryCount > 0,
@@ -907,7 +907,7 @@ public record CellTerminalClientState(String contextId,
             partition = ObjectLists.unmodifiable(new ObjectArrayList<>(partition));
             textPartitionPrimary = Objects.requireNonNullElse(textPartitionPrimary, "");
             textPartitionSecondary = Objects.requireNonNullElse(textPartitionSecondary, "");
-            upgrades = upgrades.stream().map(ItemStack::copy).toList();
+            upgrades = CollectionLoops.mapImmutable(upgrades, ItemStack::copy);
             icon = icon == null ? ItemStack.EMPTY : icon.copy();
         }
 
@@ -1097,7 +1097,7 @@ public record CellTerminalClientState(String contextId,
             String renamedDisplayName = subnetNameData.getOrMigrateDisplayName(handle, ledger.getDisplayName(handle));
             var pos = target.locator().pos();
             List<ConnectionEntry> connections = loadConnections
-                ? target.getConnections().stream().map(ConnectionEntry::fromConnection).toList()
+                ? CollectionLoops.mapImmutable(target.getConnections(), ConnectionEntry::fromConnection)
                 : List.of();
             return new SubnetEntry(
                 target.stableTargetId(),
@@ -1255,14 +1255,8 @@ public record CellTerminalClientState(String contextId,
         }
 
         public static ToolPreview fromPreview(CellTerminalNetworkToolPreview preview) {
-            List<ToolPlan> plans = preview.plans().stream()
-                                          .limit(MAX_DISPLAY_TOOL_PLANS)
-                                          .map(ToolPlan::fromPlan)
-                                          .toList();
-            List<ToolFailureEntry> failures = preview.failures().stream()
-                                                     .limit(MAX_DISPLAY_TOOL_FAILURES)
-                                                     .map(ToolFailureEntry::fromFailure)
-                                                     .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+            List<ToolPlan> plans = CollectionLoops.mapImmutableLimited(preview.plans(), MAX_DISPLAY_TOOL_PLANS, ToolPlan::fromPlan);
+            List<ToolFailureEntry> failures = CollectionLoops.mapLimited(preview.failures(), MAX_DISPLAY_TOOL_FAILURES, ToolFailureEntry::fromFailure);
             addToolPreviewTruncationFailure(failures, preview.plans().size(), preview.failures().size());
             return new ToolPreview(
                 preview.operation(),
@@ -1270,20 +1264,14 @@ public record CellTerminalClientState(String contextId,
                 preview.token().value(),
                 preview.planSignature(),
                 UniqueTypeSummary.fromPreview(preview.uniqueTypeSummary()),
-                preview.targetBreakdown().stream().map(TargetBreakdown::fromPreview).toList(),
+                CollectionLoops.mapImmutable(preview.targetBreakdown(), TargetBreakdown::fromPreview),
                 plans,
                 failures);
         }
 
         public static ToolPreview fromResult(ToolPreview preview, CellTerminalActionResult result) {
-            List<ToolPlan> plans = result.appliedPlans().stream()
-                                         .limit(MAX_DISPLAY_TOOL_PLANS)
-                                         .map(ToolPlan::fromPlan)
-                                         .toList();
-            List<ToolFailureEntry> failures = result.failures().stream()
-                                                    .limit(MAX_DISPLAY_TOOL_FAILURES)
-                                                    .map(ToolFailureEntry::fromFailure)
-                                                    .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+            List<ToolPlan> plans = CollectionLoops.mapImmutableLimited(result.appliedPlans(), MAX_DISPLAY_TOOL_PLANS, ToolPlan::fromPlan);
+            List<ToolFailureEntry> failures = CollectionLoops.mapLimited(result.failures(), MAX_DISPLAY_TOOL_FAILURES, ToolFailureEntry::fromFailure);
             addToolPreviewTruncationFailure(failures, result.appliedPlans().size(), result.failures().size());
             return new ToolPreview(
                 preview.operation(),
@@ -1354,7 +1342,7 @@ public record CellTerminalClientState(String contextId,
             return new UniqueTypeSummary(
                 summary.availableCellCount(),
                 summary.uniqueTypeCount(),
-                summary.breakdown().stream().map(TypeBreakdown::fromPreview).toList());
+                CollectionLoops.mapImmutable(summary.breakdown(), TypeBreakdown::fromPreview));
         }
 
         static UniqueTypeSummary fromTag(NBTTagCompound tag) {

@@ -10,6 +10,7 @@ import ae2.core.localization.GuiText;
 import ae2.core.localization.ItemModText;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.mixins.hei.AccessorRecipeLayout;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import mezz.jei.api.gui.IRecipeLayout;
 import mezz.jei.api.recipe.VanillaRecipeCategoryUid;
@@ -69,14 +70,14 @@ final class StarmapRecipeTransferHandler implements IRecipeTransferHandler<Conta
             for (var slot : merged) selectedInputs.add(slot.getStack());
         }
         var selectedOutputs = selected(outputs, false);
-        if (selectedInputs.stream().allMatch(Objects::isNull) || selectedOutputs.isEmpty()) {
+        if (CollectionLoops.allMatch(selectedInputs, Objects::isNull) || selectedOutputs.isEmpty()) {
             return errors.createInternalError();
         }
         if (selectedInputs.size() > AEProcessingPattern.MAX_INPUT_SLOTS
             || selectedOutputs.size() > AEProcessingPattern.MAX_OUTPUT_SLOTS) {
             return errors.createUserErrorWithTooltip(ItemModText.RecipeTooLarge.getLocal());
         }
-        if (crafting && selectedInputs.stream().anyMatch(s -> s != null && !(s.what() instanceof AEItemKey))) {
+        if (crafting && CollectionLoops.anyMatch(selectedInputs, s -> s != null && !(s.what() instanceof AEItemKey))) {
             return errors.createUserErrorWithTooltip(GuiText.InvalidPattern.getLocal());
         }
         if (doTransfer) {

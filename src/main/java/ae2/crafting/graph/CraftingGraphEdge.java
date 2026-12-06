@@ -1,6 +1,7 @@
 package ae2.crafting.graph;
 
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.KeyAmounts;
 import org.jetbrains.annotations.Nullable;
 
 public final class CraftingGraphEdge {
@@ -8,6 +9,9 @@ public final class CraftingGraphEdge {
     private final long amountPerCraft;
     private final @Nullable CraftingGraphNode producer;
     private final boolean pseudoLane;
+    private long returnedPerCraft;
+    private long nativeAmountPerCraft;
+    private long extractionUnit = 1;
     private int ordinal = -1;
     private boolean cycleCut;
     private long seedDemand;
@@ -20,6 +24,7 @@ public final class CraftingGraphEdge {
                              @Nullable CraftingGraphNode producer, boolean pseudoLane) {
         this.inputKey = inputKey;
         this.amountPerCraft = amountPerCraft;
+        this.nativeAmountPerCraft = amountPerCraft;
         this.producer = producer;
         this.pseudoLane = pseudoLane;
     }
@@ -30,6 +35,28 @@ public final class CraftingGraphEdge {
 
     public long amountPerCraft() {
         return amountPerCraft;
+    }
+
+    public void setReturnedPerCraft(long amount) {
+        this.returnedPerCraft = Math.min(nativeAmountPerCraft, Math.max(0, amount));
+    }
+
+    public void setNativeAmountPerCraft(long amount) { this.nativeAmountPerCraft = amount; }
+
+    public void setExtractionUnit(long amount) { this.extractionUnit = amount; }
+
+    public long reusedForCrafts(long crafts) {
+        if (crafts <= 1 || returnedPerCraft == 0) return 0;
+        long reusable = KeyAmounts.multiply(inputKey, returnedPerCraft, crafts - 1);
+        return reusable - reusable % extractionUnit;
+    }
+
+    public long requiredForCrafts(long crafts) {
+        if (crafts <= 0) return 0;
+        long needed = KeyAmounts.add(inputKey, nativeAmountPerCraft,
+            KeyAmounts.multiply(inputKey, nativeAmountPerCraft - returnedPerCraft, crafts - 1));
+        long remainder = needed % extractionUnit;
+        return remainder == 0 ? needed : KeyAmounts.add(inputKey, needed, extractionUnit - remainder);
     }
 
     public @Nullable CraftingGraphNode producer() {

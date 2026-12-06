@@ -27,7 +27,7 @@ public class CraftingGraphNode {
     private final Kind kind;
     private final @Nullable String localReason;
     private final long outputPerCraft;
-    private final ObjectList<CraftingGraphEdge> inputs = new ObjectArrayList<>();
+    private final ObjectArrayList<CraftingGraphEdge> inputs = ObjectArrayList.wrap(new CraftingGraphEdge[0]);
     private final ObjectList<CraftingGraphNode> parents = new ObjectArrayList<>();
     private final List<CraftingGraphEdge> readOnlyInputs = ObjectLists.unmodifiable(inputs);
     private final List<CraftingGraphNode> readOnlyParents = ObjectLists.unmodifiable(parents);
@@ -35,6 +35,10 @@ public class CraftingGraphNode {
     private int ordinal = -1;
     private long demandAmount = 0;
     private long craftTimes = 0;
+    private long productionDemand;
+
+    public long getProductionDemand() { return productionDemand; }
+    public void setProductionDemand(long amount) { productionDemand = amount; }
     private @Nullable KeyCounter plannedBoundaryDemands;
     private int localComponentId = -1;
 
@@ -190,7 +194,12 @@ public class CraftingGraphNode {
     public void resetPlanningAmounts() {
         this.demandAmount = 0;
         this.craftTimes = 0;
-        for (var edge : inputs) edge.resetPlanning();
+        this.productionDemand = 0;
+        final var size = this.inputs.size();
+        final var array = inputs.elements();
+        for (int i = 0; i < size; i++) {
+            array[i].resetPlanning();
+        }
     }
 
     public int getLocalComponentId() {

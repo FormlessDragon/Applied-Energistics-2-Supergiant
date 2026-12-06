@@ -18,6 +18,8 @@
 
 package ae2.helpers.patternprovider;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.AECapabilities;
 import ae2.api.config.Actionable;
 import ae2.api.config.BlockingMode;
@@ -403,7 +405,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         }
 
         if (this.hasLastSuccessfulPatternHash
-            && this.patterns.stream().noneMatch(pattern -> getPatternHash(pattern) == this.lastSuccessfulPatternHash)) {
+            && CollectionLoops.noneMatch(this.patterns, pattern -> getPatternHash(pattern) == this.lastSuccessfulPatternHash)) {
             this.hasLastSuccessfulPatternHash = false;
         }
 
@@ -418,9 +420,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         if (!this.upgrades.isInstalled(AEItems.PSEUDO_CRAFTING_CARD.item())) {
             return this.patterns;
         }
-        return this.patterns.stream()
-                            .map(pattern -> pattern instanceof AEProcessingPattern ? PseudoPatternDetails.wrap(pattern) : pattern)
-                            .collect(ObjectArrayList.toList());
+        return CollectionLoops.map(this.patterns, pattern -> pattern instanceof AEProcessingPattern ? PseudoPatternDetails.wrap(pattern) : pattern);
     }
 
     @Override

@@ -34,6 +34,12 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 public interface IPatternDetails {
+    /**
+     * Opts into reuse of exact execution proofs. Inputs, outputs, validity and remainder keys must be
+     * immutable for this pattern instance and independent of world state or callback history.
+     */
+    default boolean supportsStaticExecution() { return false; }
+
     AEItemKey getDefinition();
 
     /** Whether the encoded definition may be copied. Existing implementations opt out by default. */

@@ -41,7 +41,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.function.Function;
-import java.util.stream.IntStream;
 
 @SuppressWarnings("deprecation")
 public class GlassBakedModel implements IBakedModel {
@@ -71,11 +70,12 @@ public class GlassBakedModel implements IBakedModel {
     }
 
     private static ResourceLocation[] generateTexturesFrame() {
-        return IntStream.range(1, 16)
-                        .mapToObj(Integer::toBinaryString)
-                        .map(s -> Strings.padStart(s, 4, '0'))
-                        .map(s -> new ResourceLocation("ae2:block/glass/quartz_glass_frame" + s))
-                        .toArray(ResourceLocation[]::new);
+        var textures = new ResourceLocation[15];
+        for (int i = 1; i < 16; i++) {
+            var suffix = Strings.padStart(Integer.toBinaryString(i), 4, '0');
+            textures[i - 1] = new ResourceLocation("ae2:block/glass/quartz_glass_frame" + suffix);
+        }
+        return textures;
     }
 
     private static byte[][][] generateOffsets() {

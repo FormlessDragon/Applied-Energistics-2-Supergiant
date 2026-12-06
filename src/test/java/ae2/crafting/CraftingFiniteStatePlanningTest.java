@@ -1,5 +1,9 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
+import ae2.util.IterationTestData;
+
 import ae2.api.networking.crafting.CalculationStrategy;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -9,13 +13,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static ae2.crafting.CraftingAdversarialFixtures.Fixture;
 import static ae2.crafting.CraftingAdversarialFixtures.Scenario;
@@ -33,14 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Every recipe conserves or decreases the total item count, so the search terminates without a depth cutoff.
  */
 class CraftingFiniteStatePlanningTest extends CraftingPlanningTestSupport {
-    static Stream<Arguments> cases() {
-        return IntStream.of(0, 10_000).boxed().flatMap(cache ->
-            IntStream.range(0, 16).mapToObj(seed -> Arguments.of(cache, seed)));
+    static List<Arguments> cases() {
+        return IterationTestData.cachedSeeds(16);
     }
 
-    static Stream<Arguments> splitCases() {
-        return IntStream.of(0, 10_000).boxed().flatMap(cache ->
-            IntStream.range(0, 8).mapToObj(seed -> Arguments.of(cache, seed)));
+    static List<Arguments> splitCases() {
+        return IterationTestData.cachedSeeds(8);
     }
 
     @ParameterizedTest(name = "split/join: memo={0}, seed={1}")
@@ -55,7 +54,7 @@ class CraftingFiniteStatePlanningTest extends CraftingPlanningTestSupport {
         var original = f.net.plan(f.key("result"), Math.max(1, oracle.maximum));
         var originalTree = tree(original);
         var savedTree = CraftingTreeAudit.wireData(originalTree);
-        assertAll(oracle.describe() + "\n" + f.describe(), IntStream.of(1, -1).mapToObj(direction -> (Executable) () -> {
+        assertAll(oracle.describe() + "\n" + f.describe(), IterationTestData.map(new int[]{1, -1}, direction -> (Executable) () -> {
             int priority = 0;
             for (var pattern : f.patterns.values()) f.net.priority(pattern, direction * ++priority);
             var exact = f.net.plan(f.key("result"), Math.max(1, oracle.maximum));
@@ -95,8 +94,7 @@ class CraftingFiniteStatePlanningTest extends CraftingPlanningTestSupport {
         var before = amounts(f.net.stock);
         String context = oracle.describe() + "\n" + f.describe();
         verifyWitness(network, oracle);
-        assertAll(context, IntStream.of(Math.max(1, oracle.maximum), oracle.maximum + 1, Math.max(1, oracle.maximum))
-            .mapToObj(request -> (Executable) () -> {
+        assertAll(context, IterationTestData.map(new int[]{Math.max(1, oracle.maximum), oracle.maximum + 1, Math.max(1, oracle.maximum)}, request -> (Executable) () -> {
                 var plan = f.net.plan(f.key("result"), request);
                 String actual = "request=" + request + ", missing=" + f.named(plan.missingItems())
                     + ", crafts=" + plan.patternTimes();
@@ -148,7 +146,7 @@ class CraftingFiniteStatePlanningTest extends CraftingPlanningTestSupport {
     private static void verifyWitness(Network network, Oracle oracle) {
         var f = network.fixture;
         new Scenario(f, "result", oracle.maximum,
-            oracle.witness.stream().map(name -> new Step(f.patterns.get(name), 1)).toList()).verifyWitness();
+            CollectionLoops.mapImmutable(oracle.witness, name -> new Step(f.patterns.get(name), 1))).verifyWitness();
     }
 
     @ParameterizedTest
@@ -228,13 +226,13 @@ class CraftingFiniteStatePlanningTest extends CraftingPlanningTestSupport {
     }
 
     private static void add(Fixture f, List<Recipe> recipes, String name, int[] inputs, int[] outputs) {
-        assertTrue(Arrays.stream(inputs).sum() >= Arrays.stream(outputs).sum(), "search must remain finite");
+        assertTrue(IterationTestData.sum(inputs) >= IterationTestData.sum(outputs), "search must remain finite");
         f.recipe(name, pairs(inputs), pairs(outputs));
         recipes.add(new Recipe(name, inputs, outputs));
     }
 
     private static Oracle search(Network network) {
-        var start = Arrays.stream(network.stock).boxed().toList();
+        var start = IterationTestData.boxed(network.stock);
         var seen = new HashMap<List<Integer>, Previous>();
         var pending = new ArrayDeque<List<Integer>>();
         seen.put(start, null);

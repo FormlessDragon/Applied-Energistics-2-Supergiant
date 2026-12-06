@@ -4,6 +4,8 @@
  */
 package ae2.items.tools.powered;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.config.Settings;
 import ae2.api.config.SortDir;
@@ -337,9 +339,7 @@ public class WirelessTerminalItem extends PoweredContainerItem implements IGuiIt
         @Override
         public boolean canLink(ItemStack stack) {
             if (stack.getItem() instanceof WirelessUniversalTerminalItem universalTerminal) {
-                return universalTerminal.getInstalledTerminalIds(stack)
-                                        .stream()
-                                        .anyMatch(id -> WirelessTerminalRegistry.definitionOfId(id) != null);
+                return CollectionLoops.anyMatch(universalTerminal.getInstalledTerminalIds(stack), id -> WirelessTerminalRegistry.definitionOfId(id) != null);
             }
             return stack.getItem() instanceof WirelessTerminalItem terminal
                 && WirelessTerminalRegistry.ofItem(terminal) != null;
