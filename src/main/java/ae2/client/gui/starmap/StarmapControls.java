@@ -14,6 +14,7 @@ import net.minecraft.client.resources.I18n;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.util.text.ITextComponent;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
@@ -78,7 +79,7 @@ public final class StarmapControls {
     private long noticeUntil;
 
     public StarmapControls(GuiStarmap screen, IntConsumer setFilter, Runnable toggleJei, Runnable setSearch,
-                          StarmapChart chart, BiConsumer<String, NBTTagCompound> send, Runnable closeEditor) {
+                           StarmapChart chart, BiConsumer<String, NBTTagCompound> send, Runnable closeEditor) {
         this.screen = screen;
         this.chart = chart;
         this.closeEditor = closeEditor;
@@ -133,6 +134,11 @@ public final class StarmapControls {
         }
         placeButtons();
         placePopup();
+    }
+
+    @NotNull
+    public AETextField[] getSearches() {
+        return searches;
     }
 
     private int centeredX(int logicalWidth) {

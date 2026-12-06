@@ -5,24 +5,24 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AmountFormat;
 import ae2.api.stacks.GenericStack;
-import ae2.container.me.starmap.StarmapSessionRows;
-import ae2.util.ListIteration;
-import ae2.starmap.StarmapWire;
 import ae2.client.gui.me.search.AEKeySearch;
+import ae2.container.me.starmap.StarmapSessionRows;
+import ae2.starmap.StarmapWire;
+import ae2.util.ListIteration;
 import com.google.common.hash.Hashing;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
-import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2IntLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Reference2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.nbt.NBTTagCompound;
@@ -30,17 +30,18 @@ import net.minecraft.nbt.NBTTagList;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
-import java.util.RandomAccess;
 import java.util.Locale;
+import java.util.RandomAccess;
+import java.util.StringJoiner;
 import java.util.UUID;
-import java.util.function.ToLongFunction;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Predicate;
+import java.util.function.ToLongFunction;
 
 public final class StarmapChart {
     private static final int BULK_ROWS = 32;
@@ -51,7 +52,7 @@ public final class StarmapChart {
     static final int INACTIVE = 3;
     private static final int PRODUCT = 4;
     private static final double MIN_ZOOM = .045;
-    private static final double MAX_ZOOM = 4;
+    private static final double MAX_ZOOM = 6;
     private static final long FOCUS_DURATION = 230_000_000L;
 
     private ReferenceLinkedOpenHashSet<Node> nodes = new ReferenceLinkedOpenHashSet<>();
@@ -478,7 +479,17 @@ public final class StarmapChart {
         var it = rows instanceof RandomAccess ? null : rows.iterator();
         for (int i = 0; i < rows.size() && work < threshold; i++) {
             var data = decoded.get(it == null ? rows.get(i) : it.next());
-            if (data != null) work += data.inputs.size();
+            if (data == null) continue;
+            work += data.inputs.size();
+            if (work >= threshold) return true;
+            var output = links.get(data.output.what());
+            Node anchor = output == null ? null : output.symbol;
+            for (var key : data.inputs) {
+                var input = links.get(key);
+                if (input == null) continue;
+                if (anchor != null && StarmapLayout.remoteLink(anchor, input.symbol, symbols.size())) return true;
+                if (anchor == null) anchor = input.symbol;
+            }
         }
         return work >= threshold;
     }
@@ -660,6 +671,19 @@ public final class StarmapChart {
         if (focus != null) focus = byId.get(focus.id);
         boolean repacked = (!newSymbols.isEmpty() || !oldSymbols.isEmpty())
             && layout.arrangeChanges(symbols, newSymbols, oldSymbols, smallSnapshot && symbols.size() <= 32);
+        var remote = new ReferenceLinkedOpenHashSet<Node>();
+        ListIteration.forEach(addedRows, row -> {
+            var node = rowNodes.get(row);
+            if (node == null || node.inactive()) return;
+            for (var key : node.inputs) {
+                var source = links.get(key);
+                if (source != null && StarmapLayout.remoteLink(node.group.symbol, source.symbol, symbols.size())) {
+                    remote.add(node.group.symbol);
+                    break;
+                }
+            }
+        });
+        repacked |= layout.repairRemoteLinks(symbols, remote);
         for (int i = 0, size = removed.size(); i < size; i++) {
             var node = (Node) removals[i];
             count(node, -1);
@@ -717,7 +741,7 @@ public final class StarmapChart {
     }
 
     private static String displayNames(Iterable<AEKey> keys) {
-        var names = new java.util.StringJoiner(", ");
+        var names = new StringJoiner(", ");
         for (var key : keys) names.add(key.getDisplayName().getUnformattedText());
         return names.toString();
     }
@@ -875,7 +899,7 @@ public final class StarmapChart {
     }
 
     private void compactMatches() {
-        var rows = new ReferenceOpenHashSet<Node>(matches);
+        var rows = new ReferenceOpenHashSet<>(matches);
         var visible = new ReferenceLinkedOpenHashSet<Node>();
         var edges = new ObjectLinkedOpenHashSet<Edge>();
         for (var result : matches) {
@@ -933,8 +957,8 @@ public final class StarmapChart {
             row.sort(Comparator.comparingDouble(n -> n.x));
             for (int j = 0; j < row.size(); j++) {
                 row.get(j).compactClearance = 67;
-                row.get(j).compactX = (j - (row.size() - 1) * .5 + ((i / columns) % 2) * .35) * 67;
-                row.get(j).compactY = (i / columns - ((ordered.size() - 1) / columns) * .5) * 68;
+                row.get(j).compactX = (j - (row.size() - 1) * .5 + (((double) i / columns) % 2) * .35) * 67;
+                row.get(j).compactY = ((double) i / columns - ((double) (ordered.size() - 1) / columns) * .5) * 68;
             }
         }
         projectionDirty = true;
@@ -948,7 +972,12 @@ public final class StarmapChart {
 
     void toggleSelected(Node n) {
         boolean deselect = true;
-        for (var row : n.group.rows) if (row.visible && !row.inactive() && !row.material() && !selection.contains(row.rowId)) deselect = false;
+        for (var row : n.group.rows) {
+            if (row.visible && !row.inactive() && !row.material() && !selection.contains(row.rowId)) {
+                deselect = false;
+                break;
+            }
+        }
         for (var row : n.group.rows) {
             if (!row.visible || row.inactive() || row.material()) continue;
             if (deselect) selection.remove(row.rowId);
@@ -1256,7 +1285,7 @@ public final class StarmapChart {
         n.screenY = height / 2d + y * k;
         double spacing = compact() ? n.compactClearance : n.clearance;
         double naturalScale = itemScale * (.62 + .38 * k);
-        float outerRadius = (float) Math.min(.37 * spacing * stride, Math.max(22, 17 * naturalScale + 11));
+        float outerRadius = (float) Math.clamp(17 * naturalScale + 11, 22, .37 * spacing * stride);
         n.outerRadius = outerRadius;
         n.starRadius = Math.min(10, outerRadius * .87f);
         n.markerScale = (float) Math.min(outerRadius * .88 / 17, naturalScale);

@@ -2,6 +2,7 @@ package ae2.client.gui.starmap;
 
 import ae2.api.stacks.GenericStack;
 import ae2.client.gui.Icon;
+import ae2.client.gui.me.common.TerminalGridInteraction;
 import ae2.container.AEBaseContainer;
 import ae2.container.SlotSemantics;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
@@ -14,6 +15,7 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.ClickType;
 import net.minecraft.inventory.Slot;
 import net.minecraft.util.math.MathHelper;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.awt.Rectangle;
@@ -34,6 +36,11 @@ public final class StarmapInventoryPanel extends GuiContainer {
     private final InventoryPlayer playerInventory;
     private final Rectangle area = new Rectangle();
     private boolean pressed;
+    private TerminalGridInteraction terminalInteraction;
+
+    void setTerminalInteraction(TerminalGridInteraction interaction) {
+        terminalInteraction = interaction;
+    }
 
     public StarmapInventoryPanel(AEBaseContainer container, InventoryPlayer inventory) {
         super(container);
@@ -80,7 +87,7 @@ public final class StarmapInventoryPanel extends GuiContainer {
     }
 
     @Override
-    protected @Nullable Slot getSlotAtPosition(int x, int y) {
+    protected Slot getSlotAtPosition(int x, int y) {
         if (area.isEmpty() || x < SLOT_X - 1 || x >= SLOT_X - 1 + 9 * PITCH) return null;
         int col = (x - SLOT_X + 1) / PITCH;
         for (int row = 0; row < 4; row++) {
@@ -91,6 +98,13 @@ public final class StarmapInventoryPanel extends GuiContainer {
             }
         }
         return null;
+    }
+
+    @Override
+    protected void handleMouseClick(@NotNull Slot slot, int slotId, int mouseButton, @NotNull ClickType type) {
+        if (terminalInteraction != null && terminalInteraction.handlePlayerInventoryPinShortcut(slot, mouseButton, type,
+            target -> super.handleMouseClick(target, target.slotNumber, mouseButton, ClickType.QUICK_MOVE))) return;
+        super.handleMouseClick(slot, slotId, mouseButton, type);
     }
 
     @Override

@@ -199,6 +199,10 @@ public class SearchHistoryDropdown {
         return false;
     }
 
+    public Rectangle getVisibleBounds() {
+        return enabled && open && !rows.isEmpty() ? getPopupBounds(lastGuiBounds) : new Rectangle();
+    }
+
     public void draw(Rectangle guiBounds, int mouseX, int mouseY) {
         if (!this.enabled || !this.field.getVisible()) {
             this.buttonHovered = false;

@@ -209,6 +209,10 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
         }
     }
 
+    public Rectangle getSearchHistoryBounds() {
+        return searchHistory == null ? new Rectangle() : searchHistory.getVisibleBounds();
+    }
+
     public void drawSearchHistory(Rectangle guiBounds, int mouseX, int mouseY) {
         if (this.searchHistory != null) {
             this.searchHistory.draw(guiBounds, mouseX, mouseY);
@@ -230,7 +234,7 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
     }
 
     @Override
-    public void setText(String text) {
+    public void setText(@NotNull String text) {
         super.setText(text);
         this.notifySearchHistoryEdited();
     }

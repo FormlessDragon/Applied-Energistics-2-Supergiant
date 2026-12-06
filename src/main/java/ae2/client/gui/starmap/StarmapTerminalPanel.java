@@ -1,6 +1,5 @@
 package ae2.client.gui.starmap;
 
-import ae2.api.behaviors.ContainerItemStrategies;
 import ae2.api.client.AEKeyRendering;
 import ae2.api.config.PinDisplayMode;
 import ae2.api.config.Settings;
@@ -10,9 +9,12 @@ import ae2.api.config.ViewItems;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
+import ae2.client.ActionKey;
 import ae2.client.Point;
+import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.me.common.Repo;
 import ae2.client.gui.me.common.RepoSlot;
+import ae2.client.gui.me.common.TerminalGridInteraction;
 import ae2.client.gui.me.common.TerminalGridRenderer;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.style.GuiStyleManager;
@@ -25,7 +27,10 @@ import ae2.core.AEConfig;
 import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.GuiText;
 import ae2.core.localization.Tooltips;
+import ae2.core.network.InitNetwork;
+import ae2.core.network.serverbound.InventoryActionPacket;
 import ae2.helpers.InventoryAction;
+import ae2.integration.abstraction.ItemListMod;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -33,12 +38,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.inventory.ClickType;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
 import java.awt.Rectangle;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /** Embedded ME terminal. Layout, drawing, and hit tests use native terminal pixels inside the starmap canvas. */
@@ -52,6 +59,8 @@ public final class StarmapTerminalPanel implements ISortSource {
     private final TerminalStyle terminal = style.getTerminalStyle();
     private final Scrollbar scrollbar = new Scrollbar(Scrollbar.BIG);
     private final Repo repo;
+    private static String rememberedSearch = "";
+    private final TerminalGridInteraction interaction;
     private final AETextField search;
     private final StarmapTerminalToolbar toolbar;
     private final ReferenceOpenHashSet<AEKeyType> keyTypes = new ReferenceOpenHashSet<>();
@@ -68,6 +77,11 @@ public final class StarmapTerminalPanel implements ISortSource {
         this.screen = screen;
         this.container = container;
         this.repo = new Repo(scrollbar, this);
+        this.interaction = new TerminalGridInteraction(container, repo, () -> visible && container.getLinkStatus().connected(),
+            () -> getSortDisplay() == ViewItems.CRAFTABLE, () -> {
+            repo.updateView();
+            updateScrollbar();
+        });
         repo.setRowSize(columns);
         repo.setUpdateViewListener(this::updateScrollbar);
         container.setClientRepo(repo);
@@ -76,10 +90,11 @@ public final class StarmapTerminalPanel implements ISortSource {
         var point = field.resolve(new Rectangle(bodyWidth, terminal.getHeader().getSrcHeight()));
         this.search = new AETextField(style, mc.fontRenderer, point.x(), point.y(), field.getWidth(), field.getHeight());
         search.setMaxStringLength(128);
+        search.setSearchHistoryEnabled(AEConfig.instance().isSearchHistoryEnabled());
         search.setPlaceholder(GuiText.SearchPlaceholder.getLocal());
         search.setTerminalSearchTooltip(GuiText.SearchTooltip);
         search.setResponder(this::setSearch);
-        this.toolbar = new StarmapTerminalToolbar(container, this::refresh,
+        this.toolbar = new StarmapTerminalToolbar(screen, container, this::refresh,
             style.getWidget("verticalToolbar").resolve(new Rectangle(bodyWidth, 0)));
         refresh();
     }
@@ -89,6 +104,8 @@ public final class StarmapTerminalPanel implements ISortSource {
         int start = -(int) Math.ceil(bodyWidth * (double) SCALE);
         x = Math.round(start + (width * .07f - start) * progress);
         y = Math.round(height * .43f - body().height * SCALE / 2f);
+        toolbar.setViewport(new Rectangle(StarmapViewport.panelCoordinate(-x), StarmapViewport.panelCoordinate(-y),
+            StarmapViewport.panelCoordinate(width), StarmapViewport.panelCoordinate(height)));
     }
 
     public void setVisible(boolean visible) {
@@ -97,11 +114,40 @@ public final class StarmapTerminalPanel implements ISortSource {
             closePopup();
             blur();
         }
+        boolean opening = !this.visible && visible;
         this.visible = visible;
+        if (opening) {
+            if (AEConfig.instance().isRememberLastSearch() || container.isReturnedFromSubScreen()) {
+                search.setText(rememberedSearch);
+                setSearch(rememberedSearch);
+            }
+            if (AEConfig.instance().isAutoFocusSearch() && !AEConfig.instance().isUseExternalSearch())
+                search.setFocused(true);
+        }
     }
 
     public void blur() {
+        rememberedSearch = search.getText();
         if (search.isFocused()) search.setFocused(false);
+    }
+
+    public boolean draggingPopup() {
+        return visible && toolbar.draggingPopup();
+    }
+
+    public boolean hasSettingPopup() {
+        return visible && toolbar.hasSettingPopup();
+    }
+
+    public void drawPopup(int mx, int my) {
+        if (!visible) return;
+        var mouse = local(mx, my);
+        GlStateManager.pushMatrix();
+        GlStateManager.translate(x, y, 0);
+        GlStateManager.scale(SCALE, SCALE, 1);
+        search.drawSearchHistory(new Rectangle(0, 0, bodyWidth, terminal.getScreenHeight(rows)), mouse.x(), mouse.y());
+        toolbar.drawPopup(mouse.x(), mouse.y());
+        GlStateManager.popMatrix();
     }
 
     public boolean closePopup() { return toolbar.closePopup(); }
@@ -112,6 +158,20 @@ public final class StarmapTerminalPanel implements ISortSource {
         if (!visible) return;
         repo.setPaused(AEConfig.instance().isTerminalDisplayFrozen() || GuiScreen.isShiftKeyDown());
         search.updateCursorCounter();
+        search.tickKeyRepeat();
+        boolean external = AEConfig.instance().isUseExternalSearch() && ItemListMod.isEnabled();
+        search.setVisible(!external);
+        if (external) {
+            if (search.isFocused()) search.setFocused(false);
+            String text = ItemListMod.getSearchText();
+            if (!Objects.equals(text, repo.getSearchString())) setSearch(text);
+        } else if (AEConfig.instance().isSyncWithExternalSearch() && ItemListMod.isEnabled()) {
+            if (search.isFocused()) ItemListMod.setSearchText(search.getText());
+            else if (ItemListMod.hasSearchFocus() && !Objects.equals(search.getText(), ItemListMod.getSearchText())) {
+                search.setText(ItemListMod.getSearchText());
+                setSearch(search.getText());
+            }
+        }
         scrollbar.tick();
     }
 
@@ -157,6 +217,7 @@ public final class StarmapTerminalPanel implements ISortSource {
     public Rectangle bounds() {
         if (!visible) return new Rectangle();
         Rectangle rect = body().union(toolbar.bounds());
+        if (!search.getSearchHistoryBounds().isEmpty()) rect.add(search.getSearchHistoryBounds());
         return StarmapViewport.panelBounds(x, y, rect);
     }
 
@@ -206,7 +267,8 @@ public final class StarmapTerminalPanel implements ISortSource {
     }
 
     private int slotAt(Point mouse) {
-        if (toolbar.contains(mouse.x(), mouse.y())) return -1;
+        if (toolbar.contains(mouse.x(), mouse.y()) || search.getSearchHistoryBounds().contains(mouse.x(), mouse.y()))
+            return -1;
         var start = terminal.getSlotPos(0, 0);
         int col = Math.floorDiv(mouse.x() - start.x() + 1, 18);
         int row = Math.floorDiv(mouse.y() - start.y() + 1, 18);
@@ -226,6 +288,31 @@ public final class StarmapTerminalPanel implements ISortSource {
         return entry == null || !container.getLinkStatus().connected() ? 0 : entry.storedAmount();
     }
 
+    public boolean searchInputAt(int mx, int my) {
+        var mouse = local(mx, my);
+        return visible && search.getVisible()
+            && (search.isMouseOver(mouse.x(), mouse.y()) || search.getSearchHistoryBounds().contains(mouse.x(), mouse.y()));
+    }
+
+    public boolean popupAt(int mx, int my) {
+        var mouse = local(mx, my);
+        return visible && toolbar.contains(mouse.x(), mouse.y());
+    }
+
+    public boolean clickSearchHistory(int mx, int my, int button) {
+        if (!visible || !search.getVisible()) return false;
+        var mouse = local(mx, my);
+        return search.onSearchHistoryMouseDown(mouse.x(), mouse.y(), button);
+    }
+
+    public boolean clickPopup(int mx, int my, int button) {
+        if (!visible) return false;
+        var mouse = local(mx, my);
+        if (!toolbar.click(mouse.x(), mouse.y(), button)) return false;
+        blur();
+        return true;
+    }
+
     public boolean click(int mx, int my, int button) {
         if (!visible) return false;
         var mouse = local(mx, my);
@@ -233,12 +320,18 @@ public final class StarmapTerminalPanel implements ISortSource {
             blur();
             return true;
         }
-        if (search.isMouseOver(mouse.x(), mouse.y())) {
+        if (search.getVisible() && search.isMouseOver(mouse.x(), mouse.y())) {
             if (button == 1) {
                 search.setText("");
                 setSearch("");
             }
-            search.mouseClicked(mouse.x(), mouse.y(), button);
+            var carried = container.getPlayerInventory().getItemStack();
+            if (!carried.isEmpty()) {
+                search.setText(AEBaseGui.getTextFieldInsertionText(carried, button));
+                setSearch(search.getText());
+                search.setFocused(true);
+                search.selectAll();
+            } else search.mouseClicked(mouse.x(), mouse.y(), button);
             return true;
         }
         blur();
@@ -253,41 +346,60 @@ public final class StarmapTerminalPanel implements ISortSource {
     }
 
     private void interact(int slot, int button) {
-        var displayed = repo.get(slot);
-        var entry = repo.resolveInteractionEntry(displayed);
-        if (displayed != null && entry == null) return;
-        var hand = container.getPlayerInventory().getItemStack();
-        boolean shift = GuiScreen.isShiftKeyDown();
-        long serial = entry == null ? -1 : entry.serial();
-        if (button == 0 && entry != null && !shift && hand.isEmpty() && TerminalGridRenderer.craftOnly(entry, getSortDisplay() == ViewItems.CRAFTABLE)) {
-            container.handleInteraction(serial, InventoryAction.AUTO_CRAFT);
-        } else if (button == 0 && entry != null && ContainerItemStrategies.isKeySupported(entry.what())) {
-            var action = !shift ? InventoryAction.FILL_ITEM : hand.isEmpty()
-                ? InventoryAction.FILL_ENTIRE_ITEM_MOVE_TO_PLAYER : InventoryAction.FILL_ENTIRE_ITEM;
-            container.handleInteraction(serial, action);
-        } else if (button == 1 && !hand.isEmpty() && canEmptyHeldItem()) {
-            container.handleInteraction(-1, shift ? InventoryAction.EMPTY_ENTIRE_ITEM : InventoryAction.EMPTY_ITEM);
-        } else if (entry == null && (hand.isEmpty() || shift)) {
-            return;
-        } else if (entry != null && Keyboard.isKeyDown(Keyboard.KEY_SPACE)) {
-            container.handleInteraction(serial, InventoryAction.MOVE_REGION);
-        } else if (button == 0) {
-            container.handleInteraction(serial, shift ? InventoryAction.SHIFT_CLICK : InventoryAction.PICKUP_OR_SET_DOWN);
-        } else if (button == 1) {
-            container.handleInteraction(serial, shift ? InventoryAction.PICKUP_SINGLE : InventoryAction.SPLIT_OR_PLACE_SINGLE);
-        } else if (button == 2 && entry != null) {
-            if (entry.craftable()) container.handleInteraction(serial, InventoryAction.AUTO_CRAFT);
-            else if (mc.player.capabilities.isCreativeMode) container.handleInteraction(serial, InventoryAction.CREATIVE_DUPLICATE);
-        }
+        var type = button == 2 ? ClickType.CLONE : GuiScreen.isShiftKeyDown() ? ClickType.QUICK_MOVE : ClickType.PICKUP;
+        interaction.handleRepoSlotMouseClick(slots.get(slot), button, type);
     }
 
-    private boolean canEmptyHeldItem() {
-        var empty = ContainerItemStrategies.getEmptyingAction(container.getPlayerInventory().getItemStack());
-        return empty != null && container.isKeyVisible(empty.what());
+    TerminalGridInteraction interactions() {
+        return interaction;
+    }
+
+    public List<Rectangle> pinAreas() {
+        var result = new ObjectArrayList<Rectangle>();
+        if (!visible || hasSettingPopup() || toolbar.draggingPopup()) return result;
+        for (var slot : slots)
+            if (slot.isEmptyUserPinSlot()) {
+                result.add(StarmapViewport.panelBounds(x, y, new Rectangle(slot.xPos, slot.yPos, 16, 16)));
+            }
+        return result;
+    }
+
+    public boolean acceptPin(int mx, int my, AEKey key) {
+        if (!visible || hasSettingPopup()) return false;
+        int index = slotAt(local(mx, my));
+        return index >= 0 && interaction.acceptManualPinGhost(key, slots.get(index));
+    }
+
+    public boolean canDragIngredient() {
+        return container.getPlayerInventory().getItemStack().isEmpty() && !GuiScreen.isShiftKeyDown()
+            && !GuiScreen.isCtrlKeyDown() && !Keyboard.isKeyDown(Keyboard.KEY_SPACE);
+    }
+
+    public boolean key(char typed, int keyCode, int mx, int my) {
+        if (!visible) return false;
+        if (typing()) return key(typed, keyCode);
+        if (hasSettingPopup()) return false;
+        int slot = slotAt(local(mx, my));
+        if (slot < 0 || !container.getLinkStatus().connected()) return false;
+        if (ActionKey.LOCATE_INGREDIENT_FLOW.isActiveAndMatches(keyCode)) {
+            var entry = slots.get(slot).getEntry();
+            if (entry != null) {
+                InitNetwork.sendToServer(new InventoryActionPacket(container.windowId,
+                    InventoryAction.LOCATE_ITEM_FLOW, container.inventorySlots.size(), entry.what()));
+                mc.displayGuiScreen(null);
+            }
+            return true;
+        }
+        if (mc.gameSettings.keyBindPickBlock.isActiveAndMatches(keyCode)) {
+            interact(slot, 2);
+            return true;
+        }
+        return false;
     }
 
     public boolean key(char typed, int keyCode) {
         if (!typing()) return false;
+        if (search.onSearchHistoryKey(keyCode)) return true;
         if (keyCode == Keyboard.KEY_ESCAPE || keyCode == Keyboard.KEY_RETURN) {
             blur();
             return true;
@@ -296,10 +408,23 @@ public final class StarmapTerminalPanel implements ISortSource {
     }
 
     public boolean drag(int mx, int my, int button) {
-        return visible && scrolling && scrollbar.onMouseDrag(local(mx, my), button);
+        if (!visible) return false;
+        var mouse = local(mx, my);
+        if (toolbar.drag(mouse, button)) return true;
+        if (search.isFocused() && button == 0) {
+            int offset = search.getLineScrollOffset();
+            int pixels = mouse.x() - search.getX();
+            int selection = offset + mc.fontRenderer.trimStringToWidth(search.getText().substring(offset),
+                Math.max(0, Math.min(pixels, search.getWidth()))).length();
+            if (pixels < 0) selection = Math.max(0, offset - 1);
+            else if (pixels > search.getWidth()) selection = Math.min(search.getText().length(), selection + 1);
+            search.setSelectionPos(selection);
+        }
+        return scrolling && scrollbar.onMouseDrag(mouse, button);
     }
 
     public void release(int mx, int my, int button) {
+        toolbar.release(local(mx, my), button);
         if (!scrolling || button != 0) return;
         scrollbar.onMouseUp(local(mx, my), button);
         scrolling = false;
@@ -329,8 +454,8 @@ public final class StarmapTerminalPanel implements ISortSource {
         if (!visible) return ObjectLists.emptyList();
         var mouse = local(mx, my);
         var buttonTip = toolbar.tooltip(mouse.x(), mouse.y());
-        if (!buttonTip.isEmpty()) return buttonTip;
-        if (search.isMouseOver(mouse.x(), mouse.y())) {
+        if (!buttonTip.isEmpty() || toolbar.hasSettingPopup()) return buttonTip;
+        if (search.getVisible() && search.isMouseOver(mouse.x(), mouse.y())) {
             return search.getTooltipMessage().stream().map(ITextComponent::getFormattedText).toList();
         }
         var key = ingredientAt(mx, my);

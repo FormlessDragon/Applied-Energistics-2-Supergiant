@@ -78,6 +78,7 @@ final class StarmapLayout {
         signature += positionHash(node);
     }
 
+    @SuppressWarnings("UnstableApiUsage")
     private static long positionHash(StarmapChart.Node node) {
         return Hashing.murmur3_128().newHasher().putInt(node.layoutName.hashCode()).putInt(node.id.kind())
             .putLong(Math.round(node.x * 1024)).putLong(Math.round(node.y * 1024)).hash().asLong();
@@ -151,7 +152,7 @@ final class StarmapLayout {
                 y = cy + radius * Math.sin(angle);
             }
             for (int step = 0; ; step++) {
-                double r = step == 0 ? 0 : ((step - 1) / 16 + 1) * (double) LINK_LENGTH;
+                double r = step == 0 ? 0 : ((double) (step - 1) / 16 + 1) * (double) LINK_LENGTH;
                 double angle = step * (Math.PI / 8) + node.layoutName.hashCode() * .01;
                 node.x = x + r * Math.cos(angle);
                 node.y = y + r * Math.sin(angle);
@@ -160,6 +161,19 @@ final class StarmapLayout {
             remember(node);
         }
         return false;
+    }
+
+    static boolean remoteLink(StarmapChart.Node a, StarmapChart.Node b, int nodes) {
+        double reach = Math.max(8 * LINK_LENGTH, 2d * SPACING * Math.sqrt(nodes));
+        return square(a.x - b.x) + square(a.y - b.y) > reach * reach;
+    }
+
+    private static int root(int[] parents, int i) {
+        while (parents[i] != i) {
+            parents[i] = parents[parents[i]];
+            i = parents[i];
+        }
+        return i;
     }
 
     void arrange(Collection<StarmapChart.Node> nodes) {
@@ -804,6 +818,7 @@ final class StarmapLayout {
         // Each sweep tests O((n + m)^2) geometric pairs on the client thread.
         if (n < 3 || !topology.checkCrossings()) return;
         for (int pass = 0; pass < 9; pass++) {
+            @SuppressWarnings("IntegerDivisionInFloatingPointContext")
             double step = (double) LINK_LENGTH / (1 << (pass / 2));
             for (int index = 0; index < n; index++) {
                 int i = pass % 2 == 0 ? index : n - 1 - index;
@@ -1041,6 +1056,189 @@ final class StarmapLayout {
         return true;
     }
 
+    private static void join(int[] parent, int[] sizes, int a, int b) {
+        a = root(parent, a);
+        b = root(parent, b);
+        if (a == b) return;
+        if (sizes[a] < sizes[b]) {
+            int swap = a;
+            a = b;
+            b = swap;
+        }
+        parent[b] = a;
+        sizes[a] += sizes[b];
+    }
+
+    static boolean compactRemoteGroups(long[] links, double[] x, double[] y) {
+        if (links.length == 0) return false;
+        double[] distances = new double[links.length];
+        double longest = 0;
+        for (int i = 0; i < links.length; i++) {
+            int a = (int) (links[i] >>> 32), b = (int) links[i];
+            distances[i] = Math.hypot(x[a] - x[b], y[a] - y[b]);
+            longest = Math.max(longest, distances[i]);
+        }
+        int n = x.length;
+        double normalReach = Math.max(8 * LINK_LENGTH, 2d * SPACING * Math.sqrt(n));
+        if (longest <= normalReach) return false;
+        Arrays.sort(distances);
+        double localReach = 4d * LINK_LENGTH;
+        double reach = Math.max(localReach, Math.min(2.5 * distances[distances.length / 2],
+            normalReach));
+        int[] parent = new int[n], sizes = new int[n];
+        for (int i = 0; i < n; i++) {
+            parent[i] = i;
+            sizes[i] = 1;
+        }
+        for (long link : links) {
+            int a = (int) (link >>> 32), b = (int) link;
+            if (square(x[a] - x[b]) + square(y[a] - y[b]) > reach * reach) continue;
+            join(parent, sizes, a, b);
+        }
+        var cells = new Long2IntOpenHashMap(n);
+        cells.defaultReturnValue(-1);
+        int[] spatialNext = new int[n];
+        for (int i = 0; i < n; i++) {
+            int col = (int) Math.floor(x[i] / localReach), row = (int) Math.floor(y[i] / localReach);
+            for (int u = col - 1; u <= col + 1; u++)
+                for (int v = row - 1; v <= row + 1; v++) {
+                    for (int j = cells.get(pair(u, v)); j >= 0; j = spatialNext[j]) {
+                        if (square(x[i] - x[j]) + square(y[i] - y[j]) <= localReach * localReach)
+                            join(parent, sizes, i, j);
+                    }
+                }
+            spatialNext[i] = cells.put(pair(col, row), i);
+        }
+        int core = root(parent, 0);
+        double[] cx = new double[n], cy = new double[n], radius = new double[n];
+        int[] members = new int[n], nextMember = new int[n];
+        Arrays.fill(members, -1);
+        for (int i = 0; i < n; i++) {
+            int group = root(parent, i);
+            cx[group] += x[i];
+            cy[group] += y[i];
+            nextMember[i] = members[group];
+            members[group] = i;
+            if (sizes[group] > sizes[core]) core = group;
+        }
+        for (int i = 0; i < n; i++)
+            if (members[i] >= 0) {
+                cx[i] /= sizes[i];
+                cy[i] /= sizes[i];
+            }
+        for (int i = 0; i < n; i++) {
+            int group = root(parent, i);
+            radius[group] = Math.max(radius[group], Math.hypot(x[i] - cx[group], y[i] - cy[group]));
+        }
+        var remote = new IntArrayList();
+        for (int group = 0; group < n; group++) {
+            if (members[group] < 0 || group == core) continue;
+            double limit = radius[core] + radius[group] + reach;
+            if (Math.hypot(cx[group] - cx[core], cy[group] - cy[core]) > limit) remote.add(group);
+        }
+        if (remote.isEmpty()) return false;
+        boolean[] moving = new boolean[n];
+        for (int group : remote) moving[group] = true;
+        int[] heads = new int[HashCommon.arraySize(n, .5f)], next = new int[n];
+        int mask = heads.length - 1;
+        for (int i = 0; i < n; i++) {
+            if (moving[root(parent, i)]) continue;
+            int bucket = (HashCommon.mix(Occupied.cell(x[i])) + Occupied.cell(y[i])) & mask;
+            next[i] = heads[bucket];
+            heads[bucket] = i + 1;
+        }
+        for (int group : remote) {
+            double direction = Math.atan2(cy[group] - cy[core], cx[group] - cx[core]);
+            double tx, ty;
+            for (int step = 0; ; step++) {
+                double angle = direction + (step % 32) * 2.399963229728653;
+                double distance = radius[core] + radius[group] + LINK_LENGTH + ((double) step / 32) * (double) LINK_LENGTH;
+                tx = cx[core] + Math.cos(angle) * distance - cx[group];
+                ty = cy[core] + Math.sin(angle) * distance - cy[group];
+                boolean room = true;
+                for (int i = members[group]; i >= 0; i = nextMember[i]) {
+                    if (!hasRoom(x, y, x[i] + tx, y[i] + ty, heads, next)) {
+                        room = false;
+                        break;
+                    }
+                }
+                if (room) break;
+            }
+            for (int i = members[group]; i >= 0; i = nextMember[i]) {
+                x[i] += tx;
+                y[i] += ty;
+                int bucket = (HashCommon.mix(Occupied.cell(x[i])) + Occupied.cell(y[i])) & mask;
+                next[i] = heads[bucket];
+                heads[bucket] = i + 1;
+            }
+        }
+        return true;
+    }
+
+    boolean repairRemoteLinks(Collection<StarmapChart.Node> nodes, Collection<StarmapChart.Node> remote) {
+        if (remote.isEmpty()) return false;
+        var checked = new ReferenceOpenHashSet<StarmapChart.Node>();
+        boolean changed = false;
+        for (var seed : remote) {
+            if (checked.contains(seed)) continue;
+            var component = new ObjectArrayList<StarmapChart.Node>();
+            component.add(seed);
+            checked.add(seed);
+            for (int cursor = 0; cursor < component.size(); cursor++) {
+                for (var other : component.get(cursor).adjacent.keySet()) {
+                    if (checked.add(other)) component.add(other);
+                }
+            }
+            component.sort(Comparator.comparing(n -> n.layoutName));
+            int n = component.size();
+            var rank = new Reference2IntOpenHashMap<StarmapChart.Node>(n);
+            double[] x = new double[n], y = new double[n];
+            for (int i = 0; i < n; i++) {
+                var node = component.get(i);
+                rank.put(node, i);
+                x[i] = node.x;
+                y[i] = node.y;
+            }
+            var edges = new LongArrayList();
+            for (int i = 0; i < n; i++) {
+                for (var other : component.get(i).adjacent.keySet()) {
+                    int j = rank.getInt(other);
+                    if (i < j) edges.add(pair(i, j));
+                }
+            }
+            if (!compactRemoteGroups(edges.toLongArray(), x, y)) continue;
+            var moving = new IntArrayList();
+            for (int i = 0; i < n; i++) if (component.get(i).x != x[i] || component.get(i).y != y[i]) moving.add(i);
+            double offsetX, offsetY;
+            for (int step = 0; ; step++) {
+                double distance = step == 0 ? 0 : ((double) (step - 1) / 16 + 1) * (double) LINK_LENGTH;
+                double angle = step * 2.399963229728653;
+                offsetX = distance * Math.cos(angle);
+                offsetY = distance * Math.sin(angle);
+                boolean room = true;
+                for (int k = 0; k < moving.size(); k++) {
+                    int i = moving.getInt(k);
+                    if (!occupied.hasRoom(x[i] + offsetX, y[i] + offsetY)) { room = false; break; }
+                }
+                if (room) break;
+            }
+            for (int k = 0; k < moving.size(); k++) {
+                var node = component.get(moving.getInt(k));
+                occupied.remove(node);
+                sumX -= node.x; sumY -= node.y;
+                signature -= positionHash(node);
+            }
+            for (int k = 0; k < moving.size(); k++) {
+                int i = moving.getInt(k);
+                var node = component.get(i);
+                node.x = x[i] + offsetX; node.y = y[i] + offsetY;
+                remember(node);
+            }
+            changed = true;
+        }
+        return changed;
+    }
+
     private Geometry solve(Topology topology) {
         int n = topology.nodes;
         double[] x = new double[n], y = new double[n];
@@ -1076,6 +1274,7 @@ final class StarmapLayout {
             }
             enforceSpacing(x, y, next);
         }
+        compactRemoteGroups(topology.links, x, y);
         double minX = x[0], minY = y[0], maxX = minX, maxY = minY;
         for (int i = 1; i < n; i++) {
             minX = Math.min(minX, x[i]); maxX = Math.max(maxX, x[i]);

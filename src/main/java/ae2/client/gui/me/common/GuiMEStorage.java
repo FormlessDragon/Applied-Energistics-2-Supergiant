@@ -27,7 +27,6 @@ import ae2.api.config.Settings;
 import ae2.api.config.SortDir;
 import ae2.api.config.SortOrder;
 import ae2.api.config.ViewItems;
-import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
@@ -127,6 +126,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
     private final boolean supportsViewCells;
     private final TerminalStyle terminalStyle;
     private final Scrollbar scrollbar;
+    private final TerminalGridInteraction gridInteraction;
     private final AETextField searchField;
     @Nullable
     private final TabButton craftingStatusButton;
@@ -156,6 +156,11 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         this.terminalStyle.validate();
         this.scrollbar = widgets.addScrollBar("scrollbar", Scrollbar.BIG);
         this.repo = new Repo(scrollbar, this);
+        this.gridInteraction = new TerminalGridInteraction(container, repo, this::canInteractWithRepo,
+            this::isViewOnlyCraftable, () -> {
+            repo.updateView();
+            updateScrollbar();
+        });
         this.repo.setRowSize(this.terminalStyle.getSlotsPerRow());
         this.repo.setTerminalRows(this.rows);
         this.repo.setEnabled(canInteractWithRepo());
@@ -613,7 +618,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         if (mouseButton == 2 && canInteractWithRepo()) {
             RepoSlot repoSlot = getRepoSlotAt(mouseX, mouseY);
             if (repoSlot != null && repoSlot.isCraftable()) {
-                handleGridInventoryEntryMouseClick(repoSlot.getEntry(), mouseButton, ClickType.CLONE);
+                gridInteraction.handleGridInventoryEntryMouseClick(repoSlot.getEntry(), mouseButton, ClickType.CLONE);
                 return;
             }
         }
@@ -625,7 +630,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
     protected void handleMouseClick(@Nullable Slot slot, int slotId, int mouseButton, @NotNull ClickType clickType) {
         if (slot instanceof RepoSlot repoSlot) {
             if (canInteractWithRepo()) {
-                handleRepoSlotMouseClick(repoSlot, mouseButton, clickType);
+                gridInteraction.handleRepoSlotMouseClick(repoSlot, mouseButton, clickType);
             }
             return;
         }
@@ -643,7 +648,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
 
         if (slot instanceof RepoSlot repoSlot) {
             if (canInteractWithRepo()) {
-                handleRepoSlotMouseClick(repoSlot, mouseButton, clickType);
+                gridInteraction.handleRepoSlotMouseClick(repoSlot, mouseButton, clickType);
             }
             return true;
         }
@@ -651,189 +656,13 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         return handlePlayerInventoryPinShortcut(slot, mouseButton, clickType);
     }
 
-    private boolean handleGridInventoryEntryPinShortcut(@Nullable GridInventoryEntry entry,
-                                                        boolean autoPinAfterAction) {
-        if (autoPinAfterAction
-            || entry == null
-            || entry.what() == null
-            || !isCtrlKeyDown()) {
-            return false;
-        }
-
-        AEKey key = entry.what();
-        if (PinnedKeys.isPlayerPinned(key)) {
-            toggleAutoPin(key);
-            return true;
-        }
-
-        if (!canAutoPinToCurrentPlayerCapacity(key)) {
-            return false;
-        }
-
-        autoPin(key);
-        return true;
-    }
-
-    private void handleRepoSlotMouseClick(RepoSlot repoSlot, int mouseButton, ClickType clickType) {
-        if (clickType == ClickType.PICKUP && repoSlot.isEmptyUserPinSlot()) {
-            if (manualPinCarriedStack(repoSlot.getUserPinSlotIndex(), mouseButton)) {
-                return;
-            }
-        }
-
-        handleGridInventoryEntryMouseClick(repoSlot.getEntry(), mouseButton, clickType);
-    }
-
     private boolean handlePlayerInventoryPinShortcut(@Nullable Slot slot, int mouseButton, ClickType clickType) {
-        if (!canInteractWithRepo()
-            || slot == null
-            || mouseButton != 0
-            || !isCtrlKeyDown()
-            || !isPlayerSideSlot(slot)
-            || !slot.getHasStack()) {
-            return false;
-        }
-
-        AEKey key = keyFromItemStack(slot.getStack());
-        if (key == null) {
-            return false;
-        }
-
-        boolean quickMove = clickType == ClickType.QUICK_MOVE || isShiftKeyDown();
-        if (quickMove) {
-            super.handleMouseClick(slot, slot.slotNumber, mouseButton, ClickType.QUICK_MOVE);
-            if (canAutoPinToCurrentPlayerCapacity(key)) {
-                autoPin(key);
-            }
-        } else if (clickType == ClickType.PICKUP) {
-            if (PinnedKeys.isPlayerPinned(key)) {
-                toggleAutoPin(key);
-                return true;
-            }
-            if (!canAutoPinToCurrentPlayerCapacity(key)) {
-                return false;
-            }
-            autoPin(key);
-        } else {
-            return false;
-        }
-        return true;
-    }
-
-    private void handleGridInventoryEntryMouseClick(@Nullable GridInventoryEntry entry, int mouseButton,
-                                                    ClickType clickType) {
-        if (!canInteractWithRepo()) {
-            return;
-        }
-
-        boolean autoPinAfterAction = shouldAutoPinAfterGridAction(entry, mouseButton, clickType);
-        if (mouseButton == 0
-            && clickType == ClickType.PICKUP
-            && handleGridInventoryEntryPinShortcut(entry, autoPinAfterAction)) {
-            return;
-        }
-
-        GridInventoryEntry displayed = entry;
-        entry = this.repo.resolveInteractionEntry(displayed);
-        if (displayed != null && displayed.what() != null && entry == null) {
-            return;
-        }
-
-        if (mouseButton == 0
-            && clickType == ClickType.PICKUP
-            && entry != null
-            && shouldCraftOnClick(entry)
-            && this.playerInventory.getItemStack().isEmpty()) {
-            this.container.handleInteraction(entry.serial(), InventoryAction.AUTO_CRAFT);
-            autoPinAfterGridAction(entry, autoPinAfterAction);
-            return;
-        }
-
-        if (mouseButton == 0 && entry != null && ContainerItemStrategies.isKeySupported(entry.what())) {
-            InventoryAction action = clickType != ClickType.QUICK_MOVE
-                ? InventoryAction.FILL_ITEM
-                : this.playerInventory.getItemStack().isEmpty() ? InventoryAction.FILL_ENTIRE_ITEM_MOVE_TO_PLAYER
-                : InventoryAction.FILL_ENTIRE_ITEM;
-            this.container.handleInteraction(entry.serial(), action);
-            autoPinAfterGridAction(entry, autoPinAfterAction);
-            return;
-        }
-
-        if (mouseButton == 1 && !this.playerInventory.getItemStack().isEmpty()) {
-            EmptyingAction emptyingAction = ContainerItemStrategies.getEmptyingAction(this.playerInventory.getItemStack());
-            if (emptyingAction != null && this.container.isKeyVisible(emptyingAction.what())) {
-                this.container.handleInteraction(-1,
-                    clickType == ClickType.QUICK_MOVE ? InventoryAction.EMPTY_ENTIRE_ITEM
-                        : InventoryAction.EMPTY_ITEM);
-                return;
-            }
-        }
-
-        if (entry == null) {
-            if (clickType == ClickType.PICKUP && !this.playerInventory.getItemStack().isEmpty()) {
-                this.container.handleInteraction(-1,
-                    mouseButton == 1 ? InventoryAction.SPLIT_OR_PLACE_SINGLE : InventoryAction.PICKUP_OR_SET_DOWN);
-            }
-            return;
-        }
-
-        if (Keyboard.isKeyDown(Keyboard.KEY_SPACE)) {
-            this.container.handleInteraction(entry.serial(), InventoryAction.MOVE_REGION);
-            autoPinAfterGridAction(entry, autoPinAfterAction);
-            return;
-        }
-
-        InventoryAction action = null;
-        switch (clickType) {
-            case PICKUP ->
-                action = mouseButton == 1 ? InventoryAction.SPLIT_OR_PLACE_SINGLE : InventoryAction.PICKUP_OR_SET_DOWN;
-            case QUICK_MOVE -> action = mouseButton == 1 ? InventoryAction.PICKUP_SINGLE : InventoryAction.SHIFT_CLICK;
-            case CLONE -> {
-                if (entry.craftable()) {
-                    this.container.handleInteraction(entry.serial(), InventoryAction.AUTO_CRAFT);
-                    autoPinAfterGridAction(entry, autoPinAfterAction);
-                    return;
-                }
-                if (this.mc.player.capabilities.isCreativeMode) {
-                    action = InventoryAction.CREATIVE_DUPLICATE;
-                }
-            }
-            default -> {
-            }
-        }
-
-        if (action != null) {
-            this.container.handleInteraction(entry.serial(), action);
-            autoPinAfterGridAction(entry, autoPinAfterAction);
-        }
-    }
-
-    private boolean shouldAutoPinAfterGridAction(@Nullable GridInventoryEntry entry, int mouseButton,
-                                                 ClickType clickType) {
-        return mouseButton == 0
-            && entry != null
-            && entry.what() != null
-            && isCtrlKeyDown()
-            && (isShiftKeyDown() || clickType == ClickType.QUICK_MOVE)
-            && canAutoPinToCurrentPlayerCapacity(entry.what());
-    }
-
-    private void autoPinAfterGridAction(GridInventoryEntry entry, boolean autoPinAfterAction) {
-        if (autoPinAfterAction) {
-            autoPin(entry.what());
-        }
-    }
-
-    private boolean manualPinCarriedStack(int slotIndex, int mouseButton) {
-        AEKey key = keyFromCarriedStackForManualPin(this.playerInventory.getItemStack(), mouseButton);
-        return key != null && manualPin(key, slotIndex);
+        return gridInteraction.handlePlayerInventoryPinShortcut(slot, mouseButton, clickType,
+            target -> super.handleMouseClick(target, target.slotNumber, mouseButton, ClickType.QUICK_MOVE));
     }
 
     public boolean acceptManualPinGhost(AEKey key, RepoSlot repoSlot) {
-        if (!canInteractWithRepo() || !repoSlot.isEmptyUserPinSlot()) {
-            return false;
-        }
-        return manualPin(key, repoSlot.getUserPinSlotIndex());
+        return gridInteraction.acceptManualPinGhost(key, repoSlot);
     }
 
     @Override
@@ -855,92 +684,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
     }
 
     public void acceptAutoPin(AEKey key) {
-        if (canInteractWithRepo()) {
-            autoPin(key);
-        }
-    }
-
-    private boolean manualPin(AEKey key, int slotIndex) {
-        if (slotIndex < 0 || slotIndex >= this.repo.getPlayerPinCapacity()) {
-            return false;
-        }
-        if (PinnedKeys.manualPin(key, slotIndex)) {
-            this.repo.updateView();
-            updateScrollbar();
-            return true;
-        }
-        return false;
-    }
-
-    private void toggleAutoPin(AEKey key) {
-        if (PinnedKeys.togglePlayerPin(key, getCurrentPlayerPinCapacity())) {
-            this.repo.updateView();
-            updateScrollbar();
-        }
-    }
-
-    private void autoPin(AEKey key) {
-        if (PinnedKeys.autoPin(key, getCurrentPlayerPinCapacity())) {
-            this.repo.updateView();
-            updateScrollbar();
-        }
-    }
-
-    private boolean canAutoPinToCurrentPlayerCapacity(AEKey key) {
-        if (PinnedKeys.isPlayerPinned(key)) {
-            return true;
-        }
-
-        int capacity = getCurrentPlayerPinCapacity();
-        if (capacity <= 0) {
-            return false;
-        }
-
-        int maxSlots = Math.min(capacity, PinnedKeys.MAX_PLAYER_PIN_ROWS * PinnedKeys.MAX_PINNED);
-        for (int slotIndex = 0; slotIndex < maxSlots; slotIndex++) {
-            if (PinnedKeys.getPlayerPinSlot(slotIndex) == null) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private int getCurrentPlayerPinCapacity() {
-        return Math.min(this.repo.getPlayerPinCapacity(), PinnedKeys.MAX_PLAYER_PIN_ROWS * PinnedKeys.MAX_PINNED);
-    }
-
-    @Nullable
-    private AEKey keyFromItemStack(ItemStack stack) {
-        GenericStack genericStack = GenericStack.unwrapItemStack(stack);
-        if (genericStack != null) {
-            return genericStack.what();
-        }
-        return AEItemKey.of(stack);
-    }
-
-    @Nullable
-    private AEKey keyFromCarriedStackForManualPin(ItemStack carried, int mouseButton) {
-        if (carried.isEmpty()) {
-            return null;
-        }
-
-        if (mouseButton == 1) {
-            EmptyingAction emptyingAction = ContainerItemStrategies.getEmptyingAction(carried);
-            if (emptyingAction != null && this.container.isKeyVisible(emptyingAction.what())) {
-                return emptyingAction.what();
-            }
-            return null;
-        }
-
-        if (mouseButton == 0) {
-            return keyFromItemStack(carried);
-        }
-
-        return null;
-    }
-
-    private boolean shouldCraftOnClick(GridInventoryEntry entry) {
-        return shouldTreatAsZeroAmountCraftable(entry);
+        gridInteraction.acceptAutoPin(key);
     }
 
     private boolean shouldTreatAsZeroAmountCraftable(GridInventoryEntry entry) {
@@ -1032,11 +776,11 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         if (hoveredSlot != null && isPlayerSideSlot(hoveredSlot) && hoveredSlot.getHasStack()) {
             ItemStack stack = hoveredSlot.getStack();
             List<String> tooltip = new ObjectArrayList<>(getItemToolTip(stack));
-            AEKey key = keyFromItemStack(stack);
+            AEKey key = gridInteraction.keyFromItemStack(stack);
             if (key != null && PinnedKeys.getPlayerPinRows() > 0) {
                 if (PinnedKeys.isPlayerPinned(key)) {
                     tooltip.add(muted(ButtonToolTips.PlayerPinUnpinShortcut.text()).getFormattedText());
-                } else if (canAutoPinToCurrentPlayerCapacity(key)) {
+                } else if (gridInteraction.canAutoPinToCurrentPlayerCapacity(key)) {
                     tooltip.add(muted(ButtonToolTips.PlayerPinPinShortcut.text()).getFormattedText());
                     tooltip.add(muted(ButtonToolTips.PlayerPinInsertAndPinShortcut.text()).getFormattedText());
                 }
@@ -1118,7 +862,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         if (canInteractWithRepo() && PinnedKeys.getPlayerPinRows() > 0) {
             if (inUserPinBar || PinnedKeys.isPlayerPinned(what)) {
                 tooltip.add(muted(ButtonToolTips.PlayerPinUnpinShortcut.text()));
-            } else if (canAutoPinToCurrentPlayerCapacity(what)) {
+            } else if (gridInteraction.canAutoPinToCurrentPlayerCapacity(what)) {
                 tooltip.add(muted(ButtonToolTips.PlayerPinPinShortcut.text()));
             }
         }

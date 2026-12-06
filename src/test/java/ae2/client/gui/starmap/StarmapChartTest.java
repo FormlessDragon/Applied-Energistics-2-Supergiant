@@ -7,6 +7,7 @@ import ae2.core.AEConfig;
 import ae2.core.network.StarmapWindowMessage;
 import ae2.starmap.StarmapGrid;
 import ae2.starmap.StarmapWire;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
@@ -26,8 +27,17 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StarmapChartTest {
     private static Field sideDelegate;
@@ -69,6 +79,10 @@ class StarmapChartTest {
         return tag;
     }
 
+    private static void addEdge(LongArrayList edges, int a, int b) {
+        edges.add((long) Math.min(a, b) << 32 | Integer.toUnsignedLong(Math.max(a, b)));
+    }
+
     @Test
     void delayedSearchMetadataRefreshesMatchesWithoutRebuildingTheGraph() {
         var source = row(Items.PAPER, Items.APPLE, false, Items.COAL);
@@ -90,7 +104,7 @@ class StarmapChartTest {
         assertFalse(data.hasKey("outputs"));
         var chart = new StarmapChart();
         chart.deferSearch();
-        chart.setRows(java.util.List.of(data));
+        chart.setRows(List.of(data));
         var anchor = chart.find(key(Items.PAPER), false);
         double x = anchor.geometry().x, y = anchor.geometry().y;
         chart.setSearch("diamond", "");
@@ -104,8 +118,8 @@ class StarmapChartTest {
         for (var key : new String[]{"searchInputs", "outputs", "providers"}) {
             if (info.hasKey(key)) data.setTag(key, info.getTag(key));
         }
-        assertEquals(0, chart.acceptSearch(java.util.List.of(data), 0, 0));
-        assertEquals(1, chart.acceptSearch(java.util.List.of(data), 0, Long.MAX_VALUE));
+        assertEquals(0, chart.acceptSearch(List.of(data), 0, 0));
+        assertEquals(1, chart.acceptSearch(List.of(data), 0, Long.MAX_VALUE));
         chart.finishSearch();
         assertEquals(1, chart.matchCount());
         assertSame(anchor, chart.find(key(Items.PAPER), false));
@@ -122,7 +136,7 @@ class StarmapChartTest {
         second.setInteger("id", -2);
         var chart = new StarmapChart();
         chart.setViewport(1536, 864);
-        chart.setRows(java.util.List.of(first, second));
+        chart.setRows(List.of(first, second));
         var live = chart.find(key(Items.PAPER), false);
         var draft = chart.find(key(Items.BOOK), true);
         assertSame(live.geometry(), draft.geometry());
@@ -149,11 +163,19 @@ class StarmapChartTest {
         assertTrue(draft.visible());
         assertEquals(1, draft.variantCount());
         chart.setSearch("", "");
-        chart.setRows(java.util.List.of(first));
+        chart.setRows(List.of(first));
         assertSame(live, chart.hit(live.screenX(), live.screenY()));
         assertNull(chart.findMaterial(key(Items.STICK)));
         assertEquals(1, live.geometry().adjacent.size());
         assertEquals(1, live.variantCount());
+    }
+
+    @Test
+    void distantEdgesRetainVisibleOpacity() {
+        float near = StarmapChart.ambientOpacity(0, 240);
+        float middle = StarmapChart.ambientOpacity(240 * 240, 240);
+        float distant = StarmapChart.ambientOpacity(1e12, 240);
+        assertTrue(near > middle && middle > distant && distant >= .30f);
     }
 
     @Test
@@ -170,7 +192,7 @@ class StarmapChartTest {
         other.appendTag(new net.minecraft.nbt.NBTTagString("Assembler"));
         second.setTag("providers", other);
         var chart = new StarmapChart();
-        chart.setRows(java.util.List.of(first, second));
+        chart.setRows(List.of(first, second));
         var node = chart.find(key(Items.PAPER), false);
         chart.setSearch("", "", "  fORgE  ");
         assertEquals(1, chart.matchCount());
@@ -186,7 +208,7 @@ class StarmapChartTest {
         double x = node.geometry().x, y = node.geometry().y;
         var renamed = first.copy();
         renamed.setTag("providers", other);
-        chart.applyChange(new StarmapSessionRows.Change(java.util.List.of(first), java.util.List.of(renamed)), Long.MAX_VALUE);
+        chart.applyChange(new StarmapSessionRows.Change(List.of(first), List.of(renamed)), Long.MAX_VALUE);
         assertEquals(0, chart.matchCount());
         assertEquals(x, chart.find(key(Items.PAPER), false).geometry().x);
         assertEquals(y, chart.find(key(Items.PAPER), false).geometry().y);
@@ -197,21 +219,13 @@ class StarmapChartTest {
     }
 
     @Test
-    void distantEdgesRetainVisibleOpacity() {
-        float near = StarmapChart.ambientOpacity(0, 240);
-        float middle = StarmapChart.ambientOpacity(240 * 240, 240);
-        float distant = StarmapChart.ambientOpacity(1e12, 240);
-        assertTrue(near > middle && middle > distant && distant >= .30f);
-    }
-
-    @Test
     void simultaneousEditsWithTheSameProductRetainTheirOwnPositions() {
         var chart = new StarmapChart();
         var first = row(Items.PAPER, Items.APPLE, false, Items.STICK);
         var second = row(Items.BOOK, Items.APPLE, false, Items.FEATHER);
         first.setInteger("id", 7);
         second.setInteger("id", 8);
-        chart.setRows(java.util.List.of(first, second));
+        chart.setRows(List.of(first, second));
         var a = chart.find(key(Items.PAPER), false);
         var b = chart.find(key(Items.BOOK), false);
         var nextA = row(Items.MAP, Items.APPLE, false, Items.STICK);
@@ -220,8 +234,8 @@ class StarmapChartTest {
         nextA.setInteger("layoutId", 7);
         nextB.setInteger("id", 10);
         nextB.setInteger("layoutId", 8);
-        chart.applyChange(new StarmapSessionRows.Change(java.util.List.of(first, second),
-            java.util.List.of(nextB, nextA)), Long.MAX_VALUE);
+        chart.applyChange(new StarmapSessionRows.Change(List.of(first, second),
+            List.of(nextB, nextA)), Long.MAX_VALUE);
         assertEquals(a.geometry().x, chart.find(key(Items.MAP), false).geometry().x);
         assertEquals(a.geometry().y, chart.find(key(Items.MAP), false).geometry().y);
         assertEquals(b.geometry().x, chart.find(key(Items.BREAD), false).geometry().x);
@@ -237,19 +251,19 @@ class StarmapChartTest {
         recipe.setInteger("id", 1);
         producer.setInteger("id", -1);
         unrelated.setInteger("id", 2);
-        chart.setRows(java.util.List.of(recipe));
+        chart.setRows(List.of(recipe));
         chart.setSearch("&coal", "");
         chart.toggleSearchMode();
         chart.selectVisible();
         assertTrue(chart.findMaterial(key(Items.COAL)).visible());
-        chart.setRows(java.util.List.of(recipe, unrelated));
+        chart.setRows(List.of(recipe, unrelated));
         assertFalse(chart.find(key(Items.MAP), false).visible());
         assertArrayEquals(new int[]{1}, chart.selectedIds());
-        chart.setRows(java.util.List.of(recipe, producer, unrelated));
+        chart.setRows(List.of(recipe, producer, unrelated));
         assertNull(chart.findMaterial(key(Items.COAL)));
         assertTrue(chart.find(key(Items.PAPER), true).visible());
         assertFalse(chart.findMaterial(key(Items.STICK)).visible());
-        chart.setRows(java.util.List.of(producer, unrelated));
+        chart.setRows(List.of(producer, unrelated));
         assertFalse(chart.find(key(Items.PAPER), true).visible());
         assertEquals(0, chart.selectionSize());
     }
@@ -263,7 +277,7 @@ class StarmapChartTest {
         a.setInteger("id", -1);
         b.setInteger("id", 7);
         c.setInteger("id", 8);
-        chart.setRows(java.util.List.of(a, b, c));
+        chart.setRows(List.of(a, b, c));
         var producer = chart.find(key(Items.PAPER), true);
         var apple = chart.find(key(Items.BOOK), false);
         var unrelated = chart.find(key(Items.MAP), false);
@@ -320,7 +334,7 @@ class StarmapChartTest {
         chart.setSearch("", key(Items.APPLE).getDisplayName().getUnformattedText());
         var draft = row(Items.BOOK, Items.APPLE, true, Items.COAL);
         assertTrue(chart.applyChange(new StarmapSessionRows.Change(
-            java.util.List.of(), java.util.List.of(draft)), Long.MAX_VALUE));
+            List.of(), List.of(draft)), Long.MAX_VALUE));
         var added = chart.find(key(Items.BOOK), true);
         assertEquals(1, material.geometry().adjacent.size());
         assertEquals(x, material.geometry().x);
@@ -329,7 +343,7 @@ class StarmapChartTest {
         assertSame(added, chart.matchAt(0));
         assertSame(added, chart.hit(added.screenX(), added.screenY()));
         assertTrue(chart.applyChange(new StarmapSessionRows.Change(
-            java.util.List.of(draft), java.util.List.of()), Long.MAX_VALUE));
+            List.of(draft), List.of()), Long.MAX_VALUE));
         assertFalse(material.visible());
         assertEquals(1, material.geometry().adjacent.size());
         assertEquals(0, chart.matchCount());
@@ -351,7 +365,7 @@ class StarmapChartTest {
         var anchor = chart.find(AEItemKey.fromTag(initial.getFirst().getCompoundTag("definition")), false);
         assertNotNull(anchor);
         double x = anchor.geometry().x, y = anchor.geometry().y;
-        var add = new StarmapSessionRows.Change(java.util.List.of(), batch);
+        var add = new StarmapSessionRows.Change(List.of(), batch);
         for (int i = 0; i < batch.size(); i++) assertFalse(chart.applyChange(add, 0));
         assertFalse(chart.applyChange(add, 0));
         assertEquals(5000, chart.count(0));
@@ -369,36 +383,13 @@ class StarmapChartTest {
         assertEquals(5064, chart.count(0));
         assertTrue(chart.applyChange(retire, System.nanoTime() + 5_000_000_000L));
         assertEquals(5000, chart.count(0));
-        var remove = new StarmapSessionRows.Change(inactive, java.util.List.of());
+        var remove = new StarmapSessionRows.Change(inactive, List.of());
         assertFalse(chart.applyChange(remove, 0));
         assertTrue(chart.applyChange(remove, System.nanoTime() + 5_000_000_000L));
         assertEquals(5000, chart.count(0));
         assertSame(anchor, chart.find(anchor.definition(), false));
         assertEquals(x, anchor.geometry().x);
         assertEquals(y, anchor.geometry().y);
-    }
-
-    @Test
-    void inactivePatternKeepsItsPositionWhenAnotherRecipeMakesTheSameItem() {
-        var first = row(Items.PAPER, Items.STICK, false, Items.COAL);
-        var second = row(Items.BOOK, Items.STICK, false, Items.IRON_INGOT);
-        var chart = new StarmapChart();
-        chart.setViewport(1536, 864);
-        chart.setRows(java.util.List.of(first, second));
-        var original = chart.find(key(Items.PAPER), false);
-        var survivor = chart.find(key(Items.BOOK), false);
-        double x = original.screenX(), y = original.screenY();
-        var inactive = first.copy();
-        inactive.setBoolean("inactive", true);
-        chart.setRows(java.util.List.of(inactive, second));
-        assertNull(chart.find(key(Items.PAPER), false));
-        assertSame(survivor, chart.find(key(Items.BOOK), false));
-        assertSame(survivor, chart.hit(x, y));
-        chart.setFilter(2);
-        assertSame(survivor, chart.hit(x, y));
-        chart.setFilter(0);
-        chart.setRows(java.util.List.of(first, second));
-        assertEquals(2, chart.hit(x, y).variantCount());
     }
 
     @Test
@@ -466,17 +457,26 @@ class StarmapChartTest {
     }
 
     @Test
-    void cachedEmptyOutputListsKeepEachRecipesPrimaryProductAndQuantity() {
-        var apple = row(Items.PAPER, Items.APPLE, false, Items.COAL);
-        var bread = row(Items.BOOK, Items.BREAD, false, Items.COAL);
-        var secondApple = row(Items.MAP, Items.APPLE, false, Items.COAL);
-        secondApple.getCompoundTag("output").setLong(GenericStack.AMOUNT_FIELD, 11);
+    void inactivePatternKeepsItsPositionWhenAnotherRecipeMakesTheSameItem() {
+        var first = row(Items.PAPER, Items.STICK, false, Items.COAL);
+        var second = row(Items.BOOK, Items.STICK, false, Items.IRON_INGOT);
         var chart = new StarmapChart();
-        chart.setRows(java.util.List.of(apple, bread, secondApple));
-        assertEquals(key(Items.BREAD).getDisplayName().getUnformattedText(), chart.find(key(Items.BOOK), false).products());
-        assertEquals(key(Items.APPLE).getDisplayName().getUnformattedText(), chart.find(key(Items.MAP), false).products());
-        assertEquals(3, chart.find(key(Items.PAPER), false).amount());
-        assertEquals(11, chart.find(key(Items.MAP), false).amount());
+        chart.setViewport(1536, 864);
+        chart.setRows(List.of(first, second));
+        var original = chart.find(key(Items.PAPER), false);
+        var survivor = chart.find(key(Items.BOOK), false);
+        double x = original.screenX(), y = original.screenY();
+        var inactive = first.copy();
+        inactive.setBoolean("inactive", true);
+        chart.setRows(List.of(inactive, second));
+        assertNull(chart.find(key(Items.PAPER), false));
+        assertSame(survivor, chart.find(key(Items.BOOK), false));
+        assertSame(survivor, chart.hit(x, y));
+        chart.setFilter(2);
+        assertSame(survivor, chart.hit(x, y));
+        chart.setFilter(0);
+        chart.setRows(List.of(first, second));
+        assertEquals(2, chart.hit(x, y).variantCount());
     }
 
     @Test
@@ -565,53 +565,17 @@ class StarmapChartTest {
     }
 
     @Test
-    @org.junit.jupiter.api.Timeout(120)
-    void pagedTenThousandPatternGraphBuildsOnceAndResolvesLazyDefinitions() throws InterruptedException {
-        var rows = new ObjectArrayList<NBTTagCompound>();
-        for (int i = 0; i < 10_000; i++) {
-            var recipe = row(Items.PAPER, Items.APPLE, false, Items.APPLE, Items.APPLE, Items.COAL);
-            recipe.setInteger("id", i + 1);
-            recipe.getCompoundTag("definition").setShort("Damage", (short) i);
-            recipe.setUniqueId("ref", StarmapWire.reference(recipe.getCompoundTag("definition")));
-            recipe.getCompoundTag("output").setShort("Damage", (short) i);
-            recipe.getTagList("inputs", 10).getCompoundTagAt(0).setShort("Damage", (short) (i / 3));
-            recipe.getTagList("inputs", 10).getCompoundTagAt(1).setShort("Damage", (short) Math.max(0, i - 1));
-            rows.add(recipe);
-        }
+    void cachedEmptyOutputListsKeepEachRecipesPrimaryProductAndQuantity() {
+        var apple = row(Items.PAPER, Items.APPLE, false, Items.COAL);
+        var bread = row(Items.BOOK, Items.BREAD, false, Items.COAL);
+        var secondApple = row(Items.MAP, Items.APPLE, false, Items.COAL);
+        secondApple.getCompoundTag("output").setLong(GenericStack.AMOUNT_FIELD, 11);
         var chart = new StarmapChart();
-        chart.setViewport(1536, 864);
-        var assembler = new StarmapWindowMessage.Assembler(true);
-        var pages = StarmapGrid.batch(rows);
-        var begin = new NBTTagCompound();
-        begin.setInteger("batch", 1);
-        begin.setInteger("pages", pages.size());
-        begin.setInteger("count", rows.size());
-        var batch = new StarmapWire.Batch(begin);
-        var end = new NBTTagCompound();
-        end.setString("event", "end");
-        end.setInteger("batch", 1);
-        for (int i = 0; i < pages.size(); i++) {
-            var message = new NBTTagCompound();
-            message.setInteger("page", i);
-            message.setInteger("batch", 1);
-            StarmapWire.writePage(message, pages.get(i));
-            StarmapWindowMessage.send(1, message, frame -> {
-                var assembled = assembler.accept(frame);
-                if (assembled != null) batch.accept(assembled);
-            });
-            assertEquals(0, chart.count(0));
-            assertFalse(batch.complete(message));
-            assertEquals(i + 1 == pages.size(), batch.complete(end));
-        }
-        assertTrue(batch.complete(end));
-        var change = new StarmapSessionRows.Change(java.util.List.of(), batch.rows());
-        while (!chart.applyChange(change, System.nanoTime() + 3_000_000)) Thread.sleep(1);
-        assertEquals(10_000, chart.count(0));
-        var key = AEItemKey.fromTag(rows.getFirst().getCompoundTag("definition"));
-        var restored = chart.find(key, false);
-        assertEquals(key, restored.definition());
-        var last = AEItemKey.fromTag(rows.getLast().getCompoundTag("definition"));
-        assertEquals(last, chart.find(last, false).definition());
+        chart.setRows(List.of(apple, bread, secondApple));
+        assertEquals(key(Items.BREAD).getDisplayName().getUnformattedText(), chart.find(key(Items.BOOK), false).products());
+        assertEquals(key(Items.APPLE).getDisplayName().getUnformattedText(), chart.find(key(Items.MAP), false).products());
+        assertEquals(3, chart.find(key(Items.PAPER), false).amount());
+        assertEquals(11, chart.find(key(Items.MAP), false).amount());
     }
 
     @Test
@@ -651,10 +615,203 @@ class StarmapChartTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(120)
+    void pagedTenThousandPatternGraphBuildsOnceAndResolvesLazyDefinitions() throws InterruptedException {
+        var rows = new ObjectArrayList<NBTTagCompound>();
+        for (int i = 0; i < 10_000; i++) {
+            var recipe = row(Items.PAPER, Items.APPLE, false, Items.APPLE, Items.APPLE, Items.COAL);
+            recipe.setInteger("id", i + 1);
+            recipe.getCompoundTag("definition").setShort("Damage", (short) i);
+            recipe.setUniqueId("ref", StarmapWire.reference(recipe.getCompoundTag("definition")));
+            recipe.getCompoundTag("output").setShort("Damage", (short) i);
+            recipe.getTagList("inputs", 10).getCompoundTagAt(0).setShort("Damage", (short) (i / 3));
+            recipe.getTagList("inputs", 10).getCompoundTagAt(1).setShort("Damage", (short) Math.max(0, i - 1));
+            rows.add(recipe);
+        }
+        var chart = new StarmapChart();
+        chart.setViewport(1536, 864);
+        var assembler = new StarmapWindowMessage.Assembler(true);
+        var pages = StarmapGrid.batch(rows);
+        var begin = new NBTTagCompound();
+        begin.setInteger("batch", 1);
+        begin.setInteger("pages", pages.size());
+        begin.setInteger("count", rows.size());
+        var batch = new StarmapWire.Batch(begin);
+        var end = new NBTTagCompound();
+        end.setString("event", "end");
+        end.setInteger("batch", 1);
+        for (int i = 0; i < pages.size(); i++) {
+            var message = new NBTTagCompound();
+            message.setInteger("page", i);
+            message.setInteger("batch", 1);
+            StarmapWire.writePage(message, pages.get(i));
+            StarmapWindowMessage.send(1, message, frame -> {
+                var assembled = assembler.accept(frame);
+                if (assembled != null) batch.accept(assembled);
+            });
+            assertEquals(0, chart.count(0));
+            assertFalse(batch.complete(message));
+            assertEquals(i + 1 == pages.size(), batch.complete(end));
+        }
+        assertTrue(batch.complete(end));
+        var change = new StarmapSessionRows.Change(List.of(), batch.rows());
+        while (!chart.applyChange(change, System.nanoTime() + 3_000_000)) Thread.sleep(1);
+        assertEquals(10_000, chart.count(0));
+        var key = AEItemKey.fromTag(rows.getFirst().getCompoundTag("definition"));
+        var restored = chart.find(key, false);
+        assertEquals(key, restored.definition());
+        var last = AEItemKey.fromTag(rows.getLast().getCompoundTag("definition"));
+        assertEquals(last, chart.find(last, false).definition());
+    }
+
+    @Test
+    void remoteGroupCompactionIsIndependentOfNodeEnumeration() {
+        int n = 34;
+        var edges = new LongArrayList();
+        double[][] expected = new double[n][2];
+        for (boolean reverse : new boolean[]{false, true}) {
+            double[] x = new double[n], y = new double[n];
+            for (int i = 0; i < n; i++) {
+                int index = reverse ? n - 1 - i : i;
+                int local = i < 25 ? i : i - 25, width = i < 25 ? 5 : 3;
+                x[index] = local % width * 60 + (i < 25 ? 0 : 10_000);
+                y[index] = local / width * 60;
+            }
+            edges.clear();
+            for (int i = 0; i < n; i++) {
+                int local = i < 25 ? i : i - 25, width = i < 25 ? 5 : 3;
+                if (local % width != 0) addEdge(edges, reverse ? n - 1 - i : i, reverse ? n - i : i - 1);
+                if (local >= width) addEdge(edges, reverse ? n - 1 - i : i, reverse ? n - 1 - i + width : i - width);
+            }
+            addEdge(edges, reverse ? n - 1 : 0, reverse ? n - 26 : 25);
+            assertTrue(StarmapLayout.compactRemoteGroups(edges.toLongArray(), x, y));
+            for (int i = 0; i < n; i++) {
+                int index = reverse ? n - 1 - i : i;
+                if (!reverse) {
+                    expected[i][0] = x[index];
+                    expected[i][1] = y[index];
+                } else {
+                    assertEquals(expected[i][0], x[index], .00001);
+                    assertEquals(expected[i][1], y[index], .00001);
+                }
+                if (i < 25) {
+                    assertEquals(i % 5 * 60, x[index]);
+                    assertEquals(i / 5 * 60, y[index]);
+                } else assertTrue(Math.hypot(x[index] - 120, y[index] - 120) < 600);
+                for (int j = 0; j < index; j++) assertTrue(Math.hypot(x[index] - x[j], y[index] - y[j]) >= 47.999);
+            }
+            assertFalse(StarmapLayout.compactRemoteGroups(edges.toLongArray(), x, y));
+        }
+    }
+
+    @Test
+    void joiningAFormerlySeparateCloudMovesOnlyTheRemoteBranch() throws ReflectiveOperationException, InterruptedException {
+        for (boolean reverse : new boolean[]{false, true}) {
+            var rows = new ObjectArrayList<NBTTagCompound>();
+            for (int i = 0; i < 400; i++) {
+                var recipe = row(Items.PAPER, Items.APPLE, false, Items.COAL);
+                recipe.getCompoundTag("definition").setShort("Damage", (short) i);
+                recipe.getCompoundTag("output").setShort("Damage", (short) i);
+                recipe.setInteger("id", i + 1);
+                rows.add(recipe);
+            }
+            var branch = new ObjectArrayList<NBTTagCompound>();
+            for (int i = 0; i < 12; i++) {
+                var recipe = row(Items.BOOK, Items.BREAD, false, Items.STRING);
+                recipe.getCompoundTag("definition").setShort("Damage", (short) i);
+                recipe.getCompoundTag("output").setShort("Damage", (short) i);
+                recipe.setInteger("id", 401 + i);
+                branch.add(recipe);
+            }
+            var chart = new StarmapChart();
+            var all = new ObjectArrayList<>(rows);
+            all.addAll(branch);
+            all.add(row(Items.MAP, Items.EMERALD, false));
+            chart.setRows(reverse ? all.reversed() : all);
+            var symbols = new ObjectArrayList<StarmapChart.Node>();
+            var original = new double[rows.size()][2];
+            for (int i = 0; i < rows.size(); i++) {
+                var node = chart.find(AEItemKey.fromTag(rows.get(i).getCompoundTag("definition")), false).geometry();
+                symbols.add(node);
+                original[i][0] = node.x;
+                original[i][1] = node.y;
+            }
+            var coal = chart.findMaterial(key(Items.COAL)).geometry();
+            symbols.add(coal);
+            var branchNodes = new ObjectArrayList<StarmapChart.Node>();
+            for (var recipe : branch) {
+                branchNodes.add(chart.find(AEItemKey.fromTag(recipe.getCompoundTag("definition")), false).geometry());
+            }
+            branchNodes.add(chart.findMaterial(key(Items.STRING)).geometry());
+            for (var node : branchNodes) {
+                node.x += reverse ? -15_000 : 15_000;
+                node.y += 8000;
+                symbols.add(node);
+            }
+            double cx = 0, cy = 0, bx = 0, by = 0;
+            int coreSize = rows.size() + 1;
+            for (int i = 0; i < coreSize; i++) { cx += symbols.get(i).x; cy += symbols.get(i).y; }
+            cx /= coreSize; cy /= coreSize;
+            for (var node : branchNodes) { bx += node.x; by += node.y; }
+            bx /= branchNodes.size(); by /= branchNodes.size();
+            double coreRadius = 0, branchRadius = 0;
+            for (int i = 0; i < coreSize; i++) coreRadius = Math.max(coreRadius, Math.hypot(symbols.get(i).x - cx, symbols.get(i).y - cy));
+            for (var node : branchNodes) branchRadius = Math.max(branchRadius, Math.hypot(node.x - bx, node.y - by));
+            double angle = Math.atan2(by - cy, bx - cx), distance = coreRadius + branchRadius + 62;
+            var island = chart.find(key(Items.MAP), false).geometry();
+            island.x = cx + Math.cos(angle) * distance + branchNodes.getFirst().x - bx;
+            island.y = cy + Math.sin(angle) * distance + branchNodes.getFirst().y - by;
+            double islandX = island.x, islandY = island.y;
+            symbols.add(island);
+            var field = StarmapChart.class.getDeclaredField("layout");
+            field.setAccessible(true);
+            ((StarmapLayout) field.get(chart)).remember(symbols);
+            var before = new double[branchNodes.size()][2];
+            for (int i = 0; i < branchNodes.size(); i++) {
+                before[i][0] = branchNodes.get(i).x;
+                before[i][1] = branchNodes.get(i).y;
+            }
+            var changed = branch.getFirst().copy();
+            changed.getTagList("inputs", 10).appendTag(key(Items.COAL).toTagGeneric());
+            var change = new StarmapSessionRows.Change(List.of(branch.getFirst()), List.of(changed));
+            if (reverse) {
+                while (!chart.applyChange(change, System.nanoTime() + 3_000_000)) Thread.sleep(1);
+            } else assertTrue(chart.applyChange(change, Long.MAX_VALUE));
+            for (int i = 0; i < rows.size(); i++) {
+                symbols.set(i, chart.find(AEItemKey.fromTag(rows.get(i).getCompoundTag("definition")), false).geometry());
+            }
+            symbols.set(rows.size(), chart.findMaterial(key(Items.COAL)).geometry());
+            for (int i = 0; i < branch.size(); i++) {
+                branchNodes.set(i, chart.find(AEItemKey.fromTag(branch.get(i).getCompoundTag("definition")), false).geometry());
+            }
+            branchNodes.set(branch.size(), chart.findMaterial(key(Items.STRING)).geometry());
+            for (int i = 0; i < branchNodes.size(); i++) symbols.set(rows.size() + 1 + i, branchNodes.get(i));
+            island = chart.find(key(Items.MAP), false).geometry();
+            symbols.set(symbols.size() - 1, island);
+            assertEquals(islandX, island.x);
+            assertEquals(islandY, island.y);
+            double tx = branchNodes.getFirst().x - before[0][0], ty = branchNodes.getFirst().y - before[0][1];
+            assertTrue(Math.hypot(tx, ty) > 10_000);
+            for (int i = 0; i < branchNodes.size(); i++) {
+                assertEquals(tx, branchNodes.get(i).x - before[i][0], .00001);
+                assertEquals(ty, branchNodes.get(i).y - before[i][1], .00001);
+            }
+            for (int i = 0; i < rows.size(); i++) {
+                assertEquals(original[i][0], symbols.get(i).x);
+                assertEquals(original[i][1], symbols.get(i).y);
+            }
+            for (int i = 0; i < symbols.size(); i++)
+                for (int j = 0; j < i; j++) {
+                    assertTrue(Math.hypot(symbols.get(i).x - symbols.get(j).x, symbols.get(i).y - symbols.get(j).y) >= 47.999);
+                }
+        }
+    }
+
+    @Test
     void attachingLargeRecipeNetworkKeepsExistingCoordinatesAndReservesSpaceForEveryAddition() {
         var anchor = row(Items.BOOK, Items.APPLE, false, Items.COAL);
         var chart = new StarmapChart();
-        chart.setRows(java.util.List.of(anchor));
+        chart.setRows(List.of(anchor));
         var first = chart.find(key(Items.BOOK), false);
         var coal = chart.findMaterial(key(Items.COAL));
         double x = first.geometry().x, y = first.geometry().y, cx = coal.geometry().x, cy = coal.geometry().y;
@@ -665,12 +822,12 @@ class StarmapChartTest {
             recipe.getCompoundTag("output").setShort("Damage", (short) i);
             additions.add(recipe);
         }
-        assertTrue(chart.applyChange(new StarmapSessionRows.Change(java.util.List.of(), additions), Long.MAX_VALUE));
+        assertTrue(chart.applyChange(new StarmapSessionRows.Change(List.of(), additions), Long.MAX_VALUE));
         assertEquals(x, first.geometry().x);
         assertEquals(y, first.geometry().y);
         assertEquals(cx, coal.geometry().x);
         assertEquals(cy, coal.geometry().y);
-        var checked = new ObjectArrayList<>(java.util.List.of(first, coal));
+        var checked = new ObjectArrayList<>(List.of(first, coal));
         for (var row : additions) {
             var node = chart.find(AEItemKey.fromTag(row.getCompoundTag("definition")), false);
             for (var other : checked) assertTrue(Math.hypot(node.geometry().x - other.geometry().x, node.geometry().y - other.geometry().y) >= 47.999);
@@ -682,7 +839,7 @@ class StarmapChartTest {
     void workspaceUsesMapCoordinatesWithoutAddingAPattern() {
         var chart = new StarmapChart();
         chart.setViewport(1536, 864);
-        chart.setRows(java.util.List.of(row(Items.PAPER, Items.STICK, false)));
+        chart.setRows(List.of(row(Items.PAPER, Items.STICK, false)));
         var node = chart.find(key(Items.PAPER), false);
         var anchor = chart.pointAt(node.screenX(), node.screenY());
         assertEquals(node.geometry().x, anchor.x(), .001);
@@ -702,7 +859,7 @@ class StarmapChartTest {
         var first = row(Items.PAPER, Items.APPLE, false, Items.STICK);
         var chart = new StarmapChart();
         chart.setViewport(1536, 864);
-        chart.setRows(java.util.List.of(first));
+        chart.setRows(List.of(first));
         chart.pan(768, 432, 6000, 5000);
         var saved = chart.saveView();
 
@@ -770,7 +927,7 @@ class StarmapChartTest {
         var second = row(Items.BOOK, Items.DIAMOND, true, Items.COAL);
         var chart = new StarmapChart();
         chart.setViewport(1536, 864);
-        chart.setRows(java.util.List.of(first, second));
+        chart.setRows(List.of(first, second));
         chart.pan(768, 432, 1800, 1400);
         var saved = chart.saveView();
 
@@ -778,18 +935,18 @@ class StarmapChartTest {
         updated.setInteger("copies", 17);
         var reopened = new StarmapChart();
         reopened.setViewport(1536, 864);
-        reopened.setRows(java.util.List.of(second.copy(), updated));
+        reopened.setRows(List.of(second.copy(), updated));
         reopened.restoreView(saved);
         assertEquals(saved, reopened.saveView());
 
         var retired = first.copy();
         retired.setBoolean("inactive", true);
-        chart.setRows(java.util.List.of(retired, second));
+        chart.setRows(List.of(retired, second));
         var oldSession = chart.saveView();
         reopened = new StarmapChart();
         reopened.setViewport(1536, 864);
         reopened.restoreView(oldSession);
-        reopened.setRows(java.util.List.of(second));
+        reopened.setRows(List.of(second));
         assertNotEquals(oldSession.getLong("graph"), reopened.saveView().getLong("graph"));
         assertTrue(reopened.find(key(Items.BOOK), true).screenX() < 1536);
     }

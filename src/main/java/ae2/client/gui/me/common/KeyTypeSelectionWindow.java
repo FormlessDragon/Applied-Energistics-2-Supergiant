@@ -54,8 +54,10 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
     private Point screenOrigin = Point.ZERO;
     private boolean visible;
     private boolean dragging;
+    private GuiButton pressedWidget;
     private Point dragOffset = Point.ZERO;
     private boolean resetPositionOnOpen = true;
+    private Rectangle embeddedViewport;
 
     public KeyTypeSelectionWindow(AEBaseGui<C> parent, ITextComponent title) {
         this.parent = parent;
@@ -88,8 +90,10 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
     }
 
     public void open() {
+        embeddedViewport = null;
         this.visible = true;
         this.dragging = false;
+        pressedWidget = null;
         this.resetPositionOnOpen = true;
         applyPendingOpenPositionReset();
         rebuildButtons();
@@ -99,6 +103,7 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
     public void openAt(Point position) {
         this.visible = true;
         this.dragging = false;
+        pressedWidget = null;
         this.resetPositionOnOpen = false;
         this.screenOrigin = Point.ZERO;
         updateWindowSize();
@@ -111,6 +116,7 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
         this.dragging = false;
         this.buttons.clear();
         this.checkboxes.clear();
+        pressedWidget = null;
     }
 
     public void toggle() {
@@ -155,23 +161,24 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
             return;
         }
 
-        applyPendingOpenPositionReset();
-        syncCheckboxes();
-
-        if (!this.dragging) {
-            return;
-        }
-
         int mouseX = Mouse.getX() * this.parent.width / this.parent.mc.displayWidth;
         int mouseY = this.parent.height - Mouse.getY() * this.parent.height / this.parent.mc.displayHeight - 1;
-        int relativeMouseX = mouseX - this.parent.getGuiLeft();
-        int relativeMouseY = mouseY - this.parent.getGuiTop();
+        updateBeforeRender(new Point(mouseX - this.parent.getGuiLeft(), mouseY - this.parent.getGuiTop()));
+    }
 
-        this.bounds.setLocation(
-            relativeMouseX - this.dragOffset.x(),
-            relativeMouseY - this.dragOffset.y());
-        clampToScreen();
-        rebuildButtons();
+    public void updateBeforeRender(Point mouse) {
+        if (!visible) return;
+        applyPendingOpenPositionReset();
+        syncCheckboxes();
+        if (dragging) onMouseDrag(mouse, 0);
+    }
+
+    public void setEmbeddedViewport(Rectangle viewport) {
+        embeddedViewport = new Rectangle(viewport);
+        if (visible) {
+            clampToScreen();
+            rebuildButtons();
+        }
     }
 
     @Override
@@ -203,11 +210,13 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
             return false;
         }
 
+        if (button != 0) return true;
         Minecraft minecraft = Minecraft.getMinecraft();
         Point absoluteMouse = this.screenOrigin.move(mousePos.x(), mousePos.y());
         for (GuiButton widget : this.buttons) {
             if (widget.visible && widget.mousePressed(minecraft, absoluteMouse.x(), absoluteMouse.y())) {
                 widget.playPressSound(minecraft.getSoundHandler());
+                pressedWidget = widget;
                 return true;
             }
         }
@@ -224,17 +233,18 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
             return false;
         }
 
+        if (button != 0) return contains(bounds, mousePos.x(), mousePos.y());
         this.dragging = false;
         Point absoluteMouse = this.screenOrigin.move(mousePos.x(), mousePos.y());
-        for (GuiButton widget : this.buttons) {
-            widget.mouseReleased(absoluteMouse.x(), absoluteMouse.y());
-        }
+        var widget = pressedWidget;
+        pressedWidget = null;
+        if (widget != null) widget.mouseReleased(absoluteMouse.x(), absoluteMouse.y());
         return contains(this.bounds, mousePos.x(), mousePos.y());
     }
 
     @Override
     public boolean wantsAllMouseUpEvents() {
-        return this.visible && this.dragging;
+        return this.visible && (this.dragging || pressedWidget != null);
     }
 
     @Override
@@ -383,10 +393,10 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
 
     private void clampToScreen() {
         updateWindowSize();
-        int minX = -this.parent.getGuiLeft();
-        int minY = -this.parent.getGuiTop();
-        int maxX = this.parent.width - this.parent.getGuiLeft() - this.bounds.width;
-        int maxY = this.parent.height - this.parent.getGuiTop() - this.bounds.height;
+        int minX = embeddedViewport == null ? -this.parent.getGuiLeft() : embeddedViewport.x;
+        int minY = embeddedViewport == null ? -this.parent.getGuiTop() : embeddedViewport.y;
+        int maxX = minX + (embeddedViewport == null ? parent.width : embeddedViewport.width) - bounds.width;
+        int maxY = minY + (embeddedViewport == null ? parent.height : embeddedViewport.height) - bounds.height;
         this.bounds.x = Math.clamp(this.bounds.x, minX, Math.max(minX, maxX));
         this.bounds.y = Math.clamp(this.bounds.y, minY, Math.max(minY, maxY));
     }

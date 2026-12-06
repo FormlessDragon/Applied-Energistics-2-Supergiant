@@ -7,15 +7,18 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.starmap.StarmapPatternForm;
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.me.patternaccess.ProviderSelectionOverlay;
+import ae2.client.gui.widgets.ITextFieldGui;
 import ae2.container.me.starmap.ContainerStarmap;
 import ae2.container.me.starmap.StarmapSessionRows;
 import ae2.container.slot.AppEngSlot;
 import ae2.container.slot.FakeSlot;
+import ae2.core.AELog;
 import ae2.core.definitions.AEItems;
 import ae2.core.network.clientbound.IProviderSelectionPageReceiver;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
+import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.network.NetHandlerPlayClient;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
@@ -37,11 +40,13 @@ import org.lwjgl.opengl.GL11;
 import java.awt.Rectangle;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
 /** A display-pixel-based container screen. The chart camera only transforms stars and their connections. */
-public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IProviderSelectionPageReceiver {
+public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IProviderSelectionPageReceiver, ITextFieldGui {
     private final InventoryPlayer inventory;
     private boolean openingSubScreen;
     private StarmapChart chart = new StarmapChart();
@@ -62,6 +67,16 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     private long loadingRevision, drawnRevision = -1;
     private long openedAt = System.nanoTime(), sessionAt, firstFrameAt, receivedAt;
     private boolean openingMeasured, reusedMap;
+
+    public GuiStarmap(ContainerStarmap container, InventoryPlayer inventory) {
+        super(container, inventory);
+        this.inventory = inventory;
+        terminal = new StarmapTerminalPanel(this, container);
+        bag = new StarmapInventoryPanel(container, inventory);
+        bag.setTerminalInteraction(terminal.interactions());
+        editor = new StarmapEditorPanels(this, this::locate);
+        controls = new StarmapControls(this, this::filter, this::toggleJei, this::searchFields, chart, container::sendCommand, this::closeEditor);
+    }
 
     private record CachedMap(StarmapChart chart, StarmapSessionRows rows, long revision, int[] blocks, UUID device, long drafts) {}
     private static final Int2ObjectLinkedOpenHashMap<CachedMap> maps =
@@ -174,13 +189,9 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         if (Math.hypot(glideX, glideY) < 3) stopGlide();
     }
 
-    public GuiStarmap(ContainerStarmap container, InventoryPlayer inventory) {
-        super(container, inventory);
-        this.inventory = inventory;
-        terminal = new StarmapTerminalPanel(this, container);
-        bag = new StarmapInventoryPanel(container, inventory);
-        editor = new StarmapEditorPanels(this, this::locate);
-        controls = new StarmapControls(this, this::filter, this::toggleJei, this::searchFields, chart, container::sendCommand, this::closeEditor);
+    @Override
+    public Collection<? extends GuiTextField> getTextFields() {
+        return Arrays.asList(controls.getSearches());
     }
 
     @Override
@@ -464,7 +475,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         }
         chart.animateZoom(System.nanoTime());
         boolean overlay = overJei(guiX, guiY);
-        boolean blocked = patterns.isOpen() || editor.choosingProvider() || overlay || controls.contains(x, y) || overPanels(x, y);
+        boolean blocked = terminal.draggingPopup() || patterns.isOpen() || editor.choosingProvider() || overlay || controls.contains(x, y) || overPanels(x, y);
         GlStateManager.pushMatrix();
         GlStateManager.scale(viewport.renderScale(), viewport.renderScale(), 1);
         GlStateManager.disableLighting();
@@ -493,6 +504,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         }
         if (selected != null && selected.visible()) controls.anchorDetail(selected);
         controls.draw(x, y, chart.filter(), jeiEnabled());
+        terminal.drawPopup(x, y);
         editor.drawPicker(x, y);
         patterns.draw(x, y);
         GlStateManager.popMatrix();
@@ -518,8 +530,8 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         if (firstFrameAt == 0 || receivedAt == 0 || pendingChange != null || drawnRevision != container.graphRevision() || pendingSearch != null) return;
         openingMeasured = true;
         String format = "Starmap grid %d: cached=%s, patterns=%d, session=%d ms, first frame=%d ms, snapshot received=%d ms, complete=%d ms";
-        if (now - openedAt >= 2_000_000_000L || ae2.core.AELog.isDebugLogEnabled()) {
-            ae2.core.AELog.info(format, container.networkId(), reusedMap, chart.count(0), (sessionAt - openedAt) / 1_000_000,
+        if (now - openedAt >= 2_000_000_000L || AELog.isDebugLogEnabled()) {
+            AELog.info(format, container.networkId(), reusedMap, chart.count(0), (sessionAt - openedAt) / 1_000_000,
                 (firstFrameAt - openedAt) / 1_000_000, (receivedAt - openedAt) / 1_000_000, (now - openedAt) / 1_000_000);
         }
     }
@@ -576,6 +588,8 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     private List<String> tooltip(int x, int y) {
+        if (terminal.hasSettingPopup() || terminal.draggingPopup() || terminal.popupAt(x, y))
+            return terminal.tooltip(x, y);
         if (patterns.isOpen()) return patterns.tooltip(x, y);
         if (editor.choosingProvider()) return editor.tooltip(x, y);
         if (controls.contains(x, y)) return controls.tooltip(x, y);
@@ -678,11 +692,20 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         }
         if (patterns.isOpen()) { patterns.click(x, y, button); return; }
         if (overJei(guiX, guiY)) return;
+        if (terminal.hasSettingPopup()) {
+            terminal.click(x, y, button);
+            return;
+        }
         if (editor.choosingProvider()) {
             editor.click(x, y, button);
             press = Press.EDITOR;
             return;
         }
+        if (terminal.searchInputAt(x, y)) {
+            controls.blurSearch();
+            editor.blurText();
+        }
+        if (terminal.clickSearchHistory(x, y, button)) return;
         if (controls.clickMatch(x, y, button)) return;
         if (controls.contains(x, y)) {
             // Cleanroom updates the window IME on every GuiTextField.setFocused call.
@@ -695,13 +718,18 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         controls.blurSearch();
         if (editor.isOpen()) {
             if (!terminal.bounds().contains(x, y)) terminal.blur();
+            if (terminal.bounds().contains(x, y) && terminal.clickPopup(x, y, button)) {
+                editor.blurText();
+                press = Press.TERMINAL;
+                return;
+            }
             if (editor.click(x, y, button)) {
                 press = Press.EDITOR;
                 return;
             }
             if (terminal.bounds().contains(x, y)) {
                 dragResource = terminal.ingredientAt(x, y);
-                if (dragResource != null && button == 0) press = Press.RESOURCE;
+                if (dragResource != null && button == 0 && terminal.canDragIngredient()) press = Press.RESOURCE;
                 else {
                     press = Press.TERMINAL;
                     terminal.click(x, y, button);
@@ -756,7 +784,8 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                 if (pressedNode != null && pressedNode == chart.hit(x, y)) {
                     if (button == 0 && isCtrlKeyDown()) chart.toggleSelected(pressedNode);
                     else if (!controls.modifier.isOpen()) activate(pressedNode, button == 1);
-                } else if (controls.modifier.isOpen()) return;
+                } else if (controls.modifier.isOpen()) {
+                }
                 else if (pressedNode == null && button == 1 && chart.hit(x, y) == null) {
                     openBlankEditor(downX, downY);
                 } else if (pressedNode == null && button == 0) {
@@ -775,6 +804,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         int x = eventX(), y = eventY();
         if (patterns.isOpen()) { patterns.scroll(delta); return true; }
         if (overJei((int)(x * viewport.renderScale()), (int)(y * viewport.renderScale()))) return false;
+        if (terminal.hasSettingPopup() || terminal.draggingPopup()) return true;
         if (editor.choosingProvider()) return editor.scroll(x, y, delta);
         if (controls.scroll(x, y, delta) || controls.contains(x, y)) return true;
         if (editor.isOpen()) {
@@ -797,7 +827,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         int x = (int) viewport.mouseX(Mouse.getX()), y = (int) viewport.mouseY(Mouse.getY());
         if (editor.isOpen()) {
             if (key == Keyboard.KEY_ESCAPE && terminal.closePopup()) return;
-            if (terminal.typing() && terminal.key(typed, key)) return;
+            if (terminal.key(typed, key, x, y) || terminal.popupAt(x, y)) return;
             if (editor.key(typed, key) || bag.key(typed, key, x, y)) return;
         }
         if (key == Keyboard.KEY_ESCAPE) {
@@ -841,9 +871,10 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     public @Nullable GenericStack ingredientAt(int guiX, int guiY) {
-        if (editor.choosingProvider()) return null;
+        if (editor.choosingProvider() || terminal.hasSettingPopup() || terminal.draggingPopup()) return null;
         if (viewport == null) return null;
         int x = (int) viewport.fromGui(guiX), y = (int) viewport.fromGui(guiY);
+        if (terminal.popupAt(x, y)) return null;
         if (patterns.isOpen()) return patterns.ingredient(x, y);
         if (controls.modifier.replacing() && controls.modifier.bounds().contains(x / 2, y / 2)) {
             return controls.modifier.ingredientAt(x / 2, y / 2);
@@ -874,6 +905,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         if (!editor.isOpen()) return ObjectLists.emptyList();
         var result = new ObjectArrayList<Rectangle>();
         for (var area : editor.ghostAreas(stack)) result.add(viewport.guiBounds(area));
+        for (var area : terminal.pinAreas()) result.add(viewport.guiBounds(area));
         return result;
     }
 
@@ -882,10 +914,16 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         return controls.modifier.markAt((int) viewport.fromGui(guiX) / 2, (int) viewport.fromGui(guiY) / 2);
     }
 
+    public boolean acceptTerminalPin(int guiX, int guiY, GenericStack stack) {
+        return editor.isOpen() && terminal.acceptPin((int) viewport.fromGui(guiX), (int) viewport.fromGui(guiY), stack.what());
+    }
+
     public void acceptGhost(int guiX, int guiY, GenericStack stack) {
         if (patterns.isOpen()) return;
         var mark = replacementMarkAt(guiX, guiY);
         if (mark != null) mark.setFilterTo(GenericStack.wrapInItemStack(stack));
-        else if (editor.isOpen()) editor.ghost((int) viewport.fromGui(guiX), (int) viewport.fromGui(guiY), stack);
+        else if (!acceptTerminalPin(guiX, guiY, stack) && editor.isOpen()) {
+            editor.ghost((int) viewport.fromGui(guiX), (int) viewport.fromGui(guiY), stack);
+        }
     }
 }

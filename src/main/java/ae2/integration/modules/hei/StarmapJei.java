@@ -1,9 +1,11 @@
 package ae2.integration.modules.hei;
 
 import ae2.api.stacks.GenericStack;
-import ae2.integration.modules.hei.target.FakeSlotTarget;
 import ae2.client.gui.starmap.GuiStarmap;
 import ae2.client.gui.style.Blitter;
+import ae2.integration.modules.hei.target.FakeSlotTarget;
+import ae2.integration.modules.hei.target.HeiGhostTargetSupport;
+import ae2.mixins.hei.AccessorOverlayArea;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import mezz.jei.api.gui.IAdvancedGuiHandler;
@@ -12,7 +14,7 @@ import mezz.jei.api.gui.IGuiProperties;
 import mezz.jei.gui.overlay.IngredientListOverlay;
 import mezz.jei.gui.overlay.bookmarks.BookmarkOverlay;
 import net.minecraft.client.gui.GuiScreen;
-import ae2.mixins.hei.AccessorOverlayArea;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.awt.Rectangle;
@@ -32,7 +34,7 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
     }
 
     private record OverlaySpace(int sideWidth, int screenWidth, int screenHeight) implements IGuiProperties {
-        @Override public Class<? extends GuiScreen> getGuiClass() { return GuiStarmap.class; }
+        @Override public @NotNull Class<? extends GuiScreen> getGuiClass() { return GuiStarmap.class; }
         @Override public int getGuiLeft() { return sideWidth; }
         @Override public int getGuiTop() { return 0; }
         @Override public int getGuiXSize() { return screenWidth - 2 * sideWidth; }
@@ -42,7 +44,7 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
     }
 
     @Override
-    public Class<GuiStarmap> getGuiContainerClass() {
+    public @NotNull Class<GuiStarmap> getGuiContainerClass() {
         return GuiStarmap.class;
     }
 
@@ -52,14 +54,14 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
     }
 
     @Override
-    public @Nullable Object getIngredientUnderMouse(GuiStarmap screen, int mouseX, int mouseY) {
+    public @Nullable Object getIngredientUnderMouse(@NotNull GuiStarmap screen, int mouseX, int mouseY) {
         if (overOverlay(screen, mouseX, mouseY)) return null;
         var stack = screen.ingredientAt(mouseX, mouseY);
         return stack == null ? null : GenericIngredientHelper.stackToIngredient(stack);
     }
 
     @Override
-    public <I> List<Target<I>> getTargets(GuiStarmap screen, I ingredient, boolean doStart) {
+    public <I> @NotNull List<Target<I>> getTargets(GuiStarmap screen, @NotNull I ingredient, boolean doStart) {
         if (!screen.jeiEnabled()) return ObjectLists.emptyList();
         GenericStack stack = GenericIngredientHelper.ingredientToStack(ingredient);
         if (stack == null) return ObjectLists.emptyList();
@@ -84,19 +86,22 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
             final int index = i;
             targets.add(new Target<>() {
                 @Override
-                public Rectangle getArea() {
+                public @NotNull Rectangle getArea() {
                     return bounds.get(index);
                 }
 
                 @Override
-                public void accept(I dropped) {
+                public void accept(@NotNull I dropped) {
                     var value = GenericIngredientHelper.ingredientToStack(dropped);
                     var slot = getArea();
                     if (screen.jeiEnabled() && value != null && !slot.isEmpty()) {
                         int x = slot.x + slot.width / 2, y = slot.y + slot.height / 2;
                         var mark = screen.replacementMarkAt(x, y);
                         if (mark != null) new FakeSlotTarget<I>(screen, mark).accept(dropped);
-                        else screen.acceptGhost(x, y, value);
+                        else {
+                            var pin = HeiGhostTargetSupport.toManualPinStack(dropped, HeiGhostTargetSupport.getActiveMouseButton());
+                            if (pin == null || !screen.acceptTerminalPin(x, y, pin)) screen.acceptGhost(x, y, value);
+                        }
                     }
                 }
             });
