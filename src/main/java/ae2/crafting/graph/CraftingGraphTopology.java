@@ -40,9 +40,9 @@ public final class CraftingGraphTopology {
     static CraftingGraphTopology analyze(CraftingGraph graph) {
         int edgeCount = 0;
         var nodes = graph.getAllNodes();
-        for (int i = 0; i < nodes.size(); i++) {
+        for (int i = 0, iLimit = nodes.size(); i < iLimit; i++) {
             var edges = nodes.get(i).getInputs();
-            for (int j = 0; j < edges.size(); j++) edges.get(j).assignOrdinal(edgeCount++);
+            for (int j = 0, jLimit = edges.size(); j < jLimit; j++) edges.get(j).assignOrdinal(edgeCount++);
         }
         var nodeOrder = kahnSortNodes(graph);
         if (nodeOrder.size() == graph.getNodeCount()) {

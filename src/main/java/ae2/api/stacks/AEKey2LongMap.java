@@ -108,6 +108,10 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
             super(expected);
         }
 
+        public SaturatingOpenHashMap(Object2LongMap<AEKey> inventory) {
+            super(inventory);
+        }
+
         private static long saturatedAdd(long left, long right) {
             long result = left + right;
             if (((left ^ result) & (right ^ result)) < 0) {
@@ -153,6 +157,16 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
     }
 
     final class LinkdOpenHashMap extends Object2LongLinkedOpenHashMap<AEKey> implements AEKey2LongMap {
+        public LinkdOpenHashMap() {
+        }
+
+        public LinkdOpenHashMap(int expected) {
+            super(expected);
+        }
+
+        public LinkdOpenHashMap(Object2LongMap<AEKey> inventory) {
+            super(inventory);
+        }
 
     }
 
@@ -165,10 +179,37 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
             super(expected);
         }
 
+        public CheckedOpenHashMap(Object2LongMap<AEKey> inventory) {
+            super(inventory);
+        }
+
         @Override
         public long addTo(AEKey key, long increment) {
-            long previous = getLong(key);
-            put(key, KeyAmounts.add(key, previous, increment));
+            Object[] keys = this.key;
+            int slot;
+            if (key == null) {
+                slot = n;
+                if (containsNullKey) return addAt(slot, key, increment);
+            } else {
+                slot = HashCommon.mix(key.hashCode()) & mask;
+                Object current;
+                while ((current = keys[slot]) != null) {
+                    if (current.equals(key)) return addAt(slot, key, increment);
+                    slot = (slot + 1) & mask;
+                }
+            }
+            // The same probe locates the insertion slot. Check before publishing a new entry.
+            long next = KeyAmounts.add(key, defRetValue, increment);
+            keys[slot] = key;
+            value[slot] = next;
+            if (key == null) containsNullKey = true;
+            if (size++ >= maxFill) rehash(HashCommon.arraySize(size + 1, f));
+            return defRetValue;
+        }
+
+        private long addAt(int slot, AEKey key, long increment) {
+            long previous = value[slot];
+            value[slot] = KeyAmounts.add(key, previous, increment);
             return previous;
         }
 

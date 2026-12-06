@@ -18,6 +18,9 @@
 
 package ae2.crafting;
 
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import ae2.util.CollectionLoops;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;
@@ -105,7 +108,8 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
             usedItems.addAll(subPlan.usedItems());
             emittedItems.addAll(subPlan.emittedItems());
             missingItems.addAll(subPlan.missingItems());
-            for (var entry : subPlan.patternTimes().object2LongEntrySet()) {
+            for (var entryIterator = Object2LongMaps.fastIterator(subPlan.patternTimes()); entryIterator.hasNext();) {
+                var entry = entryIterator.next();
                 var pattern = entry.getKey();
                 patternTimes.put(pattern, KeyAmounts.add(pattern.getPrimaryOutput().what(),
                     patternTimes.getLong(pattern), entry.getLongValue()));
@@ -144,7 +148,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
     }
 
     public List<CraftingDispatchOrder.Batch> dispatchOrder() {
-        if (this.subPlans.stream().allMatch(plan -> CraftingDispatchOrder.forPlan(plan).isEmpty())) return List.of();
+        if (CollectionLoops.allMatch(this.subPlans, plan -> CraftingDispatchOrder.forPlan(plan).isEmpty())) return List.of();
         var result = new ArrayList<CraftingDispatchOrder.Batch>();
         for (var plan : this.subPlans) {
             var order = CraftingDispatchOrder.forPlan(plan);

@@ -80,6 +80,12 @@ public class CraftingGraph {
         return nodes.size();
     }
 
+    public void invalidateTopology() {
+        topology = null;
+        cyclicKeys.clear();
+        nodeByWhat = null;
+    }
+
     public int getEdgeCount() {
         int count = 0;
         for (var node : nodesInCreationOrder) {

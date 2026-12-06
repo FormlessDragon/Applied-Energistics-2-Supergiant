@@ -18,6 +18,8 @@
 
 package ae2.container.me.common;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.config.Setting;
 import ae2.api.config.Settings;
@@ -101,7 +103,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
 public class ContainerMEStorage extends AEBaseContainer
     implements IConfigurableObject, IMEInteractionHandler, ILinkStatusAwareContainer,
@@ -541,9 +542,7 @@ public class ContainerMEStorage extends AEBaseContainer
     }
 
     public List<ItemStack> getViewCells() {
-        return this.viewCellSlots.stream()
-                                 .map(AppEngSlot::getStack)
-                                 .collect(Collectors.toList());
+        return CollectionLoops.map(this.viewCellSlots, AppEngSlot::getStack);
     }
 
     /**

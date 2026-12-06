@@ -1,5 +1,7 @@
 package ae2.api.stacks;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.config.FuzzyMode;
 import ae2.crafting.inv.NetworkCraftingSimulationState;
@@ -100,7 +102,7 @@ class CraftingInventoryCopyTest {
             var source = fixture.source();
             var expected = amounts(source);
             var snapshot = new NetworkCraftingSimulationState(source);
-            assertEquals(expected.values().stream().filter(amount -> amount > 0).count(),
+            assertEquals(CollectionLoops.count(expected.values(), amount -> amount > 0),
                 snapshot.getSnapshotEntryCount(), fixture.name());
             source.forEach((key, amount) -> source.set(key, 42));
             for (var entry : expected.entrySet()) {
@@ -123,7 +125,7 @@ class CraftingInventoryCopyTest {
             source.clear();
             assertEquals(expected, amounts(copy), fixture.name());
             copy.forEach((key, amount) -> copy.set(key, 7));
-            assertTrue(amounts(source).values().stream().allMatch(amount -> amount == 0));
+            assertTrue(CollectionLoops.allMatch(amounts(source).values(), amount -> amount == 0));
         }
     }
 
@@ -170,7 +172,7 @@ class CraftingInventoryCopyTest {
     @ValueSource(ints = {0, 1, 8, 32})
     void oversizedTablesKeepExactlyThePositiveEntries(int positive) {
         var source = InventoryCopyFixtures.sparse();
-        var keys = source.keySet().stream().toList();
+        var keys = CollectionLoops.copy(source.keySet());
         for (int i = 0; i < keys.size(); i++) source.set(keys.get(i), i < positive ? i + 1 : -i);
         var expected = new HashMap<AEKey, Long>();
         amounts(source).forEach((key, amount) -> {
@@ -199,7 +201,7 @@ class CraftingInventoryCopyTest {
     @Test
     void randomizedSnapshotsAndCounterCopiesMatchIndependentAmountMaps() {
         var random = new Random(0xAE2C0FFEE12L);
-        var keys = amounts(InventoryCopyFixtures.mixed()).keySet().stream().toList();
+        var keys = CollectionLoops.copy(amounts(InventoryCopyFixtures.mixed()).keySet());
         for (int iteration = 0; iteration < 80; iteration++) {
             var source = new KeyCounter();
             var expected = new HashMap<AEKey, Long>();
@@ -216,7 +218,7 @@ class CraftingInventoryCopyTest {
             var snapshot = new NetworkCraftingSimulationState(source);
             source.clear();
             assertEquals(expected, amounts(copy));
-            assertEquals(expected.values().stream().filter(amount -> amount > 0).count(),
+            assertEquals(CollectionLoops.count(expected.values(), amount -> amount > 0),
                 snapshot.getSnapshotEntryCount());
             for (var key : keys) assertEquals(Math.max(0, expected.getOrDefault(key, 0L)), snapshot.getAvailableAmount(key));
         }

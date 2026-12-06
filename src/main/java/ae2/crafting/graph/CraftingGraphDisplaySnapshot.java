@@ -31,16 +31,17 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
 
     static Map<PatternContainerGroup, List<CraftingSupplierLocation>> filterLocations(
         List<PatternContainerGroup> machines, Map<PatternContainerGroup, List<CraftingSupplierLocation>> locations) {
-        if (machines.isEmpty() || locations.isEmpty()) return Map.of();
+        int machineCount = machines.size();
+        if (machineCount == 0 || locations.isEmpty()) return Map.of();
         if (locationsMatch(machines, locations)) return Collections.unmodifiableMap(locations);
         Object2ObjectLinkedOpenHashMap<PatternContainerGroup, List<CraftingSupplierLocation>> filtered = null;
         var iterator = machines instanceof RandomAccess ? null : machines.iterator();
-        for (int i = 0; i < machines.size(); i++) {
+        for (int i = 0; i < machineCount; i++) {
             var machine = iterator == null ? machines.get(i) : iterator.next();
             var values = locations.get(machine);
             if (values != null && !values.isEmpty()) {
                 if (filtered == null) filtered = new Object2ObjectLinkedOpenHashMap<>(
-                    Math.min(machines.size(), locations.size()));
+                    Math.min(machineCount, locations.size()));
                 filtered.put(machine, values);
             }
         }
@@ -53,10 +54,11 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
 
     private static boolean locationsMatch(List<PatternContainerGroup> machines,
                                           Map<PatternContainerGroup, List<CraftingSupplierLocation>> locations) {
-        if (machines.size() != locations.size()) return false;
+        int machineCount = machines.size();
+        if (machineCount != locations.size()) return false;
         var keys = locations.keySet().iterator();
         var iterator = machines instanceof RandomAccess ? null : machines.iterator();
-        for (int i = 0; i < machines.size(); i++) {
+        for (int i = 0; i < machineCount; i++) {
             var machine = iterator == null ? machines.get(i) : iterator.next();
             var values = locations.get(machine);
             if (!machine.equals(keys.next()) || values == null || values.isEmpty()) return false;
@@ -124,7 +126,7 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
             this.executed = new boolean[allNodes.size()];
         }
 
-        void recordNode(CraftingGraphNode node) {
+        public void recordNode(CraftingGraphNode node) {
             executed[node.getOrdinal()] = true;
         }
 
@@ -137,12 +139,12 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
                 throw new IllegalStateException("Graph display attempt must be sealed once with a positive amount");
             }
             this.planningAmounts = new long[allNodes.size() * 2];
-            for (int i = 0; i < allNodes.size(); i++) {
+            for (int i = 0, iLimit = allNodes.size(); i < iLimit; i++) {
                 var node = allNodes.get(i);
                 planningAmounts[i * 2] = node.getDemandAmount();
                 planningAmounts[i * 2 + 1] = node.getCraftTimes();
                 var inputs = node.getInputs();
-                for (int j = 0; j < inputs.size(); j++) {
+                for (int j = 0, jLimit = inputs.size(); j < jLimit; j++) {
                     var edge = inputs.get(j);
                     if (edge.cycleCut() || edge.seedRequired() != 0 || edge.seedAllocated() != 0
                         || edge.seedMissing() != 0 || edge.reserveDemand() != 0) {
@@ -239,7 +241,7 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
             var componentOrder = topology.isCondensed() ? new int[allNodes.size()] : null;
             var components = topology.getComponents();
             if (componentOrder != null) {
-                for (int componentIndex = 0; componentIndex < components.size(); componentIndex++) {
+                for (int componentIndex = 0, componentIndexLimit = components.size(); componentIndex < componentIndexLimit; componentIndex++) {
                     var component = components.get(componentIndex);
                     var nodes = component.nodes();
                     for (int i = 0, size = nodes.size(); i < size; i++) {
@@ -248,11 +250,11 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
                 }
             }
             var snapshots = new ObjectArrayList<Node>(orderedNodes.size());
-            for (int nodeIndex = 0; nodeIndex < orderedNodes.size(); nodeIndex++) {
+            for (int nodeIndex = 0, nodeIndexLimit = orderedNodes.size(); nodeIndex < nodeIndexLimit; nodeIndex++) {
                 var node = orderedNodes.get(nodeIndex);
                 var inputs = node.getInputs();
                 var edges = new ObjectArrayList<Edge>(inputs.size());
-                for (int edgeIndex = 0; edgeIndex < inputs.size(); edgeIndex++) {
+                for (int edgeIndex = 0, edgeIndexLimit = inputs.size(); edgeIndex < edgeIndexLimit; edgeIndex++) {
                     var edge = inputs.get(edgeIndex);
                     int offset = edge.ordinal() * 4;
                     var producer = edge.producer();

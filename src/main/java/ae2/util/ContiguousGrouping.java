@@ -74,7 +74,7 @@ public final class ContiguousGrouping {
         }
 
         // Nothing grouped, or every grouped element is alone in its group: the incoming order already satisfies us.
-        if (groups == null || groups.values().stream().allMatch(members -> members.size() < 2)) {
+        if (groups == null || CollectionLoops.allMatch(groups.values(), members -> members.size() < 2)) {
             return sorted;
         }
 

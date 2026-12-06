@@ -1,5 +1,7 @@
 package ae2.container.me.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.CpuSelectionMode;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingCPU;
@@ -99,8 +101,8 @@ class CraftingCPUCyclerTest {
         cycler.detectAndSendChanges(fixture.grid);
 
         assertEquals(64, activeRecordCount(cycler));
-        assertEquals(first.stream().map(CraftingCPURecord::getSerial).toList(),
-            cycler.cpus().stream().map(CraftingCPURecord::getSerial).toList());
+        assertEquals(CollectionLoops.mapImmutable(first, CraftingCPURecord::getSerial),
+            CollectionLoops.mapImmutable(cycler.cpus(), CraftingCPURecord::getSerial));
     }
 
     @Test
@@ -115,7 +117,7 @@ class CraftingCPUCyclerTest {
         var cycler = new CraftingCPUCycler(cpu -> cpu.getAvailableStorage() != 2,
             (cpu, available) -> selected.set(cpu));
         cycler.detectAndSendChanges(fixture.grid);
-        assertEquals(List.of(large, small), cycler.cpus().stream().map(CraftingCPURecord::getCpu).toList());
+        assertEquals(List.of(large, small), CollectionLoops.mapImmutable(cycler.cpus(), CraftingCPURecord::getCpu));
         int oldSerial = cycler.cpus().getLast().getSerial();
         cycler.selectCpu(oldSerial);
         assertSame(small, selected.get().getCpu());

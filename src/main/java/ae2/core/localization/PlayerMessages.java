@@ -19,7 +19,6 @@
 package ae2.core.localization;
 
 public enum PlayerMessages implements LocalizationEnum {
-
     NetworkToolNotFound,
     InvalidMachine,
     InvalidMachinePartiallyRestored,
@@ -97,6 +96,7 @@ public enum PlayerMessages implements LocalizationEnum {
     CraftingPlanRebuildFailed,
     CraftingPlanUnbalanced,
     CraftingReplayLimit,
+    CraftingLocalPlanningLimit,
     CraftingRecipeStalled,
     CraftingShortageResolutionLimit,
     CraftingCalculationCancelled,

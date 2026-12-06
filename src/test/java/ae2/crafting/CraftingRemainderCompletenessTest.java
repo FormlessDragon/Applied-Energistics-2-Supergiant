@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
 import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
@@ -15,14 +17,13 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.stream.Stream;
 
 import static ae2.crafting.CraftingRemainderFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Finite-state completeness checks against full-grid BFS, including both reachable and unreachable inventories. */
 class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
-    private static Stream<Arguments> toolTransitions() {
+    private static List<Arguments> toolTransitions() {
         var cases = new ArrayList<Arguments>();
         for (int next0 = -1; next0 <= 1; next0++) {
             for (int next1 = -1; next1 <= 1; next1++) {
@@ -31,7 +32,7 @@ class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
                 }
             }
         }
-        return cases.stream();
+        return cases;
     }
 
     @ParameterizedTest(name = "two-state returns 0->{0}, 1->{1}, slots={2}, memo={3}")
@@ -176,9 +177,13 @@ class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
         agreesWithOracle(f, f.net.plan(gold, 1), gold, 1, true);
     }
 
-    private static Stream<Arguments> siblingOrders() {
-        return Stream.of("012", "021", "102", "120", "201", "210")
-            .flatMap(order -> Stream.of(Arguments.of(order, false), Arguments.of(order, true)));
+    private static List<Arguments> siblingOrders() {
+        var cases = new ObjectArrayList<Arguments>(12);
+        for (var order : new String[]{"012", "021", "102", "120", "201", "210"}) {
+            cases.add(Arguments.of(order, false));
+            cases.add(Arguments.of(order, true));
+        }
+        return cases;
     }
 
     @ParameterizedTest(name = "shared-return order={0}, seeded={1}")

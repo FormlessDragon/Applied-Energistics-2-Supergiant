@@ -1,5 +1,7 @@
 package ae2.client.gui.widgets;
 
+import ae2.util.CollectionLoops;
+
 import ae2.core.AELog;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
@@ -105,7 +107,7 @@ public final class SearchHistoryStore {
                 if (value.isEmpty() || value.length() > MAX_LENGTH) {
                     continue;
                 }
-                if (ENTRIES.stream().noneMatch(entry -> entry.equalsIgnoreCase(value))) {
+                if (CollectionLoops.noneMatch(ENTRIES, entry -> entry.equalsIgnoreCase(value))) {
                     ENTRIES.add(value);
                 }
             }

@@ -18,6 +18,8 @@
 
 package ae2.me.service;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.networking.GridFlags;
 import ae2.api.networking.GridHelper;
 import ae2.api.networking.IGrid;
@@ -44,7 +46,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.Random;
-import java.util.stream.Stream;
+import java.util.List;
 
 public class P2PService implements IGridService, IGridServiceProvider {
     static {
@@ -227,9 +229,9 @@ public class P2PService implements IGridService, IGridServiceProvider {
         return newFrequency;
     }
 
-    public <T extends P2PTunnelPart<T>> Stream<T> getOutputs(short freq, Class<T> c) {
+    public <T extends P2PTunnelPart<T>> List<T> getOutputs(short freq, Class<T> c) {
         if (!this.inputs.containsKey(freq)) {
-            return Stream.empty();
+            return it.unimi.dsi.fastutil.objects.ObjectLists.emptyList();
         }
         // Check that a matching input exists for the requested type
         Reference2BooleanMap<Class<?>> matches = this.inputMatchCache.computeIfAbsent(freq, ignored -> new Reference2BooleanOpenHashMap<>());
@@ -242,13 +244,10 @@ public class P2PService implements IGridService, IGridServiceProvider {
             return false;
         });
         if (!hasMatchingInput) {
-            return Stream.empty();
+            return it.unimi.dsi.fastutil.objects.ObjectLists.emptyList();
         }
 
-        return this.outputs.get(freq)
-                           .stream()
-                           .filter(c::isInstance)
-                           .map(c::cast);
+        return CollectionLoops.filterMap(this.outputs.get(freq), c::isInstance, c::cast);
     }
 
     public P2PTunnelPart<?> getInput(short freq) {
@@ -256,10 +255,7 @@ public class P2PService implements IGridService, IGridServiceProvider {
         return matchingInputs.isEmpty() ? null : matchingInputs.iterator().next();
     }
 
-    public <T extends P2PTunnelPart<T>> Stream<T> getInputs(short freq, Class<T> c) {
-        return this.inputs.get(freq)
-                          .stream()
-                          .filter(c::isInstance)
-                          .map(c::cast);
+    public <T extends P2PTunnelPart<T>> List<T> getInputs(short freq, Class<T> c) {
+        return CollectionLoops.filterMap(this.inputs.get(freq), c::isInstance, c::cast);
     }
 }

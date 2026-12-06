@@ -63,7 +63,7 @@ public record NoNetOutputCycle(List<AEKey> items, List<IPatternDetails> patterns
     public List<ITextComponent> describe() {
         var lines = new ArrayList<ITextComponent>();
         var chain = new TextComponentString("");
-        for (int i = 0; i < this.items.size() && i <= MAX_LISTED; i++) {
+        for (int i = 0, iLimit = this.items.size(); i < iLimit && i <= MAX_LISTED; i++) {
             if (i > 0) {
                 var arrow = new TextComponentString(" → ");
                 arrow.getStyle().setColor(TextFormatting.GRAY);
@@ -73,7 +73,7 @@ public record NoNetOutputCycle(List<AEKey> items, List<IPatternDetails> patterns
                 : this.items.get(i).getDisplayName());
         }
         lines.add(PlayerMessages.CraftingNoNetOutputCycle.text(chain));
-        for (int i = 0; i < this.patterns.size() && i < MAX_LISTED; i++) {
+        for (int i = 0, iLimit = this.patterns.size(); i < iLimit && i < MAX_LISTED; i++) {
             var output = this.patterns.get(i).getPrimaryOutput().what().getDisplayName();
             var where = i < this.locations.size() ? this.locations.get(i) : null;
             var location = where == null ? null : where.location();

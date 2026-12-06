@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.stacks.AEKey;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -76,7 +78,7 @@ class CraftingRecursiveBoundaryTest extends CraftingPlanningTestSupport {
                 assertFalse(shortPlan.missingItems().isEmpty(), "finite fuels cannot support unlimited recursive growth");
                 assertTrue(shortPlan.simulation());
                 Set<AEKey> fuels = Set.of(f.key("fuel-a"), f.key("fuel-b"));
-                assertTrue(shortPlan.missingItems().keySet().stream().allMatch(fuels::contains),
+                assertTrue(CollectionLoops.allMatch(shortPlan.missingItems().keySet(), fuels::contains),
                     () -> "report the real fuel shortage, not invented seeds: " + f.named(shortPlan.missingItems()));
                 balanced(shortPlan);
                 CraftingTreeAudit.audit(f, shortPlan, tree(shortPlan));

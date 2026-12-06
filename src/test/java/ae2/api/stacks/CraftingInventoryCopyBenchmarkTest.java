@@ -1,5 +1,7 @@
 package ae2.api.stacks;
 
+import ae2.util.CollectionLoops;
+
 import ae2.crafting.inv.NetworkCraftingSimulationState;
 import com.sun.management.ThreadMXBean;
 import net.minecraft.init.Bootstrap;
@@ -37,8 +39,7 @@ class CraftingInventoryCopyBenchmarkTest {
             KeyCounter.class.getProtectionDomain().getCodeSource().getLocation());
         for (var fixture : InventoryCopyFixtures.benchmarkFixtures()) {
             var source = fixture.source();
-            int positiveEntries = (int) InventoryCopyFixtures.amounts(source).values().stream()
-                .filter(amount -> amount > 0).count();
+            int positiveEntries = (int) CollectionLoops.count(InventoryCopyFixtures.amounts(source).values(), amount -> amount > 0);
             assertEquals(positiveEntries, new NetworkCraftingSimulationState(source).getSnapshotEntryCount());
             measure(csv, run, fixture, "full-snapshot", () -> new NetworkCraftingSimulationState(source), bean);
             var copy = KeyCounter.checked();

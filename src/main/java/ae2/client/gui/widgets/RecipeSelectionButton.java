@@ -1,5 +1,7 @@
 package ae2.client.gui.widgets;
 
+import ae2.util.CollectionLoops;
+
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.Icon;
 import ae2.container.crafting.RecipeSelection;
@@ -74,9 +76,7 @@ public final class RecipeSelectionButton {
         }
 
         if (this.hasConflict == null) {
-            List<ResourceLocation> candidateIds = this.candidates.get().stream()
-                                                                 .map(RecipeSelection.Candidate::id)
-                                                                 .toList();
+            List<ResourceLocation> candidateIds = CollectionLoops.mapImmutable(this.candidates.get(), RecipeSelection.Candidate::id);
             boolean candidatesChanged = !candidateIds.equals(this.visibleCandidateIds);
             boolean visible = candidateIds.size() > 1;
             if (candidatesChanged || !visible && this.button.visible) {

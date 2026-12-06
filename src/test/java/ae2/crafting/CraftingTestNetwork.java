@@ -123,9 +123,28 @@ final class CraftingTestNetwork {
             var noReservations = new CraftingSeedReservations(List.of(), ignored -> 0);
             long visits = 0;
             for (var batch : order) {
-                if (!batch.ordered()) return "test replay expects an ordered certificate";
+                if (!batch.ordered()) {
+                    var inputs = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<AEKey>();
+                    var outputs = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<AEKey>();
+                    for (int i = 0, size = batch.steps().size(); i < size; i++) {
+                        var pattern = batch.steps().get(i).pattern();
+                        for (var input : pattern.getInputs()) {
+                            if (input.possibleInputs().length != 1 || input.getRemainingKey(input.possibleInputs()[0].what()) != null)
+                                return "unordered test replay needs exact, remainder-free inputs";
+                            inputs.add(input.possibleInputs()[0].what());
+                        }
+                        ae2.util.CollectionLoops.forEach(pattern.getOutputs(), output -> outputs.add(output.what()));
+                    }
+                    for (var key : inputs) if (outputs.contains(key)) return "unordered certificate has an internal dependency";
+                }
+                Object[] steps = batch.steps().toArray();
+                var random = new java.util.Random(818);
                 for (long repeat = 0; repeat < batch.repetitions(); repeat++) {
-                    for (var step : batch.steps()) {
+                    if (!batch.ordered()) for (int i = steps.length - 1; i > 0; i--) {
+                        int other = random.nextInt(i + 1); var saved = steps[i]; steps[i] = steps[other]; steps[other] = saved;
+                    }
+                    for (var value : steps) {
+                        var step = (CraftingDispatchOrder.Step) value;
                         if (++visits > 50_000_000) return "ordered replay gave up";
                         long done = runCrafts(step.pattern(), inventory, step.crafts(), noReservations);
                         if (done != step.crafts()) return "stuck in certificate: " + step.pattern();
@@ -634,6 +653,8 @@ final class CraftingTestNetwork {
     }
 
     static final class TestPattern implements IPatternDetails {
+        boolean staticExecution;
+        @Override public boolean supportsStaticExecution() { return staticExecution; }
         private final String name;
         private final AEItemKey definition;
         private final IInput[] inputs;

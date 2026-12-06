@@ -1,5 +1,7 @@
 package ae2.hooks.ticking;
 
+import ae2.util.IterationTestData;
+
 import ae2.util.ILevelRunnable;
 import com.google.common.base.Ticker;
 import net.minecraft.world.World;
@@ -18,7 +20,6 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -95,7 +96,7 @@ class CallbackBudgetTest {
             handler.onServerStartTick(new TickEvent.ServerTickEvent(TickEvent.Phase.START));
             drain(handler, queue);
         }
-        assertEquals(IntStream.range(0, 200).boxed().toList(), calls);
+        assertEquals(IterationTestData.range(0, 200), calls);
     }
 
     @Test

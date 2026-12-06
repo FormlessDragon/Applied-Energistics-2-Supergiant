@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEKey;
@@ -92,8 +94,7 @@ final class CraftingTreeAudit {
             assertNotNull(parent);
             assertTrue(parent.cycle() >= 0);
             assertEquals(parent.cycle(), producer.cycle(), "feedback crosses unrelated cycle groups");
-            if (producer.pattern() != null) assertTrue(producer.pattern().getOutputs().stream()
-                                                               .anyMatch(o -> o.what().equals(node.output().what()))
+            if (producer.pattern() != null) assertTrue(CollectionLoops.anyMatch(producer.pattern().getOutputs(), o -> o.what().equals(node.output().what()))
                     || remainders.containsKey(producer.pattern())
                     && remainders.get(producer.pattern()).get(node.output().what()) > 0,
                 "feedback targets a different material");
@@ -161,8 +162,8 @@ final class CraftingTreeAudit {
         // An absent location entry and a present empty list encode the same empty location list on the wire.
         for (var proc : node.inputs())
             children.add(List.of(proc.cycle(), proc.sourceId(), proc.machines(),
-                proc.machines().stream().map(proc::machineLocations).toList(),
-                proc.inputs().stream().map(CraftingTreeAudit::wireData).toList()));
+                CollectionLoops.mapImmutable(proc.machines(), proc::machineLocations),
+                CollectionLoops.mapImmutable(proc.inputs(), CraftingTreeAudit::wireData)));
         return List.of(node.output(), node.missing(), node.feedback(), children);
     }
 

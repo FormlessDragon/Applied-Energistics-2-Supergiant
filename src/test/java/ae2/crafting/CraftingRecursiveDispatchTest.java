@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.stacks.KeyCounter;
@@ -82,9 +84,13 @@ class CraftingRecursiveDispatchTest extends CraftingPlanningTestSupport {
         assertEquals(17, pending.get(f.key("result")));
         assertEquals(17, cpu.pending(f.key("result")));
         // Reload decodes new pattern instances. Compare by their persistent encoded definitions.
-        for (var entry : plan.patternTimes().object2LongEntrySet()) {
-            long actual = dispatched.object2LongEntrySet().stream()
-                .filter(e -> e.getKey().getDefinition().equals(entry.getKey().getDefinition())).mapToLong(e -> e.getLongValue()).sum();
+        for (var iterator = Object2LongMaps.fastIterator(plan.patternTimes()); iterator.hasNext();) {
+            var entry = iterator.next();
+            long actual = 0;
+            for (var dispatchIterator = Object2LongMaps.fastIterator(dispatched); dispatchIterator.hasNext();) {
+                var dispatchedEntry = dispatchIterator.next();
+                if (dispatchedEntry.getKey().getDefinition().equals(entry.getKey().getDefinition())) actual += dispatchedEntry.getLongValue();
+            }
             assertEquals(entry.getLongValue(), actual, "CPU dispatch counts must match the calculated plan");
         }
     }

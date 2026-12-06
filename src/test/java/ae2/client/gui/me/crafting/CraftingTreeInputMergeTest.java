@@ -1,5 +1,7 @@
 package ae2.client.gui.me.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
 import ae2.integration.data.LiteCraftTreeNode;
@@ -66,7 +68,7 @@ class CraftingTreeInputMergeTest {
         var ring = CraftingTreeCycleView.ring(region, new ReferenceOpenHashSet<>(), tree.entries());
         assertEquals(2, ring.root().inputs().size());
         assertEquals(2, ring.feedback().size());
-        assertTrue(ring.feedback().entrySet().stream().allMatch(e -> e.getKey().parent() == e.getValue()),
+        assertTrue(CollectionLoops.allMatch(ring.feedback().entrySet(), e -> e.getKey().parent() == e.getValue()),
             "independent self returns must not be joined to the other cycle");
     }
 
@@ -90,7 +92,7 @@ class CraftingTreeInputMergeTest {
         var ring = CraftingTreeCycleView.ring(tree.entries().get(root), new ReferenceOpenHashSet<>(), tree.entries());
         var shown = ring.root().inputs().getFirst().inputs();
         assertEquals(2, shown.size());
-        var merged = shown.stream().filter(n -> n.output().what().equals(b)).findFirst().orElseThrow();
+        var merged = CollectionLoops.findFirst(shown, n -> n.output().what().equals(b)).orElseThrow();
         assertEquals(Math.addExact(64, crafted), merged.output().amount());
         assertEquals(new CraftingTreeCycleView.InputAmounts(64 - missing, crafted, 0), ring.amounts().get(merged));
         assertEquals(missing, merged.missing());

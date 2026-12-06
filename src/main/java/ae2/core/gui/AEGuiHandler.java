@@ -1,5 +1,7 @@
 package ae2.core.gui;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.cellterminal.CellTerminalContainerHost;
 import ae2.api.implementations.guiobjects.IGuiItem;
 import ae2.api.implementations.guiobjects.IPortableTerminal;
@@ -1648,10 +1650,7 @@ public class AEGuiHandler implements IGuiHandler {
         if (requestedGui == null || !(stack.getItem() instanceof WirelessUniversalTerminalItem universalTerminal)) {
             return;
         }
-        WirelessTerminalRegistry.allDefinitions()
-                                .stream()
-                                .filter(definition -> definition.item().getLegacyGuiKey(stack) == requestedGui)
-                                .findFirst()
+        CollectionLoops.findFirst(WirelessTerminalRegistry.allDefinitions(), definition -> definition.item().getLegacyGuiKey(stack) == requestedGui)
                                 .ifPresent(definition -> universalTerminal.selectTerminal(stack, definition.id()));
     }
 

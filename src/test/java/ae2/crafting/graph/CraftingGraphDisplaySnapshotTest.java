@@ -1,5 +1,7 @@
 package ae2.crafting.graph;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.stacks.AEItemKey;
 import ae2.crafting.execution.CraftingSupplierLocation;
@@ -139,9 +141,9 @@ class CraftingGraphDisplaySnapshotTest {
         next.recordEdge(first, 3, 3);
         next.setRequestedAmount(1);
         var edges = builder.build().nodes().getFirst().inputs();
-        assertEquals(List.of(3L, 2L, 7L, 2L), edges.stream().map(CraftingGraphDisplaySnapshot.Edge::allocatedOutput).toList());
-        assertEquals(List.of(0L, 0L, 2L, 1L), edges.stream().map(CraftingGraphDisplaySnapshot.Edge::extractedExternal).toList());
-        assertEquals(List.of(0L, 0L, 1L, 2L), edges.stream().map(CraftingGraphDisplaySnapshot.Edge::missing).toList());
+        assertEquals(List.of(3L, 2L, 7L, 2L), CollectionLoops.mapImmutable(edges, CraftingGraphDisplaySnapshot.Edge::allocatedOutput));
+        assertEquals(List.of(0L, 0L, 2L, 1L), CollectionLoops.mapImmutable(edges, CraftingGraphDisplaySnapshot.Edge::extractedExternal));
+        assertEquals(List.of(0L, 0L, 1L, 2L), CollectionLoops.mapImmutable(edges, CraftingGraphDisplaySnapshot.Edge::missing));
         assertEquals(3, next.build().nodes().getFirst().inputs().getFirst().allocatedOutput());
         assertEquals(0, next.build().nodes().getFirst().inputs().get(1).allocatedOutput());
     }

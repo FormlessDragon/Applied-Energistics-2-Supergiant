@@ -1,11 +1,11 @@
 package ae2.crafting.graph;
 
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.config.FuzzyMode;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
@@ -203,8 +203,8 @@ public final class MaterialClosure {
         private final KeyCounter inventory;
         private final ObjectOpenHashSet<AEKey> subset = new ObjectOpenHashSet<>();
         private final ObjectOpenHashSet<AEKey> reachable = new ObjectOpenHashSet<>();
-        private final Object2LongOpenHashMap<AEKey> demands = new Object2LongOpenHashMap<>();
-        private final Object2LongOpenHashMap<AEKey> stock = new Object2LongOpenHashMap<>();
+        private final AEKey2LongMap.OpenHashMap demands = new AEKey2LongMap.OpenHashMap();
+        private final AEKey2LongMap.OpenHashMap stock = new AEKey2LongMap.OpenHashMap();
         private final Object2IntOpenHashMap<AEKey> pendingParents = new Object2IntOpenHashMap<>();
         private final ObjectOpenHashSet<AEKey> queued = new ObjectOpenHashSet<>();
         private final ArrayDeque<AEKey> queue = new ArrayDeque<>();

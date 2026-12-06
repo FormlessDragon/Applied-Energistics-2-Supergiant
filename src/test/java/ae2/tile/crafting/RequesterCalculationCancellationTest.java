@@ -1,5 +1,7 @@
 package ae2.tile.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNodeListener;
@@ -39,7 +41,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
@@ -660,14 +661,12 @@ class RequesterCalculationCancellationTest {
         var drops = new ArrayList<ItemStack>();
         tile.addAdditionalDrops(drops);
         assertEquals(2, drops.size());
-        var recovery = drops.stream().filter(stack -> stack.getItem() == AEItems.MISSING_CONTENT.item())
-                            .findFirst().orElseThrow();
+        var recovery = CollectionLoops.findFirst(drops, stack -> stack.getItem() == AEItems.MISSING_CONTENT.item()).orElseThrow();
         var record = recovery.getTagCompound().getCompoundTag("requester_submission");
         assertEquals(tile.linkId, record.getUniqueId("knownCraftId"));
         assertTrue(record.getBoolean("linkSerializationFailed"));
         assertTrue(record.hasUniqueId("submissionId"));
-        var resources = drops.stream().map(GenericResourcePackageItem::unwrap)
-                             .filter(Objects::nonNull).toList();
+        var resources = CollectionLoops.mapNotNull(drops, GenericResourcePackageItem::unwrap);
         assertEquals(List.of(new GenericStack(key, 1)), resources);
         tile.clearContent();
         assertEquals(0, tile.getStorageTracker().getBufferedAmount(0, key));

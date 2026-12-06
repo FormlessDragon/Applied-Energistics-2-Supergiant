@@ -1,5 +1,11 @@
 package ae2.container.guisync;
 
+import ae2.util.CollectionLoops;
+
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
+import java.util.List;
+
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import org.junit.jupiter.api.BeforeAll;
@@ -10,7 +16,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.invoke.VarHandle;
-import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -46,8 +51,8 @@ class SynchronizedFieldTest {
         assertFalse(clientSync.hasChanges());
     }
 
-    private static Stream<Arguments> numericFields() {
-        return Stream.of(
+    private static List<Arguments> numericFields() {
+        return ObjectArrayList.of(
             Arguments.of("number", 1234, Integer.MIN_VALUE, Integer.BYTES),
             Arguments.of("boxedNumber", 1234, Integer.MIN_VALUE, Integer.BYTES),
             Arguments.of("largeNumber", 1234567890123L, Long.MIN_VALUE, Long.BYTES),
@@ -58,16 +63,16 @@ class SynchronizedFieldTest {
             Arguments.of("boxedEnabled", true, false, 1));
     }
 
-    private static Stream<String> doubleFields() {
-        return Stream.of("fraction", "boxedFraction");
+    private static List<String> doubleFields() {
+        return ObjectArrayList.of("fraction", "boxedFraction");
     }
 
-    private static Stream<Arguments> primitiveFields() {
-        return numericFields().filter(arguments -> !((String) arguments.get()[0]).startsWith("boxed"));
+    private static List<Arguments> primitiveFields() {
+        return CollectionLoops.filter(numericFields(), arguments -> !((String) arguments.get()[0]).startsWith("boxed"));
     }
 
-    private static Stream<String> boxedFields() {
-        return Stream.of("boxedNumber", "boxedLargeNumber", "boxedFraction", "boxedEnabled");
+    private static List<String> boxedFields() {
+        return ObjectArrayList.of("boxedNumber", "boxedLargeNumber", "boxedFraction", "boxedEnabled");
     }
 
     @ParameterizedTest

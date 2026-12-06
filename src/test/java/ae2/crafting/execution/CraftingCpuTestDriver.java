@@ -1,5 +1,7 @@
 package ae2.crafting.execution;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.IPatternDetailsDecoder;
@@ -86,16 +88,18 @@ public final class CraftingCpuTestDriver {
         var inventory = logic.getInventory().writeToNBT();
         var saved = job.writeToNBT();
         edit.accept(saved);
-        // Fixtures encode real patterns on paper. Install only their exact decoder while restoring, then remove it.
+        // Decode real encoded fixtures afresh; synthetic fixtures retain their exact test-only details.
         var decoder = new IPatternDetailsDecoder() {
             public boolean isEncodedPattern(ItemStack stack) {
-                return patterns.stream().anyMatch(pattern -> pattern.getDefinition().equals(AEItemKey.of(stack)));
+                return CollectionLoops.anyMatch(patterns, pattern -> pattern.getDefinition().equals(AEItemKey.of(stack)));
             }
 
             public IPatternDetails decodePattern(AEItemKey key, World ignored) {
                 for (var pattern : patterns) {
-                    if (pattern.getDefinition().equals(key)) return pattern instanceof AEProcessingPattern
-                        ? new AEProcessingPattern(key) : new AECraftingPattern(key, world);
+                    if (!pattern.getDefinition().equals(key)) continue;
+                    if (pattern instanceof AEProcessingPattern) return new AEProcessingPattern(key);
+                    if (pattern instanceof AECraftingPattern) return new AECraftingPattern(key, world);
+                    return pattern;
                 }
                 return null;
             }
@@ -121,7 +125,7 @@ public final class CraftingCpuTestDriver {
 
     public void merge(ICraftingPlan plan) {
         for (var pattern : plan.patternTimes().keySet()) {
-            if (this.patterns.stream().noneMatch(p -> p.getDefinition().equals(pattern.getDefinition()))) this.patterns.add(pattern);
+            if (CollectionLoops.noneMatch(this.patterns, p -> p.getDefinition().equals(pattern.getDefinition()))) this.patterns.add(pattern);
         }
         plan.usedItems().forEach(this::stock);
         job.merge(plan, new KeyCounter(), 0);
@@ -140,7 +144,7 @@ public final class CraftingCpuTestDriver {
     }
 
     public long remaining() {
-        return job.tasks.values().stream().mapToLong(p -> p.value).sum();
+        return CollectionLoops.sumLong(job.tasks.values(), p -> p.value);
     }
 
     public int run(ICraftingProvider provider, int budget) {

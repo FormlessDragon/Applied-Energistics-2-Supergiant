@@ -1,5 +1,9 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
+import ae2.util.IterationTestData;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEKey;
@@ -12,8 +16,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static ae2.crafting.CraftingTestNetwork.crafts;
 import static ae2.crafting.CraftingTestNetwork.key;
@@ -26,9 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Independent arithmetic expectations and constructive feasibility witnesses, with no accepted planning failures.
  */
 class CraftingPlanningOracleTest extends CraftingPlanningTestSupport {
-    static Stream<Arguments> cases() {
-        return IntStream.of(0, 10_000).boxed().flatMap(cache ->
-            IntStream.range(0, 100).mapToObj(seed -> Arguments.of(cache, seed)));
+    static List<Arguments> cases() {
+        return IterationTestData.cachedSeeds(100);
     }
 
     private static void supplyWitness(List<Recipe> recipes, int item, long amount, long[] supplied, List<Step> witness) {
@@ -112,7 +113,7 @@ class CraftingPlanningOracleTest extends CraftingPlanningTestSupport {
         net.store("raw", rawStock);
         net.store("part", partStock);
         var before = amounts(net.stock);
-        assertAll(IntStream.range(0, 2).mapToObj(attempt -> (Executable) () -> {
+        assertAll(IterationTestData.map(IterationTestData.range(0, 2), attempt -> (Executable) () -> {
             try {
                 var plan = net.plan("result", request);
                 assertEquals(request, plan.finalOutput().amount());
@@ -171,7 +172,7 @@ class CraftingPlanningOracleTest extends CraftingPlanningTestSupport {
         }
         net.store("tool", 1);
         int request = 1 + random.nextInt(5);
-        assertAll(IntStream.of(request, request + 1).mapToObj(amount -> (Executable) () -> {
+        assertAll(IterationTestData.map(new int[]{request, request + 1}, amount -> (Executable) () -> {
             long[] supplied = new long[3];
             var witness = new ArrayList<Step>();
             // Expand each branch separately, leaving every rounding surplus unused. This describes a concrete
@@ -185,7 +186,7 @@ class CraftingPlanningOracleTest extends CraftingPlanningTestSupport {
                 complete(net, plan, name(size + 2), amount);
                 assertEquals(before, amounts(net.stock));
                 assertMaterialBalance(plan);
-                if (recipes.stream().anyMatch(r -> r.catalyst && crafts(plan, r.pattern) > 0)) {
+                if (CollectionLoops.anyMatch(recipes, r -> r.catalyst && crafts(plan, r.pattern) > 0)) {
                     assertEquals(1, plan.usedItems().get(key("tool")), "the witness supplies exactly one catalyst seed");
                 }
             } catch (AssertionError | RuntimeException failure) {

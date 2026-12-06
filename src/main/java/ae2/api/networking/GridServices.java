@@ -23,6 +23,8 @@
 
 package ae2.api.networking;
 
+import ae2.util.CollectionLoops;
+
 import ae2.me.helpers.GridServiceContainer;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
@@ -30,11 +32,9 @@ import net.minecraft.world.World;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * A registry of grid services to extend grid functionality.
@@ -87,7 +87,7 @@ public final class GridServices {
     }
 
     private static boolean isRegistered(Class<?> publicInterface) {
-        return registry.stream().anyMatch(r -> r.publicInterface.equals(publicInterface));
+        return CollectionLoops.anyMatch(registry, r -> r.publicInterface.equals(publicInterface));
     }
 
     /**
@@ -158,9 +158,8 @@ public final class GridServices {
             }
             this.constructor = ctors[0];
             this.constructorParameterTypes = this.constructor.getParameterTypes();
-            this.dependencies = Arrays.stream(this.constructorParameterTypes)
-                                      .filter(t -> !t.equals(IGrid.class))
-                                      .collect(Collectors.toSet());
+            this.dependencies = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<>();
+            for (var type : this.constructorParameterTypes) if (!type.equals(IGrid.class)) this.dependencies.add(type);
 
             try {
                 this.hasServerStartTick = implClass.getMethod("onServerStartTick")

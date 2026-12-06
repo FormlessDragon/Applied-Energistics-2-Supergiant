@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.ICraftingPlan;
@@ -60,7 +62,7 @@ class CraftingFiniteResourceRegressionTest extends CraftingPlanningTestSupport {
     @CsvSource({"0,false", "0,true", "10000,false", "10000,true"})
     void anUnusedAlternativeMustNotMakeAFeasibleConversionPlanMissing(int cache, boolean reverse) {
         memo(cache);
-        assertAll("with and without the additional conversion", List.of(false, true).stream().map(trap -> () -> {
+        assertAll("with and without the additional conversion", CollectionLoops.map(List.of(false, true), trap -> (org.junit.jupiter.api.function.Executable) () -> {
             var f = network(reverse, trap);
             new Scenario(f, "result", 2, witness(f)).verifyWitness();
             var plan = f.net.plan(f.key("result"), 2);

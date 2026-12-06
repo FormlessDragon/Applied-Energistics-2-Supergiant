@@ -1,5 +1,7 @@
 package ae2.client.gui;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.client.AEKeyRendering;
 import ae2.api.stacks.AmountFormat;
 import ae2.api.stacks.GenericStack;
@@ -235,7 +237,7 @@ public class StackTooltipRenderer {
     public void drawTooltipImage(Minecraft minecraft, FontRenderer font, ItemStack stack, int tooltipX, int tooltipY,
                                  int tooltipHeight, List<String> tooltipLines) {
         TooltipImageLayout layout = TooltipImageLayout.vanilla(tooltipX, tooltipY,
-            tooltipLines.stream().mapToInt(font::getStringWidth).max().orElse(16), tooltipLines);
+            CollectionLoops.maxInt(tooltipLines, font::getStringWidth).orElse(16), tooltipLines);
         if (layout != null) drawTooltipImage(minecraft, font, stack, layout);
     }
 

@@ -18,6 +18,7 @@
 
 package ae2.crafting;
 
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;
@@ -126,7 +127,8 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                               Object2LongMap<IPatternDetails> patternTimes, CraftingCalculation calculation) {
         // Additional crafts also need storage; retain the original bound when a repair only reduces crafts.
         double additionalBytes = 0;
-        for (var entry : patternTimes.object2LongEntrySet()) {
+        for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext();) {
+            var entry = entryIterator.next();
             long added = entry.getLongValue() - this.patternTimes.getLong(entry.getKey());
             if (added <= 0) continue;
             additionalBytes += added;
@@ -158,7 +160,8 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
      */
     private static long getFinalOutputCrafted(AEKey finalOutput, Object2LongMap<IPatternDetails> patternTimes) {
         long crafted = 0;
-        for (var entry : patternTimes.object2LongEntrySet()) {
+        for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext();) {
+            var entry = entryIterator.next();
             for (var output : entry.getKey().getOutputs()) {
                 if (finalOutput.matches(output)) {
                     crafted = KeyAmounts.add(finalOutput, crafted,

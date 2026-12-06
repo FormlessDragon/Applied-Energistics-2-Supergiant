@@ -489,6 +489,28 @@ tasks.register('craftingInventoryCopyBenchmark', Test) {
     }
 }
 
+def verifyNoJavaStreams = tasks.register('verifyNoJavaStreams') {
+    group = 'verification'
+    description = 'Rejects Java Stream API usage in production and test sources.'
+    def sources = fileTree('src') { include '**/*.java' }
+    inputs.files(sources)
+    doLast {
+        def forbidden = ~/java\.util\.stream\b|\.\s*(?:stream|parallelStream|intStream|parallelIntStream|longStream|parallelLongStream|doubleStream|parallelDoubleStream)\s*\(|::\s*(?:stream|parallelStream|intStream|parallelIntStream|longStream|parallelLongStream|doubleStream|parallelDoubleStream)\b|\b(?:Stream|IntStream|LongStream|DoubleStream)\s*\./
+        def violations = []
+        sources.each { source ->
+            int lineNumber = 0
+            source.eachLine('UTF-8') { line ->
+                lineNumber++
+                if (line =~ forbidden) violations.add("${relativePath(source)}:${lineNumber}")
+            }
+        }
+        if (!violations.isEmpty()) throw new GradleException('Java Stream API is forbidden:\n' + violations.join('\n'))
+    }
+}
+
+tasks.named('check').configure { dependsOn(verifyNoJavaStreams) }
+tasks.withType(Test).configureEach { dependsOn(verifyNoJavaStreams) }
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.compilerArgs += ['-Xlint:deprecation', '-Xlint:unchecked']

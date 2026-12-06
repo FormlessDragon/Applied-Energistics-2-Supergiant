@@ -53,7 +53,9 @@ public class GraphExecutor {
             }
             snapshot.recordNode(node);
             if (node.getCraftTimes() == 0 && !hasCycleSeed(node)) continue;
-            if (node.isLocalUnit()) {
+            var componentPlan = graph.getTopology().isCyclic(node)
+                ? graph.getSccPlan(graph.getTopology().getComponentId(node)) : null;
+            if (node.isLocalUnit() && (componentPlan == null || componentPlan.local())) {
                 applyLocalUnit(node, inv, snapshot);
             } else {
                 applyNode(node, inv, snapshot);
@@ -80,15 +82,27 @@ public class GraphExecutor {
             throw new IllegalStateException("Recursive component has no local plan: " + componentId);
         }
         var component = graph.getTopology().getComponents().get(componentId);
+        if (!discovery.canApplyTo(inv)) {
+            calc.recordLocalReplan();
+            try {
+                var actual = calc.previewLocalComponent(component.nodes(), inv);
+                for (var entry : actual.boundaryDemands()) if (entry.getLongValue() > discovery.boundaryDemands().get(entry.getKey()))
+                    throw new LocalBoundaryChanged(component.nodes().getFirst(), actual.boundaryDemands());
+                discovery = actual;
+            } catch (CraftBranchFailure failure) {
+                throw new IllegalStateException("Local component could not be refreshed", failure);
+            }
+        }
         var topology = graph.getTopology();
         var marker = calc.createCalculationMarker();
         var transaction = new ChildCraftingSimulationState(inv);
         var boundaryResults = new ObjectArrayList<BoundaryResult>();
         try {
-            for (var boundary : discovery.boundaryDemands()) {
+            for (var boundary : discovery.boundarySupply()) {
                 calc.handlePausing();
                 var edge = findBoundaryEdge(topology, componentId, component.nodes(), boundary.getKey());
-                long extracted = transaction.extract(boundary.getKey(), boundary.getLongValue(), Actionable.MODULATE);
+                long canTake = Math.max(0, transaction.getAvailableAmount(boundary.getKey()) - discovery.realConsumption(boundary.getKey()));
+                long extracted = transaction.extract(boundary.getKey(), Math.min(boundary.getLongValue(), canTake), Actionable.MODULATE);
                 transaction.addStackBytes(boundary.getKey(), extracted, 1);
                 boundaryResults.add(new BoundaryResult(boundary.getKey(), boundary.getLongValue(), extracted, edge));
             }
@@ -148,18 +162,20 @@ public class GraphExecutor {
         if (planned == null) {
             throw new IllegalStateException("Local crafting unit has no boundary plan for " + node.getWhat());
         }
-        ensureBoundaryCovers(planned, actual, "Local crafting boundary grew for " + node.getWhat());
+        for (var entry : actual) {
+            if (entry.getLongValue() > planned.get(entry.getKey())) throw new LocalBoundaryChanged(node, actual);
+        }
     }
 
     private void applyLocalUnit(CraftingGraphNode node, CraftingSimulationState inv,
                                 CraftingGraphDisplaySnapshot.Builder snapshot) throws InterruptedException {
         try {
-            calc.recordLocalReplan();
             var plan = graph.getLocalUnitPlan(node);
-            if (plan == null || !plan.canApplyTo(inv) || plan.craftTimes() != node.getCraftTimes()) {
+            if (plan == null || !plan.canApplyTo(inv) || plan.requestedAmount() != node.getProductionDemand()) {
+                calc.recordLocalReplan();
                 // The discovery plan is stale (different demand or the execution inventory no longer satisfies it);
                 // resolve lazily instead of failing on a stale reuse.
-                plan = calc.previewLocalUnit(node.getWhat(), node.getPatternCandidates(), node.getDemandAmount(),
+                plan = calc.previewLocalUnit(node.getWhat(), node.getPatternCandidates(), node.getProductionDemand(),
                     Set.of(node.getWhat()), inv);
             }
             var boundaryDemands = plan.boundaryDemands();
@@ -168,9 +184,11 @@ public class GraphExecutor {
             var marker = calc.createCalculationMarker();
             var boundaryResults = new ObjectArrayList<BoundaryResult>();
             try {
-                boundaryDemands.forEach((entryKey, entryAmount) -> {
+                var selectedPlan = plan;
+                plan.boundarySupply().forEach((entryKey, entryAmount) -> {
                     var edge = findBoundaryEdge(node, entryKey);
-                    long extracted = transaction.extract(entryKey, entryAmount, Actionable.MODULATE);
+                    long canTake = Math.max(0, transaction.getAvailableAmount(entryKey) - selectedPlan.realConsumption(entryKey));
+                    long extracted = transaction.extract(entryKey, Math.min(entryAmount, canTake), Actionable.MODULATE);
                     transaction.addStackBytes(entryKey, extracted, 1);
                     boundaryResults.add(new BoundaryResult(entryKey, entryAmount, extracted, edge));
                 });
@@ -190,9 +208,8 @@ public class GraphExecutor {
                 }
             }
             snapshot.recordLocalDisplay(node, plan.displayFragment());
-            for (var output : plan.pattern().getOutputs()) {
-                snapshot.recordOutput(node, output.what(),
-                    KeyAmounts.multiply(output.what(), output.amount(), plan.craftTimes()));
+            for (var output : plan.outputs()) {
+                snapshot.recordOutput(node, output.getKey(), output.getLongValue());
             }
         } catch (CraftBranchFailure e) {
             throw new IllegalStateException("Local crafting unit failed for " + node.getWhat(), e);
@@ -234,11 +251,11 @@ public class GraphExecutor {
         boolean ring = sccPlan != null && sccPlan.ring();
         CraftingGraphEdge cycleCut = null;
         var inputs = node.getInputs();
-        for (int inputIndex = 0; inputIndex < inputs.size(); inputIndex++) {
+        for (int inputIndex = 0, inputIndexLimit = inputs.size(); inputIndex < inputIndexLimit; inputIndex++) {
             var edge = inputs.get(inputIndex);
             if (cycleCut == null && edge.cycleCut()) cycleCut = edge;
             long needed = edge.cycleCut() ? edge.seedDemand()
-                : KeyAmounts.multiply(edge.inputKey(), edge.amountPerCraft(), times);
+                : edge.requiredForCrafts(times);
             boolean ownsInputBytes = edge.producer() == null
                 || (edge.producer().getLocalComponentId() < 0 && !edge.producer().isLocalUnit());
             if (ownsInputBytes && !edge.cycleCut()) {
@@ -282,9 +299,14 @@ public class GraphExecutor {
         }
 
         var outputs = node.getOutputs();
-        for (int outputIndex = 0; outputIndex < outputs.size(); outputIndex++) {
+        for (int outputIndex = 0, outputIndexLimit = outputs.size(); outputIndex < outputIndexLimit; outputIndex++) {
             var output = outputs.get(outputIndex);
             long outputAmount = KeyAmounts.multiply(output.what(), output.amount(), times);
+            for (var edge : inputs) {
+                if (edge.inputKey().equals(output.what())) {
+                    outputAmount = KeyAmounts.subtract(output.what(), outputAmount, edge.reusedForCrafts(times));
+                }
+            }
             if (ring && output.what().equals(node.getWhat())) {
                 // A node of the ring applied before this one already took its share by a cut input
                 outputAmount = Math.max(0, outputAmount - Objects.requireNonNull(sccPlan).takenByCycle(node));

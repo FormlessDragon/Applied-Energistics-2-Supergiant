@@ -80,7 +80,7 @@ public class ListCraftingInventory implements ICraftingInventory {
     public void readFromNBT(NBTTagList data) {
         var stacks = data == null ? List.<GenericStack>of() : GenericStack.readList(data);
         list.clear();
-        for (int i = 0; i < stacks.size(); i++) {
+        for (int i = 0, iLimit = stacks.size(); i < iLimit; i++) {
             var stack = stacks.get(i);
             if (stack != null) {
                 insert(stack.what(), stack.amount(), Actionable.MODULATE);

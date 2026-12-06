@@ -1,5 +1,7 @@
 package ae2.client.gui.me.patternaccess;
 
+import ae2.util.CollectionLoops;
+
 import ae2.container.me.patternencode.ProviderDirectoryPage;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import net.minecraft.util.EnumFacing;
@@ -39,7 +41,7 @@ public final class ProviderDirectoryPageCache {
         return getOrCreate(key, () -> new DirectoryPageView(
             key,
             page.total(),
-            page.entries().stream().map(ProviderDirectoryPageCache::convert).toList()));
+            CollectionLoops.mapImmutable(page.entries(), ProviderDirectoryPageCache::convert)));
     }
 
     public DirectoryPageView getDirectoryPage(int windowId, long nonce, long revision, int page) {

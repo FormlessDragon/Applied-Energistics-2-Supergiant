@@ -1,5 +1,7 @@
 package ae2.client.gui.me.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
 import ae2.client.Point;
@@ -21,8 +23,7 @@ class CraftingTreeFeedbackLayoutTest {
     @Test
     void crossingReturnsKeepStableColorsAndSeparateParallelSegments() throws Exception {
         Bootstrap.register();
-        var keys = List.of(Items.DIAMOND, Items.IRON_INGOT, Items.GOLD_INGOT, Items.APPLE).stream()
-            .map(AEItemKey::of).toList();
+        var keys = CollectionLoops.mapImmutable(List.of(Items.DIAMOND, Items.IRON_INGOT, Items.GOLD_INGOT, Items.APPLE), AEItemKey::of);
         var children = new ArrayList<LiteCraftTreeNode>();
         var rootProcess = new LiteCraftTreeProc(children, List.of(), Map.of(), null, 0, 0);
         var root = new LiteCraftTreeNode(null, new GenericStack(keys.getFirst(), 1_000_000_000),
@@ -47,12 +48,12 @@ class CraftingTreeFeedbackLayoutTest {
 
         var lines = widget.layoutFeedbackLines();
         assertEquals(9, lines.size(), "every return to a shared producer has a route");
-        assertTrue(lines.stream().map(CraftingTreeWidget.FeedbackLine::color).distinct().count() >= 6);
+        assertTrue(CollectionLoops.distinct(CollectionLoops.map(lines, CraftingTreeWidget.FeedbackLine::color)).size() >= 6);
         assertEquals(lines, widget.layoutFeedbackLines(), "colors and routes must not flicker between frames");
         var shifted = widget.layoutFeedbackLines(11, -8);
         for (int i = 0; i < lines.size(); i++) {
             assertEquals(lines.get(i).color(), shifted.get(i).color());
-            assertEquals(lines.get(i).points().stream().map(point -> point.move(11, -8)).toList(), shifted.get(i).points(),
+            assertEquals(CollectionLoops.mapImmutable(lines.get(i).points(), point -> point.move(11, -8)), shifted.get(i).points(),
                 "screenshot tiles must use the same routes as the screen");
         }
         for (int i = 0; i < lines.size(); i++) {

@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.IterationTestData;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -9,8 +11,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static ae2.crafting.CraftingAdversarialFixtures.Fixture;
 import static ae2.crafting.CraftingAdversarialFixtures.RANDOM_CASES;
@@ -27,28 +27,27 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Verified feasible schedules must not be rejected; impossible cases have independent shortage bounds.
  */
 class CraftingAdversarialPlanningTest extends CraftingPlanningTestSupport {
-    static Stream<Arguments> generatedCases() {
-        return IntStream.of(0, 10_000).boxed().flatMap(cache ->
-            IntStream.range(0, RANDOM_CASES).mapToObj(seed -> Arguments.of(cache, seed)));
+    static List<Arguments> generatedCases() {
+        return IterationTestData.cachedSeeds(RANDOM_CASES);
     }
 
-    static Stream<Arguments> gainBoundaries() {
+    static List<Arguments> gainBoundaries() {
         var cases = new ArrayList<Arguments>();
         for (int cache : new int[]{0, 10_000})
             for (int capacity : new int[]{1, 2, 5}) {
                 for (int gain : new int[]{1, 4})
                     for (int input : new int[]{1, 3}) {
                         for (int request : new int[]{1, 4, 17}) {
-                            for (int stock : IntStream.of(0, capacity - 1, capacity, capacity + 1).distinct().toArray()) {
+                            for (int stock : IterationTestData.distinctInts(0, capacity - 1, capacity, capacity + 1)) {
                                 cases.add(Arguments.of(cache, capacity, gain, input, request, stock));
                             }
                         }
                     }
             }
-        return cases.stream();
+        return cases;
     }
 
-    static Stream<Arguments> nonGrowingCases() {
+    static List<Arguments> nonGrowingCases() {
         var cases = new ArrayList<Arguments>();
         for (int capacity : new int[]{2, 5})
             for (int loss : new int[]{0, 1}) {
@@ -56,7 +55,7 @@ class CraftingAdversarialPlanningTest extends CraftingPlanningTestSupport {
                     cases.add(Arguments.of(capacity, loss, stock));
                 }
             }
-        return cases.stream();
+        return cases;
     }
 
     @ParameterizedTest(name = "memo={0}, seed={1}")
@@ -67,7 +66,7 @@ class CraftingAdversarialPlanningTest extends CraftingPlanningTestSupport {
         scenario.verifyWitness();
         var f = scenario.fixture();
         var stock = amounts(f.net.stock);
-        assertAll("feasible seed=" + seed + "\n" + f.describe(), IntStream.range(0, 2).mapToObj(attempt ->
+        assertAll("feasible seed=" + seed + "\n" + f.describe(), IterationTestData.map(IterationTestData.range(0, 2), attempt ->
             (Executable) () -> {
                 var plan = f.net.plan(f.key(scenario.output()), scenario.amount());
                 assertAll("attempt=" + attempt + ", missing=" + f.named(plan.missingItems()),

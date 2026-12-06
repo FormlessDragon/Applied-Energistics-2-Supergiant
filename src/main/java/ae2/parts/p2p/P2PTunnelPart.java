@@ -57,7 +57,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Stream;
+import java.util.List;
 
 public abstract class P2PTunnelPart<T extends P2PTunnelPart<T>> extends AEBasePart {
     private static final String EXPORTED_SETTINGS_SOURCE_TAG = "exported_settings_source";
@@ -95,7 +95,7 @@ public abstract class P2PTunnelPart<T extends P2PTunnelPart<T>> extends AEBasePa
 
     public List<T> getOutputs() {
         var outputs = new ObjectArrayList<T>();
-        getOutputStream().forEach(outputs::add);
+        getOutputTunnels().forEach(outputs::add);
         return outputs;
     }
 
@@ -113,11 +113,11 @@ public abstract class P2PTunnelPart<T extends P2PTunnelPart<T>> extends AEBasePa
         return P2PTunnelAttunementInternal.supportsMultipleInputs(this.getPartItem().asItem());
     }
 
-    public Stream<T> getOutputStream() {
+    public List<T> getOutputTunnels() {
         if (this.getMainNode().isOnline() && getMainNode().getGrid() != null) {
             return P2PService.get(getMainNode().getGrid()).getOutputs(this.getFrequency(), getTunnelClass());
         }
-        return Stream.empty();
+        return it.unimi.dsi.fastutil.objects.ObjectLists.emptyList();
     }
 
     @SuppressWarnings("unchecked")

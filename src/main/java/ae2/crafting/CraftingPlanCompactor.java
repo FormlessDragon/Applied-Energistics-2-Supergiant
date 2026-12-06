@@ -1,5 +1,9 @@
 package ae2.crafting;
 
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import it.unimi.dsi.fastutil.ints.Int2LongMaps;
+import ae2.util.CollectionLoops;
+
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
@@ -15,7 +19,6 @@ import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntHeapPriorityQueue;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -126,7 +129,7 @@ final class CraftingPlanCompactor {
         }
         boolean craftableMissing = !plan.missingItems().isEmpty()
             && !calculation.getMissingProducers(plan.missingItems()).isEmpty();
-        if (!plan.missingItems().isEmpty() && plan.patternTimes().keySet().stream().anyMatch(IAssemblerPattern.class::isInstance)) {
+        if (!plan.missingItems().isEmpty() && CollectionLoops.anyMatch(plan.patternTimes().keySet(), IAssemblerPattern.class::isInstance)) {
             // Discovery follows dependencies in tree order. The CPU can run a returning sibling before the
             // sibling that finally consumes its tool, so prove whether the discovered shortage is real.
             var supplied = plan.withContents(plan.usedItems(), plan.emittedItems(), KeyCounter.checked(), plan.patternTimes(), calculation);
@@ -166,6 +169,8 @@ final class CraftingPlanCompactor {
         var result = compacted.withContents(compacted.usedItems(), compacted.emittedItems(), missing,
             compacted.patternTimes(), calculation);
         result.recordInputAllocations(compacted.inputAllocations());
+        result.recordRemainderAllocations(compacted.remainderAllocations());
+        result.recordDispatchOrder(compacted.dispatchOrder());
         return result;
     }
 
@@ -314,7 +319,7 @@ final class CraftingPlanCompactor {
         var produced = new long[this.keys.size()];
         var times = new long[this.recipes.size()];
         demand[finalKey] = plan.finalOutput().amount();
-        for (int next = 0; next < order.size(); next++) {
+        for (int next = 0, orderCount = order.size(); next < orderCount; next++) {
             this.calculation.handlePausing();
             int index = order.getInt(next);
             var recipe = this.recipes.get(index);
@@ -330,12 +335,13 @@ final class CraftingPlanCompactor {
                 int key = recipe.keys[i];
                 produced[key] = Math.addExact(produced[key], Math.multiplyExact(recipe.out[i], crafts));
             }
-            for (var input : inputs.get(index).int2LongEntrySet()) {
+            for (var inputIterator = Int2LongMaps.fastIterator(inputs.get(index)); inputIterator.hasNext();) {
+                var input = inputIterator.next();
                 int key = input.getIntKey();
                 demand[key] = Math.addExact(demand[key], Math.multiplyExact(input.getLongValue(), crafts));
             }
             for (int producer : dependencies.get(index)) {
-                if (--consumers[producer] == 0) order.add(producer);
+                if (--consumers[producer] == 0) { order.add(producer); orderCount++; }
             }
         }
         if (order.size() != this.recipes.size()) return null;
@@ -358,8 +364,8 @@ final class CraftingPlanCompactor {
      */
     private boolean prepare(CraftingPlan plan) {
         var included = new ObjectOpenHashSet<IPatternDetails>();
-        for (Object2LongMap.Entry<IPatternDetails> entry : plan.patternTimes()
-                                                               .object2LongEntrySet()) {
+        for (var entryIterator = Object2LongMaps.fastIterator(plan.patternTimes()); entryIterator.hasNext();) {
+            var entry = entryIterator.next();
             if (entry.getLongValue() <= 0) continue;
             final Recipe recipe = Recipe.of(entry.getKey(), entry.getLongValue(), this);
             if (recipe == null) {
@@ -394,7 +400,7 @@ final class CraftingPlanCompactor {
         if (finalKey < 0) {
             return plan;
         }
-        for (int key = 0; key < this.producers.size(); key++) {
+        for (int key = 0, keyLimit = this.producers.size(); key < keyLimit; key++) {
             final AEKey what = this.keys.get(key);
             // A pattern made for the key comes before those that only make it on the side
             this.producers.get(key)
@@ -656,7 +662,7 @@ final class CraftingPlanCompactor {
             int chosen = -1;
             final IntArrayList candidates = candidates(slot);
             if (candidates.rem(avoided)) candidates.add(avoided);
-            for (int i = 0; i < candidates.size(); i++) {
+            for (int i = 0, iLimit = candidates.size(); i < iLimit; i++) {
                 final int variant = candidates.getInt(i);
                 if (variant < inventory.length && inventory[variant] >= slot.amount + batch.inputOf(variant)) {
                     chosen = variant;
@@ -794,7 +800,7 @@ final class CraftingPlanCompactor {
                     if (!allocate(slot, crafts, touched)) return null;
                 }
                 pending.clear();
-                for (int i = 0; i < touched.size(); i++) {
+                for (int i = 0, iLimit = touched.size(); i < iLimit; i++) {
                     final int other = touched.getInt(i);
                     if (this.balance[other] < 0 && !queued.get(other)) {
                         queue.enqueue(other);
@@ -822,7 +828,7 @@ final class CraftingPlanCompactor {
                     if (slot.pending == 0) pending.add(slot);
                     slot.pending = Math.addExact(slot.pending, crafts);
                 }
-                for (int i = 0; i < touched.size(); i++) {
+                for (int i = 0, iLimit = touched.size(); i < iLimit; i++) {
                     final int other = touched.getInt(i);
                     if (this.balance[other] < 0 && !queued.get(other)) {
                         queue.enqueue(other);
@@ -903,8 +909,9 @@ final class CraftingPlanCompactor {
                 next.removeInt(top);
             }
         }
-        for (int i = 0; i < postOrder.size(); i++) {
-            result[postOrder.getInt(i)] = postOrder.size() - 1 - i;
+        int postOrderCount = postOrder.size();
+        for (int i = 0; i < postOrderCount; i++) {
+            result[postOrder.getInt(i)] = postOrderCount - 1 - i;
         }
         return result;
     }
@@ -930,7 +937,7 @@ final class CraftingPlanCompactor {
             final IntArrayList candidates = candidates(slot);
             // The largest leftovers first: taking whole crafts from small ones leaves remainders no craft can use
             candidates.sort((a, b) -> Long.compare(this.balance[b], this.balance[a]));
-            for (int i = 0; i < candidates.size() && rest > 0; i++) {
+            for (int i = 0, iLimit = candidates.size(); i < iLimit && rest > 0; i++) {
                 final int variant = candidates.getInt(i);
                 final int remaining = remaining(slot, variant);
                 final long available = this.balance[variant];
@@ -1009,7 +1016,7 @@ final class CraftingPlanCompactor {
             for (Object group : slot.groupKeys) {
                 final IntArrayList members = this.groups.get(group);
                 if (members == null) continue;
-                for (int i = 0; i < members.size(); i++) {
+                for (int i = 0, iLimit = members.size(); i < iLimit; i++) {
                     final int variant = members.getInt(i);
                     if (!result.contains(variant) && valid(slot, variant)) result.add(variant);
                 }
@@ -1138,7 +1145,8 @@ final class CraftingPlanCompactor {
             final Int2LongLinkedOpenHashMap[] allocation = allocations.get(recipe.index);
             for (int s = 0; s < recipe.slots.length; s++) {
                 final Slot slot = recipe.slots[s];
-                for (Int2LongMap.Entry entry : allocation[s].int2LongEntrySet()) {
+                for (var entryIterator = Int2LongMaps.fastIterator(allocation[s]); entryIterator.hasNext();) {
+                    var entry = entryIterator.next();
                     if (entry.getLongValue() <= 0) continue;
                     final long lacking = slot.amount - inventory[entry.getIntKey()];
                     if (lacking > 0) {
@@ -1165,7 +1173,8 @@ final class CraftingPlanCompactor {
         for (int s = 0; s < recipe.slots.length; s++) {
             final Slot slot = recipe.slots[s];
             int chosen = -1;
-            for (Int2LongMap.Entry entry : allocation[s].int2LongEntrySet()) {
+            for (var entryIterator = Int2LongMaps.fastIterator(allocation[s]); entryIterator.hasNext();) {
+                var entry = entryIterator.next();
                 if (entry.getLongValue() > 0 && inventory[entry.getIntKey()] >= slot.amount) {
                     chosen = entry.getIntKey();
                     crafts = Math.min(crafts, entry.getLongValue());

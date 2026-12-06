@@ -1,11 +1,12 @@
 package ae2.crafting;
 
+import ae2.util.IterationTestData;
+
 import ae2.api.crafting.IPatternDetails;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.util.stream.IntStream;
 
 import static ae2.crafting.CraftingTestNetwork.crafts;
 import static ae2.crafting.CraftingTestNetwork.of;
@@ -47,7 +48,7 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
         var net = new CraftingTestNetwork();
         var plate = net.pattern("plate", new IPatternDetails.IInput[]{net.input(2, "raw")},
             of("plate", 3, "slag", 1));
-        assertAll(IntStream.of(3, 4, 2, 6).mapToObj(stock -> (Executable) () -> {
+        assertAll(IterationTestData.map(new int[]{3, 4, 2, 6}, stock -> (Executable) () -> {
             net.setStock("raw", stock);
             var before = amounts(net.stock);
             var plan = net.plan("plate", 6);
@@ -68,7 +69,7 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
         var plate = net.pattern("plate", of("ore", 2), of("plate", 1, "slag", 1));
         var root = net.pattern("root", new IPatternDetails.IInput[]{net.input(2, "plate")}, of("result", 1));
         net.store("ore", 20);
-        assertAll(IntStream.of(0, 3, 0, 4).mapToObj(stored -> (Executable) () -> {
+        assertAll(IterationTestData.map(new int[]{0, 3, 0, 4}, stored -> (Executable) () -> {
             net.setStock("plate", stored);
             var plan = net.plan("result", 2);
             complete(net, plan, "result", 2);
@@ -153,7 +154,7 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
         var wire = net.pattern("wire", of("ore", 1), of("wire", 3, "slag", 1));
         var root = net.pattern("root", of("wire", 2), of("result", 1));
         net.store("ore", 100);
-        assertAll(IntStream.of(4, 1, 5, 7, 4).mapToObj(amount -> (Executable) () -> {
+        assertAll(IterationTestData.map(new int[]{4, 1, 5, 7, 4}, amount -> (Executable) () -> {
             var plan = net.plan("result", amount);
             complete(net, plan, "result", amount);
             assertEquals(amount, crafts(plan, root));

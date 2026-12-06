@@ -34,6 +34,8 @@ final class CraftingStockConversion {
     private static final int MAX_TRANSITIONS = 100_000;
 
     private final CraftingPlan original;
+    private boolean allowPartial;
+    private boolean fullyModeled = true;
     private final CraftingCalculation calculation;
     private final Map<AEKey, Integer> indices = new LinkedHashMap<>();
     private final List<Recipe> recipes = new ArrayList<>();
@@ -48,8 +50,18 @@ final class CraftingStockConversion {
     }
 
     static @Nullable CraftingPlan tryPlan(CraftingPlan plan, CraftingCalculation calculation) throws InterruptedException {
+        return tryPlan(plan, calculation, false);
+    }
+
+    static @Nullable CraftingPlan tryPartialPlan(CraftingPlan plan, CraftingCalculation calculation) throws InterruptedException {
+        return tryPlan(plan, calculation, true);
+    }
+
+    private static @Nullable CraftingPlan tryPlan(CraftingPlan plan, CraftingCalculation calculation, boolean partial)
+        throws InterruptedException {
         if (!plan.emittedItems().isEmpty()) return null;
         var search = new CraftingStockConversion(plan, calculation);
+        search.allowPartial = partial;
         try {
             if (!search.prepare()) return null;
         } catch (ArithmeticException overflow) {
@@ -80,7 +92,7 @@ final class CraftingStockConversion {
                     // An unused alternative cannot invalidate a witness made entirely of supported recipes.
                     continue;
                 }
-                if (recipe == null) continue;
+                if (recipe == null) { this.fullyModeled = false; continue; }
                 if (this.recipes.size() == MAX_PATTERNS) return false;
                 for (var input : recipe.inputs.keySet()) {
                     pending.add(input);
@@ -97,7 +109,7 @@ final class CraftingStockConversion {
         this.reserves = new long[this.keys.size()];
         this.supplied = KeyCounter.checked();
         var targets = this.original.recursiveReserveTargets();
-        for (int i = 1; i < this.keys.size(); i++) {
+        for (int i = 1, iLimit = this.keys.size(); i < iLimit; i++) {
             var key = this.keys.get(i);
             this.initial[i] = this.calculation.getNetworkAmount(key);
             this.reserves[i] = targets.get(key);
@@ -145,11 +157,12 @@ final class CraftingStockConversion {
         var start = new State(this.initial, new long[this.recipes.size()], null);
         pending.add(start);
         visited.add(start);
+        State best = start;
         int transitions = 0;
         while (!pending.isEmpty()) {
             this.calculation.handlePausing();
             var current = pending.removeFirst();
-            for (int i = 0; i < this.recipes.size(); i++) {
+            for (int i = 0, iLimit = this.recipes.size(); i < iLimit; i++) {
                 if (++transitions > MAX_TRANSITIONS) return null;
                 var recipe = this.recipes.get(i);
                 long maximum = recipe.runnable(current.inventory);
@@ -163,18 +176,13 @@ final class CraftingStockConversion {
                 for (long times : maximum == 1 ? new long[]{1} : new long[]{1, maximum}) {
                     long[] inventory = recipe.run(current.inventory, times);
                     if (inventory == null) continue;
-                    // Do not explore a sequence that returns to an ancestor's identical inventory.
-                    // It contributes no production and can repeat forever even in a finite inventory space.
-                    boolean repeated = false;
-                    for (var ancestor = current; ancestor != null; ancestor = ancestor.parent) {
-                        if (Arrays.equals(inventory, ancestor.inventory)) { repeated = true; break; }
-                    }
-                    if (repeated || times > Long.MAX_VALUE - current.crafts[i]) continue;
+                    if (times > Long.MAX_VALUE - current.crafts[i]) continue;
                     var crafts = current.crafts.clone();
                     crafts[i] += times;
                     var next = new State(inventory, crafts, current);
                     if (!visited.add(next)) continue;
                     if (visited.size() > MAX_STATES) return null;
+                    if (inventory[0] > best.inventory[0]) best = next;
                     if (coversRequest(inventory)) {
                         var result = buildPlan(next);
                         if (result != null) return result;
@@ -183,7 +191,7 @@ final class CraftingStockConversion {
                 }
             }
         }
-        return null;
+        return this.allowPartial && this.fullyModeled ? buildPlan(best) : null;
     }
 
     private boolean coversRequest(long[] inventory) {
@@ -197,7 +205,10 @@ final class CraftingStockConversion {
         try {
             var times = new Object2LongLinkedOpenHashMap<IPatternDetails>();
             for (int i = 0; i < counts.length; i++) if (counts[i] > 0) times.put(this.recipes.get(i).pattern, counts[i]);
-            var candidate = this.original.withContents(this.supplied, KeyCounter.checked(), KeyCounter.checked(),
+            var missing = KeyCounter.checked();
+            long shortfall = this.original.finalOutput().amount() - end.inventory[0];
+            if (shortfall > 0) missing.add(this.original.finalOutput().what(), shortfall);
+            var candidate = this.original.withContents(this.supplied, KeyCounter.checked(), missing,
                 times, this.calculation);
             CraftingCalculation.validateAmounts(candidate);
             var required = CraftingCpuReplay.requiredStock(candidate, this.calculation);
@@ -220,7 +231,7 @@ final class CraftingStockConversion {
                 long keep = Math.max(0, this.initial[i] - (end.inventory[i] - this.reserves[i]));
                 if (keep > required.get(this.keys.get(i))) required.set(this.keys.get(i), keep);
             }
-            var trimmed = candidate.withContents(required, KeyCounter.checked(), KeyCounter.checked(), times, this.calculation);
+            var trimmed = candidate.withContents(required, KeyCounter.checked(), missing, times, this.calculation);
             trimmed.recordDispatchOrder(candidate.dispatchOrder());
             return CraftingCpuReplay.runs(trimmed, this.calculation) ? trimmed : candidate;
         } catch (ArithmeticException overflow) {
@@ -239,7 +250,7 @@ final class CraftingStockConversion {
             this.inventory = inventory;
             this.crafts = crafts;
             this.parent = parent;
-            this.hash = Arrays.hashCode(crafts);
+            this.hash = Arrays.hashCode(inventory);
         }
 
         @Override
@@ -247,8 +258,9 @@ final class CraftingStockConversion {
 
         @Override
         public boolean equals(Object other) {
-            // Equal recipe counts imply equal inventory, but equal inventory alone does not imply equal CPU tasks.
-            return other instanceof State state && Arrays.equals(this.crafts, state.crafts);
+            // The executable witness retains its own recipe counts and order. Reachability of future
+            // crafts depends only on this inventory, so revisiting it cannot expose a new execution.
+            return other instanceof State state && Arrays.equals(this.inventory, state.inventory);
         }
     }
 
@@ -272,7 +284,7 @@ final class CraftingStockConversion {
             this.keys = new int[entries.size()];
             this.in = new long[entries.size()];
             this.out = new long[entries.size()];
-            for (int i = 0; i < entries.size(); i++) {
+            for (int i = 0, iLimit = entries.size(); i < iLimit; i++) {
                 this.keys[i] = indices.get(entries.get(i));
                 this.in[i] = this.inputs.get(entries.get(i));
                 this.out[i] = this.outputs.get(entries.get(i));

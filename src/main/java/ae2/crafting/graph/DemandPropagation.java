@@ -1,5 +1,7 @@
 package ae2.crafting.graph;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
@@ -58,8 +60,20 @@ public class DemandPropagation {
                     long available = inventory.extract(node.getWhat(), demand, Actionable.MODULATE);
                     demand = Math.max(0, demand - available);
                 }
-                times = divideCeil(demand, node.getOutputPerCraft());
+                node.setProductionDemand(Math.max(demand, KeyAmounts.multiply(node.getWhat(),
+                    calculation.minimumCrafts(node.getPattern()), node.getOutputPerCraft())));
+                times = Math.max(calculation.minimumCrafts(node.getPattern()), divideCeil(demand, node.getOutputPerCraft()));
                 node.setCraftTimes(times);
+            }
+
+            if (inventory != null && !node.isLocalUnit() && node.getPattern() != null && times > 0) {
+                for (var output : node.getOutputs()) {
+                    if (output.what().equals(node.getWhat())) continue;
+                    long made = KeyAmounts.multiply(output.what(), output.amount(), times);
+                    for (var edge : node.getInputs()) if (edge.inputKey().equals(output.what()))
+                        made = KeyAmounts.subtract(output.what(), made, edge.reusedForCrafts(times));
+                    inventory.insert(output.what(), made, Actionable.MODULATE);
+                }
             }
 
             boolean cyclic = topology.isCyclic(node);
@@ -69,7 +83,7 @@ public class DemandPropagation {
                 // A solved component already planned what its nodes take from each other
                 if (!edge.cycleCut() && edge.producer() != null
                     && !(cyclic && topology.getComponentId(edge.producer()) == topology.getComponentId(node))) {
-                    edge.producer().addDemandAmount(KeyAmounts.multiply(edge.inputKey(), times, edge.amountPerCraft()));
+                    edge.producer().addDemandAmount(edge.requiredForCrafts(times));
                 }
             }
             propagateLocalUnitBoundary(node);
@@ -84,7 +98,8 @@ public class DemandPropagation {
         // unless the component is a simple ring of native patterns.
         if (component.nodes().size() != 1) {
             var ring = ringEdges(topology, component);
-            if (ring == null || !solveRing(graph, component, ring, inventory)) {
+            if ((ring == null || !solveRing(graph, component, ring, inventory))
+                && !solveFixedComponent(graph, topology, component, inventory)) {
                 markLocalComponent(graph, component);
             }
             return;
@@ -123,7 +138,7 @@ public class DemandPropagation {
         long expandedNet = calculation.getExpandedPatternNetOutput(pattern, node.getWhat());
         var batch = calculation.getRecursivePatternBatch(pattern, node.getWhat());
 
-        if (demand == 0) {
+        if (demand == 0 && calculation.minimumCrafts(pattern) == 0) {
             node.setCraftTimes(0);
             feedback.markCycleCut(0);
             feedback.setReserveDemand(Math.max(0, directNet));
@@ -162,7 +177,8 @@ public class DemandPropagation {
         // Stock already includes the seed. Only a seed we must supply externally reduces the deficit again.
         // The requested output is new production: even when it is also the seed, stock cannot satisfy the request.
         long missingSeed = Math.max(0, seedRequired - stock);
-        long batches = divideCeil(root ? demand : Math.max(0, demand - missingSeed), directNet);
+        long batches = Math.max(calculation.minimumCrafts(pattern),
+            divideCeil(root ? demand : Math.max(0, demand - missingSeed), directNet));
         long plannedOutput = KeyAmounts.add(node.getWhat(), seedRequired,
             KeyAmounts.multiply(node.getWhat(), batches, directNet));
         node.setCraftTimes(batches);
@@ -187,10 +203,11 @@ public class DemandPropagation {
         var ring = new CraftingGraphEdge[nodes.size()];
         var made = BigInteger.ONE;
         var taken = BigInteger.ONE;
-        for (int i = 0; i < nodes.size(); i++) {
+        for (int i = 0, iLimit = nodes.size(); i < iLimit; i++) {
             var node = nodes.get(i);
             if (node.getKind() != CraftingGraphNode.Kind.NATIVE_PATTERN || node.getLocalComponentId() >= 0
-                || PseudoPatternDetails.isPseudo(node.getPattern()) || node.getOutputPerCraft() <= 0) {
+                || PseudoPatternDetails.isPseudo(node.getPattern()) || node.getOutputPerCraft() <= 0
+                || node.getOutputs().size() != 1) {
                 return null;
             }
             for (var edge : node.getInputs()) {
@@ -324,6 +341,82 @@ public class DemandPropagation {
         return false;
     }
 
+    /** Fixed-input components need quantities, not an expanded tree of repeated availability probes. */
+    private boolean solveFixedComponent(CraftingGraph graph, CraftingGraphTopology topology,
+                                         CraftingGraphTopology.Component component,
+                                         @Nullable CraftingSimulationState inventory) throws InterruptedException {
+        var nodes = component.nodes();
+        int count = nodes.size();
+        var indexes = new Reference2IntOpenHashMap<CraftingGraphNode>(count);
+        var stock = new long[count];
+        var runs = new long[count];
+        for (int i = 0; i < count; i++) {
+            var node = nodes.get(i);
+            if ((node.isLocalUnit() && (!calculation.hasFixedFlow(node.getPattern())
+                || "recursive-alternatives".equals(node.getLocalReason())))
+                || node.getPattern() == null || node.getOutputPerCraft() <= 0
+                || PseudoPatternDetails.isPseudo(node.getPattern())) return false;
+            indexes.put(node, i);
+            stock[i] = inventory == null ? 0 : inventory.getAvailableAmount(node.getWhat());
+        }
+        boolean settled = false;
+        var consumed = new long[count];
+        try {
+            for (int round = 0; round < MAX_RING_ROUNDS; round++) {
+                if ((round & 255) == 0) calculation.handlePausing();
+                Arrays.fill(consumed, 0);
+                for (int i = 0; i < count; i++) {
+                    for (var edge : nodes.get(i).getInputs()) {
+                        if (edge.producer() == null || topology.getComponentId(edge.producer()) != component.id()) continue;
+                        int producer = indexes.getInt(edge.producer());
+                        consumed[producer] = LongMath.saturatedAdd(consumed[producer],
+                            edge.requiredForCrafts(runs[i]));
+                    }
+                }
+                boolean changed = false;
+                for (int i = 0; i < count; i++) {
+                    var node = nodes.get(i);
+                    long needed = node == graph.getRootNode()
+                        ? LongMath.saturatedAdd(node.getDemandAmount(), Math.max(0, consumed[i] - stock[i]))
+                        : Math.max(0, LongMath.saturatedSubtract(
+                            LongMath.saturatedAdd(node.getDemandAmount(), consumed[i]), stock[i]));
+                    long times = Math.max(calculation.minimumCrafts(node.getPattern()), divideCeil(needed, node.getOutputPerCraft()));
+                    if (times > Long.MAX_VALUE / node.getOutputPerCraft()) return false;
+                    if (times != runs[i]) { runs[i] = times; changed = true; }
+                }
+                if (!changed) { settled = true; break; }
+            }
+        } catch (ae2.api.stacks.AmountOverflowException overflow) {
+            // These are speculative fixed-point iterates, not an accepted material requirement.
+            // A lossy component is resolved by its bounded local transaction.
+            return false;
+        }
+        if (!settled) return false;
+        var craftTimes = new Reference2LongOpenHashMap<CraftingGraphNode>(count);
+        var output = new Reference2LongOpenHashMap<CraftingGraphNode>(count);
+        var taken = new Reference2LongOpenHashMap<CraftingGraphNode>(count);
+        var seeds = new Reference2ObjectOpenHashMap<CraftingGraphEdge, SccPlan.SeedLedger>();
+        for (int i = 0; i < count; i++) {
+            var node = nodes.get(i);
+            node.setCraftTimes(runs[i]);
+            craftTimes.put(node, runs[i]);
+            output.put(node, KeyAmounts.multiply(node.getWhat(), runs[i], node.getOutputPerCraft()));
+            for (var edge : node.getInputs()) {
+                if (edge.producer() == null || topology.getComponentId(edge.producer()) != component.id()) continue;
+                int producer = indexes.getInt(edge.producer());
+                if (i <= producer) continue;
+                long needed = edge.requiredForCrafts(runs[i]);
+                long available = Math.min(stock[producer], needed);
+                stock[producer] -= available;
+                edge.markCycleCut(available);
+                taken.addTo(edge.producer(), needed - available);
+                seeds.put(edge, new SccPlan.SeedLedger(available, 0, 0, 0));
+            }
+        }
+        graph.setSccPlan(component.id(), SccPlan.ringPlan(component.id(), nodes, craftTimes, output, seeds, taken));
+        return true;
+    }
+
     // Whether the stock of an item made in the ring covers one craft of the node taking it
     private static boolean canStart(CraftingGraphEdge[] ring, int[] consumer, long[] stock) {
         for (int i = 0; i < stock.length; i++) {
@@ -345,7 +438,6 @@ public class DemandPropagation {
     }
 
     private static void markLocalComponent(CraftingGraph graph, CraftingGraphTopology.Component component) {
-        graph.requireLegacyFallback();
         for (var node : component.nodes()) {
             node.setLocalComponentId(component.id());
             node.setCraftTimes(0);
@@ -362,6 +454,7 @@ public class DemandPropagation {
 
     private static void propagateLocalComponentBoundary(CraftingGraph graph, CraftingGraphTopology topology,
                                                         CraftingGraphTopology.Component component) {
+        if (CollectionLoops.noneMatch(component.nodes(), node -> node.getDemandAmount() > 0)) return;
         var plan = graph.getLocalComponentPlan(component.id());
         if (plan == null) return;
         var sccPlan = graph.getSccPlan(component.id());
@@ -383,7 +476,7 @@ public class DemandPropagation {
     }
 
     private static void propagateLocalUnitBoundary(CraftingGraphNode node) {
-        if (!node.isLocalUnit()) return;
+        if (!node.isLocalUnit() || node.getProductionDemand() <= 0) return;
         var planned = node.getPlannedBoundaryDemands();
         if (planned == null) return;
         planned.forEach((entryKey, entryAmount) -> {

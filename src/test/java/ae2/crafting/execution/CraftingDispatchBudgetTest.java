@@ -1,5 +1,7 @@
 package ae2.crafting.execution;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.CraftingJobOptions;
@@ -130,7 +132,7 @@ class CraftingDispatchBudgetTest {
         }
         assertEquals(0, cpu.run(1, energy, provider));
         assertEquals(5, cpu.job.tasks.size());
-        assertTrue(cpu.job.tasks.values().stream().allMatch(p -> p.value == 0));
+        assertTrue(CollectionLoops.allMatch(cpu.job.tasks.values(), p -> p.value == 0));
         assertEquals(5, energy.spent);
     }
 
@@ -160,8 +162,8 @@ class CraftingDispatchBudgetTest {
         var energy = new Energy();
         var provider = new Provider(false);
         for (int i = 0; i < 4; i++) assertEquals(1, cpu.run(1, energy, provider));
-        assertEquals(4, provider.patterns.stream().distinct().count());
-        assertTrue(cpu.job.tasks.values().stream().allMatch(p -> p.value == 19));
+        assertEquals(4, CollectionLoops.distinct(provider.patterns).size());
+        assertTrue(CollectionLoops.allMatch(cpu.job.tasks.values(), p -> p.value == 19));
     }
 
     @Test
@@ -445,7 +447,7 @@ class CraftingDispatchBudgetTest {
         long[] produced = {0};
         var provider = returningProvider(merge, pending);
         int tick = 0;
-        while (cpu.job.tasks.values().stream().anyMatch(p -> p.value > 0)) {
+        while (CollectionLoops.anyMatch(cpu.job.tasks.values(), p -> p.value > 0)) {
             assertTrue(++tick < 10_000, "CPU deadlocked after consuming a seed");
             cpu.logic.executeCraftingWithProviderLookup(budget, energy.service, null, p -> List.of(provider));
             // Real asynchronous returns: the CPU must also protect a seed while its replacement is in a machine.
@@ -459,7 +461,7 @@ class CraftingDispatchBudgetTest {
         produced[0] += pending.get(carrot);
         assertEquals(1000, produced[0]);
         assertEquals(0, cpu.logic.getStored(apple));
-        assertEquals(2, cpu.job.tasks.values().stream().filter(p -> p.value == 0).count());
+        assertEquals(2, CollectionLoops.count(cpu.job.tasks.values(), p -> p.value == 0));
         assertEquals(1000, cpu.job.waitingFor.extract(carrot, Long.MAX_VALUE, Actionable.SIMULATE));
     }
 
@@ -504,7 +506,7 @@ class CraftingDispatchBudgetTest {
         var pending = new KeyCounter();
         var provider = returningProvider(true, pending);
         var energy = new Energy();
-        for (int tick = 0; tick < 1000 && cpu.job.tasks.values().stream().anyMatch(p -> p.value > 0); tick++) {
+        for (int tick = 0; tick < 1000 && CollectionLoops.anyMatch(cpu.job.tasks.values(), p -> p.value > 0); tick++) {
             cpu.logic.executeCraftingWithProviderLookup(13, energy.service, null, p -> List.of(provider));
             if (tick % 3 != 0) continue;
             for (var key : List.of(apple, potato)) {
@@ -513,7 +515,7 @@ class CraftingDispatchBudgetTest {
                 pending.remove(key);
             }
         }
-        assertTrue(cpu.job.tasks.values().stream().allMatch(p -> p.value == 0));
+        assertTrue(CollectionLoops.allMatch(cpu.job.tasks.values(), p -> p.value == 0));
         assertEquals(100, pending.get(carrot));
         assertEquals(1, cpu.logic.getStored(apple) + pending.get(apple));
         assertEquals(100, cpu.logic.getStored(potato) + pending.get(potato));

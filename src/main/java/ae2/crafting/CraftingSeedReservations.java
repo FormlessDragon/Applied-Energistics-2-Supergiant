@@ -15,7 +15,8 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.inventory.InventoryCrafting;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
@@ -35,20 +36,24 @@ public final class CraftingSeedReservations {
     private final Object2IntOpenHashMap<IPatternDetails> components = new Object2IntOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEKey, Seed> seeds = new Object2ObjectOpenHashMap<>();
     private final ToLongFunction<IPatternDetails> remaining;
+    private final ObjectArrayList<IPatternDetails> orderedPatterns;
+    private final int[] resourceComponents;
     private final ObjectOpenHashSet<IPatternDetails> singlePatternCycles = new ObjectOpenHashSet<>();
 
     public CraftingSeedReservations(Collection<IPatternDetails> patterns, ToLongFunction<IPatternDetails> remaining) {
         this.remaining = remaining;
         this.components.defaultReturnValue(-1);
-        var active = new ArrayList<IPatternDetails>();
+        var active = new ObjectArrayList<IPatternDetails>();
         for (var pattern : patterns) if (remaining.applyAsLong(pattern) > 0) active.add(pattern);
-        var edges = new ArrayList<IntArrayList>();
-        for (int i = 0; i < active.size(); i++) edges.add(new IntArrayList());
+        Object[] activeElements = active.elements();
+        int activeCount = active.size();
+        var edges = new ObjectArrayList<IntArrayList>();
+        for (int i = 0, iLimit = activeCount; i < iLimit; i++) edges.add(new IntArrayList());
         var materials = new Object2IntOpenHashMap<AEKey>();
         materials.defaultReturnValue(-1);
-        var returns = new ArrayList<KeyCounter>(active.size());
-        for (int i = 0; i < active.size(); i++) {
-            var pattern = active.get(i);
+        var returns = new ObjectArrayList<KeyCounter>(activeCount);
+        for (int i = 0, iLimit = activeCount; i < iLimit; i++) {
+            var pattern = (IPatternDetails) activeElements[i];
             for (var output : pattern.getOutputs()) edges.get(material(materials, edges, output.what())).add(i);
             var returned = returnedInputs(pattern);
             returns.add(returned);
@@ -60,10 +65,12 @@ public final class CraftingSeedReservations {
             }
         }
         var component = components(edges);
+        this.orderedPatterns = active;
+        this.resourceComponents = java.util.Arrays.copyOf(component, activeCount);
         int[] members = new int[edges.size()];
-        for (int i = 0; i < active.size(); i++) members[component[i]]++;
-        for (int i = 0; i < active.size(); i++) {
-            var pattern = active.get(i);
+        for (int i = 0, iLimit = activeCount; i < iLimit; i++) members[component[i]]++;
+        for (int i = 0, iLimit = activeCount; i < iLimit; i++) {
+            var pattern = (IPatternDetails) activeElements[i];
             var claims = new KeyCounter();
             for (var input : pattern.getInputs()) {
                 for (var possible : input.possibleInputs()) {
@@ -92,7 +99,12 @@ public final class CraftingSeedReservations {
                     .claims.add(new Claim(pattern, amount)));
             }
         }
-        for (var seed : this.seeds.values()) seed.claims.sort(Comparator.comparingLong(Claim::amount).reversed());
+        for (var iterator = Object2ObjectMaps.fastIterator(this.seeds); iterator.hasNext();) {
+            var seed = iterator.next().getValue();
+            seed.claims.sort(Comparator.comparingLong(Claim::amount).reversed());
+            seed.claimElements = seed.claims.elements();
+            seed.claimCount = seed.claims.size();
+        }
     }
 
     private static KeyCounter returnedInputs(IPatternDetails pattern) {
@@ -127,7 +139,7 @@ public final class CraftingSeedReservations {
         return result;
     }
 
-    private static int material(Object2IntOpenHashMap<AEKey> materials, ArrayList<IntArrayList> edges, AEKey key) {
+    private static int material(Object2IntOpenHashMap<AEKey> materials, ObjectArrayList<IntArrayList> edges, AEKey key) {
         int id = materials.getInt(key);
         if (id < 0) {
             id = edges.size();
@@ -137,41 +149,48 @@ public final class CraftingSeedReservations {
         return id;
     }
 
-    private static int[] components(ArrayList<IntArrayList> edges) {
+    private static int[] components(ObjectArrayList<IntArrayList> edges) {
         int size = edges.size();
+        Object[] edgeElements = edges.elements();
         int[] index = new int[size], low = new int[size], component = new int[size], next = new int[size];
         Arrays.fill(index, -1);
         Arrays.fill(component, -1);
-        var path = new IntArrayList();
-        var stack = new IntArrayList();
+        int[][] adjacency = new int[size][];
+        int[] degrees = new int[size];
+        for (int i = 0; i < size; i++) {
+            var edgesForNode = (IntArrayList) edgeElements[i];
+            adjacency[i] = edgesForNode.elements();
+            degrees[i] = edgesForNode.size();
+        }
+        int[] path = new int[size], stack = new int[size];
+        int pathSize = 0, stackSize = 0;
         int serial = 0, id = 0;
         for (int root = 0; root < size; root++) {
             if (index[root] >= 0) continue;
-            path.add(root);
-            stack.add(root);
+            path[pathSize++] = root;
+            stack[stackSize++] = root;
             index[root] = low[root] = serial++;
-            while (!path.isEmpty()) {
-                int node = path.getInt(path.size() - 1);
-                var inputs = edges.get(node);
-                if (next[node] < inputs.size()) {
-                    int child = inputs.getInt(next[node]++);
+            while (pathSize > 0) {
+                int node = path[pathSize - 1];
+                if (next[node] < degrees[node]) {
+                    int child = adjacency[node][next[node]++];
                     if (index[child] < 0) {
-                        path.add(child);
-                        stack.add(child);
+                        path[pathSize++] = child;
+                        stack[stackSize++] = child;
                         index[child] = low[child] = serial++;
                     } else if (component[child] < 0) {
                         low[node] = Math.min(low[node], index[child]);
                     }
                 } else {
-                    path.removeInt(path.size() - 1);
-                    if (!path.isEmpty()) {
-                        int parent = path.getInt(path.size() - 1);
+                    pathSize--;
+                    if (pathSize > 0) {
+                        int parent = path[pathSize - 1];
                         low[parent] = Math.min(low[parent], low[node]);
                     }
                     if (low[node] == index[node]) {
                         int member;
                         do {
-                            member = stack.removeInt(stack.size() - 1);
+                            member = stack[--stackSize];
                             component[member] = id;
                         } while (member != node);
                         id++;
@@ -182,11 +201,31 @@ public final class CraftingSeedReservations {
         return component;
     }
 
+    /** Dependency-first order of the complete pattern/material graph, including secondary outputs. */
+    ObjectArrayList<ObjectArrayList<IPatternDetails>> producerOrder() {
+        int maximum = -1;
+        for (int id : resourceComponents) maximum = Math.max(maximum, id);
+        Object[] groups = new Object[maximum + 1];
+        Object[] patterns = orderedPatterns.elements();
+        for (int i = 0; i < resourceComponents.length; i++) {
+            int id = resourceComponents[i];
+            @SuppressWarnings("unchecked") var group = (ObjectArrayList<IPatternDetails>) groups[id];
+            if (group == null) { group = new ObjectArrayList<>(); groups[id] = group; }
+            group.add((IPatternDetails) patterns[i]);
+        }
+        var result = new ObjectArrayList<ObjectArrayList<IPatternDetails>>();
+        for (var value : groups) if (value != null) {
+            @SuppressWarnings("unchecked") var group = (ObjectArrayList<IPatternDetails>) value;
+            result.add(group);
+        }
+        return result;
+    }
+
     public long reserved(IPatternDetails consumer, AEKey key) {
         var seed = this.seeds.get(key);
         if (seed == null || this.components.getInt(consumer) == seed.component) return 0;
-        while (seed.first < seed.claims.size()) {
-            var claim = seed.claims.get(seed.first);
+        while (seed.first < seed.claimCount) {
+            var claim = (Claim) seed.claimElements[seed.first];
             if (this.remaining.applyAsLong(claim.pattern) > 0) return claim.amount;
             seed.first++;
         }
@@ -195,6 +234,38 @@ public final class CraftingSeedReservations {
 
     boolean hasCycles() {
         return !this.seeds.isEmpty();
+    }
+
+    boolean isCyclicPattern(IPatternDetails pattern) {
+        return this.components.containsKey(pattern);
+    }
+
+    int componentId(IPatternDetails pattern) {
+        return this.components.getInt(pattern);
+    }
+
+    long reservedOutside(it.unimi.dsi.fastutil.objects.Reference2IntMap<IPatternDetails> ids, int[] included, AEKey key) {
+        var seed = this.seeds.get(key);
+        if (seed == null) return 0;
+        for (int i = 0; i < seed.claimCount; i++) {
+            var claim = (Claim) seed.claimElements[i];
+            if (java.util.Arrays.binarySearch(included, ids.getInt(claim.pattern)) < 0
+                && remaining.applyAsLong(claim.pattern) > 0) return claim.amount;
+        }
+        return 0;
+    }
+
+    /** Offline ordered replay can stage a whole component before releasing its circulating stock to outsiders. */
+    long reservedForPlanning(IPatternDetails consumer, AEKey key) {
+        var seed = this.seeds.get(key);
+        if (seed == null || this.components.getInt(consumer) == seed.component) return 0;
+        long total = 0;
+        for (int i = 0; i < seed.claimCount; i++) {
+            var claim = (Claim) seed.claimElements[i];
+            total = com.google.common.math.LongMath.saturatedAdd(total,
+                com.google.common.math.LongMath.saturatedMultiply(claim.amount, Math.max(0, remaining.applyAsLong(claim.pattern))));
+        }
+        return total;
     }
 
     boolean hasMultiPatternCycles() {
@@ -234,7 +305,9 @@ public final class CraftingSeedReservations {
 
     private static final class Seed {
         final int component;
-        final ArrayList<Claim> claims = new ArrayList<>();
+        final ObjectArrayList<Claim> claims = new ObjectArrayList<>();
+        Object[] claimElements;
+        int claimCount;
         int first;
 
         Seed(int component) {

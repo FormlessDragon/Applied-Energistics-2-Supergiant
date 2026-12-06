@@ -1,5 +1,7 @@
 package ae2.tile.crafting;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.networking.crafting.ICraftingLink;
 import ae2.api.stacks.AEItemKey;
@@ -26,7 +28,6 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -140,10 +141,10 @@ class RequesterCustodyTest {
         var drops = new ArrayList<ItemStack>();
         loaded.addAdditionalDrops(drops);
         assertEquals(2, drops.size());
-        var resources = drops.stream().map(GenericResourcePackageItem::unwrap).filter(Objects::nonNull).toList();
+        var resources = CollectionLoops.mapNotNull(drops, GenericResourcePackageItem::unwrap);
         assertEquals(List.of(new GenericStack(apple, 37)), resources);
-        assertEquals(1, drops.stream().filter(stack -> stack.hasTagCompound()
-            && stack.getTagCompound().hasKey("requester_submission")).count());
+        assertEquals(1, CollectionLoops.count(drops, stack -> stack.hasTagCompound()
+            && stack.getTagCompound().hasKey("requester_submission")));
         assertEquals(37, loaded.getStorageTracker().getBufferedAmount(0, apple), "drop collection precedes clear");
         loaded.clearContent();
         assertEquals(0, loaded.getStorageTracker().getBufferedAmount(0, apple));

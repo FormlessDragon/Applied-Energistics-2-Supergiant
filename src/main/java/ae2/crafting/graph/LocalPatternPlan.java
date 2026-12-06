@@ -14,19 +14,26 @@ import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 public final class LocalPatternPlan {
     private final IPatternDetails pattern;
     private final long craftTimes;
+    private final long requestedAmount;
+    private final KeyCounter outputs;
     private final KeyCounter boundaryDemands;
+    private final KeyCounter boundarySupply;
     private final CraftingSimulationDiff diff;
     private final CraftingCalculation.CalculationDelta calculationDelta;
     private final LocalDisplayFragment displayFragment;
     private boolean committed;
 
-    public LocalPatternPlan(IPatternDetails pattern, long craftTimes, KeyCounter boundaryDemands,
+    public LocalPatternPlan(IPatternDetails pattern, long craftTimes, long requestedAmount, KeyCounter outputs, KeyCounter boundaryDemands,
                             CraftingSimulationDiff diff,
                             CraftingCalculation.CalculationDelta calculationDelta,
                             LocalDisplayFragment displayFragment) {
         this.pattern = pattern;
         this.craftTimes = craftTimes;
+        this.requestedAmount = requestedAmount;
+        this.outputs = copy(outputs);
+        this.boundarySupply = copy(boundaryDemands);
         this.boundaryDemands = copy(boundaryDemands);
+        for (var entry : boundaryDemands) this.boundaryDemands.add(entry.getKey(), diff.consumedAmount(entry.getKey()));
         this.diff = diff;
         this.calculationDelta = copy(calculationDelta);
         // LocalDisplayFragment is an immutable record already frozen by its compact constructor.
@@ -40,6 +47,9 @@ public final class LocalPatternPlan {
     public long craftTimes() {
         return this.craftTimes;
     }
+
+    public long requestedAmount() { return requestedAmount; }
+    public KeyCounter outputs() { return copy(outputs); }
 
     public KeyCounter boundaryDemands() {
         return copy(this.boundaryDemands);
@@ -56,6 +66,9 @@ public final class LocalPatternPlan {
     public boolean canApplyTo(CraftingSimulationState parent) {
         return this.diff.canApplyTo(parent);
     }
+
+    public KeyCounter boundarySupply() { return copy(this.boundarySupply); }
+    public long realConsumption(ae2.api.stacks.AEKey key) { return this.diff.consumedAmount(key); }
 
     public void commit(CraftingCalculation calculation, CraftingSimulationState inventory) {
         if (this.committed) {

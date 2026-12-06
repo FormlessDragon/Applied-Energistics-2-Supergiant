@@ -1,5 +1,7 @@
 package ae2.container.me.common;
 
+import ae2.util.CollectionLoops;
+
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
 import ae2.api.stacks.AEKey;
@@ -159,9 +161,9 @@ class RequesterRevisionSyncTest {
         directory.refresh(directory.sent::add);
         assertEquals(1, directory.enumerations[0]);
         assertEquals(2, directory.sent.size());
-        assertTrue(directory.sent.stream().anyMatch(p -> p.getRequesterId() == directory.first.getId()
+        assertTrue(CollectionLoops.anyMatch(directory.sent, p -> p.getRequesterId() == directory.first.getId()
             && p.isFullUpdate()));
-        assertTrue(directory.sent.stream().anyMatch(p -> p.getRequesterId() == directory.second.getId()
+        assertTrue(CollectionLoops.anyMatch(directory.sent, p -> p.getRequesterId() == directory.second.getId()
             && !p.isFullUpdate()));
         directory.sent.clear();
 
@@ -326,7 +328,7 @@ class RequesterRevisionSyncTest {
         assertTrue(directory.sent.getLast().isFullUpdate());
         assertTrue(directory.byRequester.get(requester).getId() != replacement.getId());
         assertSame(directory.byId.get(directory.second.getId()), directory.second);
-        assertTrue(directory.sent.stream().noneMatch(RequesterSyncPacket::isClearAll));
+        assertTrue(CollectionLoops.noneMatch(directory.sent, RequesterSyncPacket::isClearAll));
     }
 
     @Test
@@ -381,7 +383,7 @@ class RequesterRevisionSyncTest {
             view.synchronize(false, sent::add);
         }
         assertEquals(1, sent.size());
-        assertEquals(List.of(1, 1, 1), keys.stream().map(key -> key.writes).toList());
+        assertEquals(List.of(1, 1, 1), CollectionLoops.mapImmutable(keys, key -> key.writes));
 
         view.getServer().get(1).updateAmount(2);
         view.synchronize(false, sent::add);
@@ -389,7 +391,7 @@ class RequesterRevisionSyncTest {
         assertFalse(sent.getLast().isFullUpdate());
         assertEquals(1, sent.getLast().getRows().size());
         assertEquals(2, sent.getLast().getRows().get(1).getLong("amount"));
-        assertEquals(List.of(1, 2, 1), keys.stream().map(key -> key.writes).toList());
+        assertEquals(List.of(1, 2, 1), CollectionLoops.mapImmutable(keys, key -> key.writes));
 
         var request = view.getServer().get(1);
         request.setEnabled(false);

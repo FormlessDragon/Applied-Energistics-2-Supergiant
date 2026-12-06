@@ -1,5 +1,8 @@
 package ae2.crafting;
 
+import ae2.api.stacks.AEKey2LongMap;
+import ae2.util.CollectionLoops;
+
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
@@ -13,8 +16,6 @@ import ae2.crafting.execution.CraftingCpuHelper;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.pattern.AECraftingPattern;
 import com.google.common.math.LongMath;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
-import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -115,7 +116,7 @@ public final class CraftingAssemblerSimulation {
             for (var possible : input.possibleInputs()) largest = Math.max(largest, possible.amount());
             capacity = LongMath.saturatedAdd(capacity, LongMath.saturatedMultiply(largest, input.getMultiplier()));
         }
-        var available = new Object2LongOpenHashMap<AEKey>();
+        var available = new AEKey2LongMap.OpenHashMap();
         var choices = new ObjectArrayList<List<GenericStack>>(inputs.length);
         for (var input : inputs) {
             var options = new ObjectArrayList<GenericStack>();
@@ -178,7 +179,7 @@ public final class CraftingAssemblerSimulation {
             return CraftingCalculation.runOnMainThread(() -> acceptsReplacement(seed, returned));
         }
         for (var input : pattern.getInputs()) {
-            if (Arrays.stream(input.possibleInputs()).anyMatch(p -> p.what().equals(seed)) && accepts(input, returned))
+            if (CollectionLoops.anyMatch(input.possibleInputs(), p -> p.what().equals(seed)) && accepts(input, returned))
                 return true;
         }
         return false;
@@ -271,7 +272,7 @@ public final class CraftingAssemblerSimulation {
         }
         long in = result.consumed.get(key);
         for (var input : pattern.getInputs()) {
-            if (Arrays.stream(input.possibleInputs()).noneMatch(p -> p.what().getPrimaryKey() == key.getPrimaryKey()))
+            if (CollectionLoops.noneMatch(input.possibleInputs(), p -> p.what().getPrimaryKey() == key.getPrimaryKey()))
                 continue;
             for (var returned : result.returned) {
                 if (!returned.getKey().equals(key) && (accepts(input, returned.getKey())
@@ -318,11 +319,11 @@ public final class CraftingAssemblerSimulation {
         }
     }
 
-    private record Selection(List<List<GenericStack>> choices, Object2LongMap<AEKey> available, boolean allowMissing) {
+    private record Selection(List<List<GenericStack>> choices, AEKey2LongMap available, boolean allowMissing) {
     }
 
     private final class Search {
-        final Object2LongMap<AEKey> available;
+        final AEKey2LongMap available;
         final IPatternDetails.IInput[] inputs;
         final List<List<GenericStack>> options;
         final Integer[] order;
@@ -334,7 +335,7 @@ public final class CraftingAssemblerSimulation {
         Evaluation best;
         List<List<GenericStack>> bestInputs;
 
-        Search(Object2LongMap<AEKey> available, IPatternDetails.IInput[] inputs, List<List<GenericStack>> options,
+        Search(AEKey2LongMap available, IPatternDetails.IInput[] inputs, List<List<GenericStack>> options,
                Integer[] order, boolean allowMissing) {
             this.available = available;
             this.inputs = inputs;
@@ -377,7 +378,7 @@ public final class CraftingAssemblerSimulation {
                 visit(depth + 1, missing);
                 return;
             }
-            for (int optionIndex = start; optionIndex < options.get(index).size(); optionIndex++) {
+            for (int optionIndex = start, optionIndexLimit = options.get(index).size(); optionIndex < optionIndexLimit; optionIndex++) {
                 var option = options.get(index).get(optionIndex);
                 long count = option.amount();
                 long held = this.available.getLong(option.what());

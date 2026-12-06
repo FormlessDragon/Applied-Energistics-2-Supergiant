@@ -1,5 +1,7 @@
 package ae2.container.crafting;
 
+import ae2.util.CollectionLoops;
+
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
@@ -16,19 +18,19 @@ public final class LastCraftingRecipeTracker {
     }
 
     public static void remember(EntityPlayer player, List<ItemStack> inputs) {
-        LAST_RECIPES.put(player.getUniqueID(), inputs.stream().map(stack -> {
+        LAST_RECIPES.put(player.getUniqueID(), CollectionLoops.mapImmutable(inputs, stack -> {
             ItemStack copy = stack.copy();
             if (!copy.isEmpty()) {
                 copy.setCount(1);
             }
             return copy;
-        }).toList());
+        }));
     }
 
     @Nullable
     public static List<ItemStack> get(EntityPlayer player) {
         List<ItemStack> inputs = LAST_RECIPES.get(player.getUniqueID());
-        return inputs == null ? null : inputs.stream().map(ItemStack::copy).toList();
+        return inputs == null ? null : CollectionLoops.mapImmutable(inputs, ItemStack::copy);
     }
 
     public static void clear() {

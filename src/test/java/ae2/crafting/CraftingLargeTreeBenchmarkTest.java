@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.util.IterationTestData;
+
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.core.AEConfig;
 import com.sun.management.ThreadMXBean;
@@ -116,11 +118,11 @@ class CraftingLargeTreeBenchmarkTest {
     }
 
     private static long min(long[] values) {
-        return Arrays.stream(values).min().orElseThrow();
+        return IterationTestData.min(values).orElseThrow();
     }
 
     private static long max(long[] values) {
-        return Arrays.stream(values).max().orElseThrow();
+        return IterationTestData.max(values).orElseThrow();
     }
 
     private static String item(int layer, int column) {
