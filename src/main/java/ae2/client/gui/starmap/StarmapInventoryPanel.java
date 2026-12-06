@@ -87,7 +87,9 @@ public final class StarmapInventoryPanel extends GuiContainer {
     }
 
     @Override
-    protected Slot getSlotAtPosition(int x, int y) {
+    // Vanilla returns null when no slot is under the mouse despite its default non-null annotation.
+    @SuppressWarnings("NullableProblems")
+    protected @Nullable Slot getSlotAtPosition(int x, int y) {
         if (area.isEmpty() || x < SLOT_X - 1 || x >= SLOT_X - 1 + 9 * PITCH) return null;
         int col = (x - SLOT_X + 1) / PITCH;
         for (int row = 0; row < 4; row++) {
@@ -200,6 +202,7 @@ public final class StarmapInventoryPanel extends GuiContainer {
         return true;
     }
 
+    @SuppressWarnings("unused")
     public boolean key(char typedChar, int keyCode, int virtualX, int virtualY) {
         hoveredSlot = getSlotAtPosition(localX(virtualX), localY(virtualY));
         if (hoveredSlot == null) return false;

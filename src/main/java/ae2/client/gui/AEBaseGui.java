@@ -578,6 +578,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         drawHoveringTextAtTopZ(hoveredStack, anchorTooltipLines, mouseX, mouseY);
     }
 
+    @SuppressWarnings("unused")
     public boolean isTooltipForHoveredSlot(ItemStack stack) {
         return this.hoveredSlot != null && !stack.isEmpty() && ItemStack.areItemStacksEqual(this.hoveredSlot.getStack(), stack);
     }

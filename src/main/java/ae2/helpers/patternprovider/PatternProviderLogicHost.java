@@ -35,11 +35,12 @@ import ae2.core.gui.GuiOpener;
 import ae2.core.gui.locator.GuiHostLocator;
 import ae2.helpers.IPriorityHost;
 import ae2.parts.AEBasePart;
+import ae2.starmap.StarmapGrid;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
-
 import org.jetbrains.annotations.Nullable;
+
 import java.util.EnumSet;
 
 public interface PatternProviderLogicHost
@@ -155,6 +156,6 @@ public interface PatternProviderLogicHost
         setCustomName(name);
         saveChanges();
         var grid = getGrid();
-        if (grid != null) grid.getService(ae2.starmap.StarmapGrid.class).providerRenamed(getLogic());
+        if (grid != null) grid.getService(StarmapGrid.class).providerRenamed(getLogic());
     }
 }

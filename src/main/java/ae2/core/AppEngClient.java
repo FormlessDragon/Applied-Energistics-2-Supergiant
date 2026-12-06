@@ -36,6 +36,7 @@ import ae2.client.gui.StackTooltipRenderer;
 import ae2.client.gui.me.common.GuiMEStorage;
 import ae2.client.gui.me.common.PendingCraftingJobs;
 import ae2.client.gui.me.common.PinnedKeys;
+import ae2.client.gui.starmap.GuiStarmap;
 import ae2.client.render.NetworkRender;
 import ae2.client.render.ProfileRender;
 import ae2.client.render.bloom.BeamFormerBloom;
@@ -458,7 +459,7 @@ public final class AppEngClient extends AppEngServer {
     }
 
     private void clearClientSessionState() {
-        Minecraft.getMinecraft().addScheduledTask(ae2.client.gui.starmap.GuiStarmap::clearNetworkCache);
+        Minecraft.getMinecraft().addScheduledTask(GuiStarmap::clearNetworkCache);
         this.prevCableRenderMode = CableRenderMode.STANDARD;
         this.prevPartPlacementOppositeDown = false;
         var player = Minecraft.getMinecraft().player;

@@ -27,6 +27,8 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Objects;
+
 public class PortableCellWorkbenchGuiHost extends ItemGuiHost<PortableCellWorkbenchItem>
     implements ICellWorkbenchHost {
 
@@ -156,7 +158,7 @@ public class PortableCellWorkbenchGuiHost extends ItemGuiHost<PortableCellWorkbe
 
     @Override
     public void returnToMainContainer(EntityPlayer player, ISubGui subGui) {
-        GuiOpener.openItemGui(player, GuiIds.GuiKey.PORTABLE_CELL_WORKBENCH, getLocator(), true);
+        GuiOpener.openItemGui(player, GuiIds.GuiKey.PORTABLE_CELL_WORKBENCH, Objects.requireNonNull(getLocator()), true);
     }
 
     @Override

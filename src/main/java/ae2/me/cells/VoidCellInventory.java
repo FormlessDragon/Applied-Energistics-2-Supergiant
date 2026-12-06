@@ -191,29 +191,20 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
         return this.storedAmounts;
     }
 
-    private long addStoredAmount(AEKey what, long amount) {
+    private void addStoredAmount(AEKey2LongMap cellItems, AEKey what, long amount) {
         if (what == null || amount <= 0) {
-            return 0;
-        }
-        AEKey2LongMap cellItems = getCellItems();
-        return addStoredAmount(cellItems, what, amount);
-    }
-
-    private long addStoredAmount(AEKey2LongMap cellItems, AEKey what, long amount) {
-        if (what == null || amount <= 0) {
-            return 0;
+            return;
         }
         if (!isValidStoredOutput(what)) {
-            return 0;
+            return;
         }
         long currentAmount = cellItems.getLong(what);
         long remaining = Long.MAX_VALUE - currentAmount;
         if (amount >= remaining) {
             cellItems.put(what, Long.MAX_VALUE);
-            return remaining;
+            return;
         }
         cellItems.addTo(what, amount);
-        return amount;
     }
 
     boolean isValidStoredOutput(AEKey what) {
@@ -356,7 +347,6 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
                 } catch (RuntimeException failure) {
                     registration.active = false;
                     AELog.warn(failure, "Disabling void cell listener after a committed content change");
-                } finally {
                 }
                 if (this.listUpdateRequired) {
                     break;

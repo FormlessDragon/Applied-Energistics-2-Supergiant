@@ -48,6 +48,7 @@ import ae2.helpers.patternprovider.PatternContainer;
 import ae2.helpers.patternprovider.PatternProviderCapacity;
 import ae2.me.helpers.MachineSource;
 import ae2.me.service.CraftingService;
+import ae2.starmap.StarmapGrid;
 import ae2.text.TextComponentItemStack;
 import ae2.tile.grid.AENetworkedTile;
 import ae2.util.inv.AppEngInternalInventory;
@@ -67,7 +68,6 @@ import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
 import net.minecraftforge.common.util.Constants;
-
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
@@ -513,7 +513,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         setCustomName(name);
         saveChanges();
         var grid = getGrid();
-        if (grid != null) grid.getService(ae2.starmap.StarmapGrid.class).providerRenamed(this);
+        if (grid != null) grid.getService(StarmapGrid.class).providerRenamed(this);
     }
 
     private boolean preparePatternPush(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
@@ -634,6 +634,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         return this.powered;
     }
 
+    @SuppressWarnings("unused")
     public int getCraftingProgress() {
         return (int) this.progress;
     }

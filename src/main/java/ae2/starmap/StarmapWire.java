@@ -24,6 +24,7 @@ public final class StarmapWire {
 
     private StarmapWire() {}
 
+    @SuppressWarnings("UnstableApiUsage")
     public static UUID reference(NBTTagCompound definition) {
         var digest = new HashingOutputStream(Hashing.sha256(), OutputStream.nullOutputStream());
         try {
@@ -37,30 +38,44 @@ public final class StarmapWire {
 
     private static void writeCanonical(DataOutputStream out, NBTBase tag) throws IOException {
         out.writeByte(tag.getId());
-        if (tag instanceof NBTTagCompound compound) {
-            var keys = compound.getKeySet().toArray(String[]::new);
-            Arrays.sort(keys);
-            out.writeInt(keys.length);
-            for (var key : keys) {
-                out.writeUTF(key);
-                writeCanonical(out, compound.getTag(key));
+        switch (tag) {
+            case NBTTagCompound compound -> {
+                var keys = compound.getKeySet().toArray(String[]::new);
+                Arrays.sort(keys);
+                out.writeInt(keys.length);
+                for (var key : keys) {
+                    out.writeUTF(key);
+                    writeCanonical(out, compound.getTag(key));
+                }
             }
-        } else if (tag instanceof NBTTagList list) {
-            out.writeInt(list.tagCount());
-            for (int i = 0; i < list.tagCount(); i++) writeCanonical(out, list.get(i));
-        } else if (tag instanceof NBTPrimitive number) {
-            switch (tag.getId()) {
-                case 5 -> out.writeFloat(number.getFloat());
-                case 6 -> out.writeDouble(number.getDouble());
-                default -> out.writeLong(number.getLong());
+            case NBTTagList list -> {
+                out.writeInt(list.tagCount());
+                for (int i = 0; i < list.tagCount(); i++) writeCanonical(out, list.get(i));
             }
-        } else if (tag instanceof NBTTagString string) {
-            out.writeUTF(string.getString());
-        } else {
-            var scalar = new NBTTagCompound();
-            scalar.setTag("", tag);
-            CompressedStreamTools.write(scalar, out);
+            case NBTPrimitive number -> {
+                switch (tag.getId()) {
+                    case 5 -> out.writeFloat(number.getFloat());
+                    case 6 -> out.writeDouble(number.getDouble());
+                    default -> out.writeLong(number.getLong());
+                }
+            }
+            case NBTTagString string -> out.writeUTF(string.getString());
+            default -> {
+                var scalar = new NBTTagCompound();
+                scalar.setTag("", tag);
+                CompressedStreamTools.write(scalar, out);
+            }
         }
+    }
+
+    public static void copyReference(NBTTagCompound source, NBTTagCompound target) {
+        target.setLong("refMost", source.getLong("refMost"));
+        target.setLong("refLeast", source.getLong("refLeast"));
+    }
+
+    public static boolean sameReference(NBTTagCompound first, NBTTagCompound second) {
+        return first.getLong("refMost") == second.getLong("refMost")
+            && first.getLong("refLeast") == second.getLong("refLeast");
     }
 
     public static void writePage(NBTTagCompound message, NBTTagList rows) {
@@ -82,7 +97,7 @@ public final class StarmapWire {
                 switch (key) {
                     case "definition" -> {
                         var ref = new NBTTagCompound();
-                        ref.setUniqueId("ref", row.getUniqueId("ref"));
+                        copyReference(row, ref);
                         wire.setTag(key, ref);
                     }
                     case "refMost", "refLeast" -> { if (searchOnly) wire.setTag(key, row.getTag(key)); }

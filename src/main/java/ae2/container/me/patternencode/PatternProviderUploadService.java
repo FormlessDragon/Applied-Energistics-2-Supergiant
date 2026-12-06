@@ -21,8 +21,8 @@ import ae2.util.inv.FilteredInternalInventory;
 import ae2.util.inv.filter.IAEItemFilter;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
@@ -132,6 +132,7 @@ public final class PatternProviderUploadService {
         }
     }
 
+    @SuppressWarnings("unused")
     public static List<PatternContainer> findProcessingPatternUploadTargets(PatternProviderMappingData mappingData,
                                                                             IGrid grid,
                                                                             String recipeTypeUid) {
@@ -185,6 +186,7 @@ public final class PatternProviderUploadService {
         }
     }
 
+    @SuppressWarnings("unused")
     public static boolean hasAvailableProvider(IGrid grid) {
         Objects.requireNonNull(grid, "grid");
 
@@ -197,6 +199,7 @@ public final class PatternProviderUploadService {
         return false;
     }
 
+    @SuppressWarnings("unused")
     public static ProcessingPatternUploadResult tryUploadProcessingPatternToProvider(EntityPlayer player,
                                                                                      @Nullable IPatternTerminalGuiHost host,
                                                                                      @Nullable IGrid grid,
@@ -441,6 +444,7 @@ public final class PatternProviderUploadService {
         return details != null && (details instanceof IAssemblerPattern) == container.isAssemblerPatternContainer();
     }
 
+    @SuppressWarnings("unused")
     public static UploadPlan getImmediateProcessingPatternUploadPlan(@Nullable String recipeTypeUid,
                                                                      @Nullable String recipeTypeTitle) {
         String recipeTypeUidOrEmpty = recipeTypeUid == null ? "" : recipeTypeUid;
@@ -462,6 +466,7 @@ public final class PatternProviderUploadService {
             recipeTypeUid == null ? "" : recipeTypeUid);
     }
 
+    @SuppressWarnings("unused")
     public static UploadPlan getProcessingPatternUploadTargetPlan(int uploadTargetCount,
                                                                   @Nullable String recipeTypeUid,
                                                                   @Nullable String recipeTypeTitle,

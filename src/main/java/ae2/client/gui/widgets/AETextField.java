@@ -234,6 +234,7 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
     }
 
     @Override
+    @SuppressWarnings("NullableProblems")
     public void setText(@NotNull String text) {
         super.setText(text);
         this.notifySearchHistoryEdited();

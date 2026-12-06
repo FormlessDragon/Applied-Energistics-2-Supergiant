@@ -264,6 +264,7 @@ public class AEConfig {
         return CRAFTING.memoizationCacheSize;
     }
 
+    @SuppressWarnings("unused")
     public long getCraftingFallbackNanos() {
         return TimeUnit.SECONDS.toNanos(Math.max(0, CRAFTING.craftingCalculationFallbackSeconds));
     }

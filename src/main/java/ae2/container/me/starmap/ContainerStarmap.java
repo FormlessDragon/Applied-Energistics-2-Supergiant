@@ -22,9 +22,9 @@ import ae2.core.network.serverbound.StarmapCommandPacket;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.patternprovider.PatternContainer;
 import ae2.me.Grid;
+import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderDescriptor;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
-import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.CraftingService;
 import ae2.starmap.StarmapGrid;
 import ae2.starmap.StarmapWire;
@@ -46,6 +46,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -185,8 +186,6 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     public long graphRevision() {
         return sessionRows.revision();
     }
-
-    public StarmapSessionRows.Change graphChange() { return sessionRows.lastChange(); }
 
     public StarmapSessionRows.Change startGraphUpdates() {
         pendingGraph = new StarmapSessionRows.PendingChanges();
@@ -437,7 +436,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                 if (row == null) continue;
                 var item = message("variantItem");
                 item.setLong("connection", connection);
-                item.setUniqueId("ref", row.getUniqueId("ref"));
+                StarmapWire.copyReference(row, item);
                 item.setTag("definition", row.getCompoundTag("definition"));
                 try {
                     StarmapWindowMessage.send(windowId, item, variantFrames::enqueue);
@@ -457,7 +456,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     }
 
     private void startSearch(StarmapGrid index) {
-        var all = new ObjectArrayList<NBTTagCompound>(index.rows());
+        var all = new ObjectArrayList<>(index.rows());
         all.addAll(draftRows.values());
         outgoing = StarmapGrid.batch(all);
         outgoingSearch = outgoingSearchIncluded = true;
@@ -490,12 +489,11 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         reuseDrafts = openingSnapshot && hasBaseline && requestedDrafts && requestedDraftVersion == device.draftVersion();
         if (index != null) {
             if (openingSnapshot && hasBaseline) {
+                fullSync = false;
                 var changes = index.changesSince(baselineRevision);
                 if (changes != null) {
-                    fullSync = false;
                     changed.addAll(changes);
                 } else {
-                    fullSync = false;
                     replacedBlocks = index.changedBlocks(baselineBlocks);
                     index.collectBlocks(replacedBlocks, changed);
                 }
@@ -706,6 +704,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             hasBaseline = false;
             return;
         }
+        //noinspection IfCanBeSwitch
         if (action.equals("view")) {
             saveView(args.getCompoundTag("view"));
             return;
@@ -813,7 +812,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         if (args.hasKey("row")) {
             materializeServerRows();
             var row = sessionRows.activeRow(args.getInteger("row"));
-            if (row == null || !row.getUniqueId("ref").equals(args.getUniqueId("ref"))) {
+            if (row == null || !StarmapWire.sameReference(row, args)) {
                 notice("stale");
                 return;
             }
@@ -1014,7 +1013,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     }
 
     @Override
-    public void onContainerClosed(EntityPlayer player) {
+    public void onContainerClosed(@NotNull EntityPlayer player) {
         if (observedGrid != null) observedGrid.getService(StarmapGrid.class).removeEditListener(this);
         chooserPattern = null;
         providerSelectionSession.close();

@@ -36,6 +36,7 @@ import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
@@ -241,7 +242,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         if (changes == null || version == Long.MIN_VALUE) {
             pendingOutputs.addAll(outputs.keySet());
             if (buildingOutput != null) pendingOutputs.add(buildingOutput);
-            pendingOutputs.addAll(service.getCraftables(key -> true));
+            pendingOutputs.addAll(service.getCraftables(_ -> true));
         } else {
             pendingOutputs.addAll(changes);
         }
@@ -524,14 +525,14 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
                 summary = new NBTTagCompound();
                 for (var key : row.getKeySet()) if (!key.equals("definition")) summary.setTag(key, row.getTag(key));
             }
-            net.minecraft.nbt.CompressedStreamTools.write(summary, counter);
+            CompressedStreamTools.write(summary, counter);
             if (counter.size() > 49152 && row.hasUniqueId("ref")) {
                 var singleton = new NBTTagList();
                 singleton.appendTag(row);
                 var page = new NBTTagCompound();
                 StarmapWire.writePage(page, singleton);
                 counter = new DataOutputStream(OutputStream.nullOutputStream());
-                net.minecraft.nbt.CompressedStreamTools.write(page, counter);
+                CompressedStreamTools.write(page, counter);
             }
             return counter.size() <= 8 * 1024 * 1024 - 4096 ? counter.size() : 0;
         } catch (IOException | RuntimeException e) {
@@ -547,7 +548,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
             advance(Long.MAX_VALUE);
         }
         var copies = byDefinition.get(key);
-        return copies == null ? null : copies.get(0);
+        return copies == null ? null : copies.getFirst();
     }
 
     public List<Source> sources(AEItemKey key) {

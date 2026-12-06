@@ -1,7 +1,5 @@
 package ae2.container.me.patternencode;
 
-import ae2.util.CollectionLoops;
-import ae2.core.localization.ButtonToolTips;
 import ae2.api.config.Settings;
 import ae2.api.config.YesNo;
 import ae2.api.crafting.IAssemblerPattern;
@@ -30,6 +28,7 @@ import ae2.container.slot.RestrictedInputSlot;
 import ae2.container.slot.SlotBackgroundIcon;
 import ae2.core.AELog;
 import ae2.core.definitions.AEItems;
+import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.PlayerMessages;
 import ae2.core.network.NetworkPacketHelper;
 import ae2.crafting.CraftingEventSimulation;
@@ -42,6 +41,7 @@ import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
 import ae2.parts.encoding.EncodingMode;
 import ae2.parts.encoding.PatternEncodingLogic;
 import ae2.parts.encoding.ProcessingPatternAmountHelper;
+import ae2.util.CollectionLoops;
 import ae2.util.ConfigGuiInventory;
 import ae2.util.ConfigInventory;
 import ae2.util.inv.FilteredInternalInventory;
@@ -57,12 +57,12 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.InventoryCrafting;
 import net.minecraft.inventory.Slot;
 import net.minecraft.item.ItemStack;
-import net.minecraft.util.text.ITextComponent;
 import net.minecraft.item.crafting.CraftingManager;
 import net.minecraft.item.crafting.IRecipe;
 import net.minecraft.nbt.JsonToNBT;
 import net.minecraft.nbt.NBTException;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.text.ITextComponent;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -924,6 +924,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoProviderTarget.text(), false);
     }
 
+    @SuppressWarnings("SameParameterValue")
     protected void openProcessingPatternProviderSelection(@Nullable String initialSearchText, @Nullable String initialMappingText) {
         openProviderSelection(initialSearchText, initialMappingText);
     }

@@ -28,6 +28,7 @@ import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -139,7 +140,8 @@ public class VoidCellItem extends AEBaseItem implements ICellWorkbenchItem, ISta
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    @SuppressWarnings("NullableProblems")
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World world, @NotNull EntityPlayer player, @NotNull EnumHand hand) {
         if (!world.isRemote) {
             GuiOpener.openItemGui(player, GuiIds.GuiKey.VOID_CELL, GuiHostLocators.forHand(player, hand));
         }

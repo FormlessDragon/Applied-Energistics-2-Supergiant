@@ -33,6 +33,7 @@ public class FlowRatesPacket extends ClientboundPacket {
     public FlowRatesPacket() {
     }
 
+    @SuppressWarnings("unused")
     public FlowRatesPacket(final Map<AEKey, LongLongPair> rates) {
         this(-1, 0, true, rates);
     }

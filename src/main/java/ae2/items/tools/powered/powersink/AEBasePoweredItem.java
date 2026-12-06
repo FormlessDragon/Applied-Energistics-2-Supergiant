@@ -32,6 +32,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.capabilities.ICapabilityProvider;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -81,17 +82,17 @@ public abstract class AEBasePoweredItem extends AEBaseItem implements IAEItemPow
     }
 
     @Override
-    public double getDurabilityForDisplay(final ItemStack is) {
+    public double getDurabilityForDisplay(final @NotNull ItemStack is) {
         return 1 - this.getAECurrentPower(is) / this.getAEMaxPower(is);
     }
 
     @Override
-    public boolean isDamaged(final ItemStack stack) {
+    public boolean isDamaged(final @NotNull ItemStack stack) {
         return true;
     }
 
     @Override
-    public void setDamage(final ItemStack stack, final int damage) {
+    public void setDamage(final @NotNull ItemStack stack, final int damage) {
     }
 
     @Override
@@ -174,7 +175,7 @@ public abstract class AEBasePoweredItem extends AEBaseItem implements IAEItemPow
     }
 
     @Override
-    public ICapabilityProvider initCapabilities(ItemStack stack, NBTTagCompound nbt) {
+    public ICapabilityProvider initCapabilities(@NotNull ItemStack stack, NBTTagCompound nbt) {
         return new PoweredItemCapabilities(stack, this);
     }
 

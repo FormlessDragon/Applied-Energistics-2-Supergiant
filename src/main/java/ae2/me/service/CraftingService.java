@@ -90,6 +90,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
+import java.util.function.Supplier;
 
 public class CraftingService implements ICraftingService, IGridServiceProvider {
     private static final String TAG_RECURSIVE_INGREDIENT_RESERVE_AMOUNT = "recursiveIngredientReserveAmount";
@@ -310,7 +311,7 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
             && service.craftingProviders.deferPatternRebuild(owner, rebuild);
     }
 
-    public <T> T batchPatternChanges(java.util.function.Supplier<T> changes) {
+    public <T> T batchPatternChanges(Supplier<T> changes) {
         return craftingProviders.batchPatternChanges(changes);
     }
 
@@ -853,6 +854,6 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     }
 
     public boolean hasCpu(ICraftingCPU cpu) {
-        return this.craftingCPUClusters.contains(cpu);
+        return cpu instanceof CraftingCPUCluster cluster && this.craftingCPUClusters.contains(cluster);
     }
 }

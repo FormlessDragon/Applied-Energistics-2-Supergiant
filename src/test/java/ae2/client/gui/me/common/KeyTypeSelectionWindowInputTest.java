@@ -28,11 +28,11 @@ class KeyTypeSelectionWindowInputTest {
         field.setAccessible(true);
         previousResources = (IResourceManager) field.get(null);
         var resources = (IResourceManager) Proxy.newProxyInstance(IResourceManager.class.getClassLoader(),
-            new Class<?>[]{IResourceManager.class}, (proxy, method, args) -> {
+            new Class<?>[]{IResourceManager.class}, (_, method, args) -> {
                 if (!method.getName().equals("getResource")) throw new AssertionError(method);
                 var location = (ResourceLocation) args[0];
                 return Proxy.newProxyInstance(IResource.class.getClassLoader(), new Class<?>[]{IResource.class},
-                    (resource, operation, values) -> switch (operation.getName()) {
+                    (_, operation, _) -> switch (operation.getName()) {
                         case "getInputStream" -> KeyTypeSelectionWindowInputTest.class.getResourceAsStream(
                             "/assets/ae2/" + location.getPath());
                         case "getResourcePackName" -> "test";

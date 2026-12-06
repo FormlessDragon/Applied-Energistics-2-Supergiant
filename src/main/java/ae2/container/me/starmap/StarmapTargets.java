@@ -15,14 +15,17 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectIterators;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Comparator;
 import java.util.Iterator;
+import java.util.Objects;
 
 final class StarmapTargets {
     private StarmapTargets() {
     }
 
+    @SuppressWarnings("NullableProblems")
     static Iterator<PatternContainer> available(IGrid grid, EntityPlayer player, ItemStack encoded, IPatternDetails details) {
         var key = details.getDefinition();
         var form = StarmapEncoders.open(details);
@@ -44,14 +47,14 @@ final class StarmapTargets {
             candidates = ordered;
         }
 
-        return Iterators.filter(candidates.iterator(), target ->
+        return Iterators.filter(candidates.iterator(), (@NotNull PatternContainer target) ->
             target.getGrid() == grid && target.isVisibleInTerminal() && !target.isReadOnly()
                 && encoder.accepts(target, details) && !target.containsPattern(key)
                 && firstAcceptingSlot(target.getTerminalPatternInventory(), encoded) >= 0);
     }
 
     static boolean insert(PatternContainer target, ItemStack encoded) {
-        var key = AEItemKey.of(encoded);
+        var key = Objects.requireNonNull(AEItemKey.of(encoded));
         if (target.isReadOnly() || !target.isVisibleInTerminal()
             || target.containsPattern(key)) {
             return false;

@@ -275,11 +275,13 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         this.needsViewUpdate = true;
     }
 
+    @SuppressWarnings("unused")
     public void updateFlowRates(int windowId, long sourceGeneration, boolean trackingActive,
                                 final Map<AEKey, LongLongPair> rates) {
         updateFlowRates(windowId, sourceGeneration, trackingActive, 0, 0, 1, true, rates);
     }
 
+    @SuppressWarnings("unused")
     public void updateFlowRates(int windowId, long sourceGeneration, boolean trackingActive, long snapshotId,
                                 int pageIndex, int pageCount, boolean complete, final Map<AEKey, LongLongPair> rates) {
         if (windowId >= 0 && this.container.windowId != windowId) {
@@ -661,6 +663,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
             target -> super.handleMouseClick(target, target.slotNumber, mouseButton, ClickType.QUICK_MOVE));
     }
 
+    @SuppressWarnings("UnusedReturnValue")
     public boolean acceptManualPinGhost(AEKey key, RepoSlot repoSlot) {
         return gridInteraction.acceptManualPinGhost(key, repoSlot);
     }

@@ -21,6 +21,7 @@ package ae2.client.gui.me.common;
 import ae2.api.stacks.AmountFormat;
 import ae2.container.me.common.GridInventoryEntry;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public class RepoSlot extends ClientReadOnlySlot {
@@ -37,7 +38,7 @@ public class RepoSlot extends ClientReadOnlySlot {
             labelFormat = format;
             labelSerial = entry.serial();
             labelAmount = entry.storedAmount();
-            amountLabel = entry.what().formatAmount(labelAmount, format);
+            amountLabel = entry.what() == null ? "" : entry.what().formatAmount(labelAmount, format);
         }
         return amountLabel;
     }
@@ -76,6 +77,7 @@ public class RepoSlot extends ClientReadOnlySlot {
         return entry != null ? entry.storedAmount() : 0;
     }
 
+    @SuppressWarnings("unused")
     public long getRequestableAmount() {
         GridInventoryEntry entry = getEntry();
         return entry != null ? entry.requestableAmount() : 0;
@@ -87,7 +89,7 @@ public class RepoSlot extends ClientReadOnlySlot {
     }
 
     @Override
-    public ItemStack getStack() {
+    public @NotNull ItemStack getStack() {
         GridInventoryEntry entry = getEntry();
         if (entry != null && entry.what() != null) {
             return entry.what().wrapForDisplayOrFilter();

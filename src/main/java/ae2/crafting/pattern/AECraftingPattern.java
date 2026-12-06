@@ -1,7 +1,5 @@
 package ae2.crafting.pattern;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.behaviors.ContainerItemStrategies;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.PatternDetailsTooltip;
@@ -11,11 +9,12 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
-import ae2.core.definitions.AEItems;
 import ae2.container.ContainerConstants;
+import ae2.core.definitions.AEItems;
 import ae2.core.localization.GuiText;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.CraftingEventSimulation;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.util.ITooltipFlag;
 import net.minecraft.init.Items;
@@ -524,6 +523,7 @@ public class AECraftingPattern implements IAssemblerPattern {
         return ItemStack.EMPTY;
     }
 
+    @SuppressWarnings("unused")
     public boolean hasRemainders() {
         return CollectionLoops.anyMatch(getDefaultRemainingItems(), stack -> !stack.isEmpty());
     }

@@ -29,6 +29,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
@@ -60,6 +61,7 @@ public class AE2Button extends GuiButton {
         this(0, 0, 0, 0, component, onPress);
     }
 
+    @SuppressWarnings("unused")
     public static void renderButtonText(FontRenderer fontRenderer, ITextComponent text, int minX, int minY, int maxX,
                                         int maxY, int yOffset, int color) {
         renderButtonText(fontRenderer, text, (minX + maxX) / 2, minX, minY, maxX, maxY, yOffset, color);
@@ -129,7 +131,8 @@ public class AE2Button extends GuiButton {
     }
 
     @Override
-    public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+    @SuppressWarnings("NullableProblems")
+    public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
         if (!this.visible) {
             return;
         }

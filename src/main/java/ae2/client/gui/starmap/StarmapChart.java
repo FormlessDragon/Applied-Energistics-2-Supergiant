@@ -665,7 +665,7 @@ public final class StarmapChart {
         Object[] additions = added.elements();
         Object[] removals = removed.elements();
         for (int i = 0, size = removed.size(); i < size; i++) {
-            nodes.remove(removals[i]);
+            nodes.remove((Node) removals[i]);
         }
         for (int i = 0, size = added.size(); i < size; i++) nodes.add((Node) additions[i]);
         if (focus != null) focus = byId.get(focus.id);
@@ -683,7 +683,7 @@ public final class StarmapChart {
                 }
             }
         });
-        repacked |= layout.repairRemoteLinks(symbols, remote);
+        repacked |= layout.repairRemoteLinks(remote);
         for (int i = 0, size = removed.size(); i < size; i++) {
             var node = (Node) removals[i];
             count(node, -1);
@@ -1285,6 +1285,8 @@ public final class StarmapChart {
         n.screenY = height / 2d + y * k;
         double spacing = compact() ? n.compactClearance : n.clearance;
         double naturalScale = itemScale * (.62 + .38 * k);
+        // Zooming out can lower the spacing cap below 22; Math.clamp rejects those bounds.
+        //noinspection MathClampMigration
         float outerRadius = (float) Math.min(.37 * spacing * stride, Math.max(22, 17 * naturalScale + 11));
         n.outerRadius = outerRadius;
         n.starRadius = Math.min(10, outerRadius * .87f);

@@ -111,7 +111,7 @@ public final class TileRecipeTest extends AENetworkedTile implements ICraftingPr
             }
             var encoded = PatternDetailsHelper.encodeProcessingPattern(
                 List.of(new GenericStack(AEItemKey.of(input), 1)),
-                List.of(GenericStack.fromItemStack(output)), "minecraft.smelting");
+                List.of(new GenericStack(AEItemKey.of(output), output.getCount())), "minecraft.smelting");
             patterns.add(new AEProcessingPattern(AEItemKey.of(encoded)));
             smelting++;
         }

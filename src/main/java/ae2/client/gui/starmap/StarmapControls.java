@@ -21,6 +21,7 @@ import org.lwjgl.input.Keyboard;
 
 import java.awt.Rectangle;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.IntConsumer;
 
@@ -113,7 +114,9 @@ public final class StarmapControls {
             searches[i].move(field.x, field.y);
             x += FIELD_WIDTH + 6;
         }
+        //noinspection SuspiciousNameCombination
         previous.setBounds(fields[0].x - FIELD_HEIGHT - 3, 8, FIELD_HEIGHT, FIELD_HEIGHT);
+        //noinspection SuspiciousNameCombination
         next.setBounds(fields[2].x + FIELD_WIDTH + 3, 8, FIELD_HEIGHT, FIELD_HEIGHT);
         resultButton.setBounds(next.x + next.width + 3, next.y, font.getStringWidth(tr("results")) + 10, FIELD_HEIGHT);
         resultList.setBounds(fields[0].x, next.y + next.height + 2, FIELD_WIDTH * 3 + 12, 0);
@@ -236,7 +239,7 @@ public final class StarmapControls {
     }
 
     public void notice(String localizedText) {
-        noticeLines = font.listFormattedStringToWidth(localizedText, Math.max(60, Math.min(360, width - 36)));
+        noticeLines = font.listFormattedStringToWidth(localizedText, Math.clamp(width - 36, 60, 360));
         noticeUntil = System.currentTimeMillis() + 3500L + Math.min(6500L, noticeLines.size() * 650L);
     }
 
@@ -287,7 +290,7 @@ public final class StarmapControls {
     }
 
     private NBTTagList sources() {
-        return detail.getTagList("sources", 10);
+        return Objects.requireNonNull(detail).getTagList("sources", 10);
     }
 
     private void placePopup() {
@@ -330,7 +333,7 @@ public final class StarmapControls {
                 font.drawStringWithShadow(line, left, rowY, MUTED);
                 rowY += font.FONT_HEIGHT + 4;
             }
-        } else if (material()) {
+        } else if (detail != null && material()) {
             font.drawStringWithShadow(tr("stock", detail.getLong("stock")), left, rowY, GOLD);
         } else {
             var list = sources();
@@ -398,7 +401,7 @@ public final class StarmapControls {
             drawButton(back, "<", false, x, y);
             drawButton(forward, ">", false, x, y);
             String range = (resultOffset + 1) + "–" + (resultOffset + PAGE_SIZE) + " / " + chart.matchCount();
-            font.drawStringWithShadow(range, (int) resultList.getCenterX() - font.getStringWidth(range) / 2,
+            font.drawStringWithShadow(range, (int) resultList.getCenterX() - font.getStringWidth(range) / 2f,
                 back.y + 4, MUTED);
         }
     }

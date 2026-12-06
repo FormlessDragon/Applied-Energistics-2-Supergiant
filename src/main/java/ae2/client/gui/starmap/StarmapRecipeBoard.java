@@ -7,32 +7,34 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.starmap.StarmapPatternForm;
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.Icon;
+import ae2.client.gui.me.patternencode.ProcessingEncodingPanel;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.style.SlotPosition;
+import ae2.client.gui.widgets.SmallTextTooltipButton;
 import ae2.container.SlotSemantics;
 import ae2.container.slot.FakeSlot;
 import ae2.container.slot.FakeSlotFilterSupport;
 import ae2.container.slot.SlotBackgroundIcon;
+import ae2.core.localization.Tooltips;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.InventoryAction;
-import ae2.util.ConfigGuiInventory;
-import ae2.util.ConfigInventory;
-import ae2.client.gui.me.patternencode.ProcessingEncodingPanel;
-import ae2.client.gui.widgets.SmallTextTooltipButton;
-import ae2.core.localization.Tooltips;
 import ae2.integration.Integrations;
 import ae2.parts.encoding.ProcessingPatternAmountHelper;
-import net.minecraft.client.gui.GuiScreen;
+import ae2.util.ConfigGuiInventory;
+import ae2.util.ConfigInventory;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.resources.I18n;
+import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
 import java.awt.Rectangle;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /** The same two 124x66 slot layouts as the encoding terminal's pattern_modes texture. */
@@ -98,7 +100,8 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
         return null;
     }
 
-    private boolean editable(FakeSlot slot, Context ctx) {
+    @Contract("null, _ -> false")
+    private boolean editable(@Nullable FakeSlot slot, Context ctx) {
         return !ctx.readOnly() && slot != null && (!crafting || slot.getInventory() != outputs);
     }
 
@@ -277,7 +280,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
                 screen.getContainer().toggleProcessingMerge();
             } else {
                 var outputs = new ObjectArrayList<>(f.outputs());
-                outputs.removeIf(java.util.Objects::isNull);
+                outputs.removeIf(Objects::isNull);
                 if (outputs.size() > 1) {
                     if (GuiScreen.isShiftKeyDown()) outputs.size(1);
                     else outputs.add(outputs.removeFirst());
@@ -295,7 +298,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
             amount.setEnableBackgroundDrawing(false);
             amount.setTextColor(0xffeeeeee);
             amount.setMaxStringLength(19);
-            amount.setValidator(text -> text.chars().allMatch(Character::isDigit));
+            amount.setValidator(text -> text != null && text.chars().allMatch(Character::isDigit));
             amount.setText(Long.toString(old.amount()));
             amount.setFocused(true);
             amount.setSelectionPos(0);

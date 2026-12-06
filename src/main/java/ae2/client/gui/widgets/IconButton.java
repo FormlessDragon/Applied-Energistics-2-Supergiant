@@ -72,6 +72,7 @@ public abstract class IconButton extends GuiButton implements ITooltip {
     }
 
     @Override
+    @SuppressWarnings("NullableProblems")
     public boolean mousePressed(@NotNull Minecraft minecraft, int mouseX, int mouseY) {
         boolean wasFocused = this.focused;
         boolean pressed = super.mousePressed(minecraft, mouseX, mouseY);
@@ -103,6 +104,7 @@ public abstract class IconButton extends GuiButton implements ITooltip {
     }
 
     @Override
+    @SuppressWarnings("NullableProblems")
     public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
         if (!this.visible) {
             return;
@@ -256,10 +258,12 @@ public abstract class IconButton extends GuiButton implements ITooltip {
         return currentScreen instanceof AEBaseGui<?> baseGui && baseGui.isHandlingRightClick();
     }
 
+    @SuppressWarnings("unused")
     protected float getIconScale() {
         return this.iconScale;
     }
 
+    @SuppressWarnings("unused")
     public void setIconScale(float iconScale) {
         if (iconScale <= 0.0F) {
             throw new IllegalArgumentException("iconScale must be positive");
@@ -267,6 +271,7 @@ public abstract class IconButton extends GuiButton implements ITooltip {
         this.iconScale = iconScale;
     }
 
+    @SuppressWarnings("SameParameterValue")
     private void renderScaledBackground(Icon icon, int x, int y, int zOffset) {
         GlStateManager.pushMatrix();
         GlStateManager.translate(x, y, zOffset);

@@ -9,6 +9,7 @@ import ae2.api.upgrades.IUpgradeableItem;
 import ae2.api.upgrades.Upgrades;
 import ae2.client.gui.Icon;
 import ae2.client.gui.starmap.GuiStarmap;
+import ae2.client.gui.starmap.StarmapJeiBridge;
 import ae2.container.me.items.ContainerCraftingTerm;
 import ae2.container.me.items.ContainerWirelessCraftingTerm;
 import ae2.container.me.patternencode.ContainerPEATerm;
@@ -46,9 +47,9 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.oredict.OreDictionary;
 
-import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.Collection;
 import java.util.List;
+import javax.annotation.ParametersAreNonnullByDefault;
 
 @JEIPlugin
 @ParametersAreNonnullByDefault
@@ -394,7 +395,7 @@ public class HeiPlugin implements IModPlugin {
             new PatternEncodingRecipeTransferHandler<>(ContainerPEATerm.class)
         );
         var starmap = new StarmapJei();
-        GuiStarmap.installJei(new ae2.client.gui.starmap.StarmapJeiBridge() {
+        GuiStarmap.installJei(new StarmapJeiBridge() {
             @Override public void draw(GuiStarmap screen) { StarmapJei.drawBackground(screen); }
             @Override public boolean over(GuiStarmap screen, int x, int y) { return StarmapJei.overOverlay(screen, x, y); }
         });

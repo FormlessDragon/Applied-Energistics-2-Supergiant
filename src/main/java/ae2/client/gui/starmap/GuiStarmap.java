@@ -43,6 +43,7 @@ import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /** A display-pixel-based container screen. The chart camera only transforms stars and their connections. */
@@ -373,7 +374,6 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         duplicateDraft = event.getBoolean("duplicateDraft");
         editor.open(origin, def, StarmapPatternForm.read(event.getCompoundTag("form")),
             event.getInteger("writable"), event.getInteger("readonly"), duplicate);
-        editor.setDuplicateDraft(duplicateDraft);
         terminal.setVisible(true);
         controls.closeDetail();
         chart.clearWorkspace();
@@ -636,7 +636,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
             if (node.id.key() instanceof UUID ref) {
                 args.setInteger("row", node.rowId);
                 args.setUniqueId("ref", ref);
-            } else args.setTag("definition", node.definition().toTag());
+            } else args.setTag("definition", Objects.requireNonNull(node.definition()).toTag());
             args.setBoolean("draft", node.draft());
             container.sendCommand(edit ? "edit" : "detail", args);
         }
@@ -784,14 +784,14 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                 if (pressedNode != null && pressedNode == chart.hit(x, y)) {
                     if (button == 0 && isCtrlKeyDown()) chart.toggleSelected(pressedNode);
                     else if (!controls.modifier.isOpen()) activate(pressedNode, button == 1);
-                } else if (controls.modifier.isOpen()) {
-                }
-                else if (pressedNode == null && button == 1 && chart.hit(x, y) == null) {
-                    openBlankEditor(downX, downY);
-                } else if (pressedNode == null && button == 0) {
-                    closeEditor();
-                    controls.closePopup();
-                    selected = null;
+                } else if (!controls.modifier.isOpen() && pressedNode == null) {
+                    if (button == 1 && chart.hit(x, y) == null) {
+                        openBlankEditor(downX, downY);
+                    } else if (button == 0) {
+                        closeEditor();
+                        controls.closePopup();
+                        selected = null;
+                    }
                 }
             }
         }

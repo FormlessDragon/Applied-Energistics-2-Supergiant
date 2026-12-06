@@ -265,6 +265,7 @@ public final class AEItemKey extends AEKey {
         return tag == null ? 0 : tag.getSize();
     }
 
+    @SuppressWarnings("unused")
     public boolean isDamaged() {
         return stack.isItemDamaged();
     }

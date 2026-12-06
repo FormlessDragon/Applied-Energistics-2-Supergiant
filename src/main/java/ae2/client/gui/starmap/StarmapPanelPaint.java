@@ -37,10 +37,12 @@ final class StarmapPanelPaint {
         icon.getBlitter().dest(x, y, w, h).blit();
     }
 
+    @SuppressWarnings("SameParameterValue")
     static void board(boolean crafting, int x, int y) {
         (crafting ? CRAFTING : PROCESSING).dest(x, y).blit();
     }
 
+    @SuppressWarnings("SameParameterValue")
     static void field(int x, int y, int w, int h, boolean focus) {
         int v = focus ? 24 : 0;
         TEXT_FIELD.src(0, v, 1, 12).dest(x, y, 1, h).blit();
@@ -48,6 +50,7 @@ final class StarmapPanelPaint {
         TEXT_FIELD.src(127, v, 1, 12).dest(x + w - 1, y, 1, h).blit();
     }
 
+    @SuppressWarnings("SameParameterValue")
     static void scrollbar(int x, int y, int h, int row, int maxRow) {
         int travel = Math.max(0, h - HANDLE_HEIGHT);
         int offset = maxRow <= 0 ? 0 : Math.clamp(row, 0, maxRow) * travel / maxRow;

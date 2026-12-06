@@ -52,6 +52,7 @@ public interface StarmapEditorPanel {
         return false;
     }
 
+    @SuppressWarnings("UnusedReturnValue")
     default boolean mouseScrolled(Context context, int x, int y, int wheel) {
         return false;
     }

@@ -1,15 +1,19 @@
 package ae2.container.me.starmap;
 
-import ae2.util.CollectionLoops;
 import ae2.starmap.StarmapGrid;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.nbt.NBTTagString;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -18,17 +22,17 @@ class StarmapSessionRowsTest {
     void searchMetadataRetainsRowIdentityAndRejectsDataForADifferentDefinition() {
         var session = new StarmapSessionRows();
         var row = row(1, "pattern");
-        var ref = new java.util.UUID(12, 34);
+        var ref = new UUID(12, 34);
         row.getCompoundTag("definition").setUniqueId("ref", ref);
         session.apply(true, List.of(row));
         long version = session.revision();
         var metadata = new NBTTagCompound();
         metadata.setInteger("id", 1);
-        metadata.setUniqueId("ref", new java.util.UUID(99, 99));
+        metadata.setUniqueId("ref", new UUID(99, 99));
         assertTrue(session.mergeSearch(List.of(metadata)).isEmpty());
         metadata.setUniqueId("ref", ref);
-        var providers = new net.minecraft.nbt.NBTTagList();
-        providers.appendTag(new net.minecraft.nbt.NBTTagString("Assembler"));
+        var providers = new NBTTagList();
+        providers.appendTag(new NBTTagString("Assembler"));
         metadata.setTag("providers", providers);
         assertSame(row, session.mergeSearch(List.of(metadata)).getFirst());
         assertEquals(version, session.revision());
@@ -96,6 +100,7 @@ class StarmapSessionRowsTest {
     }
 
     @Test
+    @SuppressWarnings({"CloneableClassInSecureContext", "AnonymousInnerClassMayBeStatic"})
     void deltaReadsOnlyLogicalRowsUsingTheSupportedAccessMethod() {
         var a = row(1, "first");
         var b = row(2, "second");
@@ -103,7 +108,7 @@ class StarmapSessionRowsTest {
         var padded = ObjectArrayList.wrap(new NBTTagCompound[]{a, b, spare}, 2);
         var indexed = new ArrayList<>(List.of(a, b)) {
             @Override
-            public Iterator<NBTTagCompound> iterator() {
+            public @NotNull Iterator<NBTTagCompound> iterator() {
                 throw new AssertionError("Expected indexed access");
             }
         };

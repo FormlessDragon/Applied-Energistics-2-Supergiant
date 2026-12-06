@@ -80,11 +80,6 @@ public final class PatternModifierPanel {
         return isPatternInventoryEnabled();
     }
 
-    public boolean consumeBlankPattern() {
-        var slot = findBlankPatternSlot();
-        return slot != null && !slot.extractItem(0, 1, false).isEmpty();
-    }
-
     public @Nullable InternalInventory findBlankPatternSlot() {
         if (isPatternInventoryEnabled()) {
             InternalInventory inventory = getHost().getPatternInventory();

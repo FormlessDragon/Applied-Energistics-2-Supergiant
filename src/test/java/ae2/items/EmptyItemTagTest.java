@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -45,7 +46,10 @@ class EmptyItemTagTest {
         if (previousSide == null) {
             field.set(FMLCommonHandler.instance(), Proxy.newProxyInstance(
                 IFMLSidedHandler.class.getClassLoader(), new Class<?>[]{IFMLSidedHandler.class},
-                (_, method, _) -> method.getName().equals("getSide") ? Side.SERVER : null));
+                (_, method, _) -> {
+                    if (method.getName().equals("getSide")) return Side.SERVER;
+                    throw new AssertionError(method);
+                }));
         }
         Bootstrap.register();
         AEConfig.init();
@@ -63,7 +67,7 @@ class EmptyItemTagTest {
         for (double capacity : new double[]{200_000, 1_600_000}) {
             var item = new EnergyCellBlockItem(new EnergyCellBlock(capacity, 800, 1));
             var stack = new ItemStack(item);
-            var key = AEItemKey.of(stack);
+            var key = requireNonNull(AEItemKey.of(stack));
             assertEquals(0, item.getAECurrentPower(stack));
             assertEquals(capacity, item.getAEMaxPower(stack));
             item.getAEMaxPower(key.getReadOnlyStack());
@@ -86,7 +90,7 @@ class EmptyItemTagTest {
         stack.setStackDisplayName("Named cell");
         var data = new NBTTagCompound();
         data.setDouble("internalMaxPower", 400_000);
-        stack.getTagCompound().setTag("BlockEntityTag", data);
+        requireNonNull(stack.getTagCompound()).setTag("BlockEntityTag", data);
         item.injectAEPower(stack, 100, Actionable.MODULATE);
         item.extractAEPower(stack, 100, Actionable.MODULATE);
         assertEquals("Named cell", stack.getDisplayName());
@@ -102,13 +106,13 @@ class EmptyItemTagTest {
                 var portable = new PortableCellItem(type, GuiIds.GuiKey.PORTABLE_ITEM_CELL, tier, 20_000, 0);
                 for (var item : new Item[]{ordinary, portable}) {
                     var stack = new ItemStack(item);
-                    var key = AEItemKey.of(stack);
-                    var inventory = BasicCellInventory.createInventory(stack, null);
+                    var key = requireNonNull(AEItemKey.of(stack));
+                    var inventory = requireNonNull(BasicCellInventory.createInventory(stack, null));
                     assertNotNull(inventory);
                     inventory.getStatus();
                     inventory.getAvailableStacks();
                     inventory.persist();
-                    var keyInventory = BasicCellInventory.createInventory(key.getReadOnlyStack(), null);
+                    var keyInventory = requireNonNull(BasicCellInventory.createInventory(key.getReadOnlyStack(), null));
                     keyInventory.getStatus();
                     assertNull(key.getReadOnlyStack().getTagCompound());
                     if (item instanceof PortableCellItem portableItem) {
@@ -127,8 +131,8 @@ class EmptyItemTagTest {
     @Test
     void emptyingStorageRemovesOnlyInventoryData() {
         var stack = new ItemStack(new BasicStorageCell(StorageTier.SIZE_1K, 63, AEKeyType.items()));
-        var inventory = BasicCellInventory.createInventory(stack, null);
-        var apple = AEItemKey.of(Items.APPLE);
+        var inventory = requireNonNull(BasicCellInventory.createInventory(stack, null));
+        var apple = requireNonNull(AEItemKey.of(Items.APPLE));
         assertEquals(8, inventory.insert(apple, 8, Actionable.MODULATE, IActionSource.empty()));
         inventory.persist();
         assertNotNull(stack.getTagCompound());
@@ -161,8 +165,8 @@ class EmptyItemTagTest {
         var plain = new ItemStack(Items.APPLE);
         var legacy = plain.copy();
         legacy.setTagCompound(new NBTTagCompound());
-        var key = AEItemKey.of(plain);
-        var legacyKey = AEItemKey.of(legacy);
+        var key = requireNonNull(AEItemKey.of(plain));
+        var legacyKey = requireNonNull(AEItemKey.of(legacy));
         assertEquals(key, legacyKey);
         assertEquals(key.hashCode(), legacyKey.hashCode());
         assertTrue(key.matches(legacy));

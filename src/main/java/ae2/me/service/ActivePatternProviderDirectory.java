@@ -360,6 +360,7 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
             + " " + side).toLowerCase(Locale.ROOT);
     }
 
+    @SuppressWarnings("SameParameterValue")
     private static String limitPageText(String field, String value, Object providerIdentity,
                                         int maxUtf16Length, int maxUtf8Bytes) {
         if (value.length() <= maxUtf16Length && value.getBytes(StandardCharsets.UTF_8).length <= maxUtf8Bytes) {

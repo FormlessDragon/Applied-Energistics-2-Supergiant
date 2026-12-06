@@ -22,6 +22,7 @@ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -131,10 +132,6 @@ public final class ProviderSelectionSession {
             return;
         }
         refreshDirectory(false, true);
-    }
-
-    long getDirectoryRevision() {
-        return this.directoryRevision;
     }
 
     void open(@Nullable String searchText, @Nullable String mappingText) {
@@ -433,6 +430,7 @@ public final class ProviderSelectionSession {
         return true;
     }
 
+    @Contract("null, _, _ -> null")
     @Nullable
     private ProviderSelectionEntry resolveActionEntry(@Nullable ProviderEntryAction action, IGrid grid,
                                                       String actionDescription) {

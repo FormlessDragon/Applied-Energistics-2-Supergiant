@@ -1,5 +1,6 @@
 package ae2.container.me.starmap;
 
+import ae2.starmap.StarmapWire;
 import ae2.util.ListIteration;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -83,7 +84,7 @@ public final class StarmapSessionRows {
         var updated = new ObjectArrayList<NBTTagCompound>();
         ListIteration.forEach(metadata, data -> {
             var row = active.get(data.getInteger("id"));
-            if (row == null || !row.getCompoundTag("definition").getUniqueId("ref").equals(data.getUniqueId("ref"))) return;
+            if (row == null || !StarmapWire.sameReference(row.getCompoundTag("definition"), data)) return;
             for (var key : SEARCH_FIELDS) {
                 if (data.hasKey(key)) row.setTag(key, data.getTag(key));
                 else row.removeTag(key);
@@ -161,12 +162,12 @@ public final class StarmapSessionRows {
             var definition = row.getCompoundTag("definition");
             var previous = displaced.get(definition);
             if (previous != null) {
-                previous.remove(previous.size() - 1);
+                previous.removeLast();
                 if (previous.isEmpty()) displaced.remove(definition);
             } else {
                 var ghosts = retired.get(definition);
                 if (ghosts != null) {
-                    var ghost = ghosts.remove(ghosts.size() - 1);
+                    var ghost = ghosts.removeLast();
                     if (ghosts.isEmpty()) retired.remove(definition);
                     visible.remove(ghost);
                     removed.add(ghost);

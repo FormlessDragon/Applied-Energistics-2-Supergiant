@@ -235,6 +235,7 @@ public class AEProcessingPattern implements IPatternDetails {
     }
 
     @Nullable
+    @SuppressWarnings("unused")
     public String getRecipeType() {
         return Integrations.hei().getRecipeCategoryTitle(recipeTypeUid);
     }

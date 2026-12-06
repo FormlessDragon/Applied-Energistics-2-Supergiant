@@ -21,6 +21,7 @@ import mezz.jei.api.recipe.wrapper.ICraftingRecipeWrapper;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -35,13 +36,13 @@ final class StarmapRecipeTransferHandler implements IRecipeTransferHandler<Conta
     }
 
     @Override
-    public Class<ContainerStarmap> getContainerClass() {
+    public @NotNull Class<ContainerStarmap> getContainerClass() {
         return ContainerStarmap.class;
     }
 
     @Override
-    public @Nullable IRecipeTransferError transferRecipe(ContainerStarmap container, IRecipeLayout layout,
-                                                         EntityPlayer player, boolean maxTransfer, boolean doTransfer) {
+    public @Nullable IRecipeTransferError transferRecipe(@NotNull ContainerStarmap container, @NotNull IRecipeLayout layout,
+                                                         @NotNull EntityPlayer player, boolean maxTransfer, boolean doTransfer) {
         var category = layout.getRecipeCategory().getUid();
         boolean crafting = VanillaRecipeCategoryUid.CRAFTING.equals(category);
         var inputs = GenericIngredientHelper.getIngredients(layout, true, crafting, 9);

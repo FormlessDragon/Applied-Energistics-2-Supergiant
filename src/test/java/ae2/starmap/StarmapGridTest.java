@@ -17,6 +17,7 @@ import net.minecraft.init.Items;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.common.FMLCommonHandler;
 import net.minecraftforge.fml.common.IFMLSidedHandler;
@@ -30,6 +31,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.List;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StarmapGridTest {
@@ -43,7 +45,10 @@ class StarmapGridTest {
         previousSide = sideDelegate.get(FMLCommonHandler.instance());
         if (previousSide == null) {
             sideDelegate.set(FMLCommonHandler.instance(), proxy(IFMLSidedHandler.class,
-                (object, method, args) -> method.getName().equals("getSide") ? Side.SERVER : null));
+                (_, method, _) -> {
+                    if (method.getName().equals("getSide")) return Side.SERVER;
+                    throw new AssertionError(method);
+                }));
         }
         Bootstrap.register();
         AEConfig.init();
@@ -63,13 +68,13 @@ class StarmapGridTest {
         provider.patterns.add(second);
         var providers = new NetworkCraftingProviders();
         providers.addProvider(provider);
-        var crafting = proxy(ICraftingService.class, (object, method, args) -> switch (method.getName()) {
+        var crafting = proxy(ICraftingService.class, (_, method, args) -> switch (method.getName()) {
             case "getCraftablesVersion" -> providers.getCraftablesRevision();
             case "getCraftables" -> providers.getCraftables((AEKeyFilter) args[0]);
             case "getCraftingFor" -> providers.getCraftingFor((AEKey) args[0]);
             default -> throw new AssertionError(method);
         });
-        var grid = proxy(IGrid.class, (object, method, args) -> {
+        var grid = proxy(IGrid.class, (_, method, _) -> {
             if (method.getName().equals("getCraftingService")) return crafting;
             throw new AssertionError(method);
         });
@@ -88,13 +93,13 @@ class StarmapGridTest {
 
         long baseline = index.revision();
         int[] manifest = index.manifest();
-        assertTrue(index.changesSince(baseline).isEmpty());
+        assertTrue(requireNonNull(index.changesSince(baseline)).isEmpty());
         assertEquals(0, index.changedBlocks(manifest).length);
         provider.patterns.remove(first);
         providers.refreshProvider(provider);
         assertEquals(1, StarmapGrid.countRows(index.pages()));
         assertNotSame(pages, index.pages());
-        assertEquals(1, index.changesSince(baseline).size());
+        assertEquals(1, requireNonNull(index.changesSince(baseline)).size());
         var changes = new ObjectArrayList<NBTTagCompound>();
         index.collectBlocks(index.changedBlocks(manifest), changes);
         assertEquals(index.rows(), changes);
@@ -125,7 +130,7 @@ class StarmapGridTest {
 
     @Test
     void summaryPagesShareIngredientsAndIdentifyTheExactEditableDefinition() {
-        var rows = new net.minecraft.nbt.NBTTagList();
+        var rows = new NBTTagList();
         var first = StarmapGrid.row(pattern(Items.PAPER), false);
         var second = StarmapGrid.row(pattern(Items.BOOK), true);
         rows.appendTag(first);
@@ -161,7 +166,7 @@ class StarmapGridTest {
         begin.setInteger("batch", 4);
         begin.setInteger("pages", 2);
         begin.setInteger("count", 2);
-        var rows = new net.minecraft.nbt.NBTTagList();
+        var rows = new NBTTagList();
         rows.appendTag(StarmapGrid.row(pattern(Items.PAPER), false));
         var page = new NBTTagCompound();
         StarmapWire.writePage(page, rows);

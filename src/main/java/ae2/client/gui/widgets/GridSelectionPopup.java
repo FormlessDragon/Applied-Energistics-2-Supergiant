@@ -35,6 +35,7 @@ public class GridSelectionPopup<T> {
     private final int y;
     private int hoveredIndex = -1;
 
+    @SuppressWarnings("unused")
     public GridSelectionPopup(int x, int y, List<Entry<T>> entries, ISelectionHandler<T> selectionHandler) {
         this(x, y, entries, null, selectionHandler);
     }

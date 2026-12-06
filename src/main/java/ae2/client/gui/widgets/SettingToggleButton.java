@@ -464,6 +464,7 @@ public class SettingToggleButton<T extends Enum<T>> extends IconButton {
         appearances.put(new EnumPair<>(setting, val), new ButtonAppearance(icon, null, new ObjectArrayList<>(tooltipLines)));
     }
 
+    @SuppressWarnings("SameParameterValue")
     private static <T extends Enum<T>> void registerAppWithoutVisual(Setting<T> setting, T val,
                                                                      LocalizationEnum title,
                                                                      ITextComponent... tooltipLines) {
@@ -474,6 +475,7 @@ public class SettingToggleButton<T extends Enum<T>> extends IconButton {
         appearances.put(new EnumPair<>(setting, val), new ButtonAppearance(null, null, lines));
     }
 
+    @SuppressWarnings("SameParameterValue")
     private static <T extends Enum<T>> void registerApp(ItemDefinition<?> item, Setting<T> setting, T val,
                                                         LocalizationEnum title, LocalizationEnum hint) {
         registerApp(item, setting, val, title, hint.text());
@@ -579,6 +581,7 @@ public class SettingToggleButton<T extends Enum<T>> extends IconButton {
         return pressed;
     }
 
+    @SuppressWarnings("unused")
     protected boolean shouldOpenSelectionPopup(AEBaseGui<?> gui) {
         return this.validValues.size() >= 3;
     }

@@ -70,7 +70,7 @@ final class StarmapModifierPanel {
         backpack = new StarmapInventoryPanel(menu, menu.getPlayerInventory());
         amount = new AETextField(style, Minecraft.getMinecraft().fontRenderer, 0, 0, 126, 12);
         amount.setMaxStringLength(19);
-        amount.setValidator(value -> value.chars().allMatch(c -> c >= '0' && c <= '9'));
+        amount.setValidator(value -> value != null && value.chars().allMatch(c -> c >= '0' && c <= '9'));
         this.submit = submit;
     }
 
@@ -191,8 +191,7 @@ final class StarmapModifierPanel {
             GlStateManager.translate(x, y, 0);
             REPLACE_ROW.dest(85, 42).blit();
             INVENTORY.dest(42, 69).blit();
-            for (int i = 0; i < replaceSlots.length; i++) {
-                var slot = replaceSlots[i];
+            for (var slot : replaceSlots) {
                 screen.drawEditorSlot(slot, AEBaseGui.isMouseOverSlot(slot, mx - x, my - y));
             }
             GlStateManager.popMatrix();

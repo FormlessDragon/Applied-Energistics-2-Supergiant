@@ -34,6 +34,7 @@ import net.minecraft.nbt.NBTTagDouble;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -51,8 +52,8 @@ public class EnergyCellBlockItem extends AEBaseBlockItem implements IAEItemPower
     }
 
     @Override
-    public boolean placeBlockAt(ItemStack stack, EntityPlayer player, World world, BlockPos pos, EnumFacing side,
-                                float hitX, float hitY, float hitZ, IBlockState newState) {
+    public boolean placeBlockAt(@NotNull ItemStack stack, @NotNull EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side,
+                                float hitX, float hitY, float hitZ, @NotNull IBlockState newState) {
         ItemStack placementStack = stack.copy();
         syncBlockEntityTag(placementStack);
         return super.placeBlockAt(placementStack, player, world, pos, side, hitX, hitY, hitZ, newState);
@@ -114,7 +115,7 @@ public class EnergyCellBlockItem extends AEBaseBlockItem implements IAEItemPower
         return getBlock().getChargeRate();
     }
 
-    public EnergyCellBlock getBlock() {
+    public @NotNull EnergyCellBlock getBlock() {
         return (EnergyCellBlock) getBlockType();
     }
 

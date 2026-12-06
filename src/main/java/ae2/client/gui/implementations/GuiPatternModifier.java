@@ -30,6 +30,7 @@ import net.minecraft.inventory.Slot;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
+import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.util.Collections;
@@ -143,7 +144,7 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
     }
 
     @Override
-    protected void actionPerformed(GuiButton button) throws IOException {
+    protected void actionPerformed(@NotNull GuiButton button) throws IOException {
         if (button == this.modeButton && isHandlingRightClick()) {
             openModeSelectionPopup();
             return;

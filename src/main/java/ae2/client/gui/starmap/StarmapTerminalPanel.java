@@ -41,6 +41,7 @@ import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.inventory.ClickType;
 import net.minecraft.util.text.ITextComponent;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
@@ -57,7 +58,7 @@ public final class StarmapTerminalPanel implements ISortSource {
     private final GuiStarmap screen;
     private final ContainerMEStorage container;
     private final GuiStyle style = GuiStyleManager.loadStyleDoc("/screens/terminals/starmap_storage.json");
-    private final TerminalStyle terminal = style.getTerminalStyle();
+    private final @NotNull TerminalStyle terminal = Objects.requireNonNull(style.getTerminalStyle(), "Missing starmap terminal style");
     private final Scrollbar scrollbar = new Scrollbar(Scrollbar.BIG);
     private final Repo repo;
     private static String rememberedSearch = "";
@@ -247,7 +248,7 @@ public final class StarmapTerminalPanel implements ISortSource {
             }
             if (repo.hasPinnedRow()) TerminalGridRenderer.drawPinDecorations(repo, slots, TerminalGridRenderer::renderRainbowBorder);
         } else if (container.getLinkStatus().statusDescription() != null) {
-            var reason = container.getLinkStatus().statusDescription().getFormattedText();
+            var reason = Objects.requireNonNull(container.getLinkStatus().statusDescription()).getFormattedText();
             mc.fontRenderer.drawStringWithShadow(reason, (bodyWidth - mc.fontRenderer.getStringWidth(reason)) / 2f,
                 body().height / 2f, 0xffffff);
         }
@@ -275,8 +276,6 @@ public final class StarmapTerminalPanel implements ISortSource {
         int row = Math.floorDiv(mouse.y() - start.y() + 1, 18);
         return col >= 0 && col < columns && row >= 0 && row < rows ? row * columns + col : -1;
     }
-
-    public boolean isSlot(int mx, int my) { return visible && slotAt(local(mx, my)) >= 0; }
 
     public @Nullable AEKey ingredientAt(int mx, int my) {
         int index = slotAt(local(mx, my));

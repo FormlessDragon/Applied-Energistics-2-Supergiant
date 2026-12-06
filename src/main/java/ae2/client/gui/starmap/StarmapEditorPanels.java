@@ -1,7 +1,5 @@
 package ae2.client.gui.starmap;
 
-import ae2.util.CollectionLoops;
-import ae2.core.localization.ButtonToolTips;
 import ae2.api.client.AEKeyRendering;
 import ae2.api.client.starmap.StarmapClientEditors;
 import ae2.api.client.starmap.StarmapEditorPanel;
@@ -12,30 +10,33 @@ import ae2.api.starmap.StarmapEncoder;
 import ae2.api.starmap.StarmapEncoders;
 import ae2.api.starmap.StarmapPatternForm;
 import ae2.client.Point;
+import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.Icon;
 import ae2.client.gui.me.patternaccess.ProviderSelectionOverlay;
-import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.me.patternencode.PatternUploadButton;
+import ae2.client.gui.style.Blitter;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.style.GuiStyleManager;
 import ae2.container.SlotSemantic;
 import ae2.container.SlotSemantics;
+import ae2.container.me.starmap.ContainerStarmap;
 import ae2.container.slot.AppEngSlot;
 import ae2.container.slot.SlotBackgroundIcon;
-import ae2.util.ConfigInventory;
-import ae2.client.gui.style.Blitter;
-import ae2.client.gui.me.patternencode.PatternUploadButton;
 import ae2.core.definitions.AEItems;
-import ae2.container.me.starmap.ContainerStarmap;
+import ae2.core.localization.ButtonToolTips;
+import ae2.util.CollectionLoops;
+import ae2.util.ConfigInventory;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.item.ItemStack;
-import net.minecraft.util.text.ITextComponent;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.input.Keyboard;
@@ -44,6 +45,7 @@ import org.lwjgl.opengl.GL11;
 import java.awt.Rectangle;
 import java.nio.IntBuffer;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -59,7 +61,7 @@ public final class StarmapEditorPanels {
     private final Rectangle body = new Rectangle(0, 0, WIDTH, HEIGHT);
     private final GuiStarmap screen;
     private final GuiStyle encodingStyle = GuiStyleManager.loadStyleDoc("/screens/terminals/pattern_encoding_terminal.json");
-    private final Blitter encodingFooter = encodingStyle.getTerminalStyle().getBottom();
+    private final Blitter encodingFooter = Objects.requireNonNull(encodingStyle.getTerminalStyle(), "Missing pattern encoding terminal style").getBottom();
     private final Rectangle footerBounds = new Rectangle(0, 4, encodingFooter.getSrcWidth(), encodingFooter.getSrcHeight());
     private final ConfigInventory footerInventory = ConfigInventory.configStacks(2).allowOverstacking(true).build();
     private final AppEngSlot blankSlot = footerSlot(0, SlotSemantics.BLANK_PATTERN, SlotBackgroundIcon.BLANK_PATTERN);
@@ -100,7 +102,6 @@ public final class StarmapEditorPanels {
     private StarmapEditorPanel board;
     private AEItemKey definition;
     private AEItemKey duplicate;
-    private boolean duplicateDraft;
     private int writable, readOnly;
     private long blanks;
     private String origin;
@@ -150,7 +151,6 @@ public final class StarmapEditorPanels {
         this.writable = writable;
         this.readOnly = readonly;
         this.duplicate = duplicate;
-        this.duplicateDraft = false;
         resetMenu();
         createBoard();
         if (definition == null) {
@@ -180,14 +180,6 @@ public final class StarmapEditorPanels {
 
     public @Nullable StarmapPatternForm form() {
         return form;
-    }
-
-    public boolean duplicateIsDraft() {
-        return duplicateDraft;
-    }
-
-    public void setDuplicateDraft(boolean draft) {
-        duplicateDraft = draft;
     }
 
     public void updateCounts(int writable, int readonly) {
@@ -270,7 +262,7 @@ public final class StarmapEditorPanels {
             previewAt = System.nanoTime() + 90_000_000L;
         } else {
             var type = StarmapEncoders.get(form.type());
-            setPreview(type.encode(mc.world, form));
+            setPreview(Objects.requireNonNull(type).encode(mc.world, form));
         }
     }
 
@@ -326,6 +318,16 @@ public final class StarmapEditorPanels {
         resetMenu();
         if (id.equals(form.type())) return;
         if (locked()) origin = "copy";
+        var inputs = inputsFor(id);
+        var outputs = form.outputs();
+        if (form.type().equals(StarmapEncoders.CRAFTING) && result != null)
+            outputs = ObjectLists.singleton(result);
+        form = new StarmapPatternForm(id, inputs, outputs, new NBTTagCompound());
+        createBoard();
+        preview();
+    }
+
+    private List<GenericStack> inputsFor(ResourceLocation id) {
         List<GenericStack> inputs = form.inputs();
         if (id.equals(StarmapEncoders.CRAFTING)) {
             var grid = new ObjectArrayList<GenericStack>();
@@ -338,12 +340,7 @@ public final class StarmapEditorPanels {
             }
             inputs = grid;
         }
-        var outputs = form.outputs();
-        if (form.type().equals(StarmapEncoders.CRAFTING) && result != null)
-            outputs = ObjectLists.singleton(result);
-        form = new StarmapPatternForm(id, inputs, outputs, new NBTTagCompound());
-        createBoard();
-        preview();
+        return inputs;
     }
 
     private String footerText = "";
@@ -674,7 +671,7 @@ public final class StarmapEditorPanels {
     }
 
     public boolean typing() {
-        if (picker.isVisible()) return CollectionLoops.anyMatch(picker.getTextFields(), net.minecraft.client.gui.GuiTextField::isFocused);
+        if (picker.isVisible()) return CollectionLoops.anyMatch(picker.getTextFields(), GuiTextField::isFocused);
         return isOpen() && menu == Menu.NONE && board.typing(context);
     }
 

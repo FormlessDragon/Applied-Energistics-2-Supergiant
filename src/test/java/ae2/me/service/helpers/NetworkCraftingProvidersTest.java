@@ -13,12 +13,12 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.api.util.AEColor;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.crash.CrashReportCategory;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.item.Item;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.world.WorldServer;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -81,7 +81,7 @@ class NetworkCraftingProvidersTest {
     void batchPublishesOneRevisionAcrossProvidersAndKeepsRollbackUnchanged() {
         var original = new TestPattern();
         var replacement = new TestPattern();
-        var contents = new it.unimi.dsi.fastutil.objects.ObjectArrayList<TestPattern>();
+        var contents = new ObjectArrayList<TestPattern>();
         contents.add(original);
         var node = new TestNode(new TestProvider(contents));
         var global = new TestProvider(contents);
@@ -102,7 +102,7 @@ class NetworkCraftingProvidersTest {
         });
         assertEquals(revision + 1, registry.getRevision());
         assertEquals(2, registry.getMediumsSnapshot(replacement).size());
-        assertEquals(java.util.Set.of(output), registry.takeStarmapChanges());
+        assertEquals(Set.of(output), registry.takeStarmapChanges());
         registry.batchPatternChanges(() -> {
             contents.set(0, original);
             registry.refreshProvider(global);
@@ -304,6 +304,7 @@ class NetworkCraftingProvidersTest {
     }
 
     @Test
+    @SuppressWarnings({"CloneableClassInSecureContext", "AnonymousInnerClassMayBeStatic"})
     void sequentialPatternListsAreReadLinearly() {
         var pattern = new TestPattern();
         var patterns = new LinkedList<IPatternDetails>() {
@@ -342,7 +343,7 @@ class NetworkCraftingProvidersTest {
         assertSame(second, iterator.next());
         registry.removeProvider(third);
         assertSame(second, iterator.next());
-        Assertions.assertFalse(iterator.hasNext());
+        assertFalse(iterator.hasNext());
     }
 
     @Test

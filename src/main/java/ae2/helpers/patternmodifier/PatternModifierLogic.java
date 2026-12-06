@@ -16,23 +16,13 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class PatternModifierLogic {
     private static final int REENCODE_FAILURE_WARNING_LIMIT = 8;
-    private static final VarHandle REENCODE_FAILURE_WARNING_COUNT;
-    private static volatile int reencodeFailureWarningCount;
-
-    static {
-        try {
-            REENCODE_FAILURE_WARNING_COUNT = MethodHandles.lookup().findStaticVarHandle(PatternModifierLogic.class,
-                "reencodeFailureWarningCount", int.class);
-        } catch (ReflectiveOperationException e) {
-            throw new ExceptionInInitializerError(e);
-        }
-    }
+    private static final AtomicInteger REENCODE_FAILURE_WARNING_COUNT = new AtomicInteger();
 
     private PatternModifierLogic() {
     }
@@ -106,8 +96,8 @@ public final class PatternModifierLogic {
                 return validatedReplacement(stack, updated, world);
             }
 
-            var encoder = StarmapEncoders.get(StarmapEncoders.CRAFTING);
-            var form = encoder.open(details);
+            var encoder = Objects.requireNonNull(StarmapEncoders.get(StarmapEncoders.CRAFTING));
+            var form = Objects.requireNonNull(encoder.open(details));
             if (outputs.getFirst() == null) return stack;
             var updated = encoder.encode(world, new StarmapPatternForm(form.type(), inputs, outputs, form.options()));
             var decoded = PatternDetailsHelper.decodePattern(updated, world);
@@ -208,14 +198,8 @@ public final class PatternModifierLogic {
     }
 
     private static void warnReencodeFailure(String operation, RuntimeException exception) {
-        int warningIndex;
-        while (true) {
-            warningIndex = reencodeFailureWarningCount;
-            if (warningIndex > REENCODE_FAILURE_WARNING_LIMIT
-                || REENCODE_FAILURE_WARNING_COUNT.compareAndSet(warningIndex, warningIndex + 1)) {
-                break;
-            }
-        }
+        int warningIndex = REENCODE_FAILURE_WARNING_COUNT.getAndUpdate(
+            count -> Math.min(count + 1, REENCODE_FAILURE_WARNING_LIMIT + 1));
         if (warningIndex < REENCODE_FAILURE_WARNING_LIMIT) {
             AELog.warn(exception, "Failed to re-encode a pattern while %s", operation);
         } else if (warningIndex == REENCODE_FAILURE_WARNING_LIMIT) {

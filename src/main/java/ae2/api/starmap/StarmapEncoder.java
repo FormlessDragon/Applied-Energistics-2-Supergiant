@@ -37,6 +37,7 @@ public interface StarmapEncoder {
     /**
      * Optional JEI transfer. Empty slots and ordered ingredient alternatives are preserved.
      */
+    @SuppressWarnings("unused")
     default @Nullable StarmapPatternForm importRecipe(String category, @Nullable ResourceLocation recipeId,
                                                       List<List<GenericStack>> inputs, List<List<GenericStack>> outputs) {
         return null;

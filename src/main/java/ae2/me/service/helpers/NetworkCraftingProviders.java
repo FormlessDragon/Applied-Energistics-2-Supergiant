@@ -20,9 +20,9 @@ import it.unimi.dsi.fastutil.objects.ObjectSet;
 import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -325,7 +325,7 @@ public class NetworkCraftingProviders {
         replacement.captured.replace(this, previous == null ? null : previous.captured);
         if (node == null) globalProviders.put(provider, replacement);
         else putNodeRegistration(node, replacement);
-        if (captured.hasContents() || previous != null && previous.captured.hasContents()) markModified();
+        if (captured.hasContents() || previous != null && previous.captured != null && previous.captured.hasContents()) markModified();
     }
 
     public Set<AEKey> getCraftables(AEKeyFilter filter) {
@@ -400,7 +400,7 @@ public class NetworkCraftingProviders {
         var fuzzyCandidates = new ObjectArrayList<AEKey>();
         synchronized (lock) {
             craftableItemsList.forEachFuzzy(whatToCraft, FuzzyMode.IGNORE_ALL,
-                (key, amount) -> fuzzyCandidates.add(key));
+                (key, _) -> fuzzyCandidates.add(key));
         }
         Object[] candidates = fuzzyCandidates.elements();
         for (int i = 0, size = fuzzyCandidates.size(); i < size; i++) {
@@ -534,6 +534,8 @@ public class NetworkCraftingProviders {
         }
     }
 
+    // Writers hold lock; volatile permits revision queries without taking that lock.
+    @SuppressWarnings("NonAtomicOperationOnVolatileField")
     private void markModified() {
         keySnapshotsDirty = true;
         if (batchDepth > 0) batchModified = true;
@@ -625,7 +627,7 @@ public class NetworkCraftingProviders {
                 }
             }
             int priority = provider.getPatternPriority();
-            if (old != null && prefix == size && size == old.patterns.length && old.provider == provider
+            if (old != null && previous != null && prefix == size && size == previous.length && old.provider == provider
                 && old.priority == priority && old.emitableItems.equals(emitableItems)) return old;
             var state = new ProviderState(provider, emitableItems, patterns, priority, -1);
             state.sharedPrefix = prefix;
@@ -760,8 +762,8 @@ public class NetworkCraftingProviders {
 
         private void sortPatterns() {
             var order = Comparator
-                .comparingInt((PatternInfo pi) -> pi.priority()).reversed()
-                .thenComparingLong(pi -> pi.order())
+                .comparingInt(PatternInfo::priority).reversed()
+                .thenComparingLong(PatternInfo::order)
                 .thenComparingInt(PatternInfo::occurrence);
             var bestOccurrences = new Object2ObjectOpenHashMap<IPatternDetails, PatternInfo>();
             for (var occurrence : this.patterns) {
@@ -851,6 +853,7 @@ public class NetworkCraftingProviders {
         }
 
         @Override
+        @SuppressWarnings("ReturnOfInnerClass")
         public @NotNull Iterator<ICraftingProvider> iterator() {
             synchronized (lock) {
                 ensureOrder();

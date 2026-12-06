@@ -1,10 +1,10 @@
 package ae2.tile.crafting;
 
-import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.config.Settings;
 import ae2.api.config.SortDir;
 import ae2.api.config.SortOrder;
 import ae2.api.config.ViewItems;
+import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.networking.GridFlags;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.storage.IStorageService;
@@ -37,9 +37,10 @@ import org.jetbrains.annotations.Nullable;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 public final class TilePatternStarmapDispatcher extends AENetworkedTile implements ITerminalHost, KeyTypeSelectionHost {
-    private final KeyTypeSelection keyTypes = new KeyTypeSelection(this::saveChanges, keyType -> true);
+    private final KeyTypeSelection keyTypes = new KeyTypeSelection(this::saveChanges, _ -> true);
     private final ObjectLinkedOpenHashSet<AEItemKey> drafts = new ObjectLinkedOpenHashSet<>();
     private final Set<AEItemKey> readOnlyDrafts = ObjectSets.unmodifiable(drafts);
     private final IConfigManager settings = IConfigManager.builder(this::saveChanges)
@@ -47,7 +48,7 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
                                                           .registerSetting(Settings.SORT_DIRECTION, SortDir.ASCENDING)
                                                           .registerSetting(Settings.VIEW_MODE, ViewItems.ALL).build();
     private UUID identity = UUID.randomUUID();
-    private long draftVersion = java.util.concurrent.ThreadLocalRandom.current().nextLong();
+    private long draftVersion = ThreadLocalRandom.current().nextLong();
     private final Object2ObjectOpenHashMap<AEItemKey, NBTTagCompound> draftRows = new Object2ObjectOpenHashMap<>();
     private int nextDraftId;
 

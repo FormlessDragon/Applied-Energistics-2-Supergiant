@@ -6,8 +6,10 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.Random;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -61,7 +63,7 @@ class StarmapWindowMessageTest {
             streams.add(stream);
         }
         for (int i = 2; i >= 0; i--) {
-            assertEquals(i, receiver.accept(streams.get(i).getLast()).getInteger("index"));
+            assertEquals(i, requireNonNull(receiver.accept(streams.get(i).getLast())).getInteger("index"));
         }
     }
 
@@ -103,7 +105,7 @@ class StarmapWindowMessageTest {
     void compressedPayloadReassemblesAcrossMultipleFrames() {
         byte[] data = randomData(400_000);
         for (int i = 0; i < data.length; i += 2048) {
-            java.util.Arrays.fill(data, i, Math.min(i + 1024, data.length), (byte) 0);
+            Arrays.fill(data, i, Math.min(i + 1024, data.length), (byte) 0);
         }
         var payload = new NBTTagCompound();
         payload.setByteArray("data", data);

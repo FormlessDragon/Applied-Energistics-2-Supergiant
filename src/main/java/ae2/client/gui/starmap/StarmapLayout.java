@@ -465,7 +465,7 @@ final class StarmapLayout {
         }
 
         void add(StarmapChart.Node node) {
-            cells.computeIfAbsent(pair(cell(node.x), cell(node.y)), unused -> new ObjectArrayList<>()).add(node);
+            cells.computeIfAbsent(pair(cell(node.x), cell(node.y)), _ -> new ObjectArrayList<>()).add(node);
         }
 
         void remove(StarmapChart.Node node) {
@@ -868,7 +868,7 @@ final class StarmapLayout {
 
     private record Level(int[][] neighbors, int[] mass, int[] parent) {}
 
-    private static void arrangeFamilies(Topology topology, int[][] neighbors, double[] x, double[] y) {
+    private static void arrangeFamilies(int[][] neighbors, double[] x, double[] y) {
         var levels = new ObjectArrayList<Level>();
         int[] mass = new int[x.length];
         Arrays.fill(mass, 1);
@@ -1175,7 +1175,7 @@ final class StarmapLayout {
         return true;
     }
 
-    boolean repairRemoteLinks(Collection<StarmapChart.Node> nodes, Collection<StarmapChart.Node> remote) {
+    boolean repairRemoteLinks(Collection<StarmapChart.Node> remote) {
         if (remote.isEmpty()) return false;
         var checked = new ReferenceOpenHashSet<StarmapChart.Node>();
         boolean changed = false;
@@ -1246,7 +1246,7 @@ final class StarmapLayout {
         int[][] neighbors = topology.neighbors();
 
         if (n > 96) {
-            arrangeFamilies(topology, neighbors, x, y);
+            arrangeFamilies(neighbors, x, y);
         } else {
             seed(neighbors, x, y);
             int[] next = new int[n];

@@ -91,6 +91,7 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
         return typeBytes + amountBytes;
     }
 
+    @SuppressWarnings("unused")
     default Optional<CellRestriction> getCellRestriction(ItemStack cellItem) {
         return Optional.ofNullable(getCellRestrictionOrNull(cellItem));
     }
@@ -162,6 +163,7 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
         return (long) getBytes(cellItem) * getKeyType().getAmountPerByte();
     }
 
+    @SuppressWarnings("unused")
     default long getEffectiveBytes(ItemStack cellItem) {
         CellRestriction restriction = getCellRestrictionOrNull(cellItem);
         if (restriction == null) {
@@ -171,11 +173,13 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
             getKeyType().getAmountPerByte(), getBytesPerType(cellItem));
     }
 
+    @SuppressWarnings("unused")
     default long getEffectiveTotalTypes(ItemStack cellItem) {
         CellRestriction restriction = getCellRestrictionOrNull(cellItem);
         return restriction != null ? restriction.types() : getTotalTypes(cellItem);
     }
 
+    @SuppressWarnings("unused")
     default OptionalLong getEffectiveAmountLimit(ItemStack cellItem) {
         CellRestriction restriction = getCellRestrictionOrNull(cellItem);
         return restriction != null ? OptionalLong.of(restriction.amount()) : OptionalLong.empty();
@@ -208,6 +212,7 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
         return CellWorkbenchFilter.isFuzzy(cellItem, this);
     }
 
+    @SuppressWarnings("unused")
     default boolean isAllowedByCellWorkbench(ItemStack cellItem, AEKey requestedAddition) {
         if (isBlackListed(cellItem, requestedAddition)) {
             return false;

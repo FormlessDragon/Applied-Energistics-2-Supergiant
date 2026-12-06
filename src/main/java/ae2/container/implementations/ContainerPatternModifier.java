@@ -12,12 +12,12 @@ import ae2.container.slot.AppEngSlot;
 import ae2.container.slot.FakeSlot;
 import ae2.container.slot.OutputSlot;
 import ae2.container.slot.RestrictedInputSlot;
-import ae2.items.misc.GenericResourcePackageItem;
 import ae2.helpers.patternmodifier.PatternModifierActions;
 import ae2.helpers.patternmodifier.PatternModifierLogic;
 import ae2.helpers.patternprovider.PatternProviderCapacity;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.items.contents.PatternModifierGuiHost;
+import ae2.items.misc.GenericResourcePackageItem;
 import ae2.items.tools.PatternModifierItem;
 import ae2.me.service.CraftingService;
 import ae2.starmap.StarmapGrid;
@@ -25,6 +25,8 @@ import it.unimi.dsi.fastutil.shorts.ShortSet;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.Objects;
 
 public class ContainerPatternModifier extends AEBaseContainer {
     public static final SlotSemantic PATTERN_MODIFIER_TARGET = SlotSemantics.register("PATTERN_MODIFIER_TARGET", false);
@@ -66,7 +68,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
     @Nullable
     private final PatternProviderLogicHost patternProvider;
     @GuiSync(33)
-    private boolean providerInventoryAvailable;
+    private final boolean providerInventoryAvailable;
     @GuiSync(31)
     private int page;
     @GuiSync(32)
@@ -397,8 +399,8 @@ public class ContainerPatternModifier extends AEBaseContainer {
             var previous = inventory.getStackInSlot(slot);
             inventory.setItemDirect(slot, stack);
             var grid = this.patternProvider.getGrid();
-            if (grid != null && previous != stack && PatternDetailsHelper.isEncodedPattern(stack)) {
-                grid.getService(StarmapGrid.class).patternEdited(null, AEItemKey.of(previous), AEItemKey.of(stack));
+            if (grid != null && previous != stack && !previous.isEmpty() && PatternDetailsHelper.isEncodedPattern(stack)) {
+                grid.getService(StarmapGrid.class).patternEdited(null, Objects.requireNonNull(AEItemKey.of(previous)), AEItemKey.of(stack));
             }
         } else {
             this.host.getPatternInventory().setItemDirect(slot, stack);
