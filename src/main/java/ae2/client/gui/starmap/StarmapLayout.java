@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
@@ -39,11 +40,25 @@ final class StarmapLayout {
 
     final ReferenceOpenHashSet<StarmapChart.Node> resized = new ReferenceOpenHashSet<>();
     private final Occupied occupied = new Occupied();
-    StarmapGpuLayout gpu;
     private double sumX, sumY;
     private long signature;
 
     long signature() { return signature; }
+
+    Iterable<StarmapChart.Node> inView(double cx, double cy, double halfWidth, double halfHeight,
+                                       Collection<StarmapChart.Node> all, ObjectArrayList<StarmapChart.Node> result) {
+        int left = Occupied.cell(cx - halfWidth), right = Occupied.cell(cx + halfWidth);
+        int top = Occupied.cell(cy - halfHeight), bottom = Occupied.cell(cy + halfHeight);
+        if (((double) right - left + 1) * ((double) bottom - top + 1) >= all.size()) return all;
+        result.clear();
+        for (long col = left; col <= right; col++) {
+            for (long row = top; row <= bottom; row++) {
+                var occupants = occupied.cells.get(pair((int) col, (int) row));
+                if (occupants != null) result.addAll(occupants);
+            }
+        }
+        return result;
+    }
 
     void remember(Collection<StarmapChart.Node> nodes) {
         previous.clear();
@@ -178,7 +193,7 @@ final class StarmapLayout {
             for (int j = 0; j < members.size(); j++) {
                 for (var neighbor : ordered[memberIds[j]].adjacent.keySet()) {
                     int other = localIndex[rank.getInt(neighbor)];
-                    if (j < other) links.add(pair(j, other));
+                    if (j < other) links.add(ordered[memberIds[j]].usesInput(neighbor) ? pair(other, j) : pair(j, other));
                 }
             }
             links.sort(null);
@@ -660,22 +675,7 @@ final class StarmapLayout {
                 queue[tail++] = nextFamily;
             }
             int i = queue[rank];
-            int u = 0, v = 0, index = rank;
-            for (int size = 1; size < side; size *= 2) {
-                int rx = (index >>> 1) & 1, ry = (index ^ rx) & 1;
-                if (ry == 0) {
-                    if (rx == 1) { u = size - 1 - u; v = size - 1 - v; }
-                    int swap = u; u = v; v = swap;
-                }
-                u += size * rx;
-                v += size * ry;
-                index >>>= 2;
-            }
-            double jitter = rank * 2.399963229728653;
-            x[i] = (u * .94 - v * .34) * LINK_LENGTH + Math.sin(jitter) * 5;
-            y[i] = (u * .34 + v * .94) * LINK_LENGTH + Math.cos(jitter) * 5;
-            // Shared ingredients join many unrelated families. Seed each family together before centering its hubs.
-            if (n > 96 && neighbors[i].length >= 8) continue;
+            placeOnCurve(i, rank, side, x, y);
             for (int neighbor : neighbors[i]) {
                 if (!seen[neighbor]) {
                     seen[neighbor] = true;
@@ -693,6 +693,23 @@ final class StarmapLayout {
             x[i] = sumX / neighbors[i].length;
             y[i] = sumY / neighbors[i].length;
         }
+    }
+
+    private static void placeOnCurve(int i, int rank, int side, double[] x, double[] y) {
+        int u = 0, v = 0, index = rank;
+        for (int size = 1; size < side; size *= 2) {
+            int rx = (index >>> 1) & 1, ry = (index ^ rx) & 1;
+            if (ry == 0) {
+                if (rx == 1) { u = size - 1 - u; v = size - 1 - v; }
+                int swap = u; u = v; v = swap;
+            }
+            u += size * rx;
+            v += size * ry;
+            index >>>= 2;
+        }
+        double jitter = rank * 2.399963229728653;
+        x[i] = (u * .94 - v * .34) * LINK_LENGTH + Math.sin(jitter) * 5;
+        y[i] = (u * .34 + v * .94) * LINK_LENGTH + Math.cos(jitter) * 5;
     }
 
     private static void spreadBranches(int[][] neighbors, double[] x, double[] y) {
@@ -834,35 +851,150 @@ final class StarmapLayout {
         return overlapping;
     }
 
-    private static void relaxLarge(Topology topology, int[][] neighbors, double[] x, double[] y) {
-        int n = x.length;
-        var repulsion = new StarmapRepulsion(x, y);
-        double[] fx = new double[n], fy = new double[n];
-        var weights = new double[topology.links.length];
-        for (int i = 0; i < weights.length; i++) {
-            long link = topology.links[i];
-            weights[i] = .65 / Math.sqrt(Math.max(neighbors[(int) (link >> 32)].length, neighbors[(int) link].length));
-        }
-        int passes = n <= 2000 ? 80 : 40;
-        for (int pass = 0; pass < passes; pass++) {
-            repulsion.apply(fx, fy, 240);
-            for (int i = 0; i < weights.length; i++) {
-                long link = topology.links[i];
-                int a = (int) (link >> 32), b = (int) link;
-                double dx = x[b] - x[a], dy = y[b] - y[a];
-                double length = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-                double pull = weights[i] * (1 - LINK_LENGTH / length);
-                fx[a] += dx * pull;
-                fy[a] += dy * pull;
-                fx[b] -= dx * pull;
-                fy[b] -= dy * pull;
-            }
-            double limit = 2 + LINK_LENGTH * (1 - pass / (double) passes);
+    private record Level(int[][] neighbors, int[] mass, int[] parent) {}
+
+    private static void arrangeFamilies(Topology topology, int[][] neighbors, double[] x, double[] y) {
+        var levels = new ObjectArrayList<Level>();
+        int[] mass = new int[x.length];
+        Arrays.fill(mass, 1);
+        while (neighbors.length > 32) {
+            int n = neighbors.length;
+            int[] parent = new int[n];
+            Arrays.fill(parent, -1);
+            int groups = 0;
             for (int i = 0; i < n; i++) {
-                double dx = fx[i] - .025 * x[i], dy = fy[i] - .025 * y[i];
-                double step = Math.min(.65, limit / Math.max(1, Math.sqrt(dx * dx + dy * dy)));
-                x[i] += dx * step;
-                y[i] += dy * step;
+                if (parent[i] >= 0) continue;
+                int partner = -1;
+                for (int other : neighbors[i]) {
+                    if (parent[other] < 0 && (partner < 0 || neighbors[other].length < neighbors[partner].length)) partner = other;
+                }
+                if (partner < 0) continue;
+                parent[i] = parent[partner] = groups++;
+            }
+            int unmatched = -1;
+            for (int i = 0; i < n; i++) {
+                if (parent[i] >= 0) continue;
+                if (unmatched < 0) unmatched = i;
+                else {
+                    parent[i] = parent[unmatched] = groups++;
+                    unmatched = -1;
+                }
+            }
+            if (unmatched >= 0) parent[unmatched] = groups++;
+            levels.add(new Level(neighbors, mass, parent));
+            var edges = new LongOpenHashSet();
+            int[] degree = new int[groups], coarseMass = new int[groups];
+            for (int i = 0; i < n; i++) {
+                int a = parent[i];
+                coarseMass[a] += mass[i];
+                for (int j : neighbors[i]) {
+                    int b = parent[j];
+                    if (a < b && edges.add(pair(a, b))) { degree[a]++; degree[b]++; }
+                }
+            }
+            int[][] coarse = new int[groups][];
+            for (int i = 0; i < groups; i++) coarse[i] = new int[degree[i]];
+            Arrays.fill(degree, 0);
+            for (long edge : edges) {
+                int a = (int) (edge >>> 32), b = (int) edge;
+                coarse[a][degree[a]++] = b;
+                coarse[b][degree[b]++] = a;
+            }
+            for (var adjacent : coarse) Arrays.sort(adjacent);
+            neighbors = coarse;
+            mass = coarseMass;
+        }
+        double[] px = new double[mass.length], py = new double[mass.length];
+        double scale = LINK_LENGTH * Math.sqrt((double) x.length / mass.length);
+        for (int i = 0; i < px.length; i++) {
+            double angle = i * 2.399963229728653 + .4 * Math.sin(HashCommon.mix(i));
+            double radius = scale * Math.sqrt(i);
+            px[i] = radius * Math.cos(angle);
+            py[i] = radius * Math.sin(angle);
+        }
+        refineFamilies(neighbors, mass, px, py, 32);
+        for (int level = levels.size() - 1; level >= 0; level--) {
+            var fine = levels.get(level);
+            double[] fx = new double[fine.mass.length], fy = new double[fine.mass.length];
+            boolean[] first = new boolean[mass.length];
+            for (int i = 0; i < fx.length; i++) {
+                int parent = fine.parent[i];
+                double angle = Integer.toUnsignedLong(HashCommon.mix(parent ^ level * 0x9e3779b9)) * (2 * Math.PI / 4294967296d);
+                double radius = LINK_LENGTH * .38 * Math.sqrt(fine.mass[i]);
+                double direction = first[parent] ? -1 : 1;
+                first[parent] = true;
+                fx[i] = px[parent] + direction * radius * Math.cos(angle);
+                fy[i] = py[parent] + direction * radius * Math.sin(angle);
+            }
+            px = fx;
+            py = fy;
+            mass = fine.mass;
+            refineFamilies(fine.neighbors, mass, px, py, 12);
+        }
+        System.arraycopy(px, 0, x, 0, x.length);
+        System.arraycopy(py, 0, y, 0, y.length);
+        double cell = LINK_LENGTH * 4d;
+        var density = new Long2IntOpenHashMap(x.length);
+        int peak = 1;
+        for (int i = 0; i < x.length; i++) {
+            long key = pair((int) Math.floor(x[i] / cell), (int) Math.floor(y[i] / cell));
+            peak = Math.max(peak, density.addTo(key, 1) + 1);
+        }
+        double expansion = Math.max(1, Math.sqrt(peak / 10d));
+        for (int i = 0; i < x.length; i++) { x[i] *= expansion; y[i] *= expansion; }
+        enforceSpacing(x, y, new int[x.length]);
+    }
+
+    private static void refineFamilies(int[][] neighbors, int[] mass, double[] x, double[] y, int passes) {
+        int n = x.length;
+        double[] radius = new double[n], dx = new double[n], dy = new double[n];
+        double cellSize = 0;
+        for (int i = 0; i < n; i++) {
+            radius[i] = LINK_LENGTH * .56 * Math.sqrt(mass[i]);
+            cellSize = Math.max(cellSize, 2 * radius[i]);
+        }
+        int[] next = new int[n];
+        var cells = new Long2IntOpenHashMap(n);
+        cells.defaultReturnValue(-1);
+        for (int pass = 0; pass < passes; pass++) {
+            Arrays.fill(dx, 0);
+            Arrays.fill(dy, 0);
+            cells.clear();
+            for (int i = 0; i < n; i++) {
+                int col = (int) Math.floor(x[i] / cellSize), row = (int) Math.floor(y[i] / cellSize);
+                for (int u = col - 1; u <= col + 1; u++) {
+                    for (int v = row - 1; v <= row + 1; v++) {
+                        for (int j = cells.get(pair(u, v)); j >= 0; j = next[j]) {
+                            double vx = x[i] - x[j], vy = y[i] - y[j];
+                            double distance = Math.hypot(vx, vy), reach = radius[i] + radius[j];
+                            if (distance >= reach) continue;
+                            if (distance < 1e-6) { vx = 1e-6; vy = 0; distance = 1e-6; }
+                            double force = (reach - distance) * .48 / distance;
+                            dx[i] += vx * force; dy[i] += vy * force;
+                            dx[j] -= vx * force; dy[j] -= vy * force;
+                        }
+                    }
+                }
+                next[i] = cells.put(pair(col, row), i);
+            }
+            for (int i = 0; i < n; i++) {
+                for (int j : neighbors[i]) {
+                    if (i >= j) continue;
+                    double vx = x[j] - x[i], vy = y[j] - y[i];
+                    double distance = Math.hypot(vx, vy);
+                    if (distance < 1e-6) continue;
+                    double force = .16 * (distance - 1.3 * (radius[i] + radius[j])) / distance
+                        / Math.sqrt(Math.max(neighbors[i].length, neighbors[j].length));
+                    dx[i] += vx * force; dy[i] += vy * force;
+                    dx[j] -= vx * force; dy[j] -= vy * force;
+                }
+            }
+            for (int i = 0; i < n; i++) {
+                double vx = dx[i] - x[i] * .002, vy = dy[i] - y[i] * .002;
+                double limit = radius[i] * .45;
+                double factor = Math.min(1, limit / Math.max(1e-6, Math.hypot(vx, vy)));
+                x[i] += vx * factor;
+                y[i] += vy * factor;
             }
         }
     }
@@ -914,11 +1046,12 @@ final class StarmapLayout {
         double[] x = new double[n], y = new double[n];
         if (n == 1) return new Geometry(topology, x, y, 0, 0);
         int[][] neighbors = topology.neighbors();
-        seed(neighbors, x, y);
-        int[] next = new int[n];
+
         if (n > 96) {
-            if (gpu == null || n < 512 || !gpu.solve(neighbors, x, y)) relaxLarge(topology, neighbors, x, y);
+            arrangeFamilies(topology, neighbors, x, y);
         } else {
+            seed(neighbors, x, y);
+            int[] next = new int[n];
             var cells = new Long2IntOpenHashMap(n);
             cells.defaultReturnValue(-1);
             spreadBranches(neighbors, x, y);
@@ -941,8 +1074,8 @@ final class StarmapLayout {
             for (int pass = 0; pass < 12; pass++) {
                 if (!separateNodes(x, y, cells, next)) break;
             }
+            enforceSpacing(x, y, next);
         }
-        enforceSpacing(x, y, next);
         double minX = x[0], minY = y[0], maxX = minX, maxY = minY;
         for (int i = 1; i < n; i++) {
             minX = Math.min(minX, x[i]); maxX = Math.max(maxX, x[i]);

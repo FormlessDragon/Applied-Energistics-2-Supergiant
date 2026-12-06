@@ -4,10 +4,10 @@ import ae2.api.crafting.IPatternDetails;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.inventories.VersionedInternalInventory;
 import ae2.api.networking.IGrid;
-import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.IGridService;
 import ae2.api.networking.IGridServiceProvider;
+import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
@@ -19,10 +19,13 @@ import ae2.me.service.CraftingService;
 import ae2.parts.AEBasePart;
 import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import ae2.util.ListIteration;
+import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntLists;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
@@ -68,11 +71,51 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     private List<NBTTagList> pages;
     private final Reference2IntOpenHashMap<NBTTagCompound> wireSizes = new Reference2IntOpenHashMap<>();
     private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> pendingChanges = new Int2ObjectLinkedOpenHashMap<>();
-    private List<NBTTagCompound> lastChanges = ObjectLists.emptyList();
+    private final Long2ObjectLinkedOpenHashMap<List<NBTTagCompound>> history =
+        new Long2ObjectLinkedOpenHashMap<>();
+    private int historyRows;
+    private final Int2LongOpenHashMap blockVersions = new Int2LongOpenHashMap();
+    private int[] manifest;
+
+    public int[] manifest() {
+        if (manifest == null) {
+            manifest = new int[blockVersions.size() * 3];
+            int i = 0;
+            for (var it = blockVersions.int2LongEntrySet().fastIterator(); it.hasNext();) {
+                var entry = it.next();
+                long version = entry.getLongValue();
+                manifest[i++] = entry.getIntKey();
+                manifest[i++] = (int) (version >>> 32);
+                manifest[i++] = (int) version;
+            }
+        }
+        return manifest;
+    }
+
+    public int[] changedBlocks(int[] client) {
+        var blocks = new IntOpenHashSet(blockVersions.keySet());
+        for (int i = 0; i + 2 < client.length; i += 3) {
+            int block = client[i];
+            if (block < 0 || block > (Integer.MAX_VALUE >>> 7)) continue;
+            long version = ((long) client[i + 1] << 32) | Integer.toUnsignedLong(client[i + 2]);
+            if (blockVersions.containsKey(block) && blockVersions.get(block) == version) blocks.remove(block);
+            else blocks.add(block);
+        }
+        return blocks.toIntArray();
+    }
+
+    public void collectBlocks(int[] blocks, List<NBTTagCompound> result) {
+        for (int block : blocks) {
+            for (int slot = 0; slot < 128; slot++) {
+                var row = published.get((block << 7) | slot);
+                if (row != null) result.add(row);
+            }
+        }
+    }
     private long deltaBase = Long.MIN_VALUE, publishedVersion = Long.MIN_VALUE;
     private long publishedCrafting = Long.MIN_VALUE, namesRevision;
     private Object2ObjectOpenHashMap<AEItemKey, ObjectArrayList<IPatternDetails>> previousDefinitions;
-    private int nextRowId;
+    private int nextRowId, lastPublishedRowId;
     private int omittedRows;
     private long lastWorkTick = Long.MIN_VALUE;
     private AEKey buildingOutput;
@@ -99,7 +142,9 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
 
     public static NBTTagCompound row(IPatternDetails pattern, boolean draft) {
         var row = new NBTTagCompound();
-        row.setTag("definition", pattern.getDefinition().toTag());
+        var definition = pattern.getDefinition().toTag();
+        row.setTag("definition", definition);
+        row.setUniqueId("ref", StarmapWire.reference(definition));
         row.setBoolean("draft", draft);
         row.setTag("output", GenericStack.writeTag(pattern.getPrimaryOutput()));
         var inputs = new ObjectLinkedOpenHashSet<AEKey>();
@@ -163,8 +208,15 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     @Override
     public void onServerEndTick() {
         if (devices.isEmpty()) return;
+        boolean prepared = false;
         for (var tile : devices) {
-            if (tile.getMainNode().isActive()) reconcileDevice(tile);
+            if (tile.getMainNode().isActive()) {
+                if (!prepared) {
+                    prepare(tile.getWorld().getTotalWorldTime());
+                    prepared = true;
+                }
+                reconcileDevice(tile);
+            }
         }
     }
 
@@ -199,7 +251,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     /** All menus on this grid share the same encoding budget each server tick. */
     public boolean prepare(long tick) {
         collectChanges();
-        if (lastWorkTick != tick) {
+        if (lastWorkTick != tick && (buildingOutput != null || !pendingOutputs.isEmpty())) {
             lastWorkTick = tick;
             advance(System.nanoTime() + 4_000_000L);
         }
@@ -221,13 +273,37 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         deltaBase = publishedVersion;
         publishedVersion++;
         publishedCrafting = version;
-        lastChanges = new ObjectArrayList<>(pendingChanges.values());
+        lastPublishedRowId = nextRowId;
+        var changes = new ObjectArrayList<>(pendingChanges.values());
+        var removedBlocks = new IntOpenHashSet();
+        for (var row : changes) {
+            int block = row.getInteger("id") >>> 7;
+            blockVersions.put(block, publishedVersion);
+            if (!row.hasKey("definition")) removedBlocks.add(block);
+        }
+        for (int block : removedBlocks) {
+            int slot = 0;
+            while (slot < 128 && !published.containsKey((block << 7) | slot)) slot++;
+            if (slot == 128) blockVersions.remove(block);
+        }
+        manifest = null;
+        history.put(deltaBase, changes);
+        historyRows += changes.size();
+        while (history.size() > 1 && (history.size() > 32 || historyRows > 8192)) {
+            historyRows -= history.removeFirst().size();
+        }
         pendingChanges.clear();
     }
 
     public @Nullable List<NBTTagCompound> changesSince(long baseline) {
         if (baseline == publishedVersion) return ObjectLists.emptyList();
-        return baseline == deltaBase ? lastChanges : null;
+        if (!history.containsKey(baseline)) return null;
+        if (baseline == deltaBase) return history.get(baseline);
+        var changed = new Int2ObjectLinkedOpenHashMap<NBTTagCompound>();
+        for (long revision = baseline; revision != publishedVersion; revision++) {
+            for (var row : history.get(revision)) changed.put(row.getInteger("id"), row);
+        }
+        return new ObjectArrayList<>(changed.values());
     }
 
     private void advance(long deadline) {
@@ -368,7 +444,8 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         if (entry.id == 0) omittedRows--;
         else {
             wireSizes.removeInt(published.remove(entry.id));
-            if (pendingChanges.remove(entry.id) == null) pendingChanges.put(entry.id, removal(entry.id));
+            if (entry.id <= lastPublishedRowId) pendingChanges.put(entry.id, removal(entry.id));
+            else pendingChanges.remove(entry.id);
             rows = null;
             pages = null;
         }
@@ -442,7 +519,20 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     private static int wireSize(NBTTagCompound row) {
         var counter = new DataOutputStream(OutputStream.nullOutputStream());
         try {
-            net.minecraft.nbt.CompressedStreamTools.write(row, counter);
+            var summary = row;
+            if (row.hasUniqueId("ref")) {
+                summary = new NBTTagCompound();
+                for (var key : row.getKeySet()) if (!key.equals("definition")) summary.setTag(key, row.getTag(key));
+            }
+            net.minecraft.nbt.CompressedStreamTools.write(summary, counter);
+            if (counter.size() > 49152 && row.hasUniqueId("ref")) {
+                var singleton = new NBTTagList();
+                singleton.appendTag(row);
+                var page = new NBTTagCompound();
+                StarmapWire.writePage(page, singleton);
+                counter = new DataOutputStream(OutputStream.nullOutputStream());
+                net.minecraft.nbt.CompressedStreamTools.write(page, counter);
+            }
             return counter.size() <= 8 * 1024 * 1024 - 4096 ? counter.size() : 0;
         } catch (IOException | RuntimeException e) {
             AELog.debug("Cannot serialize starmap pattern: %s", e.toString());

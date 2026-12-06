@@ -86,10 +86,18 @@ class StarmapGridTest {
         }
         assertEquals(1, provider.enumerations);
 
+        long baseline = index.revision();
+        int[] manifest = index.manifest();
+        assertTrue(index.changesSince(baseline).isEmpty());
+        assertEquals(0, index.changedBlocks(manifest).length);
         provider.patterns.remove(first);
         providers.refreshProvider(provider);
         assertEquals(1, StarmapGrid.countRows(index.pages()));
         assertNotSame(pages, index.pages());
+        assertEquals(1, index.changesSince(baseline).size());
+        var changes = new ObjectArrayList<NBTTagCompound>();
+        index.collectBlocks(index.changedBlocks(manifest), changes);
+        assertEquals(index.rows(), changes);
         assertNull(index.find(first.definition()));
         assertSame(second, index.find(second.definition()));
         assertEquals(2, provider.enumerations);
@@ -113,6 +121,82 @@ class StarmapGridTest {
         assertEquals(2, products.tagCount());
         assertEquals(AEItemKey.of(Items.APPLE).toTagGeneric(), products.getCompoundTagAt(0));
         assertEquals(AEItemKey.of(Items.COAL).toTagGeneric(), products.getCompoundTagAt(1));
+    }
+
+    @Test
+    void summaryPagesShareIngredientsAndIdentifyTheExactEditableDefinition() {
+        var rows = new net.minecraft.nbt.NBTTagList();
+        var first = StarmapGrid.row(pattern(Items.PAPER), false);
+        var second = StarmapGrid.row(pattern(Items.BOOK), true);
+        rows.appendTag(first);
+        rows.appendTag(second);
+        var packet = new NBTTagCompound();
+        StarmapWire.writePage(packet, rows);
+        assertEquals(4, packet.getTagList("palette", 10).tagCount());
+        var decoded = StarmapWire.readPage(packet);
+        for (int i = 0; i < 2; i++) {
+            var source = rows.getCompoundTagAt(i);
+            var summary = decoded.getCompoundTagAt(i);
+            var reference = summary.getCompoundTag("definition");
+            assertEquals(2, reference.getSize());
+            assertEquals(StarmapWire.reference(source.getCompoundTag("definition")), reference.getUniqueId("ref"));
+            for (var key : List.of("inputs", "searchInputs", "outputs", "output", "draft")) {
+                assertEquals(source.getTag(key), summary.getTag(key));
+            }
+        }
+        var a = new NBTTagCompound();
+        a.setInteger("Aa", 2);
+        a.setInteger("BB", 3);
+        var b = new NBTTagCompound();
+        b.setInteger("BB", 3);
+        b.setInteger("Aa", 2);
+        assertEquals(StarmapWire.reference(a), StarmapWire.reference(b));
+        b.setInteger("Aa", 3);
+        assertNotEquals(StarmapWire.reference(a), StarmapWire.reference(b));
+    }
+
+    @Test
+    void batchRejectsMissingDuplicateAndForeignPages() {
+        var begin = new NBTTagCompound();
+        begin.setInteger("batch", 4);
+        begin.setInteger("pages", 2);
+        begin.setInteger("count", 2);
+        var rows = new net.minecraft.nbt.NBTTagList();
+        rows.appendTag(StarmapGrid.row(pattern(Items.PAPER), false));
+        var page = new NBTTagCompound();
+        StarmapWire.writePage(page, rows);
+        page.setInteger("batch", 4);
+        var end = new NBTTagCompound();
+        end.setString("event", "end");
+        end.setInteger("batch", 4);
+        var batch = new StarmapWire.Batch(begin);
+        assertFalse(batch.complete(end));
+        batch.accept(page.copy());
+        assertFalse(batch.complete(end));
+        var foreign = page.copy();
+        foreign.setInteger("batch", 5);
+        foreign.setInteger("page", 1);
+        batch.accept(foreign);
+        assertFalse(batch.matches(foreign));
+        assertFalse(batch.complete(end));
+        batch.accept(page.copy());
+        page.setInteger("page", 1);
+        batch.accept(page.copy());
+        assertFalse(batch.complete(end));
+        var missing = new StarmapWire.Batch(begin);
+        missing.accept(page.copy());
+        assertFalse(missing.complete(end));
+        begin.setInteger("pages", 1);
+        begin.setInteger("count", 2);
+        var wrongCount = new StarmapWire.Batch(begin);
+        page.setInteger("page", 0);
+        wrongCount.accept(page);
+        assertFalse(wrongCount.complete(end));
+        begin.setInteger("pages", 0);
+        begin.setInteger("count", 0);
+        var empty = new StarmapWire.Batch(begin);
+        assertFalse(empty.complete(begin));
+        assertTrue(empty.complete(end));
     }
 
     @Test

@@ -2358,8 +2358,11 @@ gui.ae2.starmap.compound=Compound node (%s patterns)
 gui.ae2.starmap.hidden=This node is hidden by your filters
 gui.ae2.starmap.stock=ME stock: %s
 gui.ae2.starmap.yield=Yield per pattern: %s
+gui.ae2.Starmap.detailTooLarge=The encoded pattern is too large to open.
 gui.ae2.Starmap.omitted=%2$s patterns could not be displayed (unreadable or too large).
 gui.ae2.Starmap.sources_changed=Provider copies changed. Review the updated counts and confirm again.
 
 gui.ae2.Starmap.cannot_copy=This pattern cannot be copied.
 gui.ae2.Starmap.no_copy_material=Missing the material required to copy this pattern.
+
+gui.ae2.starmap.controls.loadingSearch=Loading search data...

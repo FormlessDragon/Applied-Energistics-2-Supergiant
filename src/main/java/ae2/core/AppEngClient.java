@@ -458,6 +458,7 @@ public final class AppEngClient extends AppEngServer {
     }
 
     private void clearClientSessionState() {
+        Minecraft.getMinecraft().addScheduledTask(ae2.client.gui.starmap.GuiStarmap::clearNetworkCache);
         this.prevCableRenderMode = CableRenderMode.STANDARD;
         this.prevPartPlacementOppositeDown = false;
         var player = Minecraft.getMinecraft().player;

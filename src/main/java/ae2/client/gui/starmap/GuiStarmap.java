@@ -13,8 +13,10 @@ import ae2.container.slot.AppEngSlot;
 import ae2.container.slot.FakeSlot;
 import ae2.core.definitions.AEItems;
 import ae2.core.network.clientbound.IProviderSelectionPageReceiver;
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
+import net.minecraft.client.network.NetHandlerPlayClient;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.resources.I18n;
@@ -34,15 +36,17 @@ import org.lwjgl.opengl.GL11;
 
 import java.awt.Rectangle;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.UUID;
 
 /** A display-pixel-based container screen. The chart camera only transforms stars and their connections. */
 public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IProviderSelectionPageReceiver {
     private final InventoryPlayer inventory;
     private boolean openingSubScreen;
-    private final StarmapChart chart = new StarmapChart();
+    private StarmapChart chart = new StarmapChart();
     private final StarmapControls controls;
-    private final StarmapPatternPicker patterns = new StarmapPatternPicker(this::choosePattern);
+    private final StarmapPatternPicker patterns = new StarmapPatternPicker(this::choosePattern, this::requestVariants);
     private final StarmapEditorPanels editor;
     private final StarmapTerminalPanel terminal;
     private final StarmapInventoryPanel bag;
@@ -52,8 +56,75 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     private final boolean hasJei = Loader.isModLoaded("jei");
     private boolean jei;
     private boolean watchingGraph;
+    private boolean searchWanted, searchRequested;
+    private List<NBTTagCompound> pendingSearch;
+    private int searchOffset;
+    private long loadingRevision, drawnRevision = -1;
+    private long openedAt = System.nanoTime(), sessionAt, firstFrameAt, receivedAt;
+    private boolean openingMeasured, reusedMap;
+
+    private record CachedMap(StarmapChart chart, StarmapSessionRows rows, long revision, int[] blocks, UUID device, long drafts) {}
+    private static final Int2ObjectLinkedOpenHashMap<CachedMap> maps =
+        new Int2ObjectLinkedOpenHashMap<>();
+    private static WeakReference<NetHandlerPlayClient> cachedConnection =
+        new WeakReference<>(null);
+
+    public static void clearNetworkCache() {
+        maps.clear();
+        cachedConnection.clear();
+    }
+
+    private void openNetwork() {
+        if (cachedConnection.get() != mc.getConnection()) {
+            maps.clear();
+            cachedConnection = new WeakReference<>(mc.getConnection());
+        }
+        if (sessionAt != 0) openedAt = System.nanoTime();
+        sessionAt = System.nanoTime();
+        firstFrameAt = receivedAt = 0;
+        openingMeasured = false;
+        var cached = maps.remove(container.networkId());
+        reusedMap = cached != null;
+        chart.cancelLoading();
+        chart = cached == null ? new StarmapChart() : cached.chart();
+        if (cached == null) chart.deferSearch();
+        pendingSearch = null;
+        searchRequested = chart.searchReady();
+        controls.chart = chart;
+        controls.modifier.chart = chart;
+        chart.setViewport(viewport.width(), viewport.height());
+        selected = null;
+        follow = null;
+        pendingChange = null;
+        watchingGraph = cached != null;
+        drawnRevision = cached == null ? -1 : cached.rows().revision();
+        boolean sameDevice = cached != null && cached.device().equals(container.deviceId());
+        if (cached != null && !sameDevice) {
+            var overlay = cached.rows().removeSessionRows(true);
+            if (!overlay.removed().isEmpty()) chart.applyChange(overlay, Long.MAX_VALUE);
+            drawnRevision = cached.rows().revision();
+        }
+        container.requestSnapshot(cached == null ? null : cached.rows(), cached == null ? 0 : cached.revision(),
+            cached == null ? null : cached.blocks(), sameDevice, sameDevice ? cached.drafts() : 0, chart.searchReady());
+        chart.setSearch(controls.searchText(0), controls.searchText(1), controls.searchText(2));
+        if (searchWanted && !searchRequested) prefetchSearch();
+    }
+
+    private void cacheNetwork() {
+        if (cachedConnection.get() == null || cachedConnection.get() != mc.getConnection() || container.networkId() < 0 || !container.graphReady() || pendingChange != null
+            || drawnRevision != container.graphRevision() || pendingSearch != null) return;
+        var rows = container.sessionRows();
+        var local = rows.removeSessionRows(false);
+        chart.resetInteraction();
+        if (!local.removed().isEmpty()) chart.applyChange(local, Long.MAX_VALUE);
+        maps.putAndMoveToLast(container.networkId(), new CachedMap(chart, rows, container.clientRevision(), container.clientBlocks(),
+            container.deviceId(), container.clientDraftVersion()));
+        while (maps.size() > 4) maps.removeFirst();
+    }
     private StarmapSessionRows.Change pendingChange;
     private boolean viewReady;
+    private NBTTagCompound openingView;
+    private long openingViewRevision;
     private NBTTagCompound savedView;
     private int ticks;
     private long lastPanelFrame;
@@ -119,7 +190,6 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         super.initGui();
         guiLeft = guiTop = 0;
         viewport = StarmapViewport.from(mc);
-        if (chart.gpu == null) chart.gpu = StarmapGpuLayout.create();
         chart.setViewport(viewport.width(), viewport.height());
         Keyboard.enableRepeatEvents(true);
         layout();
@@ -140,7 +210,16 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         checkDetail();
     }
 
+    void prefetchSearch() {
+        searchWanted = true;
+        if (!searchRequested && container.networkId() >= 0) {
+            searchRequested = true;
+            container.requestSearch();
+        }
+    }
+
     private void searchFields() {
+        prefetchSearch();
         stopGlide();
         chart.setSearch(controls.searchText(0), controls.searchText(1), controls.searchText(2));
         checkDetail();
@@ -168,26 +247,41 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     private void receiveEvents() {
+        if (container.takeNewSession()) openNetwork();
+        if (receivedAt == 0 && container.snapshotComplete()) receivedAt = System.nanoTime();
         long deadline = System.nanoTime() + 3_000_000L;
         if (container.incomingRows() != null) chart.preload(container.incomingRows(), deadline);
         if (!watchingGraph) {
             if (container.graphReady()) {
                 pendingChange = container.startGraphUpdates();
+                loadingRevision = container.graphRevision();
                 watchingGraph = true;
             }
         } else if (pendingChange == null) {
             pendingChange = container.pollGraphUpdates();
+            loadingRevision = container.graphRevision();
         }
         if (pendingChange != null && chart.applyChange(pendingChange, deadline)) {
+            drawnRevision = loadingRevision;
             pendingChange = null;
             if (selected != null) {
                 selected = selected.material() ? chart.findMaterial(selected.item())
-                    : chart.find(selected.definition(), selected.draft());
+                    : chart.current(selected);
                 if (selected == null) controls.closeDetail();
                 else if (editor.isOpen()) chart.prefer(selected);
                 checkDetail();
             }
         }
+        var search = container.takeSearchUpdates();
+        if (search != null) { pendingSearch = search; searchOffset = 0; }
+        if (pendingChange == null && drawnRevision == container.graphRevision()) {
+            if (pendingSearch != null) {
+                searchOffset = chart.acceptSearch(pendingSearch, searchOffset, deadline);
+                if (searchOffset == pendingSearch.size()) pendingSearch = null;
+            }
+            if (pendingSearch == null && container.searchLoaded()) chart.finishSearch();
+        }
+        boolean variantsChanged = false;
         for (var event = container.pollEvent(); event != null; event = container.pollEvent()) {
             switch (event.getString("event")) {
                 case "reset" -> {
@@ -200,6 +294,8 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                 }
                 case "view" -> {
                     var view = event.getCompoundTag("view");
+                    openingView = view;
+                    openingViewRevision = drawnRevision;
                     chart.restoreView(view);
                     jei = hasJei && view.getBoolean("jei");
                     viewReady = true;
@@ -214,6 +310,13 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                     }
                 }
                 case "uploadTarget" -> editor.acceptUploadTarget(event.getInteger("revision"), event.getString("name"));
+                case "variantItem" -> {
+                    var definition = readDefinition(event, "definition");
+                    if (definition != null) {
+                        chart.bind(event.getUniqueId("ref"), definition);
+                        variantsChanged = true;
+                    }
+                }
                 case "preview" -> editor.acceptPreview(event.getInteger("revision"), readDefinition(event, "definition"));
                 case "counts" -> editor.updateCounts(event.getInteger("writable"), event.getInteger("readonly"));
                 case "targets" -> editor.targets(event.getString("mapping"), event.getBoolean("processing"));
@@ -225,6 +328,11 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                     controls.notice(message.toString());
                 }
             }
+        }
+        if (variantsChanged) patterns.refreshItems();
+        if (openingView != null && container.snapshotComplete() && drawnRevision == container.graphRevision() && pendingChange == null) {
+            if (openingViewRevision != drawnRevision) chart.restoreView(openingView);
+            openingView = null;
         }
         if (follow != null) {
             var node = chart.find(follow, followDraft);
@@ -294,7 +402,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     private void saveView() {
-        if (!viewReady) return;
+        if (!viewReady || openingView != null) return;
         var view = chart.saveView();
         view.setBoolean("jei", jei);
         if (!view.equals(savedView)) {
@@ -312,15 +420,11 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
 
     @Override
     public void onGuiClosed() {
-        if (chart.gpu != null) {
-            if (openingSubScreen) chart.gpu.close();
-            else chart.gpu.cancel();
-            chart.gpu = null;
-        }
         if (!openingSubScreen) {
             chart.cancelLoading();
             saveView();
             closeEditor();
+            cacheNetwork();
         }
         openingSubScreen = false;
         controls.blurSearch();
@@ -340,7 +444,6 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
 
     @Override
     public void drawScreen(int guiX, int guiY, float partialTicks) {
-        if (chart.gpu != null) chart.gpu.advance();
         receiveEvents();
         if (editor.isOpen() && panelTime < 1) {
             long now = System.nanoTime();
@@ -403,6 +506,22 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         GlStateManager.enableDepth();
         RenderHelper.enableStandardItemLighting();
         GlStateManager.color(1, 1, 1, 1);
+        recordOpening();
+    }
+
+    private void recordOpening() {
+        if (openingMeasured || sessionAt == 0) return;
+        long now = System.nanoTime();
+        if (firstFrameAt == 0 && (chart.count(0) > 0 || container.snapshotComplete() && watchingGraph && pendingChange == null)) {
+            firstFrameAt = now;
+        }
+        if (firstFrameAt == 0 || receivedAt == 0 || pendingChange != null || drawnRevision != container.graphRevision() || pendingSearch != null) return;
+        openingMeasured = true;
+        String format = "Starmap grid %d: cached=%s, patterns=%d, session=%d ms, first frame=%d ms, snapshot received=%d ms, complete=%d ms";
+        if (now - openedAt >= 2_000_000_000L || ae2.core.AELog.isDebugLogEnabled()) {
+            ae2.core.AELog.info(format, container.networkId(), reusedMap, chart.count(0), (sessionAt - openedAt) / 1_000_000,
+                (firstFrameAt - openedAt) / 1_000_000, (receivedAt - openedAt) / 1_000_000, (now - openedAt) / 1_000_000);
+        }
     }
 
     @Override
@@ -500,7 +619,10 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
             }
         } else {
             if (!edit) closeEditor();
-            args.setTag("definition", node.definition().toTag());
+            if (node.id.key() instanceof UUID ref) {
+                args.setInteger("row", node.rowId);
+                args.setUniqueId("ref", ref);
+            } else args.setTag("definition", node.definition().toTag());
             args.setBoolean("draft", node.draft());
             container.sendCommand(edit ? "edit" : "detail", args);
         }
@@ -508,6 +630,12 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
 
     @Nullable StarmapChart.Node editorVariant(AEItemKey key, boolean draft) {
         return chart.find(key, draft);
+    }
+
+    private void requestVariants(int[] ids) {
+        var args = new NBTTagCompound();
+        args.setIntArray("rows", ids);
+        container.sendCommand("variantItems", args);
     }
 
     void choosePattern(StarmapChart.Node node, Rectangle anchor, boolean edit) {
@@ -519,7 +647,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
     }
 
     private void choosePattern(StarmapChart.Node choice, boolean edit) {
-        var node = chart.find(choice.definition(), choice.draft());
+        var node = chart.current(choice);
         if (node != null && node.visible()) activate(node, edit);
         else controls.notice(I18n.format("gui.ae2.Starmap.stale"));
     }

@@ -4,6 +4,9 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
 import ae2.container.me.starmap.StarmapSessionRows;
 import ae2.core.AEConfig;
+import ae2.core.network.StarmapWindowMessage;
+import ae2.starmap.StarmapGrid;
+import ae2.starmap.StarmapWire;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
@@ -64,6 +67,50 @@ class StarmapChartTest {
         for (var input : inputs) inputTags.appendTag(key(input).toTagGeneric());
         tag.setTag("inputs", inputTags);
         return tag;
+    }
+
+    @Test
+    void delayedSearchMetadataRefreshesMatchesWithoutRebuildingTheGraph() {
+        var source = row(Items.PAPER, Items.APPLE, false, Items.COAL);
+        source.setInteger("id", 1);
+        source.setUniqueId("ref", StarmapWire.reference(source.getCompoundTag("definition")));
+        var alternatives = new NBTTagList();
+        alternatives.appendTag(key(Items.DIAMOND).toTagGeneric());
+        source.setTag("searchInputs", alternatives);
+        var products = new NBTTagList();
+        products.appendTag(key(Items.APPLE).toTagGeneric());
+        source.setTag("outputs", products);
+        var rows = new NBTTagList();
+        rows.appendTag(source);
+        var graphPacket = new NBTTagCompound();
+        StarmapWire.writePage(graphPacket, rows, false, false);
+        var graphRows = StarmapWire.readPage(graphPacket);
+        var data = graphRows.getCompoundTagAt(0);
+        assertFalse(data.hasKey("searchInputs"));
+        assertFalse(data.hasKey("outputs"));
+        var chart = new StarmapChart();
+        chart.deferSearch();
+        chart.setRows(java.util.List.of(data));
+        var anchor = chart.find(key(Items.PAPER), false);
+        double x = anchor.geometry().x, y = anchor.geometry().y;
+        chart.setSearch("diamond", "");
+        assertEquals(0, chart.matchCount());
+        var metadata = new NBTTagCompound();
+        StarmapWire.writePage(metadata, rows, true, true);
+        var info = StarmapWire.readPage(metadata).getCompoundTagAt(0);
+        assertFalse(info.hasKey("definition"));
+        assertFalse(info.hasKey("inputs"));
+        assertFalse(info.hasKey("output"));
+        for (var key : new String[]{"searchInputs", "outputs", "providers"}) {
+            if (info.hasKey(key)) data.setTag(key, info.getTag(key));
+        }
+        assertEquals(0, chart.acceptSearch(java.util.List.of(data), 0, 0));
+        assertEquals(1, chart.acceptSearch(java.util.List.of(data), 0, Long.MAX_VALUE));
+        chart.finishSearch();
+        assertEquals(1, chart.matchCount());
+        assertSame(anchor, chart.find(key(Items.PAPER), false));
+        assertEquals(x, anchor.geometry().x);
+        assertEquals(y, anchor.geometry().y);
     }
 
     @Test
@@ -307,7 +354,7 @@ class StarmapChartTest {
         var add = new StarmapSessionRows.Change(java.util.List.of(), batch);
         for (int i = 0; i < batch.size(); i++) assertFalse(chart.applyChange(add, 0));
         assertFalse(chart.applyChange(add, 0));
-        assertTrue(chart.count(0) > 5000 && chart.count(0) < 5064);
+        assertEquals(5000, chart.count(0));
         assertTrue(chart.applyChange(add, System.nanoTime() + 5_000_000_000L));
         assertEquals(5064, chart.count(0));
         var inactive = new ObjectArrayList<NBTTagCompound>();
@@ -319,7 +366,7 @@ class StarmapChartTest {
         var retire = new StarmapSessionRows.Change(batch, inactive);
         for (int i = 0; i < inactive.size(); i++) assertFalse(chart.applyChange(retire, 0));
         assertFalse(chart.applyChange(retire, 0));
-        assertTrue(chart.count(0) > 5000 && chart.count(0) < 5064);
+        assertEquals(5064, chart.count(0));
         assertTrue(chart.applyChange(retire, System.nanoTime() + 5_000_000_000L));
         assertEquals(5000, chart.count(0));
         var remove = new StarmapSessionRows.Change(inactive, java.util.List.of());
@@ -518,7 +565,57 @@ class StarmapChartTest {
     }
 
     @Test
-    void denseComponentKeepsProjectedHalosSeparateThroughoutZoomAndPan() {
+    @org.junit.jupiter.api.Timeout(120)
+    void pagedTenThousandPatternGraphBuildsOnceAndResolvesLazyDefinitions() throws InterruptedException {
+        var rows = new ObjectArrayList<NBTTagCompound>();
+        for (int i = 0; i < 10_000; i++) {
+            var recipe = row(Items.PAPER, Items.APPLE, false, Items.APPLE, Items.APPLE, Items.COAL);
+            recipe.setInteger("id", i + 1);
+            recipe.getCompoundTag("definition").setShort("Damage", (short) i);
+            recipe.setUniqueId("ref", StarmapWire.reference(recipe.getCompoundTag("definition")));
+            recipe.getCompoundTag("output").setShort("Damage", (short) i);
+            recipe.getTagList("inputs", 10).getCompoundTagAt(0).setShort("Damage", (short) (i / 3));
+            recipe.getTagList("inputs", 10).getCompoundTagAt(1).setShort("Damage", (short) Math.max(0, i - 1));
+            rows.add(recipe);
+        }
+        var chart = new StarmapChart();
+        chart.setViewport(1536, 864);
+        var assembler = new StarmapWindowMessage.Assembler(true);
+        var pages = StarmapGrid.batch(rows);
+        var begin = new NBTTagCompound();
+        begin.setInteger("batch", 1);
+        begin.setInteger("pages", pages.size());
+        begin.setInteger("count", rows.size());
+        var batch = new StarmapWire.Batch(begin);
+        var end = new NBTTagCompound();
+        end.setString("event", "end");
+        end.setInteger("batch", 1);
+        for (int i = 0; i < pages.size(); i++) {
+            var message = new NBTTagCompound();
+            message.setInteger("page", i);
+            message.setInteger("batch", 1);
+            StarmapWire.writePage(message, pages.get(i));
+            StarmapWindowMessage.send(1, message, frame -> {
+                var assembled = assembler.accept(frame);
+                if (assembled != null) batch.accept(assembled);
+            });
+            assertEquals(0, chart.count(0));
+            assertFalse(batch.complete(message));
+            assertEquals(i + 1 == pages.size(), batch.complete(end));
+        }
+        assertTrue(batch.complete(end));
+        var change = new StarmapSessionRows.Change(java.util.List.of(), batch.rows());
+        while (!chart.applyChange(change, System.nanoTime() + 3_000_000)) Thread.sleep(1);
+        assertEquals(10_000, chart.count(0));
+        var key = AEItemKey.fromTag(rows.getFirst().getCompoundTag("definition"));
+        var restored = chart.find(key, false);
+        assertEquals(key, restored.definition());
+        var last = AEItemKey.fromTag(rows.getLast().getCompoundTag("definition"));
+        assertEquals(last, chart.find(last, false).definition());
+    }
+
+    @Test
+    void denseComponentKeepsProjectedHalosSeparateThroughoutZoomAndPan() throws ReflectiveOperationException {
         var rows = new ObjectArrayList<NBTTagCompound>();
         for (int i = 0; i < 512; i++) {
             var recipe = row(Items.PAPER, Items.APPLE, false, Items.COAL, Items.STICK);
@@ -534,7 +631,12 @@ class StarmapChartTest {
         nodes.add(chart.findMaterial(key(Items.COAL)));
         nodes.add(chart.findMaterial(key(Items.STICK)));
         for (int i = 0; i < 30; i++) chart.zoom(768, 432, -1);
+        var project = StarmapChart.class.getDeclaredMethod("project", Iterable.class);
+        project.setAccessible(true);
         for (int step = 0; step < 30; step++) {
+            var symbols = new ObjectArrayList<StarmapChart.Node>();
+            for (var node : nodes) symbols.add(node.geometry());
+            project.invoke(chart, symbols);
             for (int i = 0; i < nodes.size(); i++) {
                 var a = nodes.get(i);
                 for (int j = 0; j < i; j++) {

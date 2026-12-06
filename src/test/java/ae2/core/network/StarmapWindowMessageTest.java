@@ -48,9 +48,27 @@ class StarmapWindowMessageTest {
     }
 
     @Test
+    void graphAndVariantFramesCanOverlapAnEditorReply() {
+        var receiver = new StarmapWindowMessage.Assembler(true);
+        var streams = new ObjectArrayList<ObjectArrayList<StarmapWindowMessage>>();
+        for (int i = 0; i < 3; i++) {
+            var payload = new NBTTagCompound();
+            payload.setInteger("index", i);
+            payload.setByteArray("data", randomData(40_000));
+            var stream = new ObjectArrayList<StarmapWindowMessage>();
+            StarmapWindowMessage.send(1, payload, stream::add);
+            assertNull(receiver.accept(stream.getFirst()));
+            streams.add(stream);
+        }
+        for (int i = 2; i >= 0; i--) {
+            assertEquals(i, receiver.accept(streams.get(i).getLast()).getInteger("index"));
+        }
+    }
+
+    @Test
     void incompleteTransferIsReplacedByNextCommand() {
         var large = new NBTTagCompound();
-        large.setByteArray("data", new byte[40_000]);
+        large.setByteArray("data", randomData(40_000));
         var previous = new ObjectArrayList<StarmapWindowMessage>();
         StarmapWindowMessage.send(1, large, previous::add);
         var receiver = new StarmapWindowMessage.Assembler();
@@ -60,6 +78,57 @@ class StarmapWindowMessageTest {
         next.setString("action", "close");
         StarmapWindowMessage.send(1, next, frame -> assertEquals(next, receiver.accept(frame)));
         assertNull(receiver.accept(previous.getLast()));
+    }
+
+    @Test
+    void gzipReducesRepeatedDataAndPreservesTheCompletePayload() {
+        var payload = new NBTTagCompound();
+        payload.setByteArray("data", new byte[400_000]);
+        var frames = new ObjectArrayList<StarmapWindowMessage>();
+        StarmapWindowMessage.send(2, payload, frame -> {
+            var wire = Unpooled.buffer();
+            try {
+                frame.write(wire);
+                assertTrue(wire.readableBytes() < 1024);
+                frames.add(StarmapWindowMessage.read(wire));
+            } finally {
+                wire.release();
+            }
+        });
+        assertEquals(1, frames.size());
+        assertEquals(payload, new StarmapWindowMessage.Assembler().accept(frames.getFirst()));
+    }
+
+    @Test
+    void compressedPayloadReassemblesAcrossMultipleFrames() {
+        byte[] data = randomData(400_000);
+        for (int i = 0; i < data.length; i += 2048) {
+            java.util.Arrays.fill(data, i, Math.min(i + 1024, data.length), (byte) 0);
+        }
+        var payload = new NBTTagCompound();
+        payload.setByteArray("data", data);
+        var frames = new ObjectArrayList<StarmapWindowMessage>();
+        int[] bytes = {0};
+        StarmapWindowMessage.send(3, payload, frame -> {
+            var wire = Unpooled.buffer();
+            try {
+                frame.write(wire);
+                bytes[0] += wire.readableBytes();
+                frames.add(StarmapWindowMessage.read(wire));
+            } finally {
+                wire.release();
+            }
+        });
+        assertTrue(bytes[0] < 300_000 && frames.size() > 1);
+        var receiver = new StarmapWindowMessage.Assembler();
+        for (int i = 0; i < frames.size() - 1; i++) assertNull(receiver.accept(frames.get(i)));
+        assertEquals(payload, receiver.accept(frames.getLast()));
+    }
+
+    private static byte[] randomData(int size) {
+        byte[] data = new byte[size];
+        new Random(247).nextBytes(data);
+        return data;
     }
 
     @Test

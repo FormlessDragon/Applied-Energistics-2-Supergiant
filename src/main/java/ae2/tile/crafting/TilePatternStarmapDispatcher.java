@@ -1,5 +1,6 @@
 package ae2.tile.crafting;
 
+import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.config.Settings;
 import ae2.api.config.SortDir;
 import ae2.api.config.SortOrder;
@@ -21,7 +22,9 @@ import ae2.container.GuiIds;
 import ae2.container.ISubGui;
 import ae2.core.definitions.AEBlocks;
 import ae2.core.gui.GuiOpener;
+import ae2.starmap.StarmapGrid;
 import ae2.tile.grid.AENetworkedTile;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSets;
 import net.minecraft.entity.player.EntityPlayer;
@@ -44,7 +47,21 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
                                                           .registerSetting(Settings.SORT_DIRECTION, SortDir.ASCENDING)
                                                           .registerSetting(Settings.VIEW_MODE, ViewItems.ALL).build();
     private UUID identity = UUID.randomUUID();
-    private long draftVersion;
+    private long draftVersion = java.util.concurrent.ThreadLocalRandom.current().nextLong();
+    private final Object2ObjectOpenHashMap<AEItemKey, NBTTagCompound> draftRows = new Object2ObjectOpenHashMap<>();
+    private int nextDraftId;
+
+    public @Nullable NBTTagCompound draftRow(AEItemKey key) {
+        var row = draftRows.get(key);
+        if (row == null) {
+            var pattern = PatternDetailsHelper.decodePattern(key, getWorld());
+            if (pattern == null) return null;
+            row = StarmapGrid.row(pattern, true);
+            row.setInteger("id", --nextDraftId);
+            draftRows.put(key, row);
+        }
+        return row;
+    }
 
     public TilePatternStarmapDispatcher() {
         getMainNode().setFlags(GridFlags.REQUIRE_CHANNEL).setIdlePowerUsage(0);
@@ -84,6 +101,7 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
     }
 
     private void changedDrafts() {
+        draftRows.keySet().retainAll(drafts);
         draftVersion++;
         saveChanges();
     }
@@ -95,6 +113,7 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
         settings.readFromNBT(tag);
         keyTypes.readFromNBT(tag);
         drafts.clear();
+        draftRows.clear();
         var list = tag.getTagList("starmapDrafts", 10);
         for (int i = 0; i < list.tagCount(); i++) {
             var item = AEItemKey.fromTag(list.getCompoundTagAt(i));

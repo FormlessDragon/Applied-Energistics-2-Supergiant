@@ -41,7 +41,7 @@ public final class StarmapControls {
     private final IntConsumer setFilter;
     private final Runnable toggleJei;
     private final GuiStarmap screen;
-    private final StarmapChart chart;
+    StarmapChart chart;
     private static final int RESULT_HEIGHT = 24;
     private static final int PAGE_SIZE = 7;
     private final Rectangle resultButton = new Rectangle(), resultList = new Rectangle();
@@ -189,7 +189,7 @@ public final class StarmapControls {
                 drawButton(next, ">", false, x, y);
                 drawButton(resultButton, tr("results"), resultsOpen, x, y);
             } else if (chart.searching()) {
-                String text = tr("noMatch");
+                String text = tr(chart.searchReady() ? "noMatch" : "loadingSearch");
                 font.drawStringWithShadow(text, (width - font.getStringWidth(text)) / 2f, 48, MUTED);
             }
             if (detail != null || help) {
@@ -472,6 +472,7 @@ public final class StarmapControls {
             blurSearch();
             var field = searches[i];
             field.setFocused(true);
+            screen.prefetchSearch();
             if (button == 1) {
                 field.setText("");
                 searchChanged();
@@ -531,6 +532,7 @@ public final class StarmapControls {
             if (key == Keyboard.KEY_ESCAPE || key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER) blurSearch();
             else if (key == Keyboard.KEY_TAB) {
                 search.setFocused(false);
+                screen.prefetchSearch();
                 searches[Math.floorMod(i + (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT) ? -1 : 1), searches.length)].setFocused(true);
             } else {
                 String before = search.getText();

@@ -34,7 +34,7 @@ final class StarmapModifierPanel {
     private static final GuiText[] MODES = {GuiText.PatternModifierMultiply, GuiText.PatternModifierReplace,
         GuiText.PatternModifierPatternMode, GuiText.PatternModifierClone};
     private static final Rectangle MATCH_AMOUNT = new Rectangle(170, 45, 69, 17);
-    private final StarmapChart chart;
+    StarmapChart chart;
     private final Consumer<NBTTagCompound> submit;
     private final Rectangle bounds = new Rectangle();
     private final ObjectArrayList<Button> buttons = new ObjectArrayList<>();

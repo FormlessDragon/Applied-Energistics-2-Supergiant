@@ -2,6 +2,7 @@ package ae2.container.me.starmap;
 
 import ae2.util.ListIteration;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -14,10 +15,34 @@ import java.util.List;
 
 /** Owned by one open container. Wire IDs are scoped to the current grid connection. */
 public final class StarmapSessionRows {
+    private static final String[] SEARCH_FIELDS = {"searchInputs", "outputs", "providers"};
     private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> active = new Int2ObjectLinkedOpenHashMap<>();
     private final Object2ObjectOpenHashMap<NBTTagCompound, ObjectArrayList<NBTTagCompound>> retired = new Object2ObjectOpenHashMap<>();
     private final ReferenceLinkedOpenHashSet<NBTTagCompound> visible = new ReferenceLinkedOpenHashSet<>();
+    private final ReferenceLinkedOpenHashSet<NBTTagCompound> localRows = new ReferenceLinkedOpenHashSet<>();
     private List<NBTTagCompound> snapshot;
+
+    public Change removeSessionRows(boolean drafts) {
+        var removed = new ObjectArrayList<NBTTagCompound>();
+        for (var it = localRows.iterator(); it.hasNext();) {
+            var row = it.next();
+            if (drafts || row.getBoolean("inactive")) {
+                removed.add(row);
+                it.remove();
+            }
+        }
+        for (var row : removed) {
+            visible.remove(row);
+            if (row.getBoolean("draft") && !row.getBoolean("inactive")) active.remove(row.getInteger("id"));
+        }
+        retired.clear();
+        if (!removed.isEmpty()) {
+            snapshot = null;
+            revision++;
+        }
+        last = new Change(removed, ObjectLists.emptyList());
+        return last;
+    }
     private Change last = new Change(ObjectLists.emptyList(), ObjectLists.emptyList());
     private long revision;
 
@@ -54,6 +79,20 @@ public final class StarmapSessionRows {
         }
     }
 
+    public List<NBTTagCompound> mergeSearch(List<NBTTagCompound> metadata) {
+        var updated = new ObjectArrayList<NBTTagCompound>();
+        ListIteration.forEach(metadata, data -> {
+            var row = active.get(data.getInteger("id"));
+            if (row == null || !row.getCompoundTag("definition").getUniqueId("ref").equals(data.getUniqueId("ref"))) return;
+            for (var key : SEARCH_FIELDS) {
+                if (data.hasKey(key)) row.setTag(key, data.getTag(key));
+                else row.removeTag(key);
+            }
+            updated.add(row);
+        });
+        return updated;
+    }
+
     public boolean contains(int id) { return active.containsKey(id); }
     NBTTagCompound activeRow(int id) { return active.get(id); }
     IntSet activeIds() { return active.keySet(); }
@@ -65,7 +104,36 @@ public final class StarmapSessionRows {
         return snapshot;
     }
 
+    List<NBTTagCompound> reconcile(List<NBTTagCompound> incoming, boolean full, int[] blocks) {
+        var changes = new ObjectArrayList<NBTTagCompound>();
+        var missing = full ? new IntOpenHashSet(active.keySet()) : null;
+        if (!full && blocks != null) {
+            missing = new IntOpenHashSet();
+            for (int block : blocks) for (int slot = 0; slot < 128; slot++) {
+                int id = (block << 7) | slot;
+                if (active.containsKey(id)) missing.add(id);
+            }
+        }
+        for (var row : incoming) {
+            int id = row.getInteger("id");
+            if (missing != null) missing.remove(id);
+            if (row.equals(active.get(id))) continue;
+            changes.add(row);
+        }
+        if (missing != null) for (int id : missing) {
+            var removal = new NBTTagCompound();
+            removal.setInteger("id", id);
+            removal.setBoolean("replaced", true);
+            changes.add(removal);
+        }
+        return changes;
+    }
+
     void apply(boolean full, List<NBTTagCompound> changes) {
+        apply(full, changes, true);
+    }
+
+    void apply(boolean full, List<NBTTagCompound> changes, boolean keepRetired) {
         var removed = new ObjectArrayList<NBTTagCompound>();
         var added = new ObjectArrayList<NBTTagCompound>();
         var retiring = new ObjectArrayList<NBTTagCompound>();
@@ -76,7 +144,7 @@ public final class StarmapSessionRows {
             ListIteration.forEach(changes, change -> {
                 var old = active.remove(change.getInteger("id"));
                 if (old == null) return;
-                if (change.getBoolean("replaced")) {
+                if (!keepRetired || change.getBoolean("replaced")) {
                     visible.remove(old);
                     removed.add(old);
                 } else retiring.add(old);
@@ -121,6 +189,8 @@ public final class StarmapSessionRows {
             });
         }
         if (removed.isEmpty() && added.isEmpty() && !full) return;
+        for (var row : removed) localRows.remove(row);
+        for (var row : added) if (row.getBoolean("draft") || row.getBoolean("inactive")) localRows.add(row);
         last = new Change(removed, added);
         snapshot = null;
         revision++;

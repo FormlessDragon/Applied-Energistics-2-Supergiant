@@ -2358,8 +2358,11 @@ gui.ae2.starmap.compound=复合节点（%s 种样板）
 gui.ae2.starmap.hidden=所选节点在当前筛选下不可见
 gui.ae2.starmap.stock=ME 库存：%s
 gui.ae2.starmap.yield=单次产量：%s
+gui.ae2.Starmap.detailTooLarge=该样板的编码数据过大，无法打开。
 gui.ae2.Starmap.omitted=有 %2$s 个样板无法读取或过大，未在星图中显示。
 gui.ae2.Starmap.sources_changed=供应器的副本数已变更，请查看更新的数量后再确定。
 
 gui.ae2.Starmap.cannot_copy=此样板不支持复制。
 gui.ae2.Starmap.no_copy_material=复制材料不足。
+
+gui.ae2.starmap.controls.loadingSearch=正在加载搜索数据…

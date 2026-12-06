@@ -21,11 +21,13 @@ import ae2.core.network.clientbound.StarmapUpdatePacket;
 import ae2.core.network.serverbound.StarmapCommandPacket;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.me.Grid;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderDescriptor;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.CraftingService;
 import ae2.starmap.StarmapGrid;
+import ae2.starmap.StarmapWire;
 import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import ae2.util.ConfigGuiInventory;
 import ae2.util.ConfigInventory;
@@ -51,7 +53,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 public final class ContainerStarmap extends ContainerProviderSelection implements StarmapGrid.EditListener {
-    public final StarmapWindowMessage.Assembler incomingStarmap = new StarmapWindowMessage.Assembler();
+    public final StarmapWindowMessage.Assembler incomingStarmap;
     private final TilePatternStarmapDispatcher device;
     private final StarmapTransfers transfers;
     private final ConfigGuiInventory replaceMarks = ConfigInventory.configStacks(2)
@@ -64,13 +66,78 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     private long sentIndex = Long.MIN_VALUE, sentNames = Long.MIN_VALUE;
     private long sentDrafts = Long.MIN_VALUE;
     private List<NBTTagList> outgoing = ObjectLists.emptyList();
-    private int nextPage;
-    private final StarmapSessionRows sessionRows = new StarmapSessionRows();
+    private int nextPage, outgoingBatch;
+    private boolean searchEnabled, searchPending, outgoingSearch, outgoingSearchIncluded, receivingSearch, receivingSearchIncluded;
+    private List<NBTTagCompound> searchUpdates;
+    private boolean searchLoaded;
+    public boolean searchLoaded() { return searchLoaded; }
+    public @Nullable List<NBTTagCompound> takeSearchUpdates() {
+        var updates = searchUpdates;
+        searchUpdates = null;
+        return updates;
+    }
+    public void requestSearch() { sendCommand("search", new NBTTagCompound()); }
+    private final ObjectArrayFIFOQueue<StarmapWindowMessage> frames = new ObjectArrayFIFOQueue<>();
+    private StarmapSessionRows sessionRows = new StarmapSessionRows();
     private final Object2ObjectOpenHashMap<AEItemKey, NBTTagCompound> draftRows = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEItemKey, AEItemKey> editedLive = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEItemKey, AEItemKey> editedDrafts = new Object2ObjectOpenHashMap<>();
-    private int nextDraftId;
-    private boolean fullSync;
+    private long clientDraftVersion, requestedDraftVersion;
+    private boolean requestedDrafts, reuseDrafts;
+    public long clientDraftVersion() { return clientDraftVersion; }
+    private boolean fullSync, awaitingBaseline, openingSnapshot, hasBaseline;
+    private long baselineRevision, clientRevision;
+    private int networkId = -1;
+    private boolean newSession;
+    private int[] variantRequests = new int[0];
+    private int nextVariant;
+    private final ObjectArrayFIFOQueue<StarmapWindowMessage> variantFrames = new ObjectArrayFIFOQueue<>();
+    private int[] clientBlocks = new int[0], receivingBlocks, baselineBlocks;
+    public int[] clientBlocks() { return clientBlocks; }
+    private boolean fullReset, clearDrafts, snapshotComplete, resyncing;
+    private long incomingDraftVersion;
+    private int[] incomingManifest;
+    private List<NBTTagCompound> serverBaseline;
+
+    private void materializeServerRows() {
+        if (serverBaseline != null) {
+            sessionRows.apply(true, serverBaseline);
+            if (!draftRows.isEmpty()) {
+                sessionRows.apply(false, new ObjectArrayList<>(draftRows.values()));
+            }
+            serverBaseline = null;
+        }
+    }
+
+    public boolean snapshotComplete() { return snapshotComplete; }
+
+    public boolean takeNewSession() {
+        boolean result = newSession;
+        newSession = false;
+        return result;
+    }
+
+    public int networkId() { return networkId; }
+    public long clientRevision() { return clientRevision; }
+    public StarmapSessionRows sessionRows() { return sessionRows; }
+
+    public void requestSnapshot(@Nullable StarmapSessionRows cached, long revision, int[] blocks, boolean drafts, long draftVersion, boolean search) {
+        var request = new NBTTagCompound();
+        request.setBoolean("search", search);
+        searchLoaded = search;
+        sessionRows = cached != null ? cached : new StarmapSessionRows();
+        pendingGraph = cached == null ? null : new StarmapSessionRows.PendingChanges();
+        if (cached != null) {
+            receivedSnapshot = true;
+            clientRevision = revision;
+            clientDraftVersion = draftVersion;
+            request.setLong("revision", revision);
+            request.setIntArray("blocks", blocks);
+            clientBlocks = blocks;
+            if (drafts) request.setLong("draftVersion", draftVersion);
+        }
+        sendCommand("snapshot", request);
+    }
     private boolean receivingFull;
     private boolean receivedSnapshot;
     private String origin = "";
@@ -86,12 +153,13 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
 
     private StarmapSessionRows.PendingChanges pendingGraph;
     private UUID clientDevice;
-    private ObjectArrayList<NBTTagCompound> receivingRows;
+    private StarmapWire.Batch incomingBatch;
     private final ObjectArrayFIFOQueue<NBTTagCompound> clientEvents = new ObjectArrayFIFOQueue<>();
 
     public ContainerStarmap(InventoryPlayer inventory, TilePatternStarmapDispatcher device) {
         super(GuiIds.GuiKey.PATTERN_STARMAP_DISPATCHER, inventory, device, true);
         this.device = device;
+        incomingStarmap = new StarmapWindowMessage.Assembler(isClientSide());
         this.transfers = new StarmapTransfers(this);
         initProviderSelection(new DispatcherProviderHost());
         registerProviderSelectionActions();
@@ -110,7 +178,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         return sessionRows.rows();
     }
 
-    public @Nullable List<NBTTagCompound> incomingRows() { return receivingRows; }
+    public @Nullable List<NBTTagCompound> incomingRows() { return incomingBatch == null ? null : incomingBatch.rows(); }
 
     public boolean graphReady() { return receivedSnapshot; }
 
@@ -131,7 +199,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
 
     private void applyClientRows(boolean full, List<NBTTagCompound> changes) {
         long revision = sessionRows.revision();
-        sessionRows.apply(full, changes);
+        sessionRows.apply(full, changes, !fullReset);
         if (full) receivedSnapshot = true;
         if (pendingGraph != null && sessionRows.revision() != revision) pendingGraph.add(sessionRows.lastChange());
     }
@@ -179,34 +247,88 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             }
             connection = update.getLong("connection");
             clientDevice = update.getUniqueId("device");
+            networkId = update.getInteger("network");
+            newSession = true;
+            receivedSnapshot = false;
+            snapshotComplete = false;
+            searchUpdates = null;
+            searchLoaded = false;
+            pendingGraph = null;
             editorToken = 0;
             targetGeneration = 0;
-            receivingRows = null;
+            incomingBatch = null;
+            resyncing = false;
             return;
         }
         if (update.getLong("connection") != connection || connection == 0) return;
         switch (event) {
-            case "delta" -> {
-                var list = update.getTagList("rows", 10);
-                var delta = new ObjectArrayList<NBTTagCompound>(list.tagCount());
-                for (int i = 0; i < list.tagCount(); i++) delta.add(list.getCompoundTagAt(i));
-                applyClientRows(false, delta);
+            case "ready" -> {
+                if (incomingBatch != null || clientRevision != update.getLong("base")) {
+                    requestResync();
+                    return;
+                }
+                if (resyncing) return;
+                clientDraftVersion = update.getLong("draftVersion");
+                snapshotComplete = true;
+                receivedSnapshot = true;
+                clientRevision = update.getLong("revision");
             }
             case "begin" -> {
-                receivingRows = new ObjectArrayList<>();
+                receivingSearch = update.getBoolean("searchOnly");
+                receivingSearchIncluded = update.getBoolean("searchIncluded");
+                if (!receivingSearch) snapshotComplete = false;
                 receivingFull = update.getBoolean("full");
+                if (!receivingFull && (resyncing || incomingBatch != null || clientRevision != update.getLong("base"))) {
+                    requestResync();
+                    return;
+                }
+                resyncing = false;
+                incomingBatch = new StarmapWire.Batch(update);
+                incomingDraftVersion = update.getLong("draftVersion");
+                clearDrafts = update.getBoolean("clearDrafts");
+                fullReset = update.getBoolean("opening");
+                incomingManifest = update.hasKey("manifest") ? update.getIntArray("manifest") : null;
+                receivingBlocks = update.hasKey("blocks") ? update.getIntArray("blocks") : null;
             }
             case "page" -> {
-                if (receivingRows == null) return;
-                var list = update.getTagList("rows", 10);
-                for (int i = 0; i < list.tagCount(); i++) receivingRows.add(list.getCompoundTagAt(i));
+                if (incomingBatch != null) incomingBatch.accept(update);
             }
             case "end" -> {
-                if (receivingRows == null) return;
-                applyClientRows(receivingFull, receivingRows);
-                receivingRows = null;
+                if (incomingBatch == null || !incomingBatch.matches(update)) return;
+                var batch = incomingBatch;
+                incomingBatch = null;
+                if (!batch.complete(update)) {
+                    requestResync();
+                    return;
+                }
+                if (receivingSearch) {
+                    searchUpdates = sessionRows.mergeSearch(batch.rows());
+                    searchLoaded = true;
+                    return;
+                }
+                if (clearDrafts && pendingGraph != null) pendingGraph.add(sessionRows.removeSessionRows(true));
+                if (fullReset && pendingGraph != null) {
+                    var corrections = sessionRows.reconcile(batch.rows(), receivingFull, receivingBlocks);
+                    applyClientRows(false, corrections);
+                } else applyClientRows(receivingFull, batch.rows());
+                if (incomingManifest != null) clientBlocks = incomingManifest;
+                clientDraftVersion = incomingDraftVersion;
+                clientRevision = update.getLong("revision");
+                receivedSnapshot = true;
+                snapshotComplete = true;
+                if (receivingSearchIncluded) searchLoaded = true;
+                fullReset = false;
             }
             default -> clientEvents.enqueue(update);
+        }
+    }
+
+    private void requestResync() {
+        incomingBatch = null;
+        snapshotComplete = false;
+        if (!resyncing) {
+            resyncing = true;
+            sendCommand("resync", new NBTTagCompound());
         }
     }
 
@@ -218,7 +340,14 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
 
     private void send(NBTTagCompound tag) {
         tag.setLong("connection", connection);
-        StarmapUpdatePacket.send((EntityPlayerMP) getPlayer(), windowId, tag);
+        try {
+            StarmapUpdatePacket.send((EntityPlayerMP) getPlayer(), windowId, tag);
+        } catch (IndexOutOfBoundsException tooLarge) {
+            var warning = message("notice");
+            warning.setString("key", "gui.ae2.Starmap.detailTooLarge");
+            warning.setLong("connection", connection);
+            StarmapUpdatePacket.send((EntityPlayerMP) getPlayer(), windowId, warning);
+        }
     }
 
     private @Nullable IGrid activeGrid() {
@@ -238,6 +367,9 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             if (grid != null) grid.getService(StarmapGrid.class).addEditListener(this);
             outgoing = ObjectLists.emptyList();
             nextPage = 0;
+            frames.clear();
+            variantFrames.clear();
+            nextVariant = variantRequests.length;
             connection = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
             editorToken++;
             origin = "";
@@ -246,12 +378,18 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             chooserPattern = null;
             sentDrafts = Long.MIN_VALUE;
             fullSync = true;
+            openingSnapshot = true;
+            awaitingBaseline = true;
+            hasBaseline = false;
+            serverBaseline = null;
             draftRows.clear();
             editedLive.clear();
             editedDrafts.clear();
-            nextDraftId = 0;
+            requestedDrafts = false;
+            searchEnabled = searchPending = outgoingSearch = false;
             var hello = message("session");
             hello.setUniqueId("device", device.identity());
+            hello.setInteger("network", grid instanceof Grid concrete ? concrete.getSerialNumber() : -1);
             send(hello);
             if (initial) {
                 var view = message("view");
@@ -259,28 +397,56 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                 send(view);
             }
         }
+        if (awaitingBaseline) return;
         if (chooserPattern != null) providerSelectionSession.onBroadcastChanges();
         long crafting = grid == null ? Long.MIN_VALUE : grid.getCraftingService().getCraftablesVersion();
         var index = grid == null ? null : grid.getService(StarmapGrid.class);
-        if (outgoing.isEmpty() && (crafting != sentCrafting || device.draftVersion() != sentDrafts
+        if (outgoing.isEmpty() && (openingSnapshot || crafting != sentCrafting || device.draftVersion() != sentDrafts
             || index != null && index.namesRevision() != sentNames)) {
             if (index == null || index.prepare(getPlayer().world.getTotalWorldTime())) {
                 if (index != null) index.reconcileDevice(device);
                 synchronizeRows(index);
+                openingSnapshot = false;
                 sentCrafting = crafting;
                 sentIndex = index == null ? Long.MIN_VALUE : index.revision();
                 sentNames = index == null ? Long.MIN_VALUE : index.namesRevision();
                 sentDrafts = device.draftVersion();
             }
         }
-        for (int n = 0; n < 4 && nextPage < outgoing.size(); n++) {
-            var page = message("page");
-            page.setTag("rows", outgoing.get(nextPage++));
-            send(page);
-            if (nextPage == outgoing.size()) {
-                send(message("end"));
+        if (searchPending && outgoing.isEmpty() && index != null && index.prepare(getPlayer().world.getTotalWorldTime())) {
+            startSearch(index);
+        }
+        for (int budget = 8; budget > 0 && (!frames.isEmpty() || nextPage < outgoing.size()); budget--) {
+            if (frames.isEmpty()) {
+                var page = message("page");
+                page.setLong("connection", connection);
+                page.setInteger("batch", outgoingBatch);
+                page.setInteger("page", nextPage);
+                StarmapWire.writePage(page, outgoing.get(nextPage++), outgoingSearchIncluded, outgoingSearch);
+                StarmapWindowMessage.send(windowId, page, frames::enqueue);
+            }
+            StarmapUpdatePacket.sendFrame((EntityPlayerMP) getPlayer(), frames.dequeue());
+            if (frames.isEmpty() && nextPage == outgoing.size()) {
+                endBatch(sentIndex);
                 outgoing = ObjectLists.emptyList();
             }
+        }
+        for (int budget = 4; budget > 0 && (!variantFrames.isEmpty() || nextVariant < variantRequests.length); budget--) {
+            if (variantFrames.isEmpty()) {
+                var row = sessionRows.activeRow(variantRequests[nextVariant++]);
+                if (row == null) continue;
+                var item = message("variantItem");
+                item.setLong("connection", connection);
+                item.setUniqueId("ref", row.getUniqueId("ref"));
+                item.setTag("definition", row.getCompoundTag("definition"));
+                try {
+                    StarmapWindowMessage.send(windowId, item, variantFrames::enqueue);
+                } catch (IndexOutOfBoundsException tooLarge) {
+                    notice("detailTooLarge");
+                    continue;
+                }
+            }
+            StarmapUpdatePacket.sendFrame((EntityPlayerMP) getPlayer(), variantFrames.dequeue());
         }
         long tick = getPlayer().world.getTotalWorldTime();
         if (grid != null && original != null && (origin.equals("live") || origin.equals("readonly"))
@@ -290,14 +456,54 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         }
     }
 
+    private void startSearch(StarmapGrid index) {
+        var all = new ObjectArrayList<NBTTagCompound>(index.rows());
+        all.addAll(draftRows.values());
+        outgoing = StarmapGrid.batch(all);
+        outgoingSearch = outgoingSearchIncluded = true;
+        searchPending = false;
+        nextPage = 0;
+        var begin = message("begin");
+        begin.setBoolean("searchOnly", true);
+        begin.setLong("base", sentIndex);
+        begin.setInteger("batch", ++outgoingBatch);
+        begin.setInteger("pages", outgoing.size());
+        begin.setInteger("count", StarmapGrid.countRows(outgoing));
+        send(begin);
+        if (outgoing.isEmpty()) endBatch(sentIndex);
+    }
+
+    private void endBatch(long revision) {
+        var tag = message("end");
+        tag.setInteger("batch", outgoingBatch);
+        tag.setLong("revision", revision);
+        send(tag);
+    }
+
     private void synchronizeRows(@Nullable StarmapGrid index) {
+        outgoingSearch = false;
+        outgoingSearchIncluded = searchEnabled;
         var changed = new ObjectArrayList<NBTTagCompound>();
         var pages = new ObjectArrayList<NBTTagList>();
         int omitted = index == null ? 0 : index.omittedRows();
+        int[] replacedBlocks = null;
+        reuseDrafts = openingSnapshot && hasBaseline && requestedDrafts && requestedDraftVersion == device.draftVersion();
         if (index != null) {
+            if (openingSnapshot && hasBaseline) {
+                var changes = index.changesSince(baselineRevision);
+                if (changes != null) {
+                    fullSync = false;
+                    changed.addAll(changes);
+                } else {
+                    fullSync = false;
+                    replacedBlocks = index.changedBlocks(baselineBlocks);
+                    index.collectBlocks(replacedBlocks, changed);
+                }
+            }
             if (fullSync) {
                 pages.addAll(index.pages());
-            } else {
+            } else if (!openingSnapshot) {
+                materializeServerRows();
                 var delta = index.changesSince(sentIndex);
                 if (delta != null) changed.addAll(delta);
                 else {
@@ -328,26 +534,42 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             warning.setInteger("skipped", omitted);
             send(warning);
         }
-        if (fullSync || !pages.isEmpty()) {
+        long revision = index == null ? Long.MIN_VALUE : index.revision();
+        if (openingSnapshot && !fullSync && index != null) {
+            sessionRows = new StarmapSessionRows();
+            serverBaseline = index.rows();
+        }
+        if (fullSync || !pages.isEmpty() || replacedBlocks != null || openingSnapshot && requestedDrafts && !reuseDrafts) {
             var delivered = new ObjectArrayList<NBTTagCompound>();
             Object[] batches = pages.elements();
             for (int p = 0, size = pages.size(); p < size; p++) {
                 var page = (NBTTagList) batches[p];
                 for (int i = 0; i < page.tagCount(); i++) delivered.add(page.getCompoundTagAt(i));
             }
+            materializeServerRows();
             sessionRows.apply(fullSync, delivered);
-            if (!fullSync && pages.size() == 1) {
-                var delta = message("delta");
-                delta.setTag("rows", pages.get(0));
-                send(delta);
-                return;
-            }
             var begin = message("begin");
+            begin.setLong("base", openingSnapshot ? baselineRevision : sentIndex);
+            begin.setInteger("batch", ++outgoingBatch);
+            begin.setInteger("pages", pages.size());
+            begin.setInteger("count", delivered.size());
             begin.setBoolean("full", fullSync);
+            begin.setBoolean("searchIncluded", searchEnabled);
+            begin.setBoolean("opening", openingSnapshot);
+            begin.setLong("draftVersion", device.draftVersion());
+            begin.setBoolean("clearDrafts", openingSnapshot && requestedDrafts && !reuseDrafts);
+            if (index != null) begin.setIntArray("manifest", index.manifest());
+            if (replacedBlocks != null) begin.setIntArray("blocks", replacedBlocks);
             send(begin);
             outgoing = pages;
             nextPage = 0;
-            if (pages.isEmpty()) send(message("end"));
+            if (pages.isEmpty()) endBatch(revision);
+        } else if (openingSnapshot || revision != sentIndex || device.draftVersion() != sentDrafts) {
+            var ready = message("ready");
+            ready.setLong("base", openingSnapshot ? baselineRevision : sentIndex);
+            ready.setLong("revision", revision);
+            ready.setLong("draftVersion", device.draftVersion());
+            send(ready);
         }
         fullSync = false;
     }
@@ -403,12 +625,8 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             var row = draftRows.get(definition);
             if (row == null) {
                 try {
-                    var pattern = PatternDetailsHelper.decodePattern(definition, getPlayer().world);
-                    if (pattern != null) {
-                        row = StarmapGrid.row(pattern, true);
-                        row.setInteger("id", --nextDraftId);
-                        draftRows.put(definition, row);
-                    }
+                    row = device.draftRow(definition);
+                    if (row != null) draftRows.put(definition, row);
                 } catch (RuntimeException e) {
                     AELog.debug("Unable to read a saved starmap pattern: %s", e.toString());
                 }
@@ -418,7 +636,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                 continue;
             }
             int id = row.getInteger("id");
-            if (fullSync || !sessionRows.contains(id)) changed.add(row);
+            if (!reuseDrafts && (fullSync || !sessionRows.contains(id))) changed.add(row);
         }
         return omitted;
     }
@@ -458,6 +676,36 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         if (!isServerSide() || getPlayer().openContainer != this || !canInteractWith(getPlayer())
             || connection == 0 || args.getLong("connection") != connection) return;
         String action = args.getString("action");
+        if (action.equals("snapshot")) {
+            if (awaitingBaseline) {
+                awaitingBaseline = false;
+                searchEnabled = args.getBoolean("search");
+                hasBaseline = args.hasKey("revision") && observedGrid != null;
+                baselineRevision = args.getLong("revision");
+                baselineBlocks = args.getIntArray("blocks");
+                requestedDrafts = args.hasKey("draftVersion");
+                requestedDraftVersion = args.getLong("draftVersion");
+                sessionRows = new StarmapSessionRows();
+            }
+            return;
+        }
+        if (action.equals("search")) {
+            if (!searchEnabled) {
+                searchEnabled = true;
+                searchPending = true;
+            }
+            return;
+        }
+        if (action.equals("resync") && !awaitingBaseline) {
+            outgoing = ObjectLists.emptyList();
+            frames.clear();
+            nextPage = 0;
+            fullSync = openingSnapshot = true;
+            serverBaseline = null;
+            sessionRows = new StarmapSessionRows();
+            hasBaseline = false;
+            return;
+        }
         if (action.equals("view")) {
             saveView(args.getCompoundTag("view"));
             return;
@@ -484,7 +732,15 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         var index = grid.getService(StarmapGrid.class);
         try {
             switch (action) {
+                case "variantItems" -> {
+                    materializeServerRows();
+                    int[] ids = args.getIntArray("rows");
+                    if (ids.length > 36) return;
+                    variantRequests = ids;
+                    nextVariant = 0;
+                }
                 case "modifySelection" -> {
+                    materializeServerRows();
                     var result = ((CraftingService) grid.getCraftingService()).batchPatternChanges(() ->
                         StarmapBatchModifier.apply(args, sessionRows, device, grid, index, transfers, getPlayer().world, replaceMarks));
                     report("batch", result);
@@ -553,7 +809,17 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     }
 
     private void nodeAction(String action, NBTTagCompound args, IGrid grid, StarmapGrid index) {
-        var key = AEItemKey.fromTag(args.getCompoundTag("definition"));
+        NBTTagCompound definition;
+        if (args.hasKey("row")) {
+            materializeServerRows();
+            var row = sessionRows.activeRow(args.getInteger("row"));
+            if (row == null || !row.getUniqueId("ref").equals(args.getUniqueId("ref"))) {
+                notice("stale");
+                return;
+            }
+            definition = row.getCompoundTag("definition");
+        } else definition = args.getCompoundTag("definition");
+        var key = AEItemKey.fromTag(definition);
         if (key == null) return;
         boolean draft = args.getBoolean("draft");
         if (action.equals("remove")) {

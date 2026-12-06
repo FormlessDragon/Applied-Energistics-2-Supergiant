@@ -3,19 +3,23 @@ package ae2.client.gui.starmap;
 import ae2.api.client.AEKeyRendering;
 import ae2.api.stacks.GenericStack;
 import ae2.client.gui.widgets.GridSelectionPopup;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.awt.Rectangle;
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 final class StarmapPatternPicker {
     private static final int PAGE_SIZE = 36;
     private final BiConsumer<StarmapChart.Node, Boolean> select;
+    private final Consumer<int[]> request;
     private final ObjectArrayList<StarmapChart.Node> choices = new ObjectArrayList<>();
     private final Rectangle bounds = new Rectangle(), previous = new Rectangle(), next = new Rectangle();
     private GridSelectionPopup<StarmapChart.Node> grid;
@@ -24,7 +28,8 @@ final class StarmapPatternPicker {
     private int width, height, page;
     private boolean edit;
 
-    StarmapPatternPicker(BiConsumer<StarmapChart.Node, Boolean> select) {
+    StarmapPatternPicker(BiConsumer<StarmapChart.Node, Boolean> select, Consumer<int[]> request) {
+        this.request = request;
         this.select = select;
     }
 
@@ -41,12 +46,27 @@ final class StarmapPatternPicker {
     }
 
     private void buildPage() {
+        var missing = new IntArrayList();
+        for (int i = page * PAGE_SIZE; i < Math.min(choices.size(), (page + 1) * PAGE_SIZE); i++) {
+            var node = choices.get(i);
+            if (node.definition() == null) missing.add(node.rowId);
+        }
+        if (!missing.isEmpty()) request.accept(missing.toIntArray());
+        renderPage();
+    }
+
+    void refreshItems() {
+        if (isOpen()) renderPage();
+    }
+
+    private void renderPage() {
         var entries = GridSelectionPopup.<StarmapChart.Node>entries();
         int end = Math.min(choices.size(), (page + 1) * PAGE_SIZE);
         for (int i = page * PAGE_SIZE; i < end; i++) {
             var node = choices.get(i);
-            entries.add(GridSelectionPopup.Entry.item(node, node.definition().toStack(1),
-                AEKeyRendering.getTooltip(node.definition())));
+            var key = node.definition();
+            entries.add(GridSelectionPopup.Entry.item(node, key == null ? ItemStack.EMPTY : key.toStack(1),
+                key == null ? List.of() : AEKeyRendering.getTooltip(key)));
         }
         var button = new GuiButton(0, anchor.x, anchor.y, anchor.width, anchor.height, "");
         grid = GridSelectionPopup.forButton(button, 0, 0, width, height - 22, entries, selected, choice -> {
@@ -120,6 +140,6 @@ final class StarmapPatternPicker {
 
     @Nullable GenericStack ingredient(int x, int y) {
         var node = grid.valueAt(x / 2, y / 2);
-        return node == null ? null : new GenericStack(node.definition(), 1);
+        return node == null || node.definition() == null ? null : new GenericStack(node.definition(), 1);
     }
 }

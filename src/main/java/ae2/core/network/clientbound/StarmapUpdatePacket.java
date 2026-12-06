@@ -23,7 +23,11 @@ public final class StarmapUpdatePacket extends ClientboundPacket {
     }
 
     public static void send(EntityPlayerMP player, int windowId, NBTTagCompound payload) {
-        StarmapWindowMessage.send(windowId, payload, frame -> InitNetwork.sendToClient(player, new StarmapUpdatePacket(frame)));
+        StarmapWindowMessage.send(windowId, payload, frame -> sendFrame(player, frame));
+    }
+
+    public static void sendFrame(EntityPlayerMP player, StarmapWindowMessage frame) {
+        InitNetwork.sendToClient(player, new StarmapUpdatePacket(frame));
     }
 
     @Override
