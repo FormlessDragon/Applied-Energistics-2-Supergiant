@@ -411,6 +411,16 @@ final class CraftingTestNetwork {
             CalculationStrategy.REPORT_MISSING_ITEMS, null);
     }
 
+    CraftingCalculation calculation(AEKey what, long amount, CraftingPerformanceListener listener) {
+        return calculation(what, amount, listener, null);
+    }
+
+    CraftingCalculation calculation(AEKey what, long amount, CraftingPerformanceListener listener, Object sharedMemoCache) {
+        this.service.canEmitFor(what);
+        return new CraftingCalculation(world, this.grid, requester(), new GenericStack(what, amount),
+            CalculationStrategy.REPORT_MISSING_ITEMS, listener, sharedMemoCache);
+    }
+
     static long used(ICraftingPlan plan, String what) {
         return plan.usedItems().get(key(what));
     }

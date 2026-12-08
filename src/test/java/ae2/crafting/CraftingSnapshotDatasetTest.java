@@ -320,20 +320,7 @@ class CraftingSnapshotDatasetTest {
         return result;
     }
 
-    @Test
-    void calculateSnapshot() throws Exception {
-        long start = System.nanoTime();
-        var input = Path.of(System.getenv("AE2_SNAPSHOT_INPUT"));
-        var output = Path.of(System.getenv().getOrDefault("AE2_SNAPSHOT_OUTPUT",
-            "build/reports/crafting-snapshot/plansnapshot_tds_result.json"));
-        byte[] bytes = Files.readAllBytes(input);
-        var dataset = new JsonParser().parse(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
-        var result = new JsonObject();
-        result.addProperty("sourceSha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
-        result.addProperty("semantics", "Exact id/meta/parsed-NBT keys; exported returns are additional per-craft outputs, including reusable catalysts; exported rawSlots/substitutes are input alternatives; other inputs are condensed with unit templates and quantity multipliers. No unexported mod mechanics inferred. Equal-priority recipes retain dataset order. Duplicate stock rows summed exactly. patternIndex is zero-based.");
-        int originalCacheSize = AEConfig.CRAFTING.memoizationCacheSize;
-        if (System.getenv("AE2_SNAPSHOT_CACHE_SIZE") != null) AEConfig.CRAFTING.memoizationCacheSize =
-            Integer.parseInt(System.getenv("AE2_SNAPSHOT_CACHE_SIZE"));
+    CraftingTestNetwork loadFixture(JsonObject dataset) throws Exception {
         var net = new CraftingTestNetwork();
         var stock = dataset.getAsJsonArray("stock");
         for (var element : stock) {
@@ -389,6 +376,44 @@ class CraftingSnapshotDatasetTest {
             net.priority(pattern, p.get("priority").getAsInt());
             indices.put(pattern, i);
         }
+        return net;
+    }
+
+    AEKey keyFor(JsonObject stack) throws Exception {
+        return CraftingTestNetwork.key(name(stack));
+    }
+
+    ObjectArrayList<IPatternDetails> patternsByIndex() {
+        var result = new ObjectArrayList<IPatternDetails>(indices.size());
+        for (var iterator = Reference2IntMaps.fastIterator(indices); iterator.hasNext();) {
+            result.add(iterator.next().getKey());
+        }
+        result.sort(Comparator.comparingInt(indices::getInt));
+        return result;
+    }
+
+    JsonObject verifiedPlan(CraftingPlan plan, CraftingCalculation calculation, CraftingTestNetwork net) {
+        this.lastCalculation = calculation;
+        return plan(plan, 0, net);
+    }
+
+    @Test
+    void calculateSnapshot() throws Exception {
+        long start = System.nanoTime();
+        var input = Path.of(System.getenv("AE2_SNAPSHOT_INPUT"));
+        var output = Path.of(System.getenv().getOrDefault("AE2_SNAPSHOT_OUTPUT",
+            "build/reports/crafting-snapshot/plansnapshot_tds_result.json"));
+        byte[] bytes = Files.readAllBytes(input);
+        var dataset = new JsonParser().parse(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+        var result = new JsonObject();
+        result.addProperty("sourceSha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+        result.addProperty("semantics", "Exact id/meta/parsed-NBT keys; exported returns are additional per-craft outputs, including reusable catalysts; exported rawSlots/substitutes are input alternatives; other inputs are condensed with unit templates and quantity multipliers. No unexported mod mechanics inferred. Equal-priority recipes retain dataset order. Duplicate stock rows summed exactly. patternIndex is zero-based.");
+        int originalCacheSize = AEConfig.CRAFTING.memoizationCacheSize;
+        if (System.getenv("AE2_SNAPSHOT_CACHE_SIZE") != null) AEConfig.CRAFTING.memoizationCacheSize =
+            Integer.parseInt(System.getenv("AE2_SNAPSHOT_CACHE_SIZE"));
+        var net = loadFixture(dataset);
+        var stock = dataset.getAsJsonArray("stock");
+        var patterns = dataset.getAsJsonArray("patterns");
         var root = dataset.getAsJsonObject("root");
         var rootKey = CraftingTestNetwork.key(name(root));
         result.addProperty("fixtureElapsedMillis", (System.nanoTime() - start) / 1e6);

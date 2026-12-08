@@ -19,6 +19,14 @@ public final class CraftingGraphEdge {
     private long seedAllocated;
     private long seedMissing;
     private long reserveDemand;
+    private CraftingGraphNode owner;
+
+    void attachTo(CraftingGraphNode node) {
+        owner = node;
+        if (cycleCut || seedRequired != 0 || seedAllocated != 0 || seedMissing != 0 || reserveDemand != 0) owner.markEdgePlanning();
+    }
+
+    private void changedPlanning() { if (owner != null) owner.markEdgePlanning(); }
 
     public CraftingGraphEdge(AEKey inputKey, long amountPerCraft,
                              @Nullable CraftingGraphNode producer, boolean pseudoLane) {
@@ -84,6 +92,7 @@ public final class CraftingGraphEdge {
     }
 
     public void markCycleCut(long seedDemand) {
+        changedPlanning();
         this.cycleCut = true;
         this.seedDemand = seedDemand;
         this.seedRequired = seedDemand;
@@ -106,11 +115,13 @@ public final class CraftingGraphEdge {
     }
 
     public void recordSeedResult(long allocated, long missing) {
+        if (allocated != 0 || missing != 0) changedPlanning();
         this.seedAllocated = allocated;
         this.seedMissing = missing;
     }
 
     public void setReserveDemand(long reserveDemand) {
+        if (reserveDemand != 0) changedPlanning();
         this.reserveDemand = reserveDemand;
     }
 

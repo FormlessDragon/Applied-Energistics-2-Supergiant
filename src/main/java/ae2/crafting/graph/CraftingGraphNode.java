@@ -41,6 +41,9 @@ public class CraftingGraphNode {
     public void setProductionDemand(long amount) { productionDemand = amount; }
     private @Nullable KeyCounter plannedBoundaryDemands;
     private int localComponentId = -1;
+    private boolean edgePlanning;
+    void markEdgePlanning() { edgePlanning = true; }
+    boolean hasEdgePlanning() { return edgePlanning; }
 
     public CraftingGraphNode(AEKey what, @Nullable IPatternDetails pattern, List<GenericStack> outputs,
                              long outputPerCraft) {
@@ -142,6 +145,7 @@ public class CraftingGraphNode {
     }
 
     public void addInput(CraftingGraphEdge edge) {
+        edge.attachTo(this);
         inputs.add(edge);
     }
 
@@ -195,10 +199,11 @@ public class CraftingGraphNode {
         this.demandAmount = 0;
         this.craftTimes = 0;
         this.productionDemand = 0;
-        final var size = this.inputs.size();
-        final var array = inputs.elements();
-        for (int i = 0; i < size; i++) {
-            array[i].resetPlanning();
+        if (this.edgePlanning) {
+            final var size = this.inputs.size();
+            final var array = inputs.elements();
+            for (int i = 0; i < size; i++) array[i].resetPlanning();
+            this.edgePlanning = false;
         }
     }
 

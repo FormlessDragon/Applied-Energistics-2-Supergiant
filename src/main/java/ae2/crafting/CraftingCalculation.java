@@ -125,6 +125,7 @@ public class CraftingCalculation {
     private @Nullable MainThreadTask<?> mainThreadTask;
     private final CraftingPerformanceListener performanceListener;
     private final CraftingAttemptMetrics attemptMetrics = new CraftingAttemptMetrics();
+    private final Reference2ObjectOpenHashMap<IPatternDetails, CraftingPatternStructure> patternStructures = new Reference2ObjectOpenHashMap<>();
     private final Stopwatch watch = Stopwatch.createUnstarted();
     private int localReplans;
     private @Nullable CraftingTreeNode tree;
@@ -186,6 +187,8 @@ public class CraftingCalculation {
     private Thread workerThread;
     private int time = 5;
     private int incTime = Integer.MAX_VALUE;
+    private long workerPausedNanos;
+    private long workerPauses;
     private int maxRequestDepth = 0;
     private long intermediateFinalOutputAmount = 0;
     private int recursiveMissingSeedSuppression = 0;
@@ -205,7 +208,7 @@ public class CraftingCalculation {
         this(level, grid, simRequester, output, strategy, createPerformanceListener(), sharedMemoCache);
     }
 
-    private CraftingCalculation(World level, IGrid grid, ICraftingSimulationRequester simRequester,
+    CraftingCalculation(World level, IGrid grid, ICraftingSimulationRequester simRequester,
                                 GenericStack output, CalculationStrategy strategy,
                                 CraftingPerformanceListener performanceListener,
                                 @Nullable Object sharedMemoCache) {
@@ -493,12 +496,28 @@ public class CraftingCalculation {
     }
 
     public boolean hasFixedFlow(IPatternDetails pattern) {
+        if (patternStructure(pattern) != null) return true;
         if (PseudoPatternDetails.isPseudo(pattern) || !hasFixedAssemblerResult(pattern)) return false;
         for (var input : pattern.getInputs()) {
             if (input.possibleInputs().length == 0) return false;
             for (var option : input.possibleInputs()) if (input.getRemainingKey(option.what()) != null) return false;
         }
         return true;
+    }
+
+    public @Nullable CraftingPatternStructure patternStructure(IPatternDetails pattern) {
+        if (!pattern.supportsStaticExecution()) return null;
+        if (patternStructures.containsKey(pattern)) return patternStructures.get(pattern);
+        CraftingPatternStructure result;
+        try {
+            if (this.memoCacheEnabled && this.temporaryProviders.isEmpty()) {
+                var cache = (CraftingPatternStructure.Cache) this.memoCache.asMap().computeIfAbsent(
+                    CraftingPatternStructure.CACHE_KEY, ignored -> new CraftingPatternStructure.Cache());
+                result = cache.get(pattern);
+            } else result = CraftingPatternStructure.capture(pattern);
+        } catch (ArithmeticException speculativeMetadataOverflow) { result = null; }
+        patternStructures.put(pattern, result);
+        return result;
     }
 
     public boolean hasStatefulReturns(IPatternDetails pattern) {
@@ -1109,8 +1128,14 @@ public class CraftingCalculation {
                 if (!this.running) {
                     AELog.craftingDebug("crafting job will now sleep");
 
-                    while (!this.running && !this.cancelled) {
-                        this.monitor.wait();
+                    long pauseStart = System.nanoTime();
+                    this.workerPauses++;
+                    try {
+                        while (!this.running && !this.cancelled) {
+                            this.monitor.wait();
+                        }
+                    } finally {
+                        this.workerPausedNanos += System.nanoTime() - pauseStart;
                     }
 
                     if (this.cancelled) {
@@ -1241,31 +1266,43 @@ public class CraftingCalculation {
             this.handlePausing();
 
             ICraftingPlan plan;
-            long computeStart = System.nanoTime();
+            long planningNanos;
+            long performanceLoggingNanos;
             try {
                 if (isPerformanceTrackingEnabled()) {
                     plan = timed("compute-plan", this::computePlan);
                 } else {
                     plan = computePlan();
                 }
+                if (plan instanceof CraftingPlan craftingPlan) {
+                    plan = timed("repair-plan", () -> repairPlan(craftingPlan));
+                } else {
+                    validateAmounts(plan);
+                }
             } finally {
-                // The performance listener buffers its events and writes them after this timing scope. Logging must not
-                // become part of the measured planning work, or a tiny graph appears slower than a large one.
-                finishPerformanceListener(System.nanoTime() - computeStart);
+                // Include the final repair in the summary, while keeping the actual log write outside it.
+                planningNanos = System.nanoTime() - calculationStart;
+                recordPerformanceStage("worker-paused", this.workerPausedNanos);
+                recordPerformanceCount("workerPauses", this.workerPauses);
+                long loggingStart = System.nanoTime();
+                finishPerformanceListener(planningNanos);
+                performanceLoggingNanos = System.nanoTime() - loggingStart;
             }
-            if (plan instanceof CraftingPlan craftingPlan) {
-                plan = repairPlan(craftingPlan);
-            } else validateAmounts(plan);
             this.logCraftingJob(plan);
             if (this.usedCraftingTreeTestPattern) {
                 long elapsedNanos = System.nanoTime() - calculationStart;
                 AELog.info(
                     "Crafting tree test completed output=%s requested=%d time=%d ms (%d us) "
+                        + "planning=%d us performanceLogging=%d us workerPaused=%d us pauses=%d "
                         + "treeDepth=%d treeNodeCount=%d patternNodeCount=%d maxRequestDepth=%d",
                     this.output,
                     this.requestedAmount,
                     TimeUnit.NANOSECONDS.toMillis(elapsedNanos),
                     TimeUnit.NANOSECONDS.toMicros(elapsedNanos),
+                    TimeUnit.NANOSECONDS.toMicros(planningNanos),
+                    TimeUnit.NANOSECONDS.toMicros(performanceLoggingNanos),
+                    TimeUnit.NANOSECONDS.toMicros(this.workerPausedNanos),
+                    this.workerPauses,
                     this.getTreeDepth(),
                     this.getTreeNodeCount(),
                     this.getPatternNodeCount(),
@@ -1321,7 +1358,8 @@ public class CraftingCalculation {
             if (plan.missingItems().isEmpty()) this.plansKnownToRun.add(plan);
         }
         if (!this.tryingAlternatives) {
-            var improved = CraftingPlanPruner.optimize(plan, this);
+            var pruningPlan = plan;
+            var improved = timed("prune-plan", () -> CraftingPlanPruner.optimize(pruningPlan, this));
             if (improved != plan) this.plansKnownToRun.add(improved);
             plan = improved;
         }
@@ -1340,16 +1378,16 @@ public class CraftingCalculation {
 
     /** Check final per-material totals too: separate producers may each fit while their combined output does not. */
     static void validateAmounts(ICraftingPlan plan) {
-        var required = KeyCounter.checked();
-        required.addAll(plan.usedItems());
-        required.addAll(plan.missingItems());
-        required.addAll(plan.emittedItems());
+        var required = new AEKey2LongMap.CheckedOpenHashMap();
+        plan.usedItems().forEach(required::addTo);
+        plan.missingItems().forEach(required::addTo);
+        plan.emittedItems().forEach(required::addTo);
         KeyAmounts.add(plan.finalOutput().what(), plan.finalOutput().amount(), plan.intermediateFinalOutputAmount());
-        var crafted = KeyCounter.checked();
+        if (plan instanceof CraftingPlan concrete && concrete.hasVerifiedOutputAmounts()) return;
+        var crafted = new AEKey2LongMap.CheckedOpenHashMap();
         plan.patternTimes().forEach((pattern, times) -> {
-            for (var output : pattern.getOutputs()) {
-                crafted.add(output.what(), KeyAmounts.multiply(output.what(), output.amount(), times));
-            }
+            CollectionLoops.forEach(pattern.getOutputs(), output ->
+                crafted.addTo(output.what(), KeyAmounts.multiply(output.what(), output.amount(), times)));
         });
     }
 
@@ -2072,7 +2110,13 @@ public class CraftingCalculation {
                     recordLocalReplan();
                     continue;
                 }
-                var deficits = CraftingCpuReplay.materialDeficits(plan);
+                // planGraphOnce proves exact native acyclic plans, including their single-output resource flow.
+                // Local transactions, secondary outputs and cycles still require the full material ledger.
+                if (this.plansKnownToRun.contains(plan)) {
+                    recordPerformanceCount("materialDeficitProofReused", 1);
+                    return plan;
+                }
+                var deficits = timed("verify-material-deficits", () -> CraftingCpuReplay.materialDeficits(plan));
                 if (deficits == null || deficits.isEmpty()) return plan;
                 boolean changed = false;
                 for (var deficit : deficits) {
@@ -2138,15 +2182,18 @@ public class CraftingCalculation {
 
         var propagation = new DemandPropagation(this);
         var planningInventory = new ChildCraftingSimulationState(this.networkInv);
+        var compiled = graph.compiled();
+        var indexed = compiled == null ? null : compiled.newAttempt(this, planningInventory);
         timed("propagateDemand", () -> {
-            propagation.propagate(graph, planningInventory);
+            if (indexed == null) propagation.propagate(graph, planningInventory);
+            else indexed.propagate();
             return null;
         });
         boolean hasLocalComponents = false;
         boolean hasLocalUnits = false;
-        long localUnits = CollectionLoops.count(graph.getAllNodes(), CraftingGraphNode::isLocalUnit);
+        long localUnits = indexed == null ? CollectionLoops.count(graph.getAllNodes(), CraftingGraphNode::isLocalUnit) : 0;
         var componentRequests = new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<List<Long>>();
-        for (int round = 0; round < MAX_GRAPH_REPLANS; round++) {
+        for (int round = 0; indexed == null && round < MAX_GRAPH_REPLANS; round++) {
             boolean discovered = false;
             var changedBoundaries = new it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap<CraftingGraphNode, KeyCounter>();
             if (topology.isCondensed()) for (var component : topology.getComponents()) {
@@ -2218,11 +2265,13 @@ public class CraftingCalculation {
 
         var craftingInventory = new ChildCraftingSimulationState(this.networkInv);
         var executor = new GraphExecutor(this, graph);
-        var displayBuilder = timed("applyGraph", () -> executor.applyGraph(craftingInventory));
+        var displayBuilder = timed("applyGraph", () -> indexed == null ? executor.applyGraph(craftingInventory) : indexed.apply(graph, craftingInventory));
+        if (indexed != null) recordPerformanceCount("compiledGraph", 1);
+        boolean exactIndexedOutputs = indexed != null && indexed.verifiesOutputAmounts(craftingInventory.getCrafts());
 
         // Producers applied later can supply a byproduct consumed earlier. Reconcile the final ledger;
         // executable CPU replay below still requires a real bootstrap seed for any resulting resource cycle.
-        for (var entry : this.missing) {
+        if (!exactIndexedOutputs) for (var entry : this.missing) {
             if (entry.getLongValue() <= 0 || entry.getKey().equals(this.output)) continue;
             if (this.recursiveMissingSeeds.get(entry.getKey()) > 0) continue;
             boolean assemblerInput = false;
@@ -2240,17 +2289,20 @@ public class CraftingCalculation {
         }
         this.missing.removeZeros();
 
-        applyRecursiveIngredientReserve(craftingInventory);
-        clearResolvedRecursiveMissingItems(craftingInventory);
-        addRecursiveMissingSeedsToPlan();
+        if (!exactIndexedOutputs) {
+            applyRecursiveIngredientReserve(craftingInventory);
+            clearResolvedRecursiveMissingItems(craftingInventory);
+            addRecursiveMissingSeedsToPlan();
+        }
         craftingInventory.addBytes((double) graph.getNodeCount() * 8);
         this.attemptMetrics.recordGraphCalculation(System.nanoTime() - graphCalculationStart);
 
         var plan = CraftingSimulationState.buildCraftingPlan(
             craftingInventory, this, productionAmount, displayBuilder);
+        if (exactIndexedOutputs) plan.recordIndexedOutputAmounts(indexed);
         // The graph proves balance for native acyclic plans. Assembler callbacks can still reject their fixed inputs.
         if (!topology.isCondensed() && !hasLocalUnits && !hasLocalComponents
-            && CraftingCpuReplay.validatesNativeRecipes(plan, this)) {
+            && (exactIndexedOutputs || CraftingCpuReplay.validatesNativeRecipes(plan, this))) {
             this.plansKnownToRun.add(plan);
         }
         return plan;
@@ -3092,14 +3144,7 @@ public class CraftingCalculation {
             return tree.hasMultiplePaths();
         }
         var graph = this.graph;
-        if (graph != null) {
-            for (var node : graph.getAllNodes()) {
-                if (node.getPatternCandidates().size() > 1) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return graph != null && graph.hasMultiplePaths();
     }
 
     int getTreeDepth() {
@@ -3121,16 +3166,8 @@ public class CraftingCalculation {
         if (tree != null) {
             return tree.getPatternNodeCount();
         }
-        long result = 0;
         var graph = this.graph;
-        if (graph != null) {
-            for (var node : graph.getAllNodes()) {
-                if (node.getPattern() != null) {
-                    result++;
-                }
-            }
-        }
-        return result;
+        return graph == null ? 0 : graph.getPatternNodeCount();
     }
 
     int getMaxRequestDepth() {

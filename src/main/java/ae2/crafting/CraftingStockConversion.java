@@ -7,6 +7,7 @@ import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.jetbrains.annotations.Nullable;
 
 import java.math.BigInteger;
@@ -59,6 +60,11 @@ final class CraftingStockConversion {
 
     private static @Nullable CraftingPlan tryPlan(CraftingPlan plan, CraftingCalculation calculation, boolean partial)
         throws InterruptedException {
+        return calculation.timed("stock-conversion", () -> findPlan(plan, calculation, partial));
+    }
+
+    private static @Nullable CraftingPlan findPlan(CraftingPlan plan, CraftingCalculation calculation, boolean partial)
+        throws InterruptedException {
         if (!plan.emittedItems().isEmpty()) return null;
         var search = new CraftingStockConversion(plan, calculation);
         search.allowPartial = partial;
@@ -73,8 +79,8 @@ final class CraftingStockConversion {
 
     private boolean prepare() throws InterruptedException {
         var pending = new ArrayDeque<AEKey>();
-        var visited = new HashSet<AEKey>();
-        var patterns = new HashSet<IPatternDetails>();
+        var visited = new ObjectOpenHashSet<AEKey>();
+        var patterns = new ObjectOpenHashSet<IPatternDetails>();
         var target = this.original.finalOutput().what();
         index(target);
         pending.add(target);
@@ -119,8 +125,20 @@ final class CraftingStockConversion {
         return true;
     }
 
-    private static @Nullable Recipe readRecipe(IPatternDetails pattern, AEKey target) {
+    private @Nullable Recipe readRecipe(IPatternDetails pattern, AEKey target) {
         if (pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)) return null;
+        var structure = this.calculation.patternStructure(pattern);
+        if (structure != null) {
+            if (!structure.nonGrowing || structure.inputs.isEmpty() || structure.produced.isEmpty() || structure.consumes(target)) return null;
+            var keys = new ObjectOpenHashSet<AEKey>(); keys.add(target);
+            structure.inputs.forEach((key, amount) -> keys.add(key));
+            structure.produced.forEach((key, amount) -> keys.add(key));
+            return keys.size() > MAX_KEYS ? null : new Recipe(pattern, structure.inputs, structure.produced);
+        }
+        // Omit an oversized candidate before building its full variant ledger. Omitted recipes make
+        // the search incomplete; they must never turn search exhaustion into a shortage proof.
+        var keys = new ObjectOpenHashSet<AEKey>();
+        keys.add(target);
         var inputs = KeyCounter.checked();
         var outputs = KeyCounter.checked();
         for (var input : pattern.getInputs()) {
@@ -131,10 +149,15 @@ final class CraftingStockConversion {
             // The final request is new production, never an extraction of stored output.
             // Cycles consuming the requested output keep using the general recursive planner.
             if (stack.what().equals(target)) return null;
+            if (keys.add(stack.what()) && keys.size() > MAX_KEYS) return null;
             inputs.add(stack.what(), KeyAmounts.multiply(stack.what(), stack.amount(), input.getMultiplier()));
         }
-        for (var output : pattern.getOutputs()) {
+        var outputStacks = ae2.util.CollectionLoops.copy(pattern.getOutputs());
+        Object[] outputElements = outputStacks.elements();
+        for (int i = 0, size = outputStacks.size(); i < size; i++) {
+            var output = (ae2.api.stacks.GenericStack) outputElements[i];
             if (output.amount() <= 0) return null;
+            if (keys.add(output.what()) && keys.size() > MAX_KEYS) return null;
             outputs.add(output.what(), output.amount());
         }
         if (inputs.isEmpty() || outputs.isEmpty() || total(outputs).compareTo(total(inputs)) > 0) return null;

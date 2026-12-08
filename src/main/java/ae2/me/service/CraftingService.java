@@ -500,10 +500,13 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         if (this.graphCacheRevision != currentRevision) {
             return;
         }
-        for (var definition : graph.getPatternDefinitions()) {
-            if (!this.craftingProviders.isKnownPattern(definition)) {
-                return;
+        if (!graph.hasVerifiedPatternDefinitions(this, currentRevision)) {
+            for (var definition : graph.getPatternDefinitions()) {
+                if (!this.craftingProviders.isKnownPattern(definition)) return;
             }
+            // Providers may have changed while their definitions were being checked.
+            if (this.craftingProviders.getRevision() != currentRevision || this.graphCacheRevision != currentRevision) return;
+            graph.recordVerifiedPatternDefinitions(this, currentRevision);
         }
         graph.setCacheRevision(currentRevision);
         this.graphCache.put(output, graph);

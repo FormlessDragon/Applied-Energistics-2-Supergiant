@@ -12,7 +12,9 @@ import net.minecraft.nbt.NBTTagList;
 import net.minecraftforge.common.util.Constants;
 
 import java.util.ArrayDeque;
+import java.util.AbstractList;
 import java.util.List;
+import java.util.RandomAccess;
 import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 
@@ -31,7 +33,7 @@ public final class CraftingDispatchOrder {
 
     public record Batch(List<Step> steps, long repetitions, boolean ordered) {
         public Batch {
-            steps = List.copyOf(steps);
+            if (!(steps instanceof PackedSteps)) steps = List.copyOf(steps);
             if (steps.isEmpty() || repetitions <= 0) throw new IllegalArgumentException("Invalid dispatch batch");
             if (!ordered) {
                 var patterns = new ObjectOpenHashSet<IPatternDetails>();
@@ -39,6 +41,21 @@ public final class CraftingDispatchOrder {
                     if (!patterns.add(steps.get(i).pattern())) throw new IllegalArgumentException("Duplicate unordered dispatch task");
                 }
             }
+        }
+    }
+
+    /** Owned integer-coded step storage. No mutable arrays or collections escape to callers. */
+    static final class PackedSteps extends AbstractList<Step> implements RandomAccess {
+        private final Step[] table;
+        private final int[] indices;
+        private final int offset, size;
+        PackedSteps(Step[] table, int[] indices, int start, int end) {
+            this.table = table; this.indices = indices; offset = start; size = end - start;
+        }
+        @Override public int size() { return size; }
+        @Override public Step get(int index) {
+            java.util.Objects.checkIndex(index, size);
+            return table[indices[offset + index]];
         }
     }
 
@@ -140,7 +157,7 @@ public final class CraftingDispatchOrder {
 
     private static long[] stepCounts(List<Step> steps) {
         var counts = new long[steps.size()];
-        // Batch copies its steps into the JDK's immutable, random-access list.
+        // Batch owns an immutable random-access list, including compressed certificate views.
         for (int i = 0; i < counts.length; i++) counts[i] = steps.get(i).crafts();
         return counts;
     }

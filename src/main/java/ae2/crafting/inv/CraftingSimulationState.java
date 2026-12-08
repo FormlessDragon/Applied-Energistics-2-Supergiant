@@ -264,8 +264,17 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     @Override
     public void addCrafting(IPatternDetails details, long crafts) {
         if (crafts == 0) return;
-        this.crafts.put(details, KeyAmounts.add(details.getPrimaryOutput().what(), this.crafts.getLong(details), crafts));
+        var output = details.getPrimaryOutput().what();
+        long previous = this.crafts.addTo(details, crafts);
+        try {
+            KeyAmounts.add(output, previous, crafts);
+        } catch (ArithmeticException overflow) {
+            this.crafts.put(details, previous);
+            throw overflow;
+        }
     }
+
+    public void prepareCraftingCapacity(int expected) { this.crafts.ensureCapacity(expected); }
 
     public long getOriginalAmount(AEKey what) {
         cacheFuzzy(what);
@@ -308,6 +317,17 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     public long getAvailableAmount(AEKey what) {
         cacheFuzzy(what);
         return LongMath.saturatedAdd(this.modifiableCache.get(what), this.boundaryItems.get(what));
+    }
+
+    /** Commits one exact-array ledger, including its minimum stock requirement, to this simulation. */
+    public void applyIndexedResult(AEKey key, long initial, long remaining, long required) {
+        cacheFuzzy(key);
+        if (initial < 0 || remaining < 0 || required < 0 || required > initial
+            || boundaryItems.get(key) != 0 || modifiableCache.get(key) != initial)
+            throw new IllegalStateException("Indexed inventory does not match its source");
+        // Intermediate items produced and fully consumed inside the numeric ledger need no variant-map entry.
+        if (remaining != initial) modifiableCache.set(key, remaining);
+        updateRequiredExtract(key, KeyAmounts.add(key, unmodifiedCache.get(key) - initial, required));
     }
 
     public long getAvailableNonProducedAmount(AEKey what) {

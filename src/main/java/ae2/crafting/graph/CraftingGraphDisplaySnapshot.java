@@ -143,20 +143,32 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
                 var node = allNodes.get(i);
                 planningAmounts[i * 2] = node.getDemandAmount();
                 planningAmounts[i * 2 + 1] = node.getCraftTimes();
-                var inputs = node.getInputs();
-                for (int j = 0, jLimit = inputs.size(); j < jLimit; j++) {
-                    var edge = inputs.get(j);
-                    if (edge.cycleCut() || edge.seedRequired() != 0 || edge.seedAllocated() != 0
-                        || edge.seedMissing() != 0 || edge.reserveDemand() != 0) {
-                        if (edgePlanning == null) edgePlanning = new Reference2ObjectOpenHashMap<>(4);
-                        edgePlanning.put(edge, new EdgePlanning(edge.cycleCut(), edge.seedRequired(),
-                            edge.seedAllocated(), edge.seedMissing(), edge.reserveDemand()));
+                // Seed/cut mutations mark their owner. Ordinary input lists need no second traversal.
+                if (node.hasEdgePlanning()) {
+                    var inputs = node.getInputs();
+                    for (int e = 0, edges = inputs.size(); e < edges; e++) {
+                        var edge = inputs.get(e);
+                        if (edge.cycleCut() || edge.seedRequired() != 0 || edge.seedAllocated() != 0
+                            || edge.seedMissing() != 0 || edge.reserveDemand() != 0) {
+                            if (edgePlanning == null) edgePlanning = new Reference2ObjectOpenHashMap<>(4);
+                            edgePlanning.put(edge, new EdgePlanning(edge.cycleCut(), edge.seedRequired(),
+                                edge.seedAllocated(), edge.seedMissing(), edge.reserveDemand()));
+                        }
                     }
                 }
             }
             remainingOutput = null;
             remainingPrimaryOutput = null;
             this.buildRequestedAmount = requestedAmount;
+        }
+
+        /** Takes ownership of a sealed numeric attempt; the compiled DAG has no mutable edge decisions. */
+        void sealIndexed(long requestedAmount, long[] amounts) {
+            if (requestedAmount <= 0 || planningAmounts != null || topology.isCondensed() || amounts.length != allNodes.size() * 2)
+                throw new IllegalStateException("Invalid indexed display attempt");
+            planningAmounts = amounts;
+            remainingOutput = null; remainingPrimaryOutput = null;
+            buildRequestedAmount = requestedAmount;
         }
 
         void recordLocalDisplay(CraftingGraphNode node, LocalDisplayFragment display) {

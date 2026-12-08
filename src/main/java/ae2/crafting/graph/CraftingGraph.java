@@ -8,7 +8,6 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
@@ -22,11 +21,13 @@ import java.util.Objects;
 
 public class CraftingGraph {
     private final Object2ObjectMap<NodeKey, CraftingGraphNode> nodes = new Object2ObjectOpenHashMap<>();
-    private final ObjectList<CraftingGraphNode> nodesInCreationOrder = new ObjectArrayList<>();
+    private final ObjectArrayList<CraftingGraphNode> nodesInCreationOrder = new ObjectArrayList<>();
     private final List<CraftingGraphNode> allNodes = ObjectLists.unmodifiable(nodesInCreationOrder);
     private final ObjectOpenHashSet<AEKey> cyclicKeys = new ObjectOpenHashSet<>();
     private CraftingGraphNode rootNode;
     private CraftingGraphTopology topology;
+    private CompiledCraftingGraph compiled;
+    private boolean compilationChecked;
     private final Int2ObjectMap<LocalComponentPlan> localComponentPlans = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<SccPlan> sccPlans = new Int2ObjectOpenHashMap<>();
     private final Reference2ObjectMap<CraftingGraphNode, LocalPatternPlan> localUnitPlans =
@@ -35,6 +36,10 @@ public class CraftingGraph {
     private boolean requiresLegacyFallback;
     private boolean hasRecursion;
     private boolean hasAlternatives;
+    private int patternNodeCount;
+    private boolean multiplePaths;
+    private Object verifiedDefinitionsOwner;
+    private long verifiedDefinitionsRevision;
     private long cacheRevision = Long.MIN_VALUE;
     private final ObjectOpenHashSet<AEKey> fuzzyKeys = new ObjectOpenHashSet<>();
     private ObjectSet<AEKey> snapshotKeys;
@@ -67,7 +72,11 @@ public class CraftingGraph {
         node.assignOrdinal(nodesInCreationOrder.size());
         nodes.put(key, node);
         nodesInCreationOrder.add(node);
+        if (node.getPattern() != null) patternNodeCount++;
+        if (node.getPatternCandidates().size() > 1) multiplePaths = true;
         topology = null;
+        compiled = null;
+        compilationChecked = false;
         cyclicKeys.clear();
         nodeByWhat = null;
     }
@@ -80,18 +89,31 @@ public class CraftingGraph {
         return nodes.size();
     }
 
+    public int getPatternNodeCount() { return patternNodeCount; }
+
+    public boolean hasMultiplePaths() { return multiplePaths; }
+
     public void invalidateTopology() {
         topology = null;
+        compiled = null;
+        compilationChecked = false;
         cyclicKeys.clear();
         nodeByWhat = null;
     }
 
     public int getEdgeCount() {
+        if (topology != null) return topology.edgeCount();
         int count = 0;
-        for (var node : nodesInCreationOrder) {
-            count += node.getInputs().size();
+        Object[] elements = nodesInCreationOrder.elements();
+        for (int i = 0, size = nodesInCreationOrder.size(); i < size; i++) {
+            count += ((CraftingGraphNode) elements[i]).getInputs().size();
         }
         return count;
+    }
+
+    public @Nullable CompiledCraftingGraph compiled() {
+        if (!compilationChecked) { compiled = CompiledCraftingGraph.compile(this); compilationChecked = true; }
+        return compiled;
     }
 
     @Nullable
@@ -100,6 +122,8 @@ public class CraftingGraph {
     }
 
     public void setRootNode(CraftingGraphNode rootNode) {
+        compiled = null;
+        compilationChecked = false;
         this.rootNode = rootNode;
     }
 
@@ -170,6 +194,8 @@ public class CraftingGraph {
      * Marks that a key has more patterns than the one the graph was built with.
      */
     public void markAlternatives() {
+        compiled = null;
+        compilationChecked = false;
         this.hasAlternatives = true;
     }
 
@@ -183,7 +209,17 @@ public class CraftingGraph {
      * structure must not be cached for reuse by a later calculation that does not supply them.
      */
     public void recordPatternDefinition(AEItemKey definition) {
-        this.patternDefinitions.add(definition);
+        if (this.patternDefinitions.add(definition)) this.verifiedDefinitionsOwner = null;
+    }
+
+    /** Registration is reusable only in the same service, at the same provider revision and definition set. */
+    public boolean hasVerifiedPatternDefinitions(Object owner, long revision) {
+        return verifiedDefinitionsOwner == owner && verifiedDefinitionsRevision == revision;
+    }
+
+    public void recordVerifiedPatternDefinitions(Object owner, long revision) {
+        verifiedDefinitionsOwner = owner;
+        verifiedDefinitionsRevision = revision;
     }
 
     /**
@@ -290,7 +326,9 @@ public class CraftingGraph {
      * and creation order are structural and kept; every mutable demand/seed/component marker is cleared.
      */
     public void resetForReuse() {
-        for (var node : nodesInCreationOrder) {
+        Object[] elements = nodesInCreationOrder.elements();
+        for (int i = 0, size = nodesInCreationOrder.size(); i < size; i++) {
+            var node = (CraftingGraphNode) elements[i];
             node.resetPlanningAmounts();
             node.setLocalComponentId(-1);
             node.clearPlannedBoundaryDemands();

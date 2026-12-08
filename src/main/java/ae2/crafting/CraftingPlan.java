@@ -27,6 +27,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
 import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
+import ae2.crafting.graph.CompiledCraftingGraph;
 import ae2.integration.data.LiteCraftTreeNode;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
@@ -59,6 +60,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     private @Nullable KeyCounter requiredItems;
     private KeyCounter recursiveReserveTargets;
     private List<CraftingDispatchOrder.Batch> dispatchOrder = List.of();
+    private @Nullable CompiledCraftingGraph.Attempt indexedOutputAmounts;
 
     public CraftingPlan(GenericStack finalOutput, long bytes, boolean simulation, boolean multiplePaths,
                         KeyCounter usedItems, KeyCounter emittedItems, KeyCounter missingItems,
@@ -88,8 +90,19 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         this.requiredItems = required;
     }
 
+    void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt attempt) { this.indexedOutputAmounts = attempt; }
+
+    boolean hasVerifiedOutputAmounts() {
+        return indexedOutputAmounts != null && indexedOutputAmounts.verifiesOutputAmounts(patternTimes);
+    }
+
     void recordDispatchOrder(List<CraftingDispatchOrder.Batch> order) {
         this.dispatchOrder = List.copyOf(order);
+    }
+
+    // Only the bounded execution-proof cache supplies this immutable, array-owning view.
+    void recordCachedDispatchOrder(CraftingExecutionCache.EncodedOrder order) {
+        this.dispatchOrder = order;
     }
 
     public List<CraftingDispatchOrder.Batch> dispatchOrder() {

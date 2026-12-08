@@ -31,6 +31,28 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
     private record Delivery(AEKey key, long amount) { }
 
     @Test
+    void resourceWakeupsCrossBitmapWordsAndPreserveLongCirculatingSeeds() throws Exception {
+        for (int length : new int[]{63, 64, 65, 129}) {
+            var net = new CraftingTestNetwork();
+            var counts = new Object2LongOpenHashMap<IPatternDetails>();
+            long crafts = 101;
+            for (int i = length - 1; i >= 0; i--) {
+                var p = net.pattern("relay-" + i, of("seed-" + i, 1),
+                    i == length - 1 ? of("seed-0", 1, "result", 1) : of("seed-" + (i + 1), 1));
+                p.staticExecution = true; counts.put(p, crafts);
+            }
+            var used = KeyCounter.checked(); used.add(key("seed-0"), 1);
+            var calculation = net.calculation(key("result"), crafts);
+            var plan = new CraftingPlan(new GenericStack(key("result"), crafts), 0, false, false,
+                used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, null, List.of(), null,
+                new CraftingAttemptMetrics(), calculation);
+            assertTrue(CraftingCpuReplay.runs(plan, calculation));
+            assertNull(CraftingTestNetwork.replay(plan));
+            assertNotNull(CraftingOrderReplay.requiredStock(plan, plan.dispatchOrder(), calculation));
+        }
+    }
+
+    @Test
     void secondaryOutputCyclesAndSharedCatalystsExecuteWithDelayedReturnsAndReloads() throws Exception {
         var random = new Random(631);
         for (int trial = 0; trial < 80; trial++) {
@@ -72,6 +94,12 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
             assertNotNull(CraftingOrderReplay.requiredStock(plan, plan.dispatchOrder(), calculation));
             assertNull(CraftingTestNetwork.replay(plan));
             if (trial < 8) {
+                var cache = new CraftingExecutionCache();
+                var originalOrder = plan.dispatchOrder();
+                cache.remember(plan, calculation);
+                assertTrue(cache.apply(plan, calculation));
+                assertNotSame(originalOrder, plan.dispatchOrder());
+                assertNotNull(CraftingOrderReplay.requiredStock(plan, plan.dispatchOrder(), calculation));
                 var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
                 used.forEach(cpu::stock);
                 var pending = new ObjectArrayList<Delivery>();

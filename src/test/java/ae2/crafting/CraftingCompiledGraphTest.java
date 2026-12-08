@@ -1,0 +1,174 @@
+package ae2.crafting;
+
+import ae2.api.stacks.GenericStack;
+import ae2.core.AEConfig;
+import ae2.crafting.graph.DemandPropagation;
+import ae2.crafting.graph.GraphBuilder;
+import ae2.crafting.graph.GraphExecutor;
+import ae2.crafting.inv.ChildCraftingSimulationState;
+import ae2.crafting.inv.CraftingSimulationState;
+import ae2.crafting.inv.NetworkCraftingSimulationState;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.Random;
+
+import static ae2.crafting.CraftingTestNetwork.key;
+import static ae2.crafting.CraftingTestNetwork.of;
+import static org.junit.jupiter.api.Assertions.*;
+
+class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
+    private int interval;
+    @BeforeEach void uninterrupted() { interval = AEConfig.CRAFTING.craftingCalculationPausingInterval; AEConfig.CRAFTING.craftingCalculationPausingInterval = Integer.MAX_VALUE; }
+    @AfterEach void restore() { AEConfig.CRAFTING.craftingCalculationPausingInterval = interval; }
+
+    @Test
+    void indexedDagMatchesTheInventoryExecutorForStockShortagesDuplicatesAndDeferredDisplay() throws Exception {
+        var random = new Random(7735);
+        for (int trial = 0; trial < 120; trial++) {
+            var net = new CraftingTestNetwork();
+            int size = 8 + random.nextInt(32);
+            for (int i = 0; i < size; i++) {
+                var inputs = new ObjectArrayList<Object>();
+                for (int slot = 0, count = 1 + random.nextInt(4); slot < count; slot++) {
+                    inputs.add(i == 0 || random.nextInt(4) == 0 ? "raw" : "part-" + random.nextInt(i));
+                    inputs.add(1 + random.nextInt(3));
+                }
+                net.pattern("recipe-" + i, inputs.toArray(), of("part-" + i, 1 + random.nextInt(4)));
+                net.store("part-" + i, random.nextInt(12));
+            }
+            net.store("raw", random.nextInt(80));
+            var output = key("part-" + (size - 1)); long amount = 1 + random.nextInt(15);
+            var classicCalculation = net.calculation(output, amount);
+            var indexedCalculation = net.calculation(output, amount);
+            var classicGraph = new GraphBuilder(classicCalculation).buildGraph(output, amount);
+            var graph = new GraphBuilder(indexedCalculation).buildGraph(output, amount);
+            var compiled = graph.compiled(); assertNotNull(compiled);
+            var classicParent = new NetworkCraftingSimulationState(net.stock);
+            var indexedParent = new NetworkCraftingSimulationState(net.stock);
+            new DemandPropagation(classicCalculation).propagate(classicGraph, new ChildCraftingSimulationState(classicParent));
+            var attempt = compiled.newAttempt(indexedCalculation, new ChildCraftingSimulationState(indexedParent));
+            attempt.propagate();
+            var classicInventory = new ChildCraftingSimulationState(classicParent);
+            var indexedInventory = new ChildCraftingSimulationState(indexedParent);
+            var oldDisplay = new GraphExecutor(classicCalculation, classicGraph).applyGraph(classicInventory);
+            var newDisplay = attempt.apply(graph, indexedInventory);
+            var classic = CraftingSimulationState.buildCraftingPlan(classicInventory, classicCalculation, amount);
+            var indexed = CraftingSimulationState.buildCraftingPlan(indexedInventory, indexedCalculation, amount);
+            indexed.recordIndexedOutputAmounts(attempt);
+            assertTrue(indexed.hasVerifiedOutputAmounts());
+            CraftingCalculation.validateAmounts(indexed);
+            assertEquals(classic.patternTimes(), indexed.patternTimes(), "trial=" + trial);
+            assertEquals(amounts(classic.usedItems()), amounts(indexed.usedItems()), "trial=" + trial);
+            assertEquals(amounts(classic.missingItems()), amounts(indexed.missingItems()), "trial=" + trial);
+            assertEquals(CraftingTestNetwork.names(classicInventory.getInventoryDelta()), CraftingTestNetwork.names(indexedInventory.getInventoryDelta()));
+            assertEquals(classicInventory.getBytes(), indexedInventory.getBytes());
+            var planned = (CraftingPlan) net.plan(output, amount);
+            assertEquals(classic.patternTimes(), planned.patternTimes(), "full planner trial=" + trial);
+            assertEquals(amounts(classic.usedItems()), amounts(planned.usedItems()), "full planner trial=" + trial);
+            assertEquals(amounts(classic.missingItems()), amounts(planned.missingItems()), "full planner trial=" + trial);
+            assertTrue(planned.hasVerifiedOutputAmounts());
+            assertNull(CraftingTestNetwork.replay(planned));
+            var expectedDisplay = oldDisplay.build();
+            assertEquals(expectedDisplay, newDisplay.build(), "trial=" + trial);
+            graph.resetForReuse(); graph.getRootNode().setDemandAmount(amount + 5);
+            var next = compiled.newAttempt(indexedCalculation, new ChildCraftingSimulationState(indexedParent));
+            next.propagate();
+            assertEquals(expectedDisplay, newDisplay.build(), "reuse must not mutate an earlier attempt");
+            assertThrows(IllegalStateException.class, attempt::propagate);
+        }
+    }
+
+    @Test
+    void structuralProgramIsInvalidatedWhenTheGraphChanges() throws Exception {
+        var net = new CraftingTestNetwork(); net.pattern("first", of("raw", 1), of("result", 1));
+        var graph = new GraphBuilder(net.calculation(key("result"), 1)).buildGraph(key("result"), 1);
+        var compiled = graph.compiled(); assertNotNull(compiled); assertSame(compiled, graph.compiled());
+        graph.invalidateTopology(); assertNotSame(compiled, graph.compiled());
+    }
+
+    @Test
+    void outputProofRejectsChangedCountsShapesAndRepairedPlansAndStillChecksSupplyOverflow() throws Exception {
+        var net = new CraftingTestNetwork();
+        var pattern = net.pattern("root", of("raw", 1), of("result", 2));
+        var calculation = net.calculation(key("result"), 2);
+        var graph = new GraphBuilder(calculation).buildGraph(key("result"), 2);
+        var inventory = new ChildCraftingSimulationState(new NetworkCraftingSimulationState(net.stock));
+        var attempt = graph.compiled().newAttempt(calculation, inventory);
+        assertFalse(attempt.verifiesOutputAmounts(inventory.getCrafts()));
+        attempt.propagate();
+        var display = attempt.apply(graph, inventory);
+        var plan = CraftingSimulationState.buildCraftingPlan(inventory, calculation, 2, display);
+        plan.recordIndexedOutputAmounts(attempt);
+        assertTrue(plan.hasVerifiedOutputAmounts());
+        assertDoesNotThrow(() -> CraftingCalculation.validateAmounts(plan));
+
+        var differentPattern = net.pattern("replacement", of("raw", 1), of("result", 2));
+        var changedCounts = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<ae2.api.crafting.IPatternDetails>();
+        changedCounts.defaultReturnValue(1);
+        changedCounts.put(differentPattern, 1);
+        assertFalse(attempt.verifiesOutputAmounts(changedCounts), "equal quantities must not hide a different recipe instance");
+
+        plan.patternTimes().put(pattern, Long.MAX_VALUE);
+        assertFalse(plan.hasVerifiedOutputAmounts());
+        assertThrows(ae2.api.stacks.AmountOverflowException.class, () -> CraftingCalculation.validateAmounts(plan));
+        plan.patternTimes().put(pattern, 1);
+        pattern.getOutputs().add(new GenericStack(key("byproduct"), 1));
+        assertFalse(plan.hasVerifiedOutputAmounts());
+        pattern.getOutputs().removeLast();
+        pattern.getOutputs().set(0, new GenericStack(key("result"), 3));
+        assertFalse(plan.hasVerifiedOutputAmounts());
+        pattern.getOutputs().set(0, new GenericStack(key("result"), 2));
+        assertTrue(plan.hasVerifiedOutputAmounts());
+
+        var repaired = plan.withContents(plan.usedItems(), plan.emittedItems(), plan.missingItems(), plan.patternTimes(), calculation);
+        assertFalse(repaired.hasVerifiedOutputAmounts(), "a new plan must not inherit the earlier validation marker");
+        plan.usedItems().add(key("raw"), Long.MAX_VALUE);
+        assertThrows(ae2.api.stacks.AmountOverflowException.class, () -> CraftingCalculation.validateAmounts(plan));
+    }
+
+    @Test
+    void aRejectedCountIncrementLeavesTheSimulationUnchanged() {
+        var net = new CraftingTestNetwork();
+        var pattern = net.pattern("root", of("raw", 1), of("result", 1));
+        var inventory = new ChildCraftingSimulationState(new NetworkCraftingSimulationState(net.stock));
+        inventory.addCrafting(pattern, Long.MAX_VALUE);
+        assertThrows(ae2.api.stacks.AmountOverflowException.class, () -> inventory.addCrafting(pattern, 1));
+        assertEquals(Long.MAX_VALUE, inventory.getCrafts().getLong(pattern));
+    }
+
+    @Test
+    void graphStatisticsRemainExactAfterReuseAndNewNodes() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.pattern("first", of("raw", 1), of("a", 1));
+        net.pattern("root", of("a", 2), of("result", 1));
+        var graph = new GraphBuilder(net.calculation(key("result"), 1)).buildGraph(key("result"), 1);
+        assertEquals(2, graph.getPatternNodeCount());
+        assertFalse(graph.hasMultiplePaths());
+        graph.resetForReuse();
+        assertEquals(2, graph.getPatternNodeCount());
+        var other = net.pattern("other", of("raw", 2), of("result", 1));
+        var node = new ae2.crafting.graph.CraftingGraphNode(key("extra"), other,
+            java.util.List.of(other, graph.getRootNode().getPattern()), other.getOutputs(), 1, true, false);
+        var nodeKey = new ae2.crafting.graph.CraftingGraph.NodeKey(node.getWhat(), other);
+        graph.putNode(nodeKey, node); graph.putNode(nodeKey, node);
+        assertEquals(3, graph.getPatternNodeCount());
+        assertTrue(graph.hasMultiplePaths());
+    }
+
+    @Test
+    void immutableMetadataIsSharedButChangedInstancesAndOpaquePatternsAreNotTrusted() {
+        var net = new CraftingTestNetwork();
+        var p = net.pattern("static", of("raw", 2), of("result", 1));
+        var cache = new CraftingPatternStructure.Cache();
+        assertNull(cache.get(p));
+        p.staticExecution = true;
+        var structure = cache.get(p); assertNotNull(structure); assertSame(structure, cache.get(p));
+        p.getOutputs().set(0, new GenericStack(key("result"), 3));
+        var changed = cache.get(p); assertNotSame(structure, changed); assertFalse(changed.nonGrowing);
+        assertEquals(2, changed.inputs.get(key("raw"))); assertEquals(3, changed.produced.get(key("result")));
+        p.staticExecution = false; assertNull(cache.get(p));
+    }
+}

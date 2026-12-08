@@ -30,7 +30,7 @@ final class CraftingExecutionCache {
         for (int i = 0, size = proofs.size(); i < size; i++) {
             var proof = (Proof) elements[i];
             if (!proof.matches(plan, calculation) || !proof.suppliedBy(plan)) continue;
-            plan.recordDispatchOrder(proof.order.decode());
+            plan.recordCachedDispatchOrder(proof.order);
             // A required-items result belongs to this proof, never a mutable counter borrowed from another plan.
             var required = KeyCounter.checked();
             proof.required.forEachEntry(required::add);
@@ -157,11 +157,12 @@ final class CraftingExecutionCache {
         }
     }
 
-    private static final class EncodedOrder {
+    static final class EncodedOrder extends java.util.AbstractList<CraftingDispatchOrder.Batch> implements java.util.RandomAccess {
         private final CraftingDispatchOrder.Step[] table;
         private final int[] steps, offsets;
         private final long[] repetitions;
         private final boolean[] ordered;
+        private final CraftingDispatchOrder.Batch[] batches;
         EncodedOrder(List<CraftingDispatchOrder.Batch> order, CraftingCalculation calculation) throws InterruptedException {
             int batches = order.size(); offsets = new int[batches + 1]; repetitions = new long[batches]; ordered = new boolean[batches];
             var indices = new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<CraftingDispatchOrder.Step>();
@@ -178,17 +179,16 @@ final class CraftingExecutionCache {
                 }
             }
             offsets[batches] = encoded.size(); steps = encoded.toIntArray(); table = unique.toArray(CraftingDispatchOrder.Step[]::new);
-        }
-        long bytes() { return 128L + 64L * table.length + 4L * steps.length + 4L * offsets.length + 8L * repetitions.length; }
-        List<CraftingDispatchOrder.Batch> decode() {
-            var order = new ObjectArrayList<CraftingDispatchOrder.Batch>(repetitions.length);
-            for (int b = 0; b < repetitions.length; b++) {
-                var list = new ObjectArrayList<CraftingDispatchOrder.Step>(offsets[b + 1] - offsets[b]);
-                for (int i = offsets[b]; i < offsets[b + 1]; i++) list.add(table[steps[i]]);
-                order.add(new CraftingDispatchOrder.Batch(list, repetitions[b], ordered[b]));
+            this.batches = new CraftingDispatchOrder.Batch[batches];
+            for (int b = 0; b < batches; b++) {
+                calculation.handlePausing();
+                this.batches[b] = new CraftingDispatchOrder.Batch(
+                    new CraftingDispatchOrder.PackedSteps(table, steps, offsets[b], offsets[b + 1]), repetitions[b], ordered[b]);
             }
-            return order;
         }
+        long bytes() { return 128L + 64L * table.length + 4L * steps.length + 4L * offsets.length + 96L * repetitions.length; }
+        @Override public int size() { return batches.length; }
+        @Override public CraftingDispatchOrder.Batch get(int index) { return batches[index]; }
     }
 
     private record Shape(IPatternDetails pattern, GenericStack[] inputs, long[] multipliers, GenericStack[] outputs) {

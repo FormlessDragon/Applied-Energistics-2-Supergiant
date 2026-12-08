@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * Regression coverage for the crafting graph cache refusing structures built from patterns the network does not
@@ -57,6 +59,31 @@ class CraftingServiceGraphCacheTest {
         assertSame(graph, crafting.peekCachedGraph(output),
             "a graph that records no pattern definitions must still be cached normally");
         assertNotNull(crafting.peekSimulationClosure(output));
+    }
+
+    @Test
+    void registrationProofIsScopedToServiceRevisionAndNewDefinitions() {
+        var crafting = new CraftingService(new EmptyGrid(), new StorageService(new EmptyGrid()), null);
+        var other = new CraftingService(new EmptyGrid(), new StorageService(new EmptyGrid()), null);
+        var graph = new CraftingGraph();
+        crafting.putCachedGraph(output, graph);
+        long revision = crafting.getGraphCacheRevision();
+        assertTrue(graph.hasVerifiedPatternDefinitions(crafting, revision));
+        assertFalse(graph.hasVerifiedPatternDefinitions(crafting, revision + 1));
+        assertFalse(graph.hasVerifiedPatternDefinitions(other, revision));
+
+        assertSame(graph, crafting.takeCachedGraph(output));
+        crafting.putCachedGraph(output, graph);
+        assertSame(graph, crafting.takeCachedGraph(output));
+        other.putCachedGraph(output, graph);
+        assertTrue(graph.hasVerifiedPatternDefinitions(other, revision));
+        assertFalse(graph.hasVerifiedPatternDefinitions(crafting, revision));
+        assertSame(graph, other.takeCachedGraph(output));
+
+        graph.recordPatternDefinition(AEItemKey.of(new Item()));
+        assertFalse(graph.hasVerifiedPatternDefinitions(other, revision));
+        other.putCachedGraph(output, graph);
+        assertNull(other.peekCachedGraph(output), "a new transient definition invalidates the earlier registration proof");
     }
 
 }

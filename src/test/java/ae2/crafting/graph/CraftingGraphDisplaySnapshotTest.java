@@ -88,6 +88,11 @@ class CraftingGraphDisplaySnapshotTest {
         builder.setRequestedAmount(3);
 
         graph.resetForReuse();
+        assertFalse(edge.cycleCut());
+        assertEquals(0, edge.seedRequired());
+        assertEquals(0, edge.seedAllocated());
+        assertEquals(0, edge.seedMissing());
+        assertEquals(0, edge.reserveDemand());
         root.setDemandAmount(17);
         root.setCraftTimes(17);
         child.setDemandAmount(34);

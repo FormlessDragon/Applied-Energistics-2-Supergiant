@@ -45,6 +45,11 @@ class CraftingExecutionCacheTest extends CraftingPlanningTestSupport {
         assertTrue(cache.apply(next, calculation));
         assertEquals(original.dispatchOrder(), next.dispatchOrder());
         assertNotSame(original.dispatchOrder(), next.dispatchOrder());
+        var reused = plan(calculation, pattern, 2, 2, false);
+        assertTrue(cache.apply(reused, calculation));
+        assertSame(next.dispatchOrder(), reused.dispatchOrder(), "reuse the immutable compressed certificate without expansion");
+        assertThrows(UnsupportedOperationException.class, () -> reused.dispatchOrder().clear());
+        assertThrows(UnsupportedOperationException.class, () -> reused.dispatchOrder().getFirst().steps().set(0, new CraftingDispatchOrder.Step(pattern, 3)));
         assertFalse(cache.apply(plan(calculation, pattern, 2, 0, false), calculation));
         assertFalse(cache.apply(plan(calculation, pattern, 3, 1, false), calculation));
         assertFalse(cache.apply(plan(calculation, pattern, 2, Long.MAX_VALUE - 1, false), calculation),
