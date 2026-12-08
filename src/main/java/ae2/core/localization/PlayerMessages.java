@@ -29,6 +29,8 @@ public enum PlayerMessages implements LocalizationEnum {
     MissingBlankPatterns,
     MissingUpgrades,
     PatternUploadNoEncodedPattern,
+    PatternUploadInvalidRecipe,
+    PatternUploadNeedsBlank,
     PatternUploadAssemblerOnly,
     PatternUploadProcessingOnly,
     PatternUploadDuplicateInNetwork,

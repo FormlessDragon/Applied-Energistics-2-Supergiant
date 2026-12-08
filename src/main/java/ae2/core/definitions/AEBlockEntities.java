@@ -20,15 +20,17 @@ package ae2.core.definitions;
 
 import ae2.api.ids.AEBlockIds;
 import ae2.core.AppEng;
-import ae2.debug.TileCraftingTreeTest;
 import ae2.debug.TileCubeGenerator;
+import ae2.debug.TileCraftingTreeTest;
 import ae2.debug.TileEnergyGenerator;
 import ae2.debug.TileItemGen;
 import ae2.debug.TilePhantomNode;
+import ae2.debug.TileRecipeTest;
 import ae2.tile.crafting.TileCraftingMonitor;
 import ae2.tile.crafting.TileCraftingUnit;
 import ae2.tile.crafting.TileMolecularAssembler;
 import ae2.tile.crafting.TilePatternProvider;
+import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import ae2.tile.crafting.TileRequester;
 import ae2.tile.misc.TileCaner;
 import ae2.tile.misc.TileCellWorkbench;
@@ -90,6 +92,8 @@ public final class AEBlockEntities {
         AEBlockIds.DEBUG_PHANTOM_NODE, TilePhantomNode.class);
     public static final TileDefinition<TileCraftingTreeTest> CRAFTING_TREE_TEST = new TileDefinition<>(
         AEBlockIds.CRAFTING_TREE_TEST, TileCraftingTreeTest.class);
+    public static final TileDefinition<TileRecipeTest> RECIPE_TEST = new TileDefinition<>(
+        AEBlockIds.RECIPE_TEST, TileRecipeTest.class);
     public static final TileDefinition<TileController> CONTROLLER = new TileDefinition<>(
         AppEng.makeId("controller"), TileController.class);
     public static final TileDefinition<TileCreativeEnergyCell> CREATIVE_ENERGY_CELL = new TileDefinition<>(
@@ -128,6 +132,8 @@ public final class AEBlockEntities {
         TileCaner.class);
     public static final TileDefinition<TilePatternProvider> PATTERN_PROVIDER = new TileDefinition<>(
         AppEng.makeId("pattern_provider"), TilePatternProvider.class);
+    public static final TileDefinition<TilePatternStarmapDispatcher> PATTERN_STARMAP_DISPATCHER = new TileDefinition<>(
+        AppEng.makeId("pattern_starmap_dispatcher"), TilePatternStarmapDispatcher.class);
     public static final TileDefinition<TileRequester> REQUESTER = new TileDefinition<>(AppEng.makeId("requester"),
         TileRequester.class);
     public static final TileDefinition<TileCraftingUnit> CRAFTING_UNIT = new TileDefinition<>(
@@ -166,6 +172,7 @@ public final class AEBlockEntities {
         DEBUG_CUBE_GEN.register();
         DEBUG_PHANTOM_NODE.register();
         CRAFTING_TREE_TEST.register();
+        RECIPE_TEST.register();
         CONTROLLER.register();
         CREATIVE_ENERGY_CELL.register();
         CRYSTAL_RESONANCE_GENERATOR.register();
@@ -186,6 +193,7 @@ public final class AEBlockEntities {
         CANER.register();
         PATTERN_PROVIDER.register();
         REQUESTER.register();
+        PATTERN_STARMAP_DISPATCHER.register();
         CRAFTING_UNIT.register();
         CRAFTING_MONITOR.register();
         MOLECULAR_ASSEMBLER.register();

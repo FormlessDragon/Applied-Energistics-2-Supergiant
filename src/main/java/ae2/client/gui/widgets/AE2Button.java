@@ -29,6 +29,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
@@ -43,6 +44,12 @@ public class AE2Button extends GuiButton {
     private final float alpha = 1.0F;
     private ITextComponent message;
     private boolean forceHighlighted;
+    private double textClipScale;
+
+    /** Physical pixels per GUI unit for buttons rendered in a full-screen virtual viewport. */
+    public void setTextClipScale(double scale) {
+        this.textClipScale = scale;
+    }
 
     public AE2Button(int x, int y, int width, int height, ITextComponent component, Runnable onPress) {
         super(0, x, y, width, height, "");
@@ -54,6 +61,7 @@ public class AE2Button extends GuiButton {
         this(0, 0, 0, 0, component, onPress);
     }
 
+    @SuppressWarnings("unused")
     public static void renderButtonText(FontRenderer fontRenderer, ITextComponent text, int minX, int minY, int maxX,
                                         int maxY, int yOffset, int color) {
         renderButtonText(fontRenderer, text, (minX + maxX) / 2, minX, minY, maxX, maxY, yOffset, color);
@@ -61,6 +69,11 @@ public class AE2Button extends GuiButton {
 
     public static void renderButtonText(FontRenderer fontRenderer, ITextComponent text, int centerX, int minX, int minY,
                                         int maxX, int maxY, int yOffset, int color) {
+        renderButtonText(fontRenderer, text, centerX, minX, minY, maxX, maxY, yOffset, color, 0);
+    }
+
+    private static void renderButtonText(FontRenderer fontRenderer, ITextComponent text, int centerX, int minX,
+                                         int minY, int maxX, int maxY, int yOffset, int color, double clipScale) {
         String renderedText = text == null ? "" : text.getFormattedText();
         int textWidth = fontRenderer.getStringWidth(renderedText);
         int textY = (minY + maxY - 9) / 2 + 1;
@@ -71,7 +84,7 @@ public class AE2Button extends GuiButton {
             double duration = Math.max(overflow * 0.5D, 3.0D);
             double phase = Math.sin((Math.PI / 2.0D) * Math.cos((Math.PI * 2.0D) * now / duration)) / 2.0D + 0.5D;
             double offset = MathHelper.clampedLerp(0.0D, overflow, phase);
-            withScissor(minX, minY, maxX, maxY,
+            withScissor(minX, minY, maxX, maxY, clipScale,
                 () -> fontRenderer.drawString(renderedText, (float) (minX - offset), textY, color, false));
         } else {
             int clampedCenterX = MathHelper.clamp(centerX, minX + textWidth / 2, maxX - textWidth / 2);
@@ -79,18 +92,17 @@ public class AE2Button extends GuiButton {
         }
     }
 
-    private static void withScissor(int minX, int minY, int maxX, int maxY, Runnable action) {
+    private static void withScissor(int minX, int minY, int maxX, int maxY, double clipScale, Runnable action) {
         boolean wasEnabled = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
         IntBuffer previousBox = BufferUtils.createIntBuffer(4);
         GL11.glGetInteger(GL11.GL_SCISSOR_BOX, previousBox);
 
         Minecraft minecraft = Minecraft.getMinecraft();
-        ScaledResolution resolution = new ScaledResolution(minecraft);
-        int scale = resolution.getScaleFactor();
-        int scissorX = minX * scale;
-        int scissorY = minecraft.displayHeight - maxY * scale;
-        int scissorWidth = Math.max(0, (maxX - minX) * scale);
-        int scissorHeight = Math.max(0, (maxY - minY) * scale);
+        double scale = clipScale > 0 ? clipScale : new ScaledResolution(minecraft).getScaleFactor();
+        int scissorX = (int) Math.floor(minX * scale);
+        int scissorY = minecraft.displayHeight - (int) Math.ceil(maxY * scale);
+        int scissorWidth = (int) Math.ceil(maxX * scale) - scissorX;
+        int scissorHeight = minecraft.displayHeight - (int) Math.floor(minY * scale) - scissorY;
         try {
             GL11.glEnable(GL11.GL_SCISSOR_TEST);
             GL11.glScissor(scissorX, scissorY, scissorWidth, scissorHeight);
@@ -119,7 +131,8 @@ public class AE2Button extends GuiButton {
     }
 
     @Override
-    public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+    @SuppressWarnings("NullableProblems")
+    public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
         if (!this.visible) {
             return;
         }
@@ -153,7 +166,8 @@ public class AE2Button extends GuiButton {
     protected void renderButtonText(FontRenderer fontRenderer, int color, int yOffset) {
         int minX = this.x + 2;
         int maxX = this.x + this.width - 2;
-        renderButtonText(fontRenderer, this.getMessageComponent(), minX, this.y, maxX, this.y + this.height, yOffset, color);
+        renderButtonText(fontRenderer, this.getMessageComponent(), (minX + maxX) / 2, minX, this.y,
+            maxX, this.y + this.height, yOffset, color, this.textClipScale);
     }
 
     public ITextComponent getMessageComponent() {

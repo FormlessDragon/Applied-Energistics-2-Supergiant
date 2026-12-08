@@ -70,6 +70,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
+import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -89,6 +90,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
+import java.util.function.Supplier;
 
 public class CraftingService implements ICraftingService, IGridServiceProvider {
     private static final String TAG_RECURSIVE_INGREDIENT_RESERVE_AMOUNT = "recursiveIngredientReserveAmount";
@@ -302,6 +304,23 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     public long getCraftablesVersion() {
         this.craftingProviders.ensureInitialized();
         return this.craftingProviders.getCraftablesRevision();
+    }
+
+    public static boolean deferPatternRebuild(@Nullable IGrid grid, Object owner, Runnable rebuild) {
+        return grid != null && grid.getCraftingService() instanceof CraftingService service
+            && service.craftingProviders.deferPatternRebuild(owner, rebuild);
+    }
+
+    public <T> T batchPatternChanges(Supplier<T> changes) {
+        return craftingProviders.batchPatternChanges(changes);
+    }
+
+    public @Nullable IPatternDetails findPatternDefinition(AEItemKey definition) {
+        return craftingProviders.findPatternDefinition(definition);
+    }
+
+    public @Nullable Set<AEKey> takeStarmapChanges() {
+        return craftingProviders.takeStarmapChanges();
     }
 
     private void updateCPUClusters() {
@@ -822,6 +841,10 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         return this.craftingProviders.getMediums(key);
     }
 
+    public Reference2IntMap<Object> getSourceCounts(IPatternDetails key) {
+        return this.craftingProviders.getSourceCounts(key);
+    }
+
     public List<ICraftingProvider> getProvidersSnapshot(IPatternDetails key) {
         return this.craftingProviders.getMediumsSnapshot(key);
     }
@@ -831,6 +854,6 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     }
 
     public boolean hasCpu(ICraftingCPU cpu) {
-        return this.craftingCPUClusters.contains(cpu);
+        return cpu instanceof CraftingCPUCluster cluster && this.craftingCPUClusters.contains(cluster);
     }
 }

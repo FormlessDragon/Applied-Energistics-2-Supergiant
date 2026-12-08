@@ -42,6 +42,26 @@ public interface IPatternDetails {
 
     AEItemKey getDefinition();
 
+    /** Whether the encoded definition may be copied. Existing implementations opt out by default. */
+    default boolean canCopy() {
+        return false;
+    }
+
+    /**
+     * Resource consumed for each copy, in the key type's smallest storage unit.
+     * Copyable patterns must return a non-null key. This does not include the original encoded pattern.
+     */
+    @Nullable
+    default AEKey getCopyMaterial() {
+        return null;
+    }
+
+    /** Returns the encoded copy to deliver. Override to customize copying, or return null to cancel it. */
+    @Nullable
+    default AEItemKey copy() {
+        return getDefinition();
+    }
+
     IInput[] getInputs();
 
     default GenericStack getPrimaryOutput() {

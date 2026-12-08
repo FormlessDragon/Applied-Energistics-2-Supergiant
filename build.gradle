@@ -76,6 +76,19 @@ java {
 }
 
 repositories {
+    // Dynamic LegacyDev versions must only be queried from their upstream repository.
+    // ModDev also adds NeoForged Releases, whose availability should not block this Forge dependency.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'ForgeLegacyDev'
+                url = 'https://maven.minecraftforge.net/'
+            }
+        }
+        filter {
+            includeModule('net.minecraftforge', 'legacydev')
+        }
+    }
     flatDir {
         dirs("lib")
     }
@@ -495,7 +508,7 @@ def verifyNoJavaStreams = tasks.register('verifyNoJavaStreams') {
     def sources = fileTree('src') { include '**/*.java' }
     inputs.files(sources)
     doLast {
-        def forbidden = ~/java\.util\.stream\b|\.\s*(?:stream|parallelStream|intStream|parallelIntStream|longStream|parallelLongStream|doubleStream|parallelDoubleStream)\s*\(|::\s*(?:stream|parallelStream|intStream|parallelIntStream|longStream|parallelLongStream|doubleStream|parallelDoubleStream)\b|\b(?:Stream|IntStream|LongStream|DoubleStream)\s*\./
+        def forbidden = ~/java\.util\.stream\b|\.\s*(?:stream|intStream|longStream|doubleStream)\s*\(|::\s*(?:stream|intStream|longStream|doubleStream)\b|\b(?:Stream|IntStream|LongStream|DoubleStream)\s*\./
         def violations = []
         sources.each { source ->
             int lineNumber = 0

@@ -77,6 +77,7 @@ import ae2.helpers.WirelessTerminalActions;
 import ae2.helpers.patternprovider.PatternProviderMergeHelper.ExternalTarget;
 import ae2.helpers.patternprovider.PatternProviderMergeHelper.TargetMatch;
 import ae2.me.helpers.MachineSource;
+import ae2.me.service.CraftingService;
 import ae2.parts.p2p.PatternProviderP2PTunnelPart;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.InternalInventoryHost;
@@ -379,6 +380,10 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     }
 
     public void updatePatterns() {
+        if (!CraftingService.deferPatternRebuild(mainNode.getGrid(), this, this::rebuildPatterns)) rebuildPatterns();
+    }
+
+    private void rebuildPatterns() {
         this.terminalContentsVersion++;
         this.patterns.clear();
         this.patternKeys.clear();

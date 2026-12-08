@@ -34,6 +34,7 @@ import net.minecraft.nbt.NBTTagDouble;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -51,10 +52,11 @@ public class EnergyCellBlockItem extends AEBaseBlockItem implements IAEItemPower
     }
 
     @Override
-    public boolean placeBlockAt(ItemStack stack, EntityPlayer player, World world, BlockPos pos, EnumFacing side,
-                                float hitX, float hitY, float hitZ, IBlockState newState) {
-        syncBlockEntityTag(stack);
-        return super.placeBlockAt(stack, player, world, pos, side, hitX, hitY, hitZ, newState);
+    public boolean placeBlockAt(@NotNull ItemStack stack, @NotNull EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side,
+                                float hitX, float hitY, float hitZ, @NotNull IBlockState newState) {
+        ItemStack placementStack = stack.copy();
+        syncBlockEntityTag(placementStack);
+        return super.placeBlockAt(placementStack, player, world, pos, side, hitX, hitY, hitZ, newState);
     }
 
     @Override
@@ -113,11 +115,12 @@ public class EnergyCellBlockItem extends AEBaseBlockItem implements IAEItemPower
         return getBlock().getChargeRate();
     }
 
-    public EnergyCellBlock getBlock() {
+    public @NotNull EnergyCellBlock getBlock() {
         return (EnergyCellBlock) getBlockType();
     }
 
     private void setStoredEnergy(ItemStack stack, double amount) {
+        double maxPower = getAEMaxPower(stack);
         NBTTagCompound tag = Platform.openNbtData(stack);
         if (amount < 0.00001) {
             tag.removeTag(STORED_ENERGY);
@@ -131,8 +134,19 @@ public class EnergyCellBlockItem extends AEBaseBlockItem implements IAEItemPower
         } else {
             blockEntityTag.setDouble("internalCurrentPower", amount);
         }
-        blockEntityTag.setDouble("internalMaxPower", getBlock().getMaxPower());
-        tag.setTag("BlockEntityTag", blockEntityTag);
+        if (amount < 0.00001 && maxPower == getBlock().getMaxPower()) {
+            blockEntityTag.removeTag("internalMaxPower");
+        } else {
+            blockEntityTag.setDouble("internalMaxPower", maxPower);
+        }
+        if (blockEntityTag.isEmpty()) {
+            tag.removeTag("BlockEntityTag");
+        } else {
+            tag.setTag("BlockEntityTag", blockEntityTag);
+        }
+        if (tag.isEmpty()) {
+            stack.setTagCompound(null);
+        }
     }
 
     private void syncBlockEntityTag(ItemStack stack) {
@@ -149,8 +163,8 @@ public class EnergyCellBlockItem extends AEBaseBlockItem implements IAEItemPower
     }
 
     private NBTTagCompound getBlockEntityTag(ItemStack stack) {
-        NBTTagCompound tag = Platform.openNbtData(stack);
-        if (tag.hasKey("BlockEntityTag", 10)) {
+        NBTTagCompound tag = stack.getTagCompound();
+        if (tag != null && tag.hasKey("BlockEntityTag", 10)) {
             return tag.getCompoundTag("BlockEntityTag");
         }
         return new NBTTagCompound();

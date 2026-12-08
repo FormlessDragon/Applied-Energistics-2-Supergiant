@@ -209,6 +209,10 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
         }
     }
 
+    public Rectangle getSearchHistoryBounds() {
+        return searchHistory == null ? new Rectangle() : searchHistory.getVisibleBounds();
+    }
+
     public void drawSearchHistory(Rectangle guiBounds, int mouseX, int mouseY) {
         if (this.searchHistory != null) {
             this.searchHistory.draw(guiBounds, mouseX, mouseY);
@@ -230,7 +234,8 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
     }
 
     @Override
-    public void setText(String text) {
+    @SuppressWarnings("NullableProblems")
+    public void setText(@NotNull String text) {
         super.setText(text);
         this.notifySearchHistoryEdited();
     }
@@ -376,6 +381,11 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
             return List.of(GuiText.SearchHistoryTooltip.text());
         }
         return this.tooltipMessage;
+    }
+
+    public void setTerminalSearchTooltip(GuiText heading) {
+        setTooltipMessage(List.of(heading.text(), GuiText.SearchTooltipModId.text(), GuiText.SearchTooltipTag.text(),
+            GuiText.SearchTooltipToolTips.text(), GuiText.SearchTooltipItemId.text()));
     }
 
     public void setTooltipMessage(List<ITextComponent> tooltipMessage) {

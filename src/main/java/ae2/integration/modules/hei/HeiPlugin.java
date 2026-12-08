@@ -8,6 +8,8 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.upgrades.IUpgradeableItem;
 import ae2.api.upgrades.Upgrades;
 import ae2.client.gui.Icon;
+import ae2.client.gui.starmap.GuiStarmap;
+import ae2.client.gui.starmap.StarmapJeiBridge;
 import ae2.container.me.items.ContainerCraftingTerm;
 import ae2.container.me.items.ContainerWirelessCraftingTerm;
 import ae2.container.me.patternencode.ContainerPEATerm;
@@ -45,9 +47,9 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.oredict.OreDictionary;
 
-import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.Collection;
 import java.util.List;
+import javax.annotation.ParametersAreNonnullByDefault;
 
 @JEIPlugin
 @ParametersAreNonnullByDefault
@@ -225,6 +227,7 @@ public class HeiPlugin implements IModPlugin {
         addItemToBlacklist(blacklist, AEBlocks.DEBUG_CUBE_GEN.stack());
         addItemToBlacklist(blacklist, AEBlocks.DEBUG_PHANTOM_NODE.stack());
         addItemToBlacklist(blacklist, AEBlocks.CRAFTING_TREE_TEST.stack());
+        addItemToBlacklist(blacklist, AEBlocks.RECIPE_TEST.stack());
     }
 
     private static void addItemToBlacklist(IIngredientBlacklist blacklist, ItemStack stack) {
@@ -391,6 +394,15 @@ public class HeiPlugin implements IModPlugin {
         registry.getRecipeTransferRegistry().addUniversalRecipeTransferHandler(
             new PatternEncodingRecipeTransferHandler<>(ContainerPEATerm.class)
         );
+        var starmap = new StarmapJei();
+        GuiStarmap.installJei(new StarmapJeiBridge() {
+            @Override public void draw(GuiStarmap screen) { StarmapJei.drawBackground(screen); }
+            @Override public boolean over(GuiStarmap screen, int x, int y) { return StarmapJei.overOverlay(screen, x, y); }
+        });
+        registry.addGuiScreenHandler(GuiStarmap.class, StarmapJei::properties);
+        registry.addAdvancedGuiHandlers(starmap);
+        registry.addGhostIngredientHandler(GuiStarmap.class, starmap);
+        registry.getRecipeTransferRegistry().addUniversalRecipeTransferHandler(new StarmapRecipeTransferHandler(transferHelper));
         registry.addAdvancedGuiHandlers(GUI_HANDLER);
         registry.addGhostIngredientHandler(GUI_HANDLER.getGuiContainerClass(), GUI_HANDLER);
     }

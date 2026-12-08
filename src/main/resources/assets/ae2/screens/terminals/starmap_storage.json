@@ -1,0 +1,7 @@
+{
+  "$schema": "../schema.json",
+  "includes": ["terminal.json"],
+  "terminalStyle": {
+    "bottom": {"texture": "guis/terminal.png", "srcRect": [0, 163, 176, 7]}
+  }
+}

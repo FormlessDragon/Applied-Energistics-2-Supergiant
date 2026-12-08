@@ -35,6 +35,7 @@ import ae2.me.service.SpatialPylonService;
 import ae2.me.service.StatisticsService;
 import ae2.me.service.StorageService;
 import ae2.me.service.TickManagerService;
+import ae2.starmap.StarmapGrid;
 
 public final class InitGridServices {
 
@@ -52,5 +53,6 @@ public final class InitGridServices {
         GridServices.register(StatisticsService.class, StatisticsService.class);
         GridServices.register(ActivePatternProviderDirectory.class, ActivePatternProviderDirectory.class);
         GridServices.register(IngredientFlowService.class, IngredientFlowService.class);
+        GridServices.register(StarmapGrid.class, StarmapGrid.class);
     }
 }

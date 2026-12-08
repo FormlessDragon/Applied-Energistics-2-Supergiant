@@ -818,6 +818,43 @@ backing block implements the same interface.
 This allows addons to opt custom machines into the pattern access terminal's crafting-pattern quick-move behavior
 without hard-coding specific AE2 block ids.
 
+## Pattern Starmap Dispatcher Encoders
+
+Register an `ae2.api.starmap.StarmapEncoder` during common initialization on both client and server. Share its stable
+ID with the client panel. The following example uses an addon's `CrystalEncoder` and `CrystalPanel` classes.
+
+```java
+// Common initialization. CrystalEncoder.id() returns CrystalEncoder.TYPE (example:crystal).
+StarmapEncoders.register(new CrystalEncoder());
+
+// Client initialization. CrystalEncoder.icon() returns ClientIcons.CRYSTAL on the client.
+ClientIcons.CRYSTAL = Icon.register(CrystalEncoder.TYPE);
+StarmapClientEditors.register(CrystalEncoder.TYPE, CrystalPanel::new);
+```
+
+Keep the icon and panel classes in client code and annotate the encoder's `icon()` override with `@SideOnly(Side.CLIENT)`.
+The mode button and its right-click selector both display the single
+`ae2.client.gui.Icon` returned by `icon()`. For this example, ship `assets/example/textures/guis/icons/crystal.png`
+and the language key `starmap.encoder.example.crystal`. Left-click cycles through registration order.
+
+- **Reading and writing.** `open(IPatternDetails)` returns a `StarmapPatternForm` for supported definitions and
+  `null` for other types. Preserve selected inputs, output order, quantities and encoder-specific NBT options.
+  `outputs().get(0)` is the primary output. In `encode(World, form)`, validate the submitted slots, amounts and
+  options against the world's recipe rules. The client also calls `encode` to build the preview, so keep it free of
+  inventory or world mutations. Return `ItemStack.EMPTY` on failure. A successful result must decode to
+  a pattern whose definition matches the item and which this encoder can reopen.
+- **JEI import.** Implement `importRecipe(category, recipeId, inputs, outputs)` to convert a supported category into a
+  form with your encoder ID. Each slot carries ordered ingredient alternatives. The recipe ID can be null.
+  Return `null` to let another adapter handle the recipe. JEI also probes for availability, so keep this method free
+  of side effects.
+- **Client panel.** Register a factory through `ae2.api.client.starmap.StarmapClientEditors`. A
+  `StarmapEditorPanel` receives coordinates relative to its embedded area. Read `context.form()` and apply edits with
+  `context.setForm(...)` when writable. Expose ingredients for recipe lookup via `ingredientAt`, and implement
+  `ghostAreas` and `placeGhost` for virtual slot drops. Keep focus and transient widget state in the panel instance.
+- **Provider and inventory actions.** `accepts(target, pattern)` specifies compatible providers. The dispatcher owns
+  confirmation, upload and physical pattern extraction. The server checks the live targets and read-only state and
+  consumes ME blank patterns when creating physical copies.
+
 ## Client Integration APIs
 
 The following extension points integrate addon features into AE2 terminal GUIs. They are client-only: register them

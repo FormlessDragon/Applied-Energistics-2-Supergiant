@@ -464,6 +464,7 @@ public class SettingToggleButton<T extends Enum<T>> extends IconButton {
         appearances.put(new EnumPair<>(setting, val), new ButtonAppearance(icon, null, new ObjectArrayList<>(tooltipLines)));
     }
 
+    @SuppressWarnings("SameParameterValue")
     private static <T extends Enum<T>> void registerAppWithoutVisual(Setting<T> setting, T val,
                                                                      LocalizationEnum title,
                                                                      ITextComponent... tooltipLines) {
@@ -474,6 +475,7 @@ public class SettingToggleButton<T extends Enum<T>> extends IconButton {
         appearances.put(new EnumPair<>(setting, val), new ButtonAppearance(null, null, lines));
     }
 
+    @SuppressWarnings("SameParameterValue")
     private static <T extends Enum<T>> void registerApp(ItemDefinition<?> item, Setting<T> setting, T val,
                                                         LocalizationEnum title, LocalizationEnum hint) {
         registerApp(item, setting, val, title, hint.text());
@@ -540,7 +542,7 @@ public class SettingToggleButton<T extends Enum<T>> extends IconButton {
     }
 
     @Override
-    public boolean mousePressed(Minecraft minecraft, int mouseX, int mouseY) {
+    public boolean mousePressed(@NotNull Minecraft minecraft, int mouseX, int mouseY) {
         var currentScreen = Minecraft.getMinecraft().currentScreen;
         if (currentScreen instanceof AEBaseGui<?> baseGui && baseGui.isHandlingRightClick()) {
             return mousePressed(minecraft, mouseX, mouseY, true, baseGui);
@@ -579,11 +581,17 @@ public class SettingToggleButton<T extends Enum<T>> extends IconButton {
         return pressed;
     }
 
+    @SuppressWarnings("unused")
     protected boolean shouldOpenSelectionPopup(AEBaseGui<?> gui) {
         return this.validValues.size() >= 3;
     }
 
     protected void openSelectionPopup(AEBaseGui<?> gui) {
+        var bounds = gui.getBounds(false);
+        gui.openSelectionPopup(createSelectionPopup(gui.getGuiLeft(), gui.getGuiTop(), bounds.width, bounds.height));
+    }
+
+    protected GridSelectionPopup<T> createSelectionPopup(int guiLeft, int guiTop, int width, int height) {
         List<GridSelectionPopup.Entry<T>> entries = new ObjectArrayList<>(this.validValues.size());
         for (T value : this.validValues) {
             ButtonAppearance appearance = getAppearance(value);
@@ -599,9 +607,7 @@ public class SettingToggleButton<T extends Enum<T>> extends IconButton {
             }
         }
 
-        var bounds = gui.getBounds(false);
-        gui.openSelectionPopup(GridSelectionPopup.forButton(this, gui.getGuiLeft(), gui.getGuiTop(), bounds.width,
-            bounds.height, entries, this::setValueDirect));
+        return GridSelectionPopup.forButton(this, guiLeft, guiTop, width, height, entries, this::setValueDirect);
     }
 
     protected void setValueDirect(T value) {

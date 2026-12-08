@@ -1,5 +1,7 @@
 package ae2.container.slot;
 
+import ae2.api.behaviors.ContainerItemStrategies;
+import ae2.api.behaviors.EmptyingAction;
 import ae2.api.config.Actionable;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.stacks.GenericStack;
@@ -10,6 +12,7 @@ import ae2.util.ConfigGuiInventory;
 import ae2.util.ConfigInventory;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 public class FakeSlot extends AppEngSlot {
     public FakeSlot(InternalInventory inventory, int slotIndex, int x, int y) {
@@ -17,12 +20,12 @@ public class FakeSlot extends AppEngSlot {
     }
 
     @Override
-    public ItemStack onTake(EntityPlayer player, ItemStack stack) {
+    public @NotNull ItemStack onTake(@NotNull EntityPlayer player, @NotNull ItemStack stack) {
         return stack;
     }
 
     @Override
-    public ItemStack decrStackSize(int amount) {
+    public @NotNull ItemStack decrStackSize(int amount) {
         return ItemStack.EMPTY;
     }
 
@@ -103,6 +106,37 @@ public class FakeSlot extends AppEngSlot {
             var copy = stack.copy();
             copy.setCount(1);
             putStack(copy);
+        }
+    }
+
+    public void applyAction(InventoryAction action, ItemStack hand) {
+        switch (action) {
+            case PICKUP_OR_SET_DOWN -> this.increase(hand);
+            case PLACE_SINGLE -> {
+                if (!hand.isEmpty()) {
+                    ItemStack stack = hand.copy();
+                    stack.setCount(1);
+                    this.increase(stack);
+                }
+            }
+            case SPLIT_OR_PLACE_SINGLE -> {
+                ItemStack stack = this.getStack();
+                if (!stack.isEmpty()) {
+                    this.decrease(hand);
+                } else if (!hand.isEmpty()) {
+                    stack = hand.copy();
+                    stack.setCount(1);
+                    this.putStack(stack);
+                }
+            }
+            case EMPTY_ITEM -> {
+                EmptyingAction emptyingAction = ContainerItemStrategies.getEmptyingAction(hand);
+                if (emptyingAction != null) {
+                    this.setGenericFilter(new GenericStack(emptyingAction.what(), emptyingAction.maxAmount()));
+                }
+            }
+            default -> {
+            }
         }
     }
 

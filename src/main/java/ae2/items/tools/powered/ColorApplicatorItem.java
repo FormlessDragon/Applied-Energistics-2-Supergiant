@@ -67,7 +67,6 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.oredict.OreDictionary;
-
 import org.jetbrains.annotations.Nullable;
 import org.jspecify.annotations.NonNull;
 
@@ -435,7 +434,7 @@ public class ColorApplicatorItem extends AEBasePoweredItem implements IBasicCell
                 }
             } else {
                 final ObjectList<AEItemKey> list = new ObjectArrayList<>();
-                keyList.forEach((entryKey, entryAmount) -> {
+                keyList.forEach((entryKey, _) -> {
                     if (entryKey instanceof AEItemKey itemKey) {
                         list.add(itemKey);
                     }
@@ -506,6 +505,9 @@ public class ColorApplicatorItem extends AEBasePoweredItem implements IBasicCell
         if (color == null) {
             tag.removeTag(SELECTED_COLOR);
             tag.removeTag("color");
+            if (tag.isEmpty()) {
+                stack.setTagCompound(null);
+            }
             return;
         }
 

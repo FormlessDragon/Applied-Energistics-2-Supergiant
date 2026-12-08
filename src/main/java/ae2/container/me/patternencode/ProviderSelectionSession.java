@@ -9,6 +9,7 @@ import ae2.core.network.NetworkPacketHelper;
 import ae2.core.worlddata.PatternProviderMappingData;
 import ae2.core.worlddata.PatternProviderMappingData.BindResult;
 import ae2.core.worlddata.PatternProviderMappingData.ProviderReference;
+import ae2.helpers.patternprovider.PatternContainer;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderDescriptor;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
@@ -21,6 +22,7 @@ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -38,7 +40,7 @@ public final class ProviderSelectionSession {
     private static final int MAX_ACTIONS_PER_WINDOW = 32;
     private static final long ACTION_WINDOW_NANOS = 1_000_000_000L;
 
-    interface Host {
+    public interface Host {
         boolean isLinkConnected();
 
         @Nullable
@@ -57,7 +59,29 @@ public final class ProviderSelectionSession {
 
         ItemStack getEncodedPattern();
 
-        void setEncodedPattern(ItemStack encodedPattern);
+        default boolean canUploadToAssembler(PatternContainer provider) {
+            return false;
+        }
+
+        boolean consumeUploadSource(ItemStack pattern);
+
+        void restoreUploadSource();
+
+        default void boundUploadComplete() {}
+
+        default List<ProviderDescriptor> selectableProviders(ActivePatternProviderDirectory directory, boolean assemblers) {
+            if (!assemblers) return directory.getSelectableProviderDescriptors();
+            var available = new ObjectArrayList<ProviderDescriptor>();
+            for (var descriptor : directory.getSelectableProviderDescriptors(true)) {
+                var target = directory.resolveSelectableProvider(descriptor.providerKey(), true);
+                if (target != null && canUploadToAssembler(target)) available.add(descriptor);
+            }
+            return available;
+        }
+
+        default PatternContainer resolveProvider(ActivePatternProviderDirectory directory, ProviderKey key, boolean assemblers) {
+            return directory.resolveSelectableProvider(key, assemblers);
+        }
 
         ProcessingPatternUploadResult uploadProcessingPattern(ItemStack encodedPattern, IGrid grid,
                                                                ProviderKey target);
@@ -92,6 +116,7 @@ public final class ProviderSelectionSession {
     private long directoryRevision;
     private int overlayRequestNonce;
     private boolean closed;
+    private boolean assemblerSelection;
 
     ProviderSelectionSession(Host host) {
         this(host, System::nanoTime);
@@ -102,22 +127,28 @@ public final class ProviderSelectionSession {
         this.monotonicNanos = Objects.requireNonNull(monotonicNanos, "monotonicNanos");
     }
 
-    void onBroadcastChanges() {
+    public void onBroadcastChanges() {
         if (this.closed) {
             return;
         }
         refreshDirectory(false, true);
     }
 
-    long getDirectoryRevision() {
-        return this.directoryRevision;
+    void open(@Nullable String searchText, @Nullable String mappingText) {
+        open(searchText, mappingText, false);
     }
 
-    void open(@Nullable String searchText, @Nullable String mappingText) {
+    public void open(@Nullable String searchText, @Nullable String mappingText, boolean assemblers) {
+        this.assemblerSelection = assemblers;
         if (this.closed) {
             return;
         }
+        long previousRevision = this.directoryRevision;
         refreshDirectory(true, false);
+        if (previousRevision == this.directoryRevision) {
+            this.directoryRevision = Math.incrementExact(this.directoryRevision);
+            this.host.syncProviderDirectoryRevision(this.directoryRevision);
+        }
         this.overlayRequestNonce = Math.incrementExact(this.overlayRequestNonce);
         this.host.syncProviderSelectionOverlay(new ProviderSelectionOverlayOpenRequest(this.overlayRequestNonce, searchText, mappingText));
     }
@@ -143,7 +174,7 @@ public final class ProviderSelectionSession {
         }
     }
 
-    void close() {
+    public void close() {
         this.closed = true;
         this.directoryEntries = List.of();
         this.directoryFingerprint = List.of();
@@ -235,14 +266,18 @@ public final class ProviderSelectionSession {
             if (!upload.commit()) {
                 throw new IllegalStateException("Provider rejected a processing pattern after simulated insertion");
             }
-            this.host.setEncodedPattern(ItemStack.EMPTY);
-            if (mappingData.bind(mappingText, reference) == BindResult.LIMIT_REACHED) {
-                throw new IllegalStateException("Provider mapping limit reached after upload");
+            if (!this.host.consumeUploadSource(sourceBeforeCommit)) {
+                upload.restoreTargetSlot();
+                return;
+            }
+            var binding = mappingData.bind(mappingText, reference);
+            if (binding != BindResult.ADDED && binding != BindResult.ALREADY_BOUND) {
+                throw new IllegalStateException("Provider mapping rejected after upload: " + binding);
             }
         } catch (RuntimeException e) {
             upload.restoreTargetSlotAfterFailure(e);
             try {
-                this.host.setEncodedPattern(sourceBeforeCommit);
+                this.host.restoreUploadSource();
             } catch (RuntimeException restoreFailure) {
                 e.addSuppressed(restoreFailure);
             }
@@ -252,6 +287,7 @@ public final class ProviderSelectionSession {
             refreshDirectory(true, false);
             return;
         }
+        this.host.boundUploadComplete();
         refreshDirectory(true, false);
     }
 
@@ -373,6 +409,7 @@ public final class ProviderSelectionSession {
     }
 
     private boolean requireMappingEnabled() {
+        if (this.assemblerSelection) return false;
         if (PatternProviderMappingData.isMappingEnabled()) {
             return true;
         }
@@ -393,6 +430,7 @@ public final class ProviderSelectionSession {
         return true;
     }
 
+    @Contract("null, _, _ -> null")
     @Nullable
     private ProviderSelectionEntry resolveActionEntry(@Nullable ProviderEntryAction action, IGrid grid,
                                                       String actionDescription) {
@@ -416,8 +454,8 @@ public final class ProviderSelectionSession {
     }
 
     private boolean isStillEligible(ProviderSelectionEntry entry, @Nullable IGrid grid) {
-        return grid != null && grid.getService(ActivePatternProviderDirectory.class)
-            .resolveSelectableProvider(entry.providerKey()) != null;
+        return grid != null && this.host.resolveProvider(grid.getService(ActivePatternProviderDirectory.class),
+            entry.providerKey(), this.assemblerSelection) != null;
     }
 
     @Nullable
@@ -540,8 +578,8 @@ public final class ProviderSelectionSession {
     }
 
     private List<ProviderSelectionEntry> collectDirectoryEntries(IGrid grid) {
-        List<ProviderDescriptor> providers = grid.getService(ActivePatternProviderDirectory.class)
-            .getSelectableProviderDescriptors();
+        var directory = grid.getService(ActivePatternProviderDirectory.class);
+        var providers = this.host.selectableProviders(directory, this.assemblerSelection);
         ReferenceOpenHashSet<ProviderKey> currentProviderKeys = new ReferenceOpenHashSet<>();
         for (ProviderDescriptor provider : providers) {
             currentProviderKeys.add(provider.providerKey());
@@ -673,8 +711,8 @@ public final class ProviderSelectionSession {
         }
     }
 
-    record ProviderSelectionOverlayOpenRequest(int nonce, String searchText, String mappingText) {
-        ProviderSelectionOverlayOpenRequest {
+    public record ProviderSelectionOverlayOpenRequest(int nonce, String searchText, String mappingText) {
+        public ProviderSelectionOverlayOpenRequest {
             if (nonce <= 0) {
                 throw new IllegalArgumentException("Provider selection overlay nonce must be positive");
             }

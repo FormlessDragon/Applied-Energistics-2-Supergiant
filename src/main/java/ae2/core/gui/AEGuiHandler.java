@@ -68,6 +68,7 @@ import ae2.client.gui.me.patternaccess.GuiPatternAccessTerm;
 import ae2.client.gui.me.patternencode.GuiPEATerm;
 import ae2.client.gui.me.patternencode.GuiPatternEncodingTerm;
 import ae2.client.gui.me.requester.GuiRequesterTerm;
+import ae2.client.gui.starmap.GuiStarmap;
 import ae2.client.gui.style.GuiStyleManager;
 import ae2.container.AEBaseContainer;
 import ae2.container.GuiIds;
@@ -101,6 +102,8 @@ import ae2.container.implementations.ContainerNetworkStatus;
 import ae2.container.implementations.ContainerNetworkTool;
 import ae2.container.implementations.ContainerODFilterBus;
 import ae2.container.implementations.ContainerODStorageBus;
+import ae2.container.me.patternencode.ContainerPEATerm;
+import ae2.container.me.patternaccess.ContainerPatternAccessTerm;
 import ae2.container.implementations.ContainerPatternModifier;
 import ae2.container.implementations.ContainerPatternProvider;
 import ae2.container.implementations.ContainerPortableCellPickupFilter;
@@ -126,10 +129,9 @@ import ae2.container.implementations.ContainerWirelessAccessPoint;
 import ae2.container.me.common.ContainerMEStorage;
 import ae2.container.me.items.ContainerBasicCellChest;
 import ae2.container.me.items.ContainerCraftingTerm;
-import ae2.container.me.items.ContainerWirelessCraftingTerm;
-import ae2.container.me.patternaccess.ContainerPatternAccessTerm;
-import ae2.container.me.patternencode.ContainerPEATerm;
 import ae2.container.me.patternencode.ContainerPatternEncodingTerm;
+import ae2.container.me.items.ContainerWirelessCraftingTerm;
+import ae2.container.me.starmap.ContainerStarmap;
 import ae2.core.gui.locator.GuiHostLocator;
 import ae2.core.gui.locator.GuiHostLocators;
 import ae2.core.gui.locator.ItemGuiHostLocator;
@@ -182,6 +184,7 @@ import ae2.tile.AEBaseTile;
 import ae2.tile.crafting.ICraftingCPUTileEntity;
 import ae2.tile.crafting.TileMolecularAssembler;
 import ae2.tile.crafting.TilePatternProvider;
+import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import ae2.tile.crafting.TileRequester;
 import ae2.tile.misc.TileCaner;
 import ae2.tile.misc.TileCellWorkbench;
@@ -475,6 +478,11 @@ public class AEGuiHandler implements IGuiHandler {
                 }
                 return createPartContainer(player, partLocator(x, y, z), ID, PatternProviderPart.class,
                     host -> new ContainerPatternProvider(player.inventory, host));
+            }
+            case PATTERN_STARMAP_DISPATCHER -> {
+                if (te instanceof TilePatternStarmapDispatcher dispatcher) {
+                    return initTileContainer(new ContainerStarmap(player.inventory, dispatcher), dispatcher, ID);
+                }
             }
             case REQUESTER -> {
                 if (te instanceof TileRequester requester) {
@@ -926,6 +934,13 @@ public class AEGuiHandler implements IGuiHandler {
                         GuiStyleManager.loadStyleDoc("/screens/pattern_provider.json"));
                 }
                 return null;
+            }
+            case PATTERN_STARMAP_DISPATCHER -> {
+                if (te instanceof TilePatternStarmapDispatcher dispatcher) {
+                    ContainerStarmap container = initTileContainer(new ContainerStarmap(player.inventory, dispatcher),
+                        dispatcher, ID);
+                    return new GuiStarmap(container, player.inventory);
+                }
             }
             case REQUESTER -> {
                 if (te instanceof TileRequester requester) {

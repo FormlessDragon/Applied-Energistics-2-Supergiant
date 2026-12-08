@@ -2,6 +2,8 @@ package ae2.core.network.clientbound;
 
 import ae2.api.stacks.AEKey;
 import ae2.client.gui.me.common.GuiMEStorage;
+import ae2.client.gui.me.common.Repo;
+import ae2.container.me.common.ContainerMEStorage;
 import ae2.core.network.ClientboundPacket;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.LongLongMutablePair;
@@ -31,6 +33,7 @@ public class FlowRatesPacket extends ClientboundPacket {
     public FlowRatesPacket() {
     }
 
+    @SuppressWarnings("unused")
     public FlowRatesPacket(final Map<AEKey, LongLongPair> rates) {
         this(-1, 0, true, rates);
     }
@@ -137,6 +140,14 @@ public class FlowRatesPacket extends ClientboundPacket {
         if (minecraft.currentScreen instanceof GuiMEStorage<?> guiMEStorage) {
             guiMEStorage.updateFlowRates(this.windowId, this.sourceGeneration, this.trackingActive,
                 this.snapshotId, this.pageIndex, this.pageCount, this.complete, this.rates);
+        } else if (minecraft.player != null && minecraft.player.openContainer instanceof ContainerMEStorage container
+            && (this.windowId < 0 || this.windowId == container.windowId)
+            && container.getClientRepo() instanceof Repo repo) {
+            boolean changed = this.trackingActive
+                ? repo.updateFlowRates(this.sourceGeneration, this.snapshotId, this.pageIndex, this.pageCount,
+                    this.complete, this.rates)
+                : repo.clearFlowRates(this.sourceGeneration);
+            if (changed) repo.updateView();
         }
     }
 }

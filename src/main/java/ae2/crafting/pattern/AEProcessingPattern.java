@@ -6,6 +6,7 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
+import ae2.core.definitions.AEItems;
 import ae2.core.localization.GuiText;
 import ae2.integration.Integrations;
 import net.minecraft.client.util.ITooltipFlag;
@@ -23,7 +24,19 @@ import java.util.RandomAccess;
 
 public class AEProcessingPattern implements IPatternDetails {
     @Override
-    public boolean supportsStaticExecution() { return getClass() == AEProcessingPattern.class; }
+    public boolean canCopy() {
+        return true;
+    }
+
+    @Override
+    public AEKey getCopyMaterial() {
+        return AEItemKey.of(AEItems.BLANK_PATTERN.asItem());
+    }
+
+    @Override
+    public boolean supportsStaticExecution() {
+        return getClass() == AEProcessingPattern.class;
+    }
 
     public static final int MAX_INPUT_SLOTS = 9 * 9;
     public static final int MAX_OUTPUT_SLOTS = 3 * 9;
@@ -222,6 +235,7 @@ public class AEProcessingPattern implements IPatternDetails {
     }
 
     @Nullable
+    @SuppressWarnings("unused")
     public String getRecipeType() {
         return Integrations.hei().getRecipeCategoryTitle(recipeTypeUid);
     }

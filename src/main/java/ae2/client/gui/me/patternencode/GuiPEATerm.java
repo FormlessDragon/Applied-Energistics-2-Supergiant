@@ -11,7 +11,6 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AmountFormat;
 import ae2.api.stacks.GenericStack;
 import ae2.client.Point;
-import ae2.client.gui.Icon;
 import ae2.client.gui.me.common.GuiTerminalSettings;
 import ae2.client.gui.me.common.GuiTerminalSettings.GeneralSetting;
 import ae2.client.gui.me.common.RepoSlot;
@@ -23,7 +22,6 @@ import ae2.client.gui.me.patternaccess.GuiPatternSlot;
 import ae2.client.gui.me.patternaccess.ProviderSelectionOverlay;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.widgets.ActionButton;
-import ae2.client.gui.widgets.DynamicIconButton;
 import ae2.client.gui.widgets.TabButton;
 import ae2.container.SlotSemantics;
 import ae2.container.me.patternencode.ContainerPEATerm;
@@ -57,7 +55,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -76,7 +73,7 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
 
     private final Map<EncodingMode, EncodingModePanel> modePanels = new EnumMap<>(EncodingMode.class);
     private final Map<EncodingMode, TabButton> modeTabButtons = new EnumMap<>(EncodingMode.class);
-    private final DynamicIconButton uploadPatternButton;
+    private final PatternUploadButton uploadPatternButton;
     private final ProviderSelectionOverlay<?> providerSelectionOverlay;
     private int providerSelectionOverlayRequestNonce;
 
@@ -88,18 +85,12 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
         this.providerSelectionOverlay = new ProviderSelectionOverlay<>(this);
         addMode(EncodingMode.CRAFTING, new CraftingEncodingPanel(this, widgets), 0);
         addMode(EncodingMode.PROCESSING, new ProcessingEncodingPanel(this, widgets), 1);
-        this.uploadPatternButton = new DynamicIconButton(
-            () -> Icon.PATTERN_UPLOAD,
-            ButtonToolTips.PatternUpload.text(),
-            this::uploadPatternTooltip,
-            this::uploadPattern);
-        this.uploadPatternButton.setHalfSize(true);
-        this.uploadPatternButton.setIconScale(0.5F);
-        this.uploadPatternButton.setVisibility(false);
+        this.uploadPatternButton = new PatternUploadButton(container);
         widgets.add(PROVIDER_SELECTION_OVERLAY_WIDGET, this.providerSelectionOverlay);
         widgets.add("uploadPattern", this.uploadPatternButton);
-        widgets.add("encodePattern", new ActionButton(ActionItems.ENCODE,
-            () -> container.encode(isShiftDown())));
+        var encodeButton = new ActionButton(ActionItems.ENCODE, () -> container.encode(isShiftDown()));
+        encodeButton.setFittedIconSize(PatternUploadButton.SIZE);
+        widgets.add("encodePattern", encodeButton);
         if (Integrations.hei().isEnabled()) {
             addToLeftToolbar(new ActionButton(ActionItems.PATTERN_IMPORT_PRIORITIES,
                 this::openImportPrioritySettings));
@@ -116,25 +107,8 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
         this.modeTabButtons.put(mode, tabButton);
     }
 
-    private List<ITextComponent> uploadPatternTooltip() {
-        if (container.mode == EncodingMode.PROCESSING) {
-            return List.of(
-                ButtonToolTips.PatternUpload.text(),
-                ButtonToolTips.PatternUploadProcessingHint.text(),
-                ButtonToolTips.PatternUploadProcessingShiftHint.text());
-        }
-        return List.of(
-            ButtonToolTips.PatternUpload.text(),
-            ButtonToolTips.PatternUploadHint.text(),
-            ButtonToolTips.PatternUploadShiftHint.text());
-    }
-
     private void openImportPrioritySettings() {
         switchToScreen(new GuiPatternImportPrioritySettings<>(this));
-    }
-
-    private void uploadPattern() {
-        this.container.uploadPattern(isShiftDown());
     }
 
     private static boolean isAltDown() {
@@ -254,7 +228,7 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
 
         this.providerSelectionOverlay.open(
             this.container.getProviderSelectionOverlaySearchText(),
-            this.container.getProviderSelectionOverlayMappingText());
+            this.container.getProviderSelectionOverlayMappingText(), this.container.mode == EncodingMode.PROCESSING);
     }
 
     @Override

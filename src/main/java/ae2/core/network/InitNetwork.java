@@ -41,6 +41,7 @@ import ae2.core.network.clientbound.RecursiveIngredientReserveAmountPacket;
 import ae2.core.network.clientbound.RequesterSyncPacket;
 import ae2.core.network.clientbound.RestorePreviousGuiPacket;
 import ae2.core.network.clientbound.SetLinkStatusPacket;
+import ae2.core.network.clientbound.StarmapUpdatePacket;
 import ae2.core.network.clientbound.TickConfigInitPacket;
 import ae2.core.network.serverbound.AnalyserGenericPacket;
 import ae2.core.network.serverbound.CableBusPartLeftClickPacket;
@@ -66,6 +67,7 @@ import ae2.core.network.serverbound.RequesterUpdatePacket;
 import ae2.core.network.serverbound.SelectKeyTypePacket;
 import ae2.core.network.serverbound.SelectWirelessTerminalPacket;
 import ae2.core.network.serverbound.SetRecursiveIngredientReserveAmountPacket;
+import ae2.core.network.serverbound.StarmapCommandPacket;
 import ae2.core.network.serverbound.SwapSlotsPacket;
 import ae2.core.network.serverbound.SwitchCraftingTreePacket;
 import ae2.core.network.serverbound.SwitchGuisPacket;
@@ -173,6 +175,8 @@ public final class InitNetwork {
         registerServerbound(TickConfigSavePacket.class);
         registerServerbound(TickProfilerRequestPacket.class);
         registerServerbound(ConfigValueServerPacket.class);
+        registerServerbound(StarmapCommandPacket.class);
+        registerClientbound(StarmapUpdatePacket.class);
     }
 
     public static <T extends ClientboundPacket> void registerClientbound(Class<T> packet) {

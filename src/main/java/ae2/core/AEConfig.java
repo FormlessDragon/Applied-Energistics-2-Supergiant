@@ -264,6 +264,7 @@ public class AEConfig {
         return CRAFTING.memoizationCacheSize;
     }
 
+    @SuppressWarnings("unused")
     public long getCraftingFallbackNanos() {
         return TimeUnit.SECONDS.toNanos(Math.max(0, CRAFTING.craftingCalculationFallbackSeconds));
     }
@@ -372,6 +373,18 @@ public class AEConfig {
     public void setChannelMode(ChannelMode channelMode) {
         GENERAL.channels = channelMode == null ? ChannelMode.DEFAULT : channelMode;
         this.save();
+    }
+
+    public int getControllerMaxSizeX() {
+        return GENERAL.controllerMaxSizeX;
+    }
+
+    public int getControllerMaxSizeY() {
+        return GENERAL.controllerMaxSizeY;
+    }
+
+    public int getControllerMaxSizeZ() {
+        return GENERAL.controllerMaxSizeZ;
     }
 
     public double getSpatialPowerExponent() {
@@ -688,6 +701,24 @@ public class AEConfig {
         @Config.Name("channels")
         @Config.Comment("Changes the channel capacity that cables provide in AE2.")
         public ChannelMode channels = ChannelMode.DEFAULT;
+
+        @Config.Name("controllerMaxSizeX")
+        @Config.Comment("Maximum size in blocks of an ME Controller structure along the X axis.")
+        @Config.RangeInt(min = 1)
+        @Config.RequiresWorldRestart
+        public int controllerMaxSizeX = 7;
+
+        @Config.Name("controllerMaxSizeY")
+        @Config.Comment("Maximum size in blocks of an ME Controller structure along the Y axis.")
+        @Config.RangeInt(min = 1)
+        @Config.RequiresWorldRestart
+        public int controllerMaxSizeY = 7;
+
+        @Config.Name("controllerMaxSizeZ")
+        @Config.Comment("Maximum size in blocks of an ME Controller structure along the Z axis.")
+        @Config.RangeInt(min = 1)
+        @Config.RequiresWorldRestart
+        public int controllerMaxSizeZ = 7;
 
         @Config.Name("requireSneakForCableBlockingPanelPlacement")
         @Config.Comment("If enabled, panel-type parts can only be placed on a cable side with an existing cable connection while sneaking.")

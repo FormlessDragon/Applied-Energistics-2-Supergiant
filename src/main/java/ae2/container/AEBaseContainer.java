@@ -20,7 +20,6 @@ package ae2.container;
 
 import ae2.api.behaviors.ContainerItemContext;
 import ae2.api.behaviors.ContainerItemStrategies;
-import ae2.api.behaviors.EmptyingAction;
 import ae2.api.config.Actionable;
 import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.networking.security.IActionHost;
@@ -252,7 +251,7 @@ public abstract class AEBaseContainer extends Container {
     }
 
     @Override
-    protected Slot addSlotToContainer(Slot slot) {
+    protected @NotNull Slot addSlotToContainer(@NotNull Slot slot) {
         return addSlotToContainer(slot, SlotSemantics.STORAGE);
     }
 
@@ -335,7 +334,7 @@ public abstract class AEBaseContainer extends Container {
     }
 
     @Override
-    public ItemStack slotClick(int slotId, int dragType, ClickType clickTypeIn, EntityPlayer player) {
+    public @NotNull ItemStack slotClick(int slotId, int dragType, @NotNull ClickType clickTypeIn, @NotNull EntityPlayer player) {
         if (isClickOnLockedPlayerInventorySlot(slotId, clickTypeIn, dragType)) {
             return ItemStack.EMPTY;
         }
@@ -356,7 +355,7 @@ public abstract class AEBaseContainer extends Container {
     }
 
     @Override
-    public boolean canInteractWith(EntityPlayer player) {
+    public boolean canInteractWith(@NotNull EntityPlayer player) {
         if (!isValidContainer()) {
             return false;
         }
@@ -388,7 +387,8 @@ public abstract class AEBaseContainer extends Container {
     }
 
     @Override
-    public ItemStack transferStackInSlot(EntityPlayer player, int index) {
+    @SuppressWarnings("NullableProblems")
+    public @NotNull ItemStack transferStackInSlot(@NotNull EntityPlayer player, int index) {
         if (isClientSide()) {
             return ItemStack.EMPTY;
         }
@@ -523,7 +523,7 @@ public abstract class AEBaseContainer extends Container {
     }
 
     protected final boolean isValidQuickMoveSource(@Nullable Slot slot, @Nullable EntityPlayer player) {
-        return slot != null && slot.canTakeStack(player) && !isLockedPlayerInventorySlot(slot);
+        return slot != null && player != null && slot.canTakeStack(player) && !isLockedPlayerInventorySlot(slot);
     }
 
     protected final boolean isLockedPlayerInventorySlot(@Nullable Slot slot) {
@@ -639,7 +639,7 @@ public abstract class AEBaseContainer extends Container {
         }
 
         if (targetSlot instanceof FakeSlot fakeSlot) {
-            handleFakeSlotAction(fakeSlot, action);
+            fakeSlot.applyAction(action, getCarried());
             return;
         }
 
@@ -688,39 +688,6 @@ public abstract class AEBaseContainer extends Container {
                 }
             } else if (isValidQuickMoveSource(targetSlot, player)) {
                 transferStackInSlot(player, targetSlot.slotNumber);
-            }
-        }
-    }
-
-    private void handleFakeSlotAction(FakeSlot fakeSlot, InventoryAction action) {
-        ItemStack hand = getCarried();
-
-        switch (action) {
-            case PICKUP_OR_SET_DOWN -> fakeSlot.increase(hand);
-            case PLACE_SINGLE -> {
-                if (!hand.isEmpty()) {
-                    ItemStack stack = hand.copy();
-                    stack.setCount(1);
-                    fakeSlot.increase(stack);
-                }
-            }
-            case SPLIT_OR_PLACE_SINGLE -> {
-                ItemStack stack = fakeSlot.getStack();
-                if (!stack.isEmpty()) {
-                    fakeSlot.decrease(hand);
-                } else if (!hand.isEmpty()) {
-                    stack = hand.copy();
-                    stack.setCount(1);
-                    fakeSlot.putStack(stack);
-                }
-            }
-            case EMPTY_ITEM -> {
-                EmptyingAction emptyingAction = ContainerItemStrategies.getEmptyingAction(hand);
-                if (emptyingAction != null) {
-                    fakeSlot.setGenericFilter(new GenericStack(emptyingAction.what(), emptyingAction.maxAmount()));
-                }
-            }
-            default -> {
             }
         }
     }
@@ -868,7 +835,8 @@ public abstract class AEBaseContainer extends Container {
         }
     }
 
-    public void onCraftMatrixChanged(IInventory inventory) {
+    @SuppressWarnings("NullableProblems")
+    public void onCraftMatrixChanged(@NotNull IInventory inventory) {
         super.onCraftMatrixChanged(inventory);
     }
 
@@ -967,7 +935,8 @@ public abstract class AEBaseContainer extends Container {
     }
 
     @Override
-    public void addListener(IContainerListener listener) {
+    @SuppressWarnings("NullableProblems")
+    public void addListener(@NotNull IContainerListener listener) {
         super.addListener(listener);
         if (listener instanceof EntityPlayerMP player && dataSync.hasFields()) {
             sendGuiData(player, true);
@@ -975,7 +944,7 @@ public abstract class AEBaseContainer extends Container {
     }
 
     @Override
-    public boolean canDragIntoSlot(Slot slotIn) {
+    public boolean canDragIntoSlot(@NotNull Slot slotIn) {
         if (slotIn instanceof AppEngSlot appEngSlot) {
             return appEngSlot.isDraggable();
         }

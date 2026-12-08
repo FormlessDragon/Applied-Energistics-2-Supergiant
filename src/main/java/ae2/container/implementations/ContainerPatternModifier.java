@@ -1,6 +1,9 @@
 package ae2.container.implementations;
 
+import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.inventories.InternalInventory;
+import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKey;
 import ae2.container.AEBaseContainer;
 import ae2.container.SlotSemantic;
 import ae2.container.SlotSemantics;
@@ -9,17 +12,21 @@ import ae2.container.slot.AppEngSlot;
 import ae2.container.slot.FakeSlot;
 import ae2.container.slot.OutputSlot;
 import ae2.container.slot.RestrictedInputSlot;
-import ae2.core.definitions.AEItems;
 import ae2.helpers.patternmodifier.PatternModifierActions;
 import ae2.helpers.patternmodifier.PatternModifierLogic;
 import ae2.helpers.patternprovider.PatternProviderCapacity;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.items.contents.PatternModifierGuiHost;
+import ae2.items.misc.GenericResourcePackageItem;
 import ae2.items.tools.PatternModifierItem;
+import ae2.me.service.CraftingService;
+import ae2.starmap.StarmapGrid;
 import it.unimi.dsi.fastutil.shorts.ShortSet;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.Objects;
 
 public class ContainerPatternModifier extends AEBaseContainer {
     public static final SlotSemantic PATTERN_MODIFIER_TARGET = SlotSemantics.register("PATTERN_MODIFIER_TARGET", false);
@@ -61,7 +68,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
     @Nullable
     private final PatternProviderLogicHost patternProvider;
     @GuiSync(33)
-    private boolean providerInventoryAvailable;
+    private final boolean providerInventoryAvailable;
     @GuiSync(31)
     private int page;
     @GuiSync(32)
@@ -92,8 +99,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
             host.getTargetInventory(), 0), PATTERN_MODIFIER_TARGET);
         this.addSlot(new OutputSlot(host.getClonePatternInventory(), 0, 0, 0), PATTERN_MODIFIER_CLONE);
         for (int slot = 0; slot < host.getBlankPatternInventory().size(); slot++) {
-            this.addSlot(new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.BLANK_PATTERN,
-                host.getBlankPatternInventory(), slot), PATTERN_MODIFIER_BLANKS);
+            this.addSlot(new AppEngSlot(host.getBlankPatternInventory(), slot), PATTERN_MODIFIER_BLANKS);
         }
         this.addSlot(new FakeSlot(host.getReplaceInventory(), 0, 0, 0), PATTERN_MODIFIER_REPLACE_TARGET);
         this.addSlot(new FakeSlot(host.getReplaceInventory(), 1, 0, 0), PATTERN_MODIFIER_REPLACE_WITH);
@@ -209,8 +215,12 @@ public class ContainerPatternModifier extends AEBaseContainer {
     }
 
     public void replace() {
+        replace(false);
+    }
+
+    public void replace(boolean matchAmount) {
         if (isClientSide()) {
-            sendClientAction(ACTION_REPLACE);
+            sendClientAction(ACTION_REPLACE, matchAmount);
             return;
         }
 
@@ -218,7 +228,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
         ItemStack replaceWith = this.host.getReplaceInventory().getStackInSlot(1);
         forEachPatternSlot(slot -> setPatternStackForOperation(slot,
             PatternModifierLogic.replace(getPatternStackForOperation(slot), getPlayer().world, replaceTarget,
-                replaceWith)));
+                replaceWith, matchAmount)));
     }
 
     public void setCraftingProperty(PatternModifierLogic.CraftingProperty property, boolean value) {
@@ -239,19 +249,20 @@ public class ContainerPatternModifier extends AEBaseContainer {
         }
 
         ItemStack target = this.host.getTargetInventory().getStackInSlot(0);
-        if (!PatternModifierLogic.isEncodedPattern(target, getPlayer().world)) {
-            return;
-        }
-
+        var details = PatternDetailsHelper.decodePattern(target, getPlayer().world);
+        if (details == null || !details.canCopy()) return;
+        var material = details.getCopyMaterial();
+        if (material == null) return;
+        var copy = details.copy();
+        if (copy == null) return;
         ItemStack existingClone = this.host.getClonePatternInventory().getStackInSlot(0);
         if (existingClone.isEmpty()) {
-            if (!consumeBlankPattern()) {
-                return;
-            }
-            this.host.getClonePatternInventory().setItemDirect(0, target.copy());
-        } else if (PatternModifierLogic.isEncodedPattern(existingClone, getPlayer().world)) {
-            this.host.getClonePatternInventory().setItemDirect(0, target.copy());
+            if (!consumeCopyMaterial(material)) return;
+        } else {
+            var previous = PatternDetailsHelper.decodePattern(existingClone, getPlayer().world);
+            if (previous == null || !previous.canCopy() || !material.equals(previous.getCopyMaterial())) return;
         }
+        this.host.getClonePatternInventory().setItemDirect(0, copy.toStack(1));
     }
 
     public void nextPage() {
@@ -322,7 +333,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
         registerClientAction(ACTION_SET_PAGE, Integer.class, this::setPage);
         registerClientAction(ACTION_CLEAR, this::clearPatterns);
         registerClientAction(ACTION_CLONE, this::clonePattern);
-        registerClientAction(ACTION_REPLACE, this::replace);
+        registerClientAction(ACTION_REPLACE, Boolean.class, this::replace);
         registerClientAction(ACTION_MULTIPLY_2, () -> modifyAmounts(2, false));
         registerClientAction(ACTION_MULTIPLY_3, () -> modifyAmounts(3, false));
         registerClientAction(ACTION_MULTIPLY_5, () -> modifyAmounts(5, false));
@@ -360,12 +371,19 @@ public class ContainerPatternModifier extends AEBaseContainer {
     }
 
     private void forEachPatternSlot(SlotConsumer consumer) {
-        int slots = this.providerInventoryMode && this.patternProvider != null
-            ? this.patternProvider.getLogic().getActivePatternSlots()
-            : PatternModifierItem.PATTERN_SLOTS;
-        for (int slot = 0; slot < slots; slot++) {
-            consumer.accept(slot);
-        }
+        if (providerInventoryMode && patternProvider != null) {
+            var grid = patternProvider.getGrid();
+            if (grid != null && grid.getCraftingService() instanceof CraftingService crafting) {
+                crafting.batchPatternChanges(() -> {
+                    applyToSlots(patternProvider.getLogic().getActivePatternSlots(), consumer);
+                    return null;
+                });
+            } else applyToSlots(patternProvider.getLogic().getActivePatternSlots(), consumer);
+        } else applyToSlots(PatternModifierItem.PATTERN_SLOTS, consumer);
+    }
+
+    private static void applyToSlots(int count, SlotConsumer consumer) {
+        for (int i = 0; i < count; i++) consumer.accept(i);
     }
 
     private ItemStack getPatternStackForOperation(int slot) {
@@ -377,7 +395,13 @@ public class ContainerPatternModifier extends AEBaseContainer {
 
     private void setPatternStackForOperation(int slot, ItemStack stack) {
         if (this.providerInventoryMode && this.patternProvider != null) {
-            this.patternProvider.getLogic().getPatternInv().setItemDirect(slot, stack);
+            var inventory = this.patternProvider.getLogic().getPatternInv();
+            var previous = inventory.getStackInSlot(slot);
+            inventory.setItemDirect(slot, stack);
+            var grid = this.patternProvider.getGrid();
+            if (grid != null && previous != stack && !previous.isEmpty() && PatternDetailsHelper.isEncodedPattern(stack)) {
+                grid.getService(StarmapGrid.class).patternEdited(null, Objects.requireNonNull(AEItemKey.of(previous)), AEItemKey.of(stack));
+            }
         } else {
             this.host.getPatternInventory().setItemDirect(slot, stack);
         }
@@ -400,12 +424,16 @@ public class ContainerPatternModifier extends AEBaseContainer {
             this.patternProvider.getLogic().getActivePatternSlots());
     }
 
-    private boolean consumeBlankPattern() {
+    private boolean consumeCopyMaterial(AEKey material) {
         for (int slot = 0; slot < this.host.getBlankPatternInventory().size(); slot++) {
             ItemStack stack = this.host.getBlankPatternInventory().getStackInSlot(slot);
-            if (!AEItems.BLANK_PATTERN.is(stack)) {
-                continue;
+            var packaged = GenericResourcePackageItem.unwrap(stack);
+            if (packaged != null && material.equals(packaged.what())) {
+                this.host.getBlankPatternInventory().setItemDirect(slot, packaged.amount() == 1 ? ItemStack.EMPTY
+                    : GenericResourcePackageItem.wrap(material, packaged.amount() - 1));
+                return true;
             }
+            if (!(material instanceof AEItemKey item) || !item.matches(stack)) continue;
             ItemStack copy = stack.copy();
             copy.shrink(1);
             this.host.getBlankPatternInventory().setItemDirect(slot, copy.isEmpty() ? ItemStack.EMPTY : copy);

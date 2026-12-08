@@ -62,11 +62,15 @@ public interface IConfigManager {
             for (var entry : mgr.exportSettings().entrySet()) {
                 settings.setString(entry.getKey(), entry.getValue());
             }
-            NBTTagCompound tag = Platform.openNbtData(stack.get());
+            ItemStack itemStack = stack.get();
+            NBTTagCompound tag = Platform.openNbtData(itemStack);
             if (Platform.isNbtEmpty(settings)) {
                 tag.removeTag(EXPORTED_SETTINGS);
             } else {
                 tag.setTag(EXPORTED_SETTINGS, settings.copy());
+            }
+            if (tag.isEmpty()) {
+                itemStack.setTagCompound(null);
             }
         });
 

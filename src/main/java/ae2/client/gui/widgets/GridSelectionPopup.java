@@ -13,6 +13,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 
+import java.awt.Rectangle;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -34,6 +35,7 @@ public class GridSelectionPopup<T> {
     private final int y;
     private int hoveredIndex = -1;
 
+    @SuppressWarnings("unused")
     public GridSelectionPopup(int x, int y, List<Entry<T>> entries, ISelectionHandler<T> selectionHandler) {
         this(x, y, entries, null, selectionHandler);
     }
@@ -72,6 +74,7 @@ public class GridSelectionPopup<T> {
         int popupX = buttonCenterX < guiWidth / 2
             ? buttonX + button.width + BUTTON_GAP
             : buttonX - popupWidth - BUTTON_GAP;
+        popupX = Math.clamp(popupX, 0, Math.max(0, guiWidth - popupWidth));
         int popupY = Math.clamp(buttonY, 0, Math.max(0, guiHeight - popupHeight));
 
         return new GridSelectionPopup<>(popupX, popupY, entries, selectedValue, selectionHandler);
@@ -115,8 +118,18 @@ public class GridSelectionPopup<T> {
         return true;
     }
 
+    public Rectangle bounds() {
+        return new Rectangle(x, y, width(), height());
+    }
+
     public boolean contains(int mouseX, int mouseY) {
         return mouseX >= this.x && mouseX < this.x + width() && mouseY >= this.y && mouseY < this.y + height();
+    }
+
+    public @Nullable T valueAt(int mouseX, int mouseY) {
+        if (!contains(mouseX, mouseY)) return null;
+        int index = hoveredIndex(mouseX, mouseY);
+        return index < 0 ? null : entries.get(index).Value();
     }
 
     public List<ITextComponent> getTooltip(int mouseX, int mouseY) {

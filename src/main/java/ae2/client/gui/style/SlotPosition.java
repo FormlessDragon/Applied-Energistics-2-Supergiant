@@ -18,8 +18,11 @@
 
 package ae2.client.gui.style;
 
+import ae2.client.Point;
 import ae2.client.gui.layout.SlotGridLayout;
 import org.jetbrains.annotations.Nullable;
+
+import java.awt.Rectangle;
 
 public class SlotPosition extends Position {
 
@@ -35,6 +38,11 @@ public class SlotPosition extends Position {
 
     public void setGrid(@Nullable SlotGridLayout grid) {
         this.grid = grid;
+    }
+
+    public Point resolve(Rectangle bounds, int index) {
+        Point start = resolve(bounds);
+        return grid == null ? start : grid.getPosition(start.x(), start.y(), index);
     }
 
     public boolean isHidden() {

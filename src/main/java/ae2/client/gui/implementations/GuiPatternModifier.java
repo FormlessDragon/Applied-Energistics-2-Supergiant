@@ -1,7 +1,9 @@
 package ae2.client.gui.implementations;
 
+import ae2.api.stacks.GenericStack;
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.Icon;
+import ae2.client.gui.me.items.GuiSetProcessingPatternAmount;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.widgets.AE2Button;
 import ae2.client.gui.widgets.DynamicIconButton;
@@ -12,18 +14,23 @@ import ae2.client.gui.widgets.SimpleIconButton;
 import ae2.client.gui.widgets.TooltipButton;
 import ae2.container.SlotSemantics;
 import ae2.container.implementations.ContainerPatternModifier;
+import ae2.container.slot.FakeSlot;
 import ae2.core.AppEng;
+import ae2.core.definitions.AEItems;
 import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.GuiText;
 import ae2.core.localization.Tooltips;
 import ae2.helpers.patternmodifier.PatternModifierActions;
 import ae2.helpers.patternmodifier.PatternModifierLogic;
+import ae2.integration.Integrations;
+import ae2.text.TextComponentItemStack;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.Slot;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
+import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.util.Collections;
@@ -48,6 +55,8 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
     private final PageNavigationButton previousProviderPageButton;
     private final PageNavigationButton nextProviderPageButton;
     private final AE2Button replaceButton;
+    private final IconButton matchAmountButton;
+    private boolean matchAmount;
     private final IconButton cloneButton;
     private final AE2Button clearButton;
     private final IconButton inventoryButton;
@@ -71,7 +80,12 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
             GuiText.PatternProviderPagePrevious.text(), GuiText.PatternProviderPageNext.text(),
             () -> this.container.setProviderPage(this.container.getProviderPage() + 1));
         this.replaceButton = new TooltipButton(0, 0, 46, 20, GuiText.PatternModifierReplaceButton.text(),
-            GuiText.PatternModifierReplace.text(), this.container::replace);
+            GuiText.PatternModifierReplace.text(), () -> this.container.replace(matchAmount));
+        this.matchAmountButton = new DynamicIconButton(
+            () -> matchAmount ? Icon.REGULATE_STOCK_ON : Icon.REGULATE_STOCK_OFF, GuiText.PatternModifierMatchAmount.text(),
+            () -> List.of(GuiText.PatternModifierMatchAmount.text(),
+                (matchAmount ? GuiText.PatternModifierAmountOn : GuiText.PatternModifierAmountOff).text()),
+            () -> matchAmount = !matchAmount);
         this.cloneButton = new SimpleIconButton(Icon.ARROW_RIGHT, GuiText.PatternModifierCloneDescription.text(),
             this.container::clonePattern);
         this.clearButton = new TooltipButton(0, 0, 36, 20, GuiText.PatternModifierClear.text(),
@@ -91,6 +105,7 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
         this.widgets.add("previousProviderPage", this.previousProviderPageButton);
         this.widgets.add("nextProviderPage", this.nextProviderPageButton);
         this.widgets.add("replace", this.replaceButton);
+        this.widgets.add("matchAmount", this.matchAmountButton);
         this.widgets.add("clone", this.cloneButton);
         this.widgets.add("clear", this.clearButton);
         this.widgets.add("inventory", this.inventoryButton);
@@ -103,8 +118,25 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
     }
 
     @Override
-    public void initGui() {
-        super.initGui();
+    protected void mouseClicked(int x, int y, int button) throws IOException {
+        if (button == 2 && container.getPage() == PAGE_REPLACE && findSlot(x, y) instanceof FakeSlot mark) {
+            GuiSetProcessingPatternAmount.openForSlot(this, mark, TextComponentItemStack.of(AEItems.PATTERN_MODIFIER.stack()));
+            return;
+        }
+        super.mouseClicked(x, y, button);
+    }
+
+    @Override
+    protected void renderHoveredToolTip(int x, int y) {
+        if (getCarriedItem().isEmpty() && getSlotUnderMouse() instanceof FakeSlot mark
+            && !(Integrations.hei().isEnabled() && Integrations.hei().getCurrentGhostIngredient() != null)) {
+            var stack = GenericStack.fromItemStack(mark.getRawStack());
+            if (stack != null) {
+                drawKeyTooltipWithImages(x, y, stack.what(), GuiSetProcessingPatternAmount.amountTooltip(stack));
+                return;
+            }
+        }
+        super.renderHoveredToolTip(x, y);
     }
 
     private static GridSelectionPopup.Entry<Integer> modeEntry(int page, Icon icon, GuiText label) {
@@ -112,7 +144,7 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
     }
 
     @Override
-    protected void actionPerformed(GuiButton button) throws IOException {
+    protected void actionPerformed(@NotNull GuiButton button) throws IOException {
         if (button == this.modeButton && isHandlingRightClick()) {
             openModeSelectionPopup();
             return;
@@ -140,6 +172,7 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
         this.nextProviderPageButton.setVisibility(providerLayout
             && this.container.getProviderPageCount() > 1
             && this.container.getProviderPage() + 1 < this.container.getProviderPageCount());
+        this.matchAmountButton.setVisibility(page == PAGE_REPLACE);
         this.replaceButton.visible = page == PAGE_REPLACE;
         this.replaceButton.enabled = page == PAGE_REPLACE;
         this.cloneButton.visible = page == PAGE_CLONE;
