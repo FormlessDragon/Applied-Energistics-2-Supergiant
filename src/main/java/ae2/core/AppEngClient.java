@@ -83,6 +83,7 @@ import ae2.init.client.InitParticleTypes;
 import ae2.init.client.InitStackRenderHandlers;
 import ae2.integration.Integrations;
 import ae2.integration.modules.bogosorter.InventoryBogoSortModule;
+import ae2.integration.modules.uie.UieTooltipCompat;
 import ae2.tile.crafting.TileCraftingMonitor;
 import ae2.tile.crafting.TileMolecularAssembler;
 import ae2.tile.misc.TileCharger;
@@ -181,6 +182,7 @@ public final class AppEngClient extends AppEngServer {
         MinecraftForge.EVENT_BUS.register(AdvancedMemoryCardHighlightHandler.INSTANCE);
         MinecraftForge.EVENT_BUS.register(PriorityTunerHighlightHandler.INSTANCE);
         MinecraftForge.EVENT_BUS.register(StackTooltipRenderer.INSTANCE);
+        UieTooltipCompat.init();
         MinecraftForge.EVENT_BUS.register(PatternContainerExternalGuiReturnHandler.INSTANCE);
         MinecraftForge.EVENT_BUS.register(RecipeTransferPendingRenderer.INSTANCE);
         MinecraftForge.EVENT_BUS.register(NetworkRender.INSTANCE);

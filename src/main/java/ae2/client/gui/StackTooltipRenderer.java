@@ -10,6 +10,7 @@ import ae2.client.gui.me.common.StackSizeRenderer;
 import ae2.core.AEConfig;
 import ae2.core.localization.GuiText;
 import ae2.integration.Integrations;
+import ae2.integration.modules.uie.UieTooltipCompat;
 import ae2.items.misc.GenericResourcePackageItem;
 import ae2.items.storage.StorageCellTooltipComponent;
 import net.minecraft.client.Minecraft;
@@ -48,7 +49,7 @@ public class StackTooltipRenderer {
         return data.getRowCount() * ROW_HEIGHT;
     }
 
-    private static int getWidth(StorageCellTooltipComponent data, FontRenderer font) {
+    public static int getWidth(StorageCellTooltipComponent data, FontRenderer font) {
         int width = 0;
 
         if (!data.content().isEmpty()) {
@@ -67,6 +68,13 @@ public class StackTooltipRenderer {
         }
 
         return width;
+    }
+
+    public static int getHeight(StorageCellTooltipComponent data, FontRenderer font, int width) {
+        var layout = new TooltipImageLayout(0, 0, Math.max(16, width));
+        int height = data.content().isEmpty() ? 0 : layout.contentHeight(data.content().size(),
+            data.hasMoreContent() ? getEllipsisWidth(font) : 0);
+        return height + (data.upgrades().isEmpty() ? 0 : ROW_HEIGHT);
     }
 
     private static int getReservedLineCount(StorageCellTooltipComponent data) {
@@ -124,11 +132,11 @@ public class StackTooltipRenderer {
     }
 
     private static void renderUpgradesRow(RenderItem renderItem, FontRenderer font, int x, int y,
-                                          StorageCellTooltipComponent data) {
-        var label = getUpgradesLabel();
+                                          StorageCellTooltipComponent data, boolean showLabel) {
+        var label = showLabel ? getUpgradesLabel() : "";
         int labelY = y + (16 - font.FONT_HEIGHT) / 2;
 
-        int xOffset = font.getStringWidth(label) + UPGRADES_LABEL_GAP;
+        int xOffset = showLabel ? font.getStringWidth(label) + UPGRADES_LABEL_GAP : 0;
         TooltipGlState previousGlState = TooltipGlState.capture();
         for (ItemStack upgrade : data.upgrades()) {
             renderItem.renderItemAndEffectIntoGUI(upgrade, x + xOffset, y);
@@ -242,6 +250,11 @@ public class StackTooltipRenderer {
     }
 
     private void drawTooltipImage(Minecraft minecraft, FontRenderer font, ItemStack stack, TooltipImageLayout layout) {
+        // UIE also publishes PostText events. Our public text route already drew
+        // this component at the position supplied by UIE's layout.
+        if (UieTooltipCompat.isRendering()) {
+            return;
+        }
         if (stack.isEmpty() || !(stack.getItem() instanceof IStackTooltipDataProvider provider)) {
             return;
         }
@@ -251,6 +264,18 @@ public class StackTooltipRenderer {
             return;
         }
 
+        drawTooltipComponent(minecraft, font, data, layout);
+    }
+
+    /** Shared native drawing path for Forge tooltips and UIE's positioned visual block. */
+    public void drawTooltipComponent(Minecraft minecraft, FontRenderer font, StorageCellTooltipComponent data,
+                                     TooltipImageLayout layout) {
+        drawTooltipComponent(minecraft, font, data, layout, true);
+    }
+
+    /** A wrapped upgrade row only includes the label before its first upgrade. */
+    public void drawTooltipComponent(Minecraft minecraft, FontRenderer font, StorageCellTooltipComponent data,
+                                     TooltipImageLayout layout, boolean showUpgradesLabel) {
         TooltipGlState previousGlState = TooltipGlState.capture();
         var renderItem = minecraft.getRenderItem();
         float previousRenderItemZLevel = renderItem.zLevel;
@@ -264,14 +289,14 @@ public class StackTooltipRenderer {
             RenderHelper.enableGUIStandardItemLighting();
             renderItem.zLevel = 0.0F;
 
-            if (!data.content().isEmpty()) {
+            if (!data.content().isEmpty() || data.hasMoreContent()) {
                 renderContentRow(minecraft, font, layout, data);
             }
             if (!data.upgrades().isEmpty()) {
                 int y = data.content().isEmpty() ? layout.y()
                     : layout.y() + layout.contentHeight(data.content().size(),
                         data.hasMoreContent() ? getEllipsisWidth(font) : 0);
-                int rowWidth = font.getStringWidth(getUpgradesLabel()) + UPGRADES_LABEL_GAP
+                int rowWidth = (showUpgradesLabel ? font.getStringWidth(getUpgradesLabel()) + UPGRADES_LABEL_GAP : 0)
                     + data.upgrades().size() * SLOT_STEP;
                 float scale = Math.min(1.0F, layout.width() / (float) Math.max(1, rowWidth));
                 GlStateManager.pushMatrix();
@@ -279,7 +304,7 @@ public class StackTooltipRenderer {
                     GlStateManager.translate(layout.x(), y, 0);
                     // Only X/Y scale: the shared depth budget must stay independent of tooltip width.
                     GlStateManager.scale(scale, scale, 1);
-                    renderUpgradesRow(renderItem, font, 0, 0, data);
+                    renderUpgradesRow(renderItem, font, 0, 0, data, showUpgradesLabel);
                 } finally {
                     GlStateManager.popMatrix();
                 }

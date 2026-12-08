@@ -443,11 +443,12 @@ test {
         languageVersion = JavaLanguageVersion.of(25)
     })
     // Compile-only mod APIs are required when tests load classes that implement
-    // optional integrations. Keep them scoped to the test process; they are not
-    // runtime dependencies of the produced mod.
+    // optional integrations, including the UIE tooltip API. Keep them scoped to
+    // the test process; they are not runtime dependencies of the produced mod.
     classpath += sourceSets.main.compileClasspath.filter {
         def name = it.name.toLowerCase(Locale.ROOT)
         name.contains('cofh') || name.contains('enderio') || name.contains('ender-core') || name.contains('hwyla')
+            || name.startsWith('neofontrender-')
     }
     if (propertyBool('show_testing_output')) {
         testLogging {
