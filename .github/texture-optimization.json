@@ -1220,6 +1220,13 @@
       "after_bytes": 222,
       "optimizer": "zopflipng"
     },
+    "src/main/resources/assets/ae2/textures/block/pattern_starmap_dispatcher.png": {
+      "input_sha256": "358b399f4ae57bbd78eb9405abaf2de02a196ce625e65fb3dc55317725e45222",
+      "sha256": "ac3696bbea623ebefc19dc5edcee217965f295292a85967dedc9e55f1f5f70e6",
+      "before_bytes": 2495,
+      "after_bytes": 1223,
+      "optimizer": "zopflipng"
+    },
     "src/main/resources/assets/ae2/textures/block/quantum_link.png": {
       "input_sha256": "37d32a1dfee949bdfa833b0e89501db6c9f9d8e75883f36453257edfb6f49715",
       "sha256": "aecd37a2ca875f78ef2f6aa3b562d4cee96d0cbb5c8005c5cc73640933b20e04",
@@ -3976,6 +3983,48 @@
       "sha256": "d397a804830a5e3693409c046ca5952ef48583ab286be30f93858cb2ab5bf550",
       "before_bytes": 138,
       "after_bytes": 129,
+      "optimizer": "oxipng-zopfli"
+    },
+    "src/main/resources/assets/ae2/textures/guis/starmap/controls.png": {
+      "input_sha256": "c2bbd643add22517918147a37c0c4108036a21abd4445fa865a7f2110b047459",
+      "sha256": "c621658edecb9c620b301962ff3ef4ae8d0cfb943245159b46b80e3acc0008ea",
+      "before_bytes": 685,
+      "after_bytes": 491,
+      "optimizer": "zopflipng"
+    },
+    "src/main/resources/assets/ae2/textures/guis/starmap/jei_background.png": {
+      "input_sha256": "4c1897826c4227f215d44a87516a65727b18df446fdcde66484b9bb6fad040d5",
+      "sha256": "ca523a00cf515c5bdd51bacbcd47343bd20207a6b16939b46602c4cc7a9fd0a2",
+      "before_bytes": 70,
+      "after_bytes": 69,
+      "optimizer": "oxipng-zopfli"
+    },
+    "src/main/resources/assets/ae2/textures/guis/starmap/links.png": {
+      "input_sha256": "e117dcb642de96219fe9b38c162ed35ce2c57fffbaae87be9ef149df56705901",
+      "sha256": "b418cedd665fe4f5b9e54f7f018dc5537748ffb4af7112aba71fca7ba001a23b",
+      "before_bytes": 134,
+      "after_bytes": 129,
+      "optimizer": "zopflipng"
+    },
+    "src/main/resources/assets/ae2/textures/guis/starmap/markers.png": {
+      "input_sha256": "b2ff855f69f690d7e90875dc0a18f1c1a570872363600af3dfe428ede7413d89",
+      "sha256": "a1d765f5ede673dc0e71a6d856d5eec7aa52ea8f6501bc46eb2173dd98791a1f",
+      "before_bytes": 9042,
+      "after_bytes": 3587,
+      "optimizer": "oxipng-zopfli"
+    },
+    "src/main/resources/assets/ae2/textures/guis/starmap/player_inventory.png": {
+      "input_sha256": "08368d58378b8c0feac4f7ef78716c0ce5af7f0b766c8e8cdc434924e0a12467",
+      "sha256": "9c2b543d66d295a00615c8c59f64d9d90979130921cbd7feff8cf43ef470fc3a",
+      "before_bytes": 1800,
+      "after_bytes": 1158,
+      "optimizer": "oxipng-zopfli"
+    },
+    "src/main/resources/assets/ae2/textures/guis/starmap/sky.png": {
+      "input_sha256": "a425730013c26d9700618439db0c00b143eefeeba7e47439d1a6117e9c53be9b",
+      "sha256": "2958dd7a0b98741045f8779d6e3b74a5a7022635aa3ec1cdde548c24285a6703",
+      "before_bytes": 137694,
+      "after_bytes": 101457,
       "optimizer": "oxipng-zopfli"
     },
     "src/main/resources/assets/ae2/textures/guis/storagebus.png": {
