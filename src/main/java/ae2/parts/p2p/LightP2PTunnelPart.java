@@ -54,6 +54,16 @@ public class LightP2PTunnelPart extends P2PTunnelPart<LightP2PTunnelPart> implem
         return MODELS.getModels();
     }
 
+    static void writeLightState(PacketBuffer data, boolean output, int lastValue, int opacity) {
+        data.writeBoolean(output);
+        data.writeInt(lastValue);
+        data.writeInt(opacity);
+    }
+
+    static LightState readLightState(PacketBuffer data) {
+        return new LightState(data.readBoolean(), data.readInt(), data.readInt());
+    }
+
     @Override
     protected float getPowerDrainPerTick() {
         return 0.5f;
@@ -65,16 +75,6 @@ public class LightP2PTunnelPart extends P2PTunnelPart<LightP2PTunnelPart> implem
         if (getMainNode().hasGridBooted()) {
             this.onTunnelNetworkChange();
         }
-    }
-
-    static void writeLightState(PacketBuffer data, boolean output, int lastValue, int opacity) {
-        data.writeBoolean(output);
-        data.writeInt(lastValue);
-        data.writeInt(opacity);
-    }
-
-    static LightState readLightState(PacketBuffer data) {
-        return new LightState(data.readBoolean(), data.readInt(), data.readInt());
     }
 
     private boolean doWork() {
@@ -126,6 +126,17 @@ public class LightP2PTunnelPart extends P2PTunnelPart<LightP2PTunnelPart> implem
         }
 
         return 0;
+    }
+
+    private void setLightLevel(int out) {
+        boolean changed = this.lastValue != out || this.opacity != -1;
+        this.lastValue = out;
+        this.opacity = -1;
+        if (changed) {
+            this.getHost().markForSave();
+            this.getHost().markForUpdate();
+            refreshOutputLight();
+        }
     }
 
     @Override
@@ -208,17 +219,6 @@ public class LightP2PTunnelPart extends P2PTunnelPart<LightP2PTunnelPart> implem
     @Override
     public IPartModel getStaticModels() {
         return MODELS.getModel(this.isPowered(), this.isActive());
-    }
-
-    private void setLightLevel(int out) {
-        boolean changed = this.lastValue != out || this.opacity != -1;
-        this.lastValue = out;
-        this.opacity = -1;
-        if (changed) {
-            this.getHost().markForSave();
-            this.getHost().markForUpdate();
-            refreshOutputLight();
-        }
     }
 
     private void refreshOutputLight() {

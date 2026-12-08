@@ -20,6 +20,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.common.registry.ForgeRegistries;
+import org.jetbrains.annotations.NotNull;
 
 public class MEPackingTapeItem extends AEBaseItem {
     public MEPackingTapeItem() {
@@ -29,7 +30,7 @@ public class MEPackingTapeItem extends AEBaseItem {
 
     private static ItemStack packPart(World world, IPartHost host, Vec3d localHit) {
         var selected = host.selectPartLocal(localHit);
-        IPart part = selected.part;
+        IPart part = selected.part();
         if (part == null) {
             return ItemStack.EMPTY;
         }
@@ -78,8 +79,8 @@ public class MEPackingTapeItem extends AEBaseItem {
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         if (!player.isSneaking()) {
             return EnumActionResult.PASS;
         }
@@ -90,7 +91,7 @@ public class MEPackingTapeItem extends AEBaseItem {
         if (!world.isBlockModifiable(player, pos) || !player.canPlayerEdit(pos, side, player.getHeldItem(hand))) {
             return EnumActionResult.FAIL;
         }
-        ItemStack packageStack = ItemStack.EMPTY;
+        ItemStack packageStack;
         if (tile instanceof IPartHost partHost) {
             packageStack = packPart(world, partHost, new Vec3d(hitX, hitY, hitZ));
         } else {

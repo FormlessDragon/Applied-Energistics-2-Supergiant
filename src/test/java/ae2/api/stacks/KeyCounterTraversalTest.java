@@ -27,6 +27,32 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class KeyCounterTraversalTest {
+    @BeforeAll
+    static void bootstrap() {
+        Bootstrap.register();
+    }
+
+    private static AEItemKey pickaxe(int damage) {
+        return AEItemKey.of(new ItemStack(Items.IRON_PICKAXE, 1, damage));
+    }
+
+    private static KeyCounter mixedCounter() {
+        var counter = new KeyCounter();
+        for (int i = 0; i < 32; i++) {
+            var stack = new ItemStack(Items.STICK);
+            var tag = new NBTTagCompound();
+            tag.setInteger("variant", i);
+            stack.setTagCompound(tag);
+            counter.add(AEItemKey.of(stack), i - 16L);
+        }
+        for (int damage : new int[]{0, 50, 100, 200}) {
+            counter.add(pickaxe(damage), damage - 50L);
+        }
+        counter.add(AEItemKey.of(Items.APPLE), Long.MIN_VALUE);
+        counter.add(AEItemKey.of(Items.POTATO), Long.MAX_VALUE);
+        return counter;
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void singleVariantCopiesOverflowAndLiveViewsSurviveAdditionalVariants(boolean saturating) {
@@ -61,32 +87,6 @@ class KeyCounterTraversalTest {
         counter.removeZeros();
         assertTrue(counter.isEmpty());
         assertTrue(view.isEmpty());
-    }
-
-    @BeforeAll
-    static void bootstrap() {
-        Bootstrap.register();
-    }
-
-    private static AEItemKey pickaxe(int damage) {
-        return AEItemKey.of(new ItemStack(Items.IRON_PICKAXE, 1, damage));
-    }
-
-    private static KeyCounter mixedCounter() {
-        var counter = new KeyCounter();
-        for (int i = 0; i < 32; i++) {
-            var stack = new ItemStack(Items.STICK);
-            var tag = new NBTTagCompound();
-            tag.setInteger("variant", i);
-            stack.setTagCompound(tag);
-            counter.add(AEItemKey.of(stack), i - 16L);
-        }
-        for (int damage : new int[]{0, 50, 100, 200}) {
-            counter.add(pickaxe(damage), damage - 50L);
-        }
-        counter.add(AEItemKey.of(Items.APPLE), Long.MIN_VALUE);
-        counter.add(AEItemKey.of(Items.POTATO), Long.MAX_VALUE);
-        return counter;
     }
 
     @Test

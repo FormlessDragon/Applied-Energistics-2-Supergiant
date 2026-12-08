@@ -1,7 +1,5 @@
 package ae2.me.service;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEItemKey;
@@ -9,6 +7,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.util.DimensionalBlockPos;
 import ae2.core.AEConfig;
 import ae2.me.helpers.MachineSource;
+import ae2.util.CollectionLoops;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
@@ -119,9 +118,9 @@ class IngredientFlowSnapshotTest {
         var first = CollectionLoops.findFirst(result, flow -> Objects.equals(flow.location, firstLocation)).orElseThrow();
         var second = CollectionLoops.findFirst(result, flow -> Objects.equals(flow.location, secondLocation)).orElseThrow();
         assertEquals(7, first.dimension);
-        assertEquals(firstLocation.getPos(), first.position);
+        assertEquals(firstLocation.pos(), first.position);
         assertEquals(7, second.dimension);
-        assertEquals(secondLocation.getPos(), second.position);
+        assertEquals(secondLocation.pos(), second.position);
         assertEquals(9, first.in);
         assertEquals(2, first.out);
         assertEquals(7, second.in);
@@ -218,11 +217,11 @@ class IngredientFlowSnapshotTest {
             tile.setPos(new BlockPos(4, 5, 6));
             // Mirrors ME interfaces, whose action host is just mainNode::getNode.
             var node = (IGridNode) Proxy.newProxyInstance(IGridNode.class.getClassLoader(),
-                    new Class<?>[]{IGridNode.class}, (proxy, method, args) -> switch (method.getName()) {
-                        case "getOwner" -> tile;
-                        case "getLevel" -> world;
-                        default -> throw new UnsupportedOperationException(method.getName());
-                    });
+                new Class<?>[]{IGridNode.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getOwner" -> tile;
+                    case "getLevel" -> world;
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
             var key = AEItemKey.of(Items.APPLE);
             var service = new IngredientFlowService();
             service.setTrackingEnabled(true);

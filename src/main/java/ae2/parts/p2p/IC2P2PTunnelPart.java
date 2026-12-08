@@ -42,6 +42,29 @@ public class IC2P2PTunnelPart extends P2PTunnelPart<IC2P2PTunnelPart> implements
         return MODELS.getModels();
     }
 
+    private static IC2P2PTunnelPart pickOutput(List<IC2P2PTunnelPart> outputs) {
+        List<IC2P2PTunnelPart> options = new ArrayList<>();
+        for (IC2P2PTunnelPart output : outputs) {
+            if (output.bufferedEnergy1 <= BUFFER_SLOT_EPSILON) {
+                options.add(output);
+            }
+        }
+
+        if (options.isEmpty()) {
+            for (IC2P2PTunnelPart output : outputs) {
+                if (output.bufferedEnergy2 <= BUFFER_SLOT_EPSILON) {
+                    options.add(output);
+                }
+            }
+        }
+
+        if (options.isEmpty()) {
+            options.addAll(outputs);
+        }
+
+        return options.isEmpty() ? null : options.get(ThreadLocalRandom.current().nextInt(options.size()));
+    }
+
     @Override
     public IPartModel getStaticModels() {
         return MODELS.getModel(this.isPowered(), this.isActive());
@@ -183,28 +206,5 @@ public class IC2P2PTunnelPart extends P2PTunnelPart<IC2P2PTunnelPart> implements
             this.ic2Host.invalidate();
             this.ic2Host = null;
         }
-    }
-
-    private static IC2P2PTunnelPart pickOutput(List<IC2P2PTunnelPart> outputs) {
-        List<IC2P2PTunnelPart> options = new ArrayList<>();
-        for (IC2P2PTunnelPart output : outputs) {
-            if (output.bufferedEnergy1 <= BUFFER_SLOT_EPSILON) {
-                options.add(output);
-            }
-        }
-
-        if (options.isEmpty()) {
-            for (IC2P2PTunnelPart output : outputs) {
-                if (output.bufferedEnergy2 <= BUFFER_SLOT_EPSILON) {
-                    options.add(output);
-                }
-            }
-        }
-
-        if (options.isEmpty()) {
-            options.addAll(outputs);
-        }
-
-        return options.isEmpty() ? null : options.get(ThreadLocalRandom.current().nextInt(options.size()));
     }
 }

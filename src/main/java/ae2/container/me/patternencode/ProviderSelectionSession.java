@@ -39,69 +39,12 @@ public final class ProviderSelectionSession {
     private static final int DIRECTORY_SCAN_INTERVAL_TICKS = 10;
     private static final int MAX_ACTIONS_PER_WINDOW = 32;
     private static final long ACTION_WINDOW_NANOS = 1_000_000_000L;
-
-    public interface Host {
-        boolean isLinkConnected();
-
-        @Nullable
-        IGrid getProviderSelectionGrid();
-
-        @Nullable
-        IGrid requireProviderSelectionGrid();
-
-        PatternProviderMappingData getProviderMappingData();
-
-        EntityPlayer getPlayer();
-
-        World getWorld();
-
-        int getWindowId();
-
-        ItemStack getEncodedPattern();
-
-        default boolean canUploadToAssembler(PatternContainer provider) {
-            return false;
-        }
-
-        boolean consumeUploadSource(ItemStack pattern);
-
-        void restoreUploadSource();
-
-        default void boundUploadComplete() {}
-
-        default List<ProviderDescriptor> selectableProviders(ActivePatternProviderDirectory directory, boolean assemblers) {
-            if (!assemblers) return directory.getSelectableProviderDescriptors();
-            var available = new ObjectArrayList<ProviderDescriptor>();
-            for (var descriptor : directory.getSelectableProviderDescriptors(true)) {
-                var target = directory.resolveSelectableProvider(descriptor.providerKey(), true);
-                if (target != null && canUploadToAssembler(target)) available.add(descriptor);
-            }
-            return available;
-        }
-
-        default PatternContainer resolveProvider(ActivePatternProviderDirectory directory, ProviderKey key, boolean assemblers) {
-            return directory.resolveSelectableProvider(key, assemblers);
-        }
-
-        ProcessingPatternUploadResult uploadProcessingPattern(ItemStack encodedPattern, IGrid grid,
-                                                               ProviderKey target);
-
-        ProcessingPatternUploadPreparation prepareProcessingPatternUpload(ItemStack encodedPattern, IGrid grid,
-                                                                           ProviderKey target);
-
-        void sendProviderDirectoryPage(ProviderDirectoryPage page);
-
-        void sendProviderMappingPage(ProviderMappingPage page);
-
-        void syncProviderDirectoryRevision(long revision);
-
-        void syncProviderSelectionOverlay(ProviderSelectionOverlayOpenRequest request);
-    }
-
     private final Host host;
     private final LongSupplier monotonicNanos;
     private final Long2ObjectMap<ProviderSelectionEntry> entriesById = new Long2ObjectLinkedOpenHashMap<>();
     private final Reference2LongMap<ProviderKey> entryIdsByProviderKey = new Reference2LongOpenHashMap<>();
+    private final ActionRateLimiter actionRateLimiter = new ActionRateLimiter(MAX_ACTIONS_PER_WINDOW,
+        ACTION_WINDOW_NANOS);
     private List<ProviderEntryFingerprint> directoryFingerprint = List.of();
     private List<ProviderSelectionEntry> directoryEntries = List.of();
     @Nullable
@@ -111,13 +54,10 @@ public final class ProviderSelectionSession {
     private int ticksUntilDirectoryScan;
     private boolean observedLinkConnected;
     private boolean directoryInitialized;
-    private final ActionRateLimiter actionRateLimiter = new ActionRateLimiter(MAX_ACTIONS_PER_WINDOW,
-        ACTION_WINDOW_NANOS);
     private long directoryRevision;
     private int overlayRequestNonce;
     private boolean closed;
     private boolean assemblerSelection;
-
     ProviderSelectionSession(Host host) {
         this(host, System::nanoTime);
     }
@@ -125,6 +65,66 @@ public final class ProviderSelectionSession {
     ProviderSelectionSession(Host host, LongSupplier monotonicNanos) {
         this.host = Objects.requireNonNull(host, "host");
         this.monotonicNanos = Objects.requireNonNull(monotonicNanos, "monotonicNanos");
+    }
+
+    private static List<ProviderEntryFingerprint> createDirectoryFingerprint(List<ProviderSelectionEntry> entries,
+                                                                             PatternProviderMappingData mappingData) {
+        List<ProviderEntryFingerprint> fingerprint = new ArrayList<>(entries.size());
+        for (ProviderSelectionEntry entry : entries) {
+            fingerprint.add(new ProviderEntryFingerprint(entry, mappingData));
+        }
+        return Collections.unmodifiableList(fingerprint);
+    }
+
+    private static <T> List<T> getPage(List<T> values, int page) {
+        long start = (long) page * ProviderPageLimits.PAGE_SIZE;
+        if (start >= values.size()) {
+            return List.of();
+        }
+        int fromIndex = (int) start;
+        return Collections.unmodifiableList(values.subList(fromIndex,
+            Math.min(values.size(), fromIndex + ProviderPageLimits.PAGE_SIZE)));
+    }
+
+    private static void promoteFocusedProvider(List<ProviderSelectionEntry> entries,
+                                               @Nullable ProviderDirectoryPageRequest.Focus focus) {
+        if (focus == null || entries.isEmpty()) {
+            return;
+        }
+        int focusedIndex = -1;
+        for (int index = 0; index < entries.size(); index++) {
+            if (entries.get(index).id() == focus.providerEntryId()) {
+                focusedIndex = index;
+                break;
+            }
+        }
+        if (focusedIndex < 0) {
+            ProviderReference reference = new ProviderReference(focus.dimension(), focus.position(), focus.side());
+            for (int index = 0; index < entries.size(); index++) {
+                if (Objects.equals(entries.get(index).reference(), reference)) {
+                    focusedIndex = index;
+                    break;
+                }
+            }
+        }
+        if (focusedIndex > 0) {
+            entries.addFirst(entries.remove(focusedIndex));
+        }
+    }
+
+    @Nullable
+    private static ProviderDirectoryPageRequest.Focus validateDirectoryFocus(
+        @Nullable ProviderDirectoryPageRequest.Focus focus) {
+        if (focus == null) {
+            return null;
+        }
+        return new ProviderDirectoryPageRequest.Focus(focus.providerEntryId(), focus.dimension(), focus.position(),
+            focus.side());
+    }
+
+    private static void warnInvalidDirectoryRequest(String reason) {
+        PatternProviderUploadService.warnProviderAction("directory-page-request:" + reason,
+            "Ignoring invalid provider directory page request: %s", reason);
     }
 
     public void onBroadcastChanges() {
@@ -546,25 +546,6 @@ public final class ProviderSelectionSession {
         this.host.syncProviderDirectoryRevision(this.directoryRevision);
     }
 
-    private static List<ProviderEntryFingerprint> createDirectoryFingerprint(List<ProviderSelectionEntry> entries,
-                                                                               PatternProviderMappingData mappingData) {
-        List<ProviderEntryFingerprint> fingerprint = new ArrayList<>(entries.size());
-        for (ProviderSelectionEntry entry : entries) {
-            fingerprint.add(new ProviderEntryFingerprint(entry, mappingData));
-        }
-        return Collections.unmodifiableList(fingerprint);
-    }
-
-    private static <T> List<T> getPage(List<T> values, int page) {
-        long start = (long) page * ProviderPageLimits.PAGE_SIZE;
-        if (start >= values.size()) {
-            return List.of();
-        }
-        int fromIndex = (int) start;
-        return Collections.unmodifiableList(values.subList(fromIndex,
-            Math.min(values.size(), fromIndex + ProviderPageLimits.PAGE_SIZE)));
-    }
-
     private long getOrCreateEntryId(ProviderKey providerKey) {
         if (this.entryIdsByProviderKey.containsKey(providerKey)) {
             return this.entryIdsByProviderKey.getLong(providerKey);
@@ -594,32 +575,6 @@ public final class ProviderSelectionSession {
         return Collections.unmodifiableList(entries);
     }
 
-    private static void promoteFocusedProvider(List<ProviderSelectionEntry> entries,
-                                               @Nullable ProviderDirectoryPageRequest.Focus focus) {
-        if (focus == null || entries.isEmpty()) {
-            return;
-        }
-        int focusedIndex = -1;
-        for (int index = 0; index < entries.size(); index++) {
-            if (entries.get(index).id() == focus.providerEntryId()) {
-                focusedIndex = index;
-                break;
-            }
-        }
-        if (focusedIndex < 0) {
-            ProviderReference reference = new ProviderReference(focus.dimension(), focus.position(), focus.side());
-            for (int index = 0; index < entries.size(); index++) {
-                if (Objects.equals(entries.get(index).reference(), reference)) {
-                    focusedIndex = index;
-                    break;
-                }
-            }
-        }
-        if (focusedIndex > 0) {
-            entries.addFirst(entries.remove(focusedIndex));
-        }
-    }
-
     private void replaceDirectoryEntries(List<ProviderSelectionEntry> entries) {
         this.directoryEntries = Collections.unmodifiableList(entries);
         this.entriesById.clear();
@@ -628,19 +583,63 @@ public final class ProviderSelectionSession {
         }
     }
 
-    @Nullable
-    private static ProviderDirectoryPageRequest.Focus validateDirectoryFocus(
-        @Nullable ProviderDirectoryPageRequest.Focus focus) {
-        if (focus == null) {
-            return null;
-        }
-        return new ProviderDirectoryPageRequest.Focus(focus.providerEntryId(), focus.dimension(), focus.position(),
-            focus.side());
-    }
+    public interface Host {
+        boolean isLinkConnected();
 
-    private static void warnInvalidDirectoryRequest(String reason) {
-        PatternProviderUploadService.warnProviderAction("directory-page-request:" + reason,
-            "Ignoring invalid provider directory page request: %s", reason);
+        @Nullable
+        IGrid getProviderSelectionGrid();
+
+        @Nullable
+        IGrid requireProviderSelectionGrid();
+
+        PatternProviderMappingData getProviderMappingData();
+
+        EntityPlayer getPlayer();
+
+        World getWorld();
+
+        int getWindowId();
+
+        ItemStack getEncodedPattern();
+
+        default boolean canUploadToAssembler(PatternContainer provider) {
+            return false;
+        }
+
+        boolean consumeUploadSource(ItemStack pattern);
+
+        void restoreUploadSource();
+
+        default void boundUploadComplete() {
+        }
+
+        default List<ProviderDescriptor> selectableProviders(ActivePatternProviderDirectory directory, boolean assemblers) {
+            if (!assemblers) return directory.getSelectableProviderDescriptors();
+            var available = new ObjectArrayList<ProviderDescriptor>();
+            for (var descriptor : directory.getSelectableProviderDescriptors(true)) {
+                var target = directory.resolveSelectableProvider(descriptor.providerKey(), true);
+                if (target != null && canUploadToAssembler(target)) available.add(descriptor);
+            }
+            return available;
+        }
+
+        default PatternContainer resolveProvider(ActivePatternProviderDirectory directory, ProviderKey key, boolean assemblers) {
+            return directory.resolveSelectableProvider(key, assemblers);
+        }
+
+        ProcessingPatternUploadResult uploadProcessingPattern(ItemStack encodedPattern, IGrid grid,
+                                                              ProviderKey target);
+
+        ProcessingPatternUploadPreparation prepareProcessingPatternUpload(ItemStack encodedPattern, IGrid grid,
+                                                                          ProviderKey target);
+
+        void sendProviderDirectoryPage(ProviderDirectoryPage page);
+
+        void sendProviderMappingPage(ProviderMappingPage page);
+
+        void syncProviderDirectoryRevision(long revision);
+
+        void syncProviderSelectionOverlay(ProviderSelectionOverlayOpenRequest request);
     }
 
     static final class ActionRateLimiter {

@@ -15,6 +15,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class RequesterBlock extends AEBaseTileBlock<TileRequester> {
 
@@ -29,7 +30,7 @@ public class RequesterBlock extends AEBaseTileBlock<TileRequester> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(ACTIVE);
     }
 
@@ -39,7 +40,7 @@ public class RequesterBlock extends AEBaseTileBlock<TileRequester> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return this.getDefaultState().withProperty(ACTIVE, meta != 0);
     }
 

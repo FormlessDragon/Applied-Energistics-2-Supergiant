@@ -6,19 +6,22 @@ import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
+import ae2.util.CollectionLoops;
+
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.jetbrains.annotations.Nullable;
 
 import java.math.BigInteger;
 import java.util.List;
 
-/** Validates a compressed exact-input schedule by its net changes and maximum initial stock requirement. */
+/**
+ * Validates a compressed exact-input schedule by its net changes and maximum initial stock requirement.
+ */
 final class CraftingOrderReplay {
-    record Analysis(KeyCounter required, Object2ObjectMap<AEKey, BigInteger> delta) { }
-
     static @Nullable KeyCounter requiredStock(ICraftingPlan plan, List<CraftingDispatchOrder.Batch> order,
                                               CraftingCalculation calculation) throws InterruptedException {
         var analysis = analyze(plan, order, calculation);
@@ -52,12 +55,13 @@ final class CraftingOrderReplay {
                         if (remaining != null) craft.delta.merge(remaining,
                             BigInteger.valueOf(input.getMultiplier()), BigInteger::add);
                     }
-                    for (var output : pattern.getOutputs()) craft.delta.merge(output.what(), BigInteger.valueOf(output.amount()), BigInteger::add);
+                    for (var output : pattern.getOutputs())
+                        craft.delta.merge(output.what(), BigInteger.valueOf(output.amount()), BigInteger::add);
                     crafts.put(pattern, craft);
                 }
                 pass.append(craft, step.crafts());
                 long amount = Math.multiplyExact(step.crafts(), batch.repetitions());
-                Math.addExact(counts.addTo(pattern, amount), amount);
+                counts.put(pattern, Math.addExact(counts.getLong(pattern), amount));
             }
             flow.append(pass, batch.repetitions());
         }
@@ -67,7 +71,7 @@ final class CraftingOrderReplay {
             counter.forEach((key, amount) -> supplied.merge(key, BigInteger.valueOf(amount), BigInteger::add));
         }
         var required = KeyCounter.checked();
-        for (var iterator = Object2ObjectMaps.fastIterator(flow.peak); iterator.hasNext();) {
+        for (var iterator = Object2ObjectMaps.fastIterator(flow.peak); iterator.hasNext(); ) {
             var entry = iterator.next();
             var need = entry.getValue().max(BigInteger.ZERO);
             if (need.compareTo(supplied.getOrDefault(entry.getKey(), BigInteger.ZERO)) > 0) return null;
@@ -79,12 +83,15 @@ final class CraftingOrderReplay {
             ? new Analysis(required, Object2ObjectMaps.unmodifiable(flow.delta)) : null;
     }
 
-    /** An unordered block must not produce any key that any of its steps consumes. */
+    /**
+     * An unordered block must not produce any key that any of its steps consumes.
+     */
     static boolean independent(List<CraftingDispatchOrder.Step> steps) {
-        var inputs = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<AEKey>();
+        var inputs = new ObjectOpenHashSet<AEKey>();
         for (int i = 0, size = steps.size(); i < size; i++) {
             var pattern = steps.get(i).pattern();
-            if (!pattern.supportsStaticExecution() || pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)) return false;
+            if (!pattern.supportsStaticExecution() || pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern))
+                return false;
             for (var input : pattern.getInputs()) {
                 var options = input.possibleInputs();
                 if (options.length != 1 || input.getRemainingKey(options[0].what()) != null) return false;
@@ -93,9 +100,12 @@ final class CraftingOrderReplay {
         }
         for (int i = 0, size = steps.size(); i < size; i++) {
             var outputs = steps.get(i).pattern().getOutputs();
-            if (ae2.util.CollectionLoops.anyMatch(outputs, output -> inputs.contains(output.what()))) return false;
+            if (CollectionLoops.anyMatch(outputs, output -> inputs.contains(output.what()))) return false;
         }
         return true;
+    }
+
+    record Analysis(KeyCounter required, Object2ObjectMap<AEKey, BigInteger> delta) {
     }
 
     private static final class Flow {
@@ -106,16 +116,16 @@ final class CraftingOrderReplay {
             var repeats = BigInteger.valueOf(times);
             // Each repetition starts at the previous one's final inventory. Net losses increase the last
             // repetition's peak; net gains leave the first repetition as the strictest requirement.
-            for (var iterator = Object2ObjectMaps.fastIterator(next.peak); iterator.hasNext();) {
+            for (var iterator = Object2ObjectMaps.fastIterator(next.peak); iterator.hasNext(); ) {
                 var entry = iterator.next();
                 var key = entry.getKey();
                 var amount = entry.getValue();
                 var loss = next.delta.getOrDefault(key, BigInteger.ZERO).negate().max(BigInteger.ZERO);
                 var need = amount.add(loss.multiply(repeats.subtract(BigInteger.ONE)))
-                    .subtract(this.delta.getOrDefault(key, BigInteger.ZERO));
+                                 .subtract(this.delta.getOrDefault(key, BigInteger.ZERO));
                 this.peak.merge(key, need, BigInteger::max);
             }
-            for (var iterator = Object2ObjectMaps.fastIterator(next.delta); iterator.hasNext();) {
+            for (var iterator = Object2ObjectMaps.fastIterator(next.delta); iterator.hasNext(); ) {
                 var entry = iterator.next();
                 this.delta.merge(entry.getKey(), entry.getValue().multiply(repeats), BigInteger::add);
             }

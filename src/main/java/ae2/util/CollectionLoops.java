@@ -16,9 +16,12 @@ import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 
-/** Eager, single-pass collection operations with iterator-free traversal of array-backed lists. */
+/**
+ * Eager, single-pass collection operations with iterator-free traversal of array-backed lists.
+ */
 public final class CollectionLoops {
-    private CollectionLoops() { }
+    private CollectionLoops() {
+    }
 
     @SuppressWarnings("unchecked")
     public static <T> void forEach(Iterable<? extends T> source, Consumer<? super T> action) {
@@ -28,8 +31,7 @@ public final class CollectionLoops {
         } else if (source instanceof List<?> list && source instanceof RandomAccess) {
             for (int i = 0, size = list.size(); i < size; i++) action.accept((T) list.get(i));
         } else {
-            var iterator = source.iterator();
-            while (iterator.hasNext()) action.accept(iterator.next());
+            for (T t : source) action.accept(t);
         }
     }
 
@@ -41,8 +43,7 @@ public final class CollectionLoops {
         } else if (source instanceof List<?> list && source instanceof RandomAccess) {
             for (int i = 0, size = list.size(); i < size; i++) if (test.test((T) list.get(i)) != all) return !all;
         } else {
-            var iterator = source.iterator();
-            while (iterator.hasNext()) if (test.test(iterator.next()) != all) return !all;
+            for (T t : source) if (test.test(t) != all) return !all;
         }
         return all;
     }
@@ -96,9 +97,11 @@ public final class CollectionLoops {
         var result = new ObjectArrayList<R>();
         if (source instanceof ObjectArrayList<?> list) {
             Object[] elements = list.elements();
-            for (int i = 0, size = Math.min(limit, list.size()); i < size; i++) result.add(mapper.apply((T) elements[i]));
+            for (int i = 0, size = Math.min(limit, list.size()); i < size; i++)
+                result.add(mapper.apply((T) elements[i]));
         } else if (source instanceof List<?> list && source instanceof RandomAccess) {
-            for (int i = 0, size = Math.min(limit, list.size()); i < size; i++) result.add(mapper.apply((T) list.get(i)));
+            for (int i = 0, size = Math.min(limit, list.size()); i < size; i++)
+                result.add(mapper.apply((T) list.get(i)));
         } else {
             var iterator = source.iterator();
             for (int i = 0; i < limit && iterator.hasNext(); i++) result.add(mapper.apply(iterator.next()));
@@ -107,12 +110,13 @@ public final class CollectionLoops {
     }
 
     public static <T, R> List<R> mapImmutableLimited(Iterable<? extends T> source, int limit,
-                                                    Function<? super T, ? extends R> mapper) {
+                                                     Function<? super T, ? extends R> mapper) {
         return ObjectLists.unmodifiable(mapLimited(source, limit, mapper));
     }
 
     public static <T> List<T> sortedLimited(Iterable<? extends T> source, Comparator<? super T> comparator, int limit) {
         if (limit < 0) throw new IllegalArgumentException("Negative limit");
+        if (limit == 0) return List.of();
         var result = sorted(source, comparator);
         result.size(Math.min(limit, result.size()));
         return ObjectLists.unmodifiable(result);
@@ -125,7 +129,10 @@ public final class CollectionLoops {
         if (source instanceof List<?> list && source instanceof RandomAccess)
             return index < list.size() ? (T) list.get(index) : null;
         var iterator = source.iterator();
-        for (int i = 0; iterator.hasNext(); i++) { var item = iterator.next(); if (i == index) return item; }
+        for (int i = 0; iterator.hasNext(); i++) {
+            var item = iterator.next();
+            if (i == index) return item;
+        }
         return null;
     }
 
@@ -151,20 +158,27 @@ public final class CollectionLoops {
 
     public static <T> ObjectArrayList<T> filter(Iterable<? extends T> source, Predicate<? super T> test) {
         var result = new ObjectArrayList<T>();
-        forEach(source, item -> { if (test.test(item)) result.add(item); });
+        forEach(source, item -> {
+            if (test.test(item)) result.add(item);
+        });
         return result;
     }
 
     public static <T, R> ObjectArrayList<R> filterMap(Iterable<? extends T> source, Predicate<? super T> test,
-                                                    Function<? super T, ? extends R> mapper) {
+                                                      Function<? super T, ? extends R> mapper) {
         var result = new ObjectArrayList<R>();
-        forEach(source, item -> { if (test.test(item)) result.add(mapper.apply(item)); });
+        forEach(source, item -> {
+            if (test.test(item)) result.add(mapper.apply(item));
+        });
         return result;
     }
 
     public static <T, R> ObjectArrayList<R> mapNotNull(Iterable<? extends T> source, Function<? super T, ? extends R> mapper) {
         var result = new ObjectArrayList<R>();
-        forEach(source, item -> { var mapped = mapper.apply(item); if (mapped != null) result.add(mapped); });
+        forEach(source, item -> {
+            var mapped = mapper.apply(item);
+            if (mapped != null) result.add(mapped);
+        });
         return result;
     }
 
@@ -182,8 +196,9 @@ public final class CollectionLoops {
                 if (test.test(item)) return Optional.of(item);
             }
         } else {
-            var iterator = source.iterator();
-            while (iterator.hasNext()) { var item = iterator.next(); if (test.test(item)) return Optional.of(item); }
+            for (T item : source) {
+                if (test.test(item)) return Optional.of(item);
+            }
         }
         return Optional.empty();
     }
@@ -208,8 +223,7 @@ public final class CollectionLoops {
         } else if (source instanceof List<?> list && source instanceof RandomAccess) {
             for (int i = 0, size = list.size(); i < size; i++) if (test.test((T) list.get(i))) total++;
         } else {
-            var iterator = source.iterator();
-            while (iterator.hasNext()) if (test.test(iterator.next())) total++;
+            for (T t : source) if (test.test(t)) total++;
         }
         return total;
     }
@@ -223,8 +237,7 @@ public final class CollectionLoops {
         } else if (source instanceof List<?> list && source instanceof RandomAccess) {
             for (int i = 0, size = list.size(); i < size; i++) total += value.applyAsLong((T) list.get(i));
         } else {
-            var iterator = source.iterator();
-            while (iterator.hasNext()) total += value.applyAsLong(iterator.next());
+            for (T t : source) total += value.applyAsLong(t);
         }
         return total;
     }
@@ -238,8 +251,7 @@ public final class CollectionLoops {
         } else if (source instanceof List<?> list && source instanceof RandomAccess) {
             for (int i = 0, size = list.size(); i < size; i++) total += value.applyAsInt((T) list.get(i));
         } else {
-            var iterator = source.iterator();
-            while (iterator.hasNext()) total += value.applyAsInt(iterator.next());
+            for (T t : source) total += value.applyAsInt(t);
         }
         return total;
     }
@@ -253,7 +265,9 @@ public final class CollectionLoops {
     public static <T> ObjectArrayList<T> distinct(Iterable<? extends T> source) {
         var result = new ObjectArrayList<T>();
         var seen = new ObjectOpenHashSet<T>();
-        forEach(source, item -> { if (seen.add(item)) result.add(item); });
+        forEach(source, item -> {
+            if (seen.add(item)) result.add(item);
+        });
         return result;
     }
 }

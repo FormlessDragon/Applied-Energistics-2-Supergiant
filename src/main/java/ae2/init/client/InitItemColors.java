@@ -25,6 +25,7 @@ import net.minecraft.client.renderer.color.IItemColor;
 import net.minecraft.client.renderer.color.ItemColors;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 public final class InitItemColors {
     private InitItemColors() {
@@ -168,7 +169,7 @@ public final class InitItemColors {
     private record ConstantItemColor(int color) implements IItemColor {
 
         @Override
-        public int colorMultiplier(ItemStack stack, int tintIndex) {
+        public int colorMultiplier(@NotNull ItemStack stack, int tintIndex) {
             return this.color;
         }
     }

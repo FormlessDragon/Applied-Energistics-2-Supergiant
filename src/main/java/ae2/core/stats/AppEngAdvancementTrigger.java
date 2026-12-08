@@ -29,6 +29,7 @@ import net.minecraft.advancements.PlayerAdvancements;
 import net.minecraft.advancements.critereon.AbstractCriterionInstance;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.Map;
@@ -43,12 +44,12 @@ public class AppEngAdvancementTrigger implements ICriterionTrigger<AppEngAdvance
     }
 
     @Override
-    public ResourceLocation getId() {
+    public @NotNull ResourceLocation getId() {
         return this.id;
     }
 
     @Override
-    public void addListener(PlayerAdvancements playerAdvancementsIn, ICriterionTrigger.Listener<Instance> listener) {
+    public void addListener(@NotNull PlayerAdvancements playerAdvancementsIn, ICriterionTrigger.@NotNull Listener<Instance> listener) {
         Listeners listeners = this.listeners.get(playerAdvancementsIn);
 
         if (listeners == null) {
@@ -60,7 +61,7 @@ public class AppEngAdvancementTrigger implements ICriterionTrigger<AppEngAdvance
     }
 
     @Override
-    public void removeListener(PlayerAdvancements playerAdvancementsIn, ICriterionTrigger.Listener<Instance> listener) {
+    public void removeListener(@NotNull PlayerAdvancements playerAdvancementsIn, ICriterionTrigger.@NotNull Listener<Instance> listener) {
         Listeners listeners = this.listeners.get(playerAdvancementsIn);
 
         if (listeners != null) {
@@ -73,12 +74,12 @@ public class AppEngAdvancementTrigger implements ICriterionTrigger<AppEngAdvance
     }
 
     @Override
-    public void removeAllListeners(PlayerAdvancements playerAdvancementsIn) {
+    public void removeAllListeners(@NotNull PlayerAdvancements playerAdvancementsIn) {
         this.listeners.remove(playerAdvancementsIn);
     }
 
     @Override
-    public Instance deserializeInstance(JsonObject json, JsonDeserializationContext context) {
+    public @NotNull Instance deserializeInstance(@NotNull JsonObject json, @NotNull JsonDeserializationContext context) {
         return new Instance(this.getId());
     }
 

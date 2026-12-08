@@ -85,7 +85,7 @@ public final class Upgrades {
      *
      * @param upgradableItem machine receiving the additional slots
      * @param registrationId unique id for this slot contribution
-     * @param slots number of slots to add, must be positive
+     * @param slots          number of slots to add, must be positive
      */
     public static synchronized void addUpgradeSlots(Item upgradableItem, ResourceLocation registrationId, int slots) {
         Objects.requireNonNull(upgradableItem, "upgradableItem");

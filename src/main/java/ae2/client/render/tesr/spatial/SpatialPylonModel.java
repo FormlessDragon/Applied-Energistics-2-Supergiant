@@ -30,6 +30,7 @@ import net.minecraftforge.common.model.IModelState;
 import net.minecraftforge.common.model.TRSRTransformation;
 
 import org.jetbrains.annotations.NotNull;
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -45,12 +46,12 @@ public class SpatialPylonModel implements IModel {
     }
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return Collections.emptyList();
     }
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         ObjectList<ResourceLocation> textures = new ObjectArrayList<>(TEXTURE_TYPES.length);
         for (SpatialPylonTextureType type : TEXTURE_TYPES) {
             textures.add(getTexturePath(type));
@@ -59,8 +60,8 @@ public class SpatialPylonModel implements IModel {
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         Map<SpatialPylonTextureType, TextureAtlasSprite> textures = new EnumMap<>(
             SpatialPylonTextureType.class);
 
@@ -72,7 +73,7 @@ public class SpatialPylonModel implements IModel {
     }
 
     @Override
-    public IModelState getDefaultState() {
+    public @NotNull IModelState getDefaultState() {
         return TRSRTransformation.identity();
     }
 }

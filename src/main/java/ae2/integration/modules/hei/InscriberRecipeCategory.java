@@ -15,6 +15,7 @@ import net.minecraft.client.gui.Gui;
 import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.NotNull;
 
+
 class InscriberRecipeCategory implements IRecipeCategory<InscriberRecipeWrapper> {
     static final String UID = "ae2.inscriber";
     private static final int PADDING = 5;
@@ -32,22 +33,22 @@ class InscriberRecipeCategory implements IRecipeCategory<InscriberRecipeWrapper>
     }
 
     @Override
-    public String getUid() {
+    public @NotNull String getUid() {
         return UID;
     }
 
     @Override
-    public String getTitle() {
+    public @NotNull String getTitle() {
         return AEBlocks.INSCRIBER.stack().getDisplayName();
     }
 
     @Override
-    public String getModName() {
+    public @NotNull String getModName() {
         return AppEng.MOD_NAME;
     }
 
     @Override
-    public IDrawable getBackground() {
+    public @NotNull IDrawable getBackground() {
         return this.background;
     }
 

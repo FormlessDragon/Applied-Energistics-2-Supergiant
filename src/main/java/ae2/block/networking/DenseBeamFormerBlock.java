@@ -4,6 +4,7 @@ import ae2.api.orientation.IOrientationStrategy;
 import ae2.api.orientation.OrientationStrategies;
 import ae2.block.AEBaseTileBlock;
 import ae2.tile.networking.TileDenseBeamFormer;
+
 import net.minecraft.block.material.Material;
 import net.minecraft.block.properties.PropertyEnum;
 import net.minecraft.block.state.BlockFaceShape;
@@ -15,7 +16,7 @@ import net.minecraft.util.IStringSerializable;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
-import org.jspecify.annotations.NonNull;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Locale;
 
@@ -47,7 +48,7 @@ public class DenseBeamFormerBlock extends AEBaseTileBlock<TileDenseBeamFormer> {
     }
 
     @Override
-    protected @NonNull BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(STATE);
     }
 
@@ -62,7 +63,7 @@ public class DenseBeamFormerBlock extends AEBaseTileBlock<TileDenseBeamFormer> {
     }
 
     @Override
-    public @NonNull IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return super.getStateFromMeta(meta).withProperty(STATE, State.OFF);
     }
 
@@ -72,13 +73,13 @@ public class DenseBeamFormerBlock extends AEBaseTileBlock<TileDenseBeamFormer> {
     }
 
     @Override
-    public int getLightValue(IBlockState state, @NonNull IBlockAccess world, @NonNull BlockPos pos) {
+    public int getLightValue(IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         return state.getValue(STATE) == State.HAS_CHANNEL ? 15 : 9;
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public @NonNull IBlockState getActualState(@NonNull IBlockState state, @NonNull IBlockAccess world, @NonNull BlockPos pos) {
+    public @NotNull IBlockState getActualState(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         TileDenseBeamFormer tile = this.getTileEntity(world, pos);
         if (tile == null) {
             return super.getActualState(state, world, pos).withProperty(STATE, State.OFF);
@@ -87,7 +88,7 @@ public class DenseBeamFormerBlock extends AEBaseTileBlock<TileDenseBeamFormer> {
     }
 
     @Override
-    public @NonNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return switch (this.getOrientationStrategy().getFacing(state)) {
             case DOWN -> DOWN_AABB;
             case EAST -> EAST_AABB;
@@ -99,11 +100,11 @@ public class DenseBeamFormerBlock extends AEBaseTileBlock<TileDenseBeamFormer> {
     }
 
     @Override
-    public @NonNull BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(@NonNull IBlockState state, @NonNull BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT;
     }
 
@@ -119,7 +120,7 @@ public class DenseBeamFormerBlock extends AEBaseTileBlock<TileDenseBeamFormer> {
 
     @Override
     @SuppressWarnings("deprecation")
-    public @NonNull BlockFaceShape getBlockFaceShape(@NonNull IBlockAccess worldIn, @NonNull IBlockState state, @NonNull BlockPos pos, @NonNull EnumFacing face) {
+    public @NotNull BlockFaceShape getBlockFaceShape(@NotNull IBlockAccess worldIn, @NotNull IBlockState state, @NotNull BlockPos pos, @NotNull EnumFacing face) {
         return BlockFaceShape.UNDEFINED;
     }
 
@@ -128,7 +129,7 @@ public class DenseBeamFormerBlock extends AEBaseTileBlock<TileDenseBeamFormer> {
         HAS_CHANNEL;
 
         @Override
-        public @NonNull String getName() {
+        public @NotNull String getName() {
             return this.name().toLowerCase(Locale.ROOT);
         }
     }

@@ -86,11 +86,11 @@ public class CableBusContainer implements IPartHost, ICableBusContainer {
     private static final ThreadLocal<Boolean> IS_LOADING = new ThreadLocal<>();
 
     private final CableBusStorage storage = new CableBusStorage();
+    private final IFacadeContainer facadeContainer = new FacadeContainer(this.storage, this::facadeChanged);
     private IPartHost host;
     private YesNo hasRedstone = YesNo.UNDECIDED;
     private boolean inWorld;
     private boolean requiresDynamicRender;
-    private final IFacadeContainer facadeContainer = new FacadeContainer(this.storage, this::facadeChanged);
 
     public CableBusContainer(IPartHost host) {
         this.host = Objects.requireNonNull(host, "host");
@@ -419,11 +419,11 @@ public class CableBusContainer implements IPartHost, ICableBusContainer {
     @Override
     public boolean onUseItemOn(ItemStack heldItem, EntityPlayer player, EnumHand hand, Vec3d localPos) {
         SelectedPart selectedPart = selectPartLocal(localPos);
-        if (selectedPart.part != null) {
-            return selectedPart.part.onUseItemOn(heldItem, player, hand, localPos);
+        if (selectedPart.part() != null) {
+            return selectedPart.part().onUseItemOn(heldItem, player, hand, localPos);
         }
 
-        if (selectedPart.facade != null && selectedPart.facade.onUseItemOn(heldItem, player, hand, localPos,
+        if (selectedPart.facade() != null && selectedPart.facade().onUseItemOn(heldItem, player, hand, localPos,
             this.host.getTileEntity().getPos())) {
             markForSave();
             markForUpdate();
@@ -436,7 +436,7 @@ public class CableBusContainer implements IPartHost, ICableBusContainer {
     @Override
     public boolean onUseWithoutItem(EntityPlayer player, Vec3d localPos) {
         SelectedPart selectedPart = selectPartLocal(localPos);
-        return selectedPart.part != null && selectedPart.part.onUseWithoutItem(player, localPos);
+        return selectedPart.part() != null && selectedPart.part().onUseWithoutItem(player, localPos);
     }
 
     @Override
@@ -448,16 +448,16 @@ public class CableBusContainer implements IPartHost, ICableBusContainer {
         }
 
         ObjectList<ItemStack> drops = new ObjectArrayList<>();
-        if (selectedPart.part != null) {
-            selectedPart.part.addPartDrop(drops, true);
-            selectedPart.part.addAdditionalDrops(drops, true);
-            selectedPart.part.clearContent();
-            if (!this.removePart(selectedPart.part)) {
+        if (selectedPart.part() != null) {
+            selectedPart.part().addPartDrop(drops, true);
+            selectedPart.part().addAdditionalDrops(drops, true);
+            selectedPart.part().clearContent();
+            if (!this.removePart(selectedPart.part())) {
                 return false;
             }
-        } else if (selectedPart.facade != null && selectedPart.side != null) {
-            drops.add(selectedPart.facade.getItemStack());
-            this.facadeContainer.removeFacade(this.host, selectedPart.side);
+        } else if (selectedPart.facade() != null && selectedPart.side() != null) {
+            drops.add(selectedPart.facade().getItemStack());
+            this.facadeContainer.removeFacade(this.host, selectedPart.side());
         } else {
             return false;
         }
@@ -471,14 +471,14 @@ public class CableBusContainer implements IPartHost, ICableBusContainer {
     @Override
     public boolean onClicked(EntityPlayer player, Vec3d localPos) {
         SelectedPart selectedPart = selectPartLocal(localPos);
-        if (selectedPart.part != null) {
+        if (selectedPart.part() != null) {
             if (player.isSneaking()) {
-                return selectedPart.part.onShiftClicked(player, localPos);
+                return selectedPart.part().onShiftClicked(player, localPos);
             } else {
-                return selectedPart.part.onClicked(player, localPos);
+                return selectedPart.part().onClicked(player, localPos);
             }
-        } else if (selectedPart.facade != null) {
-            return selectedPart.facade.onClicked(player, localPos, this.host.getTileEntity().getPos());
+        } else if (selectedPart.facade() != null) {
+            return selectedPart.facade().onClicked(player, localPos, this.host.getTileEntity().getPos());
         }
         return false;
     }

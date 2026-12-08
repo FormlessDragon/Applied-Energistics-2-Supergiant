@@ -9,7 +9,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.model.ModelLoaderRegistry;
 import net.minecraftforge.common.model.IModelState;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
+
 
 import java.util.Arrays;
 import java.util.Collection;
@@ -23,16 +23,16 @@ public class ColorApplicatorModel implements BasicUnbakedModel {
     private static final ResourceLocation TEXTURE_BRIGHT = AppEng.makeId("item/color_applicator_tip_bright");
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return Collections.singleton(MODEL_BASE);
     }
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         return Arrays.asList(TEXTURE_DARK, TEXTURE_MEDIUM, TEXTURE_BRIGHT);
     }
 
-    @Nullable
+    @NotNull
     @Override
     public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
                             @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {

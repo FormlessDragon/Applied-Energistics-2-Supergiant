@@ -47,6 +47,7 @@ import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
 import net.minecraftforge.fluids.Fluid;
 import net.minecraftforge.fluids.FluidStack;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 
 import java.util.List;
@@ -261,7 +262,7 @@ public final class InitStackRenderHandlers {
         }
 
         @Override
-        public void renderByItem(ItemStack stack) {
+        public void renderByItem(@NotNull ItemStack stack) {
             ItemStack displayStack = this.displayStackResolver.apply(stack);
             if (displayStack.isEmpty()) {
                 return;

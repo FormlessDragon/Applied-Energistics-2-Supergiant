@@ -19,13 +19,13 @@ public record PlanState(Future<ICraftingPlan> future, @Nullable TileRequester.Ca
         this(future, null);
     }
 
+    private static boolean isNoPatternPlan(ICraftingPlan plan) {
+        return !plan.missingItems().isEmpty() && plan.patternTimes().isEmpty() && plan.emittedItems().isEmpty();
+    }
+
     @Override
     public void cancel() {
         this.future.cancel(true);
-    }
-
-    private static boolean isNoPatternPlan(ICraftingPlan plan) {
-        return !plan.missingItems().isEmpty() && plan.patternTimes().isEmpty() && plan.emittedItems().isEmpty();
     }
 
     @Override

@@ -20,7 +20,9 @@ import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
-/** One frame of a starmap command or update. The same limits apply to both sides of the connection. */
+/**
+ * One frame of a starmap command or update. The same limits apply to both sides of the connection.
+ */
 public final class StarmapWindowMessage {
     // Client-to-server custom payloads in 1.12 are limited to 32767 bytes including the Forge discriminator.
     private static final int FRAME_BYTES = 24 * 1024;
@@ -40,10 +42,6 @@ public final class StarmapWindowMessage {
         this.totalBytes = totalBytes;
         this.compressed = compressed;
         this.data = data;
-    }
-
-    public int windowId() {
-        return windowId;
     }
 
     public static void send(int windowId, NBTTagCompound payload, Consumer<StarmapWindowMessage> consumer) {
@@ -91,6 +89,10 @@ public final class StarmapWindowMessage {
         return new StarmapWindowMessage(windowId, transferId, index, totalBytes, compressed, frame);
     }
 
+    public int windowId() {
+        return windowId;
+    }
+
     public void write(ByteBuf buf) {
         PacketBuffer data = new PacketBuffer(buf);
         data.writeVarInt(windowId);
@@ -101,44 +103,21 @@ public final class StarmapWindowMessage {
         data.writeBytes(this.data);
     }
 
-    /** Owned by one open menu. Frames arrive in order on the connection's main-thread task queue. */
+    /**
+     * Owned by one open menu. Frames arrive in order on the connection's main-thread task queue.
+     */
     public static final class Assembler {
         private final Int2ObjectLinkedOpenHashMap<Transfer> pending =
             new Int2ObjectLinkedOpenHashMap<>();
 
         private final boolean interleaved;
 
-        public Assembler() { this(false); }
-
-        public Assembler(boolean interleaved) { this.interleaved = interleaved; }
-
-        private static final class Transfer {
-            final byte[][] frames;
-            final int bytes;
-            final boolean compressed;
-            int next;
-            Transfer(int bytes, boolean compressed) {
-                this.compressed = compressed;
-                this.bytes = bytes;
-                frames = new byte[(bytes + FRAME_BYTES - 1) / FRAME_BYTES][];
-            }
+        public Assembler() {
+            this(false);
         }
 
-        public @Nullable NBTTagCompound accept(StarmapWindowMessage frame) {
-            if (!interleaved && frame.index == 0) pending.clear();
-            if (frame.totalBytes <= FRAME_BYTES) return decode(Unpooled.wrappedBuffer(frame.data), frame.compressed);
-            Transfer transfer;
-            if (frame.index == 0) {
-                // Graph pages and variant previews can span ticks while an editor reply is delivered.
-                if (pending.size() >= 3) pending.removeFirst();
-                transfer = new Transfer(frame.totalBytes, frame.compressed);
-                pending.put(frame.transferId, transfer);
-            } else transfer = pending.get(frame.transferId);
-            if (transfer == null || transfer.bytes != frame.totalBytes || transfer.compressed != frame.compressed || frame.index != transfer.next) return null;
-            transfer.frames[transfer.next++] = frame.data;
-            if (transfer.next != transfer.frames.length) return null;
-            pending.remove(frame.transferId);
-            return decode(Unpooled.wrappedBuffer(transfer.frames.length, transfer.frames), transfer.compressed);
+        public Assembler(boolean interleaved) {
+            this.interleaved = interleaved;
         }
 
         private static NBTTagCompound decode(ByteBuf buffer, boolean compressed) {
@@ -157,6 +136,37 @@ public final class StarmapWindowMessage {
                 throw new IllegalArgumentException("Could not read starmap message", ex);
             } finally {
                 buffer.release();
+            }
+        }
+
+        public @Nullable NBTTagCompound accept(StarmapWindowMessage frame) {
+            if (!interleaved && frame.index == 0) pending.clear();
+            if (frame.totalBytes <= FRAME_BYTES) return decode(Unpooled.wrappedBuffer(frame.data), frame.compressed);
+            Transfer transfer;
+            if (frame.index == 0) {
+                // Graph pages and variant previews can span ticks while an editor reply is delivered.
+                if (pending.size() >= 3) pending.removeFirst();
+                transfer = new Transfer(frame.totalBytes, frame.compressed);
+                pending.put(frame.transferId, transfer);
+            } else transfer = pending.get(frame.transferId);
+            if (transfer == null || transfer.bytes != frame.totalBytes || transfer.compressed != frame.compressed || frame.index != transfer.next)
+                return null;
+            transfer.frames[transfer.next++] = frame.data;
+            if (transfer.next != transfer.frames.length) return null;
+            pending.remove(frame.transferId);
+            return decode(Unpooled.wrappedBuffer(transfer.frames.length, transfer.frames), transfer.compressed);
+        }
+
+        private static final class Transfer {
+            final byte[][] frames;
+            final int bytes;
+            final boolean compressed;
+            int next;
+
+            Transfer(int bytes, boolean compressed) {
+                this.compressed = compressed;
+                this.bytes = bytes;
+                frames = new byte[(bytes + FRAME_BYTES - 1) / FRAME_BYTES][];
             }
         }
     }

@@ -22,6 +22,7 @@ import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.common.Optional;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 @Optional.Interface(iface = "baubles.api.IBauble", modid = "baubles")
 public class PatternModifierItem extends AEBaseItem implements IGuiItem, IBauble {
@@ -33,7 +34,7 @@ public class PatternModifierItem extends AEBaseItem implements IGuiItem, IBauble
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, @NotNull EnumHand hand) {
         ItemStack held = player.getHeldItem(hand);
         if (!world.isRemote) {
             GuiOpener.openItemGui(player, GuiIds.GuiKey.PATTERN_MODIFIER, GuiHostLocators.forHand(player, hand));
@@ -42,8 +43,8 @@ public class PatternModifierItem extends AEBaseItem implements IGuiItem, IBauble
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(@NotNull EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         if (InteractionUtil.isInAlternateUseMode(player)) {
             return EnumActionResult.PASS;
         }

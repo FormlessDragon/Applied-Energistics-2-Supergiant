@@ -139,7 +139,6 @@ public class QuadReInterpolator implements RenderContext.QuadTransform {
     }
 
     public void interpLightMapFrom(MutableQuadView quad, int vertexIndex) {
-        for (int e = 0; e < 2; e++) {
 // FIXME           float p1 = others[0].lightmap[e];
 // FIXME           float p2 = others[1].lightmap[e];
 // FIXME           float p3 = others[2].lightmap[e];
@@ -147,7 +146,6 @@ public class QuadReInterpolator implements RenderContext.QuadTransform {
 // FIXME           if (p1 != p2 || p2 != p3 || p3 != p4) {
 // FIXME               this.lightmap[e] = interpHelper.interpolate(p1, p2, p3, p4);
 // FIXME           }
-        }
     }
 
 }

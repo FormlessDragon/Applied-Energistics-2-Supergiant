@@ -9,6 +9,7 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.World;
 import net.minecraftforge.registries.IForgeRegistryEntry;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -22,7 +23,7 @@ public class QuartzCuttingRecipe extends IForgeRegistryEntry.Impl<IRecipe> imple
     }
 
     @Override
-    public boolean matches(InventoryCrafting inv, World worldIn) {
+    public boolean matches(InventoryCrafting inv, @NotNull World worldIn) {
         List<ItemStack> inputs = new ObjectArrayList<>();
         for (int i = 0; i < inv.getSizeInventory(); i++) {
             ItemStack stack = inv.getStackInSlot(i);
@@ -54,7 +55,7 @@ public class QuartzCuttingRecipe extends IForgeRegistryEntry.Impl<IRecipe> imple
     }
 
     @Override
-    public ItemStack getCraftingResult(InventoryCrafting inv) {
+    public @NotNull ItemStack getCraftingResult(@NotNull InventoryCrafting inv) {
         return this.result.copy();
     }
 
@@ -64,12 +65,12 @@ public class QuartzCuttingRecipe extends IForgeRegistryEntry.Impl<IRecipe> imple
     }
 
     @Override
-    public ItemStack getRecipeOutput() {
+    public @NotNull ItemStack getRecipeOutput() {
         return this.result.copy();
     }
 
     @Override
-    public NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
+    public @NotNull NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
         NonNullList<ItemStack> remaining = NonNullList.withSize(inv.getSizeInventory(), ItemStack.EMPTY);
         boolean damagedKnife = false;
         for (int i = 0; i < inv.getSizeInventory(); i++) {
@@ -99,7 +100,7 @@ public class QuartzCuttingRecipe extends IForgeRegistryEntry.Impl<IRecipe> imple
     }
 
     @Override
-    public NonNullList<Ingredient> getIngredients() {
+    public @NotNull NonNullList<Ingredient> getIngredients() {
         return this.ingredients;
     }
 

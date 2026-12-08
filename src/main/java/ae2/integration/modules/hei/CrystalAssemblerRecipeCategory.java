@@ -17,6 +17,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.List;
 
 class CrystalAssemblerRecipeCategory implements IRecipeCategory<CrystalAssemblerRecipeWrapper> {
@@ -36,22 +37,22 @@ class CrystalAssemblerRecipeCategory implements IRecipeCategory<CrystalAssembler
     }
 
     @Override
-    public String getUid() {
+    public @NotNull String getUid() {
         return UID;
     }
 
     @Override
-    public String getTitle() {
+    public @NotNull String getTitle() {
         return AEBlocks.CRYSTAL_ASSEMBLER.stack().getDisplayName();
     }
 
     @Override
-    public String getModName() {
+    public @NotNull String getModName() {
         return AppEng.MOD_NAME;
     }
 
     @Override
-    public IDrawable getBackground() {
+    public @NotNull IDrawable getBackground() {
         return this.background;
     }
 

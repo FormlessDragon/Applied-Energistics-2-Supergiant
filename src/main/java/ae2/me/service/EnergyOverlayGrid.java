@@ -32,6 +32,7 @@ import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
@@ -45,30 +46,46 @@ import java.util.Objects;
  * changes do not require another Quartz Fiber topology walk.
  */
 class EnergyOverlayGrid {
-    /** Services in deterministic topology-discovery order. */
+    /**
+     * Services in deterministic topology-discovery order.
+     */
     private final ObjectArrayList<EnergyService> energyServices;
 
-    /** Storage-group implementations in the same order as {@link #energyServices}. */
+    /**
+     * Storage-group implementations in the same order as {@link #energyServices}.
+     */
     private final ObjectArrayList<EnergyStorageGroup> energyStorageGroups = new ObjectArrayList<>();
 
-    /** Which passive energy generator is currently active. */
+    /**
+     * Which passive energy generator is currently active.
+     */
     @Nullable
     private IPassiveEnergyGenerator currentPassiveGenerator;
 
-    /** Null until a non-creative energy operation requests storage values or routing. */
+    /**
+     * Null until a non-creative energy operation requests storage values or routing.
+     */
     @Nullable
     private EnergyStorageCache storageCache;
 
-    /** Number of connected services that currently contain at least one creative energy cell. */
+    /**
+     * Number of connected services that currently contain at least one creative energy cell.
+     */
     private int creativePowerServiceCount;
 
-    /** Changes whenever an in-flight storage-cache build must not be installed. */
+    /**
+     * Changes whenever an in-flight storage-cache build must not be installed.
+     */
     private long storageCacheRevision;
 
-    /** Guards against storage callbacks recursively requesting another storage-cache build. */
+    /**
+     * Guards against storage callbacks recursively requesting another storage-cache build.
+     */
     private boolean storageCacheBuildInProgress;
 
-    /** Cleared before this topology is detached from its services. */
+    /**
+     * Cleared before this topology is detached from its services.
+     */
     private boolean valid = true;
 
     private EnergyOverlayGrid(ObjectArrayList<EnergyService> energyServices) {
@@ -273,15 +290,23 @@ class EnergyOverlayGrid {
         return cache;
     }
 
-    private boolean isCurrent(EnergyStorageCache cache) {
+    @Contract("null -> false")
+    private boolean isCurrent(@Nullable EnergyStorageCache cache) {
         return this.valid && cache != null && cache.isValid() && this.storageCache == cache;
     }
 }
 
-/** Per-service power transferred by routed storage operations since the last statistics sample. */
+/**
+ * Per-service power transferred by routed storage operations since the last statistics sample.
+ */
 final class EnergyPowerStatistics {
     private double powerExtraction;
     private double powerInjection;
+
+    private static double addFinite(double current, double amount) {
+        double result = current + amount;
+        return Double.isFinite(result) ? result : Double.MAX_VALUE;
+    }
 
     void recordPowerExtraction(double amount) {
         this.powerExtraction = addFinite(this.powerExtraction, amount);
@@ -302,11 +327,6 @@ final class EnergyPowerStatistics {
     void reset() {
         this.powerExtraction = 0;
         this.powerInjection = 0;
-    }
-
-    private static double addFinite(double current, double amount) {
-        double result = current + amount;
-        return Double.isFinite(result) ? result : Double.MAX_VALUE;
     }
 }
 
@@ -463,14 +483,6 @@ final class EnergyStorageCache {
         ensureValues();
     }
 
-    boolean isValid() {
-        return this.valid;
-    }
-
-    void invalidate() {
-        this.valid = false;
-    }
-
     private static double usablePower(double amount) {
         return amount < StoredEnergyAmount.MIN_AMOUNT ? 0 : amount;
     }
@@ -493,6 +505,14 @@ final class EnergyStorageCache {
 
     private static String describeStorage(@Nullable IAEPowerStorage storage) {
         return storage == null ? "<none>" : storage.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(storage));
+    }
+
+    boolean isValid() {
+        return this.valid;
+    }
+
+    void invalidate() {
+        this.valid = false;
     }
 
     double getStoredPower() {

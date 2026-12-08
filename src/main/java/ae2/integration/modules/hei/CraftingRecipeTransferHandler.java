@@ -31,6 +31,7 @@ import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -172,11 +173,6 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         stacks.add(stack);
     }
 
-    @Override
-    public Class<T> getContainerClass() {
-        return containerClass;
-    }
-
     private static boolean isCraftingLayout(IRecipeLayout recipeLayout) {
         IRecipeCategory<?> category = recipeLayout.getRecipeCategory();
         return category != null && VanillaRecipeCategoryUid.CRAFTING.equals(category.getUid());
@@ -197,11 +193,9 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         return stack != null && stack.what() != null && stack.amount() > 0;
     }
 
-    private record ExtractedRecipe(Int2ObjectMap<Ingredient> ingredients, List<List<ItemStack>> templates,
-                                   boolean tooLarge) {
-    }
-
-    private record ExtractedPseudoRecipe(List<GenericStack> inputs, List<GenericStack> outputs) {
+    @Override
+    public @NotNull Class<T> getContainerClass() {
+        return containerClass;
     }
 
     @Override
@@ -337,5 +331,12 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         }
 
         return ingredients.isEmpty() && !tooLarge ? null : new ExtractedRecipe(ingredients, templates, tooLarge);
+    }
+
+    private record ExtractedRecipe(Int2ObjectMap<Ingredient> ingredients, List<List<ItemStack>> templates,
+                                   boolean tooLarge) {
+    }
+
+    private record ExtractedPseudoRecipe(List<GenericStack> inputs, List<GenericStack> outputs) {
     }
 }

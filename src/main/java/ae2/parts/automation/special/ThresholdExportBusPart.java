@@ -16,17 +16,13 @@ import net.minecraft.util.ResourceLocation;
 
 public class ThresholdExportBusPart extends PreciseExportBusPart implements ThresholdModeHost {
     private static final ResourceLocation MODEL_BASE = AppEng.makeId("part/threshold_export_bus_base");
-    private static final ThresholdMode[] THRESHOLD_MODES = ThresholdMode.values();
-
     @PartModels
     public static final IPartModel MODELS_OFF = new PartModel(MODEL_BASE, ExportBusPartModels.OFF);
-
     @PartModels
     public static final IPartModel MODELS_ON = new PartModel(MODEL_BASE, ExportBusPartModels.ON);
-
     @PartModels
     public static final IPartModel MODELS_HAS_CHANNEL = new PartModel(MODEL_BASE, ExportBusPartModels.HAS_CHANNEL);
-
+    private static final ThresholdMode[] THRESHOLD_MODES = ThresholdMode.values();
     private ThresholdMode mode = ThresholdMode.GREATER;
 
     public ThresholdExportBusPart(IPartItem<?> partItem) {

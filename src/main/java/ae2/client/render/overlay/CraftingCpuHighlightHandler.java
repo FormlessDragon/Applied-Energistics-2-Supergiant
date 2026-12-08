@@ -29,6 +29,16 @@ public class CraftingCpuHighlightHandler {
     private CraftingCpuHighlightHandler() {
     }
 
+    private static AxisAlignedBB createStructureBox(BlockPos boundsMin, BlockPos boundsMax) {
+        return new AxisAlignedBB(
+            boundsMin.getX(),
+            boundsMin.getY(),
+            boundsMin.getZ(),
+            boundsMax.getX() + 1,
+            boundsMax.getY() + 1,
+            boundsMax.getZ() + 1);
+    }
+
     public void showCpu(Minecraft minecraft, int dimensionId, BlockPos corePos, BlockPos boundsMin, BlockPos boundsMax) {
         if (minecraft.player == null || minecraft.world == null) {
             clear();
@@ -110,15 +120,5 @@ public class CraftingCpuHighlightHandler {
         GlStateManager.enableTexture2D();
         GlStateManager.disableBlend();
         GlStateManager.popMatrix();
-    }
-
-    private static AxisAlignedBB createStructureBox(BlockPos boundsMin, BlockPos boundsMax) {
-        return new AxisAlignedBB(
-            boundsMin.getX(),
-            boundsMin.getY(),
-            boundsMin.getZ(),
-            boundsMax.getX() + 1,
-            boundsMax.getY() + 1,
-            boundsMax.getZ() + 1);
     }
 }

@@ -10,6 +10,7 @@ import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -22,8 +23,8 @@ public final class WailaEntityInfoProvider implements IWailaEntityProvider {
     }
 
     @Override
-    public List<String> getWailaBody(Entity entity, List<String> tooltip,
-                                     IWailaEntityAccessor accessor, IWailaConfigHandler config) {
+    public @NotNull List<String> getWailaBody(Entity entity, List<String> tooltip,
+                                              IWailaEntityAccessor accessor, IWailaConfigHandler config) {
         var data = accessor.getNBTData();
         if (data == null) {
             data = new NBTTagCompound();
@@ -36,7 +37,7 @@ public final class WailaEntityInfoProvider implements IWailaEntityProvider {
     }
 
     @Override
-    public NBTTagCompound getNBTData(EntityPlayerMP player, Entity entity, NBTTagCompound tag, World world) {
+    public @NotNull NBTTagCompound getNBTData(EntityPlayerMP player, Entity entity, NBTTagCompound tag, World world) {
         if (tag == null) {
             tag = new NBTTagCompound();
         }

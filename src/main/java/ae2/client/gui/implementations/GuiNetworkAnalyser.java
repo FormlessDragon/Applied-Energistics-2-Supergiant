@@ -5,7 +5,6 @@ import ae2.client.gui.color.ColorArea;
 import ae2.client.gui.color.ColorWindow;
 import ae2.client.gui.style.GuiStyleManager;
 import ae2.client.render.NetworkDataHandler;
-import ae2.me.NetworkData;
 import ae2.container.implementations.ContainerNetworkAnalyser;
 import ae2.core.AEConfig;
 import ae2.core.localization.GuiText;
@@ -14,6 +13,7 @@ import ae2.core.network.serverbound.AnalyserGenericPacket;
 import ae2.core.network.serverbound.NetworkConfigSavePacket;
 import ae2.items.tools.NetworkAnalyserConfig;
 import ae2.me.AnalyserMode;
+import ae2.me.NetworkData;
 import ae2.me.netdata.LinkFlag;
 import ae2.me.netdata.NodeFlag;
 import ae2.util.ColorData;
@@ -38,6 +38,9 @@ public class GuiNetworkAnalyser extends AEBaseGui<ContainerNetworkAnalyser> {
 
     private AnalyserMode mode = AnalyserMode.FULL;
     private float size = 0.4F;
+    private NetworkData lastData;
+    private String lastModeText = "";
+    private String lastSizeText = "";
 
     public GuiNetworkAnalyser(ContainerNetworkAnalyser container, InventoryPlayer playerInventory) {
         super(container, playerInventory, GuiStyleManager.loadStyleDoc(STYLE_PATH));
@@ -109,10 +112,6 @@ public class GuiNetworkAnalyser extends AEBaseGui<ContainerNetworkAnalyser> {
         ColorData color = this.colorBtns.get(type).getColor();
         this.colorWindow.open(type, color);
     }
-
-    private NetworkData lastData;
-    private String lastModeText = "";
-    private String lastSizeText = "";
 
     @Override
     protected void updateBeforeRender() {

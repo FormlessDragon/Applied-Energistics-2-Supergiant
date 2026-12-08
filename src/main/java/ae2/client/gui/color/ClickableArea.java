@@ -7,12 +7,12 @@ import ae2.client.gui.ICompositeWidget;
 import java.awt.Rectangle;
 
 public class ClickableArea implements ICompositeWidget {
+    protected final AEBaseGui<?> screen;
+    protected final Runnable job;
     public int x;
     public int y;
     public int w;
     public int h;
-    protected final AEBaseGui<?> screen;
-    protected final Runnable job;
 
     public ClickableArea(int x, int y, int width, int height, AEBaseGui<?> parent, Runnable job) {
         this.x = x;

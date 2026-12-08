@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.color.IBlockColor;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public class StaticBlockColor implements IBlockColor {
@@ -16,7 +17,7 @@ public class StaticBlockColor implements IBlockColor {
     }
 
     @Override
-    public int colorMultiplier(IBlockState state, @Nullable IBlockAccess world, @Nullable BlockPos pos, int tintIndex) {
+    public int colorMultiplier(@NotNull IBlockState state, @Nullable IBlockAccess world, @Nullable BlockPos pos, int tintIndex) {
         return this.color.getVariantByTintIndex(tintIndex);
     }
 }

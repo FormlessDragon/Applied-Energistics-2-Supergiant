@@ -139,10 +139,24 @@ class StarmapRecipeBoardTest {
             form = new StarmapPatternForm(type, ObjectLists.emptyList(), ObjectLists.emptyList(), new NBTTagCompound());
         }
 
-        public StarmapPatternForm form() { return form; }
-        public boolean readOnly() { return locked; }
-        public void setForm(StarmapPatternForm form) { this.form = form; }
-        public int width() { return 124; }
-        public int height() { return 66; }
+        public StarmapPatternForm form() {
+            return form;
+        }
+
+        public boolean readOnly() {
+            return locked;
+        }
+
+        public void setForm(StarmapPatternForm form) {
+            this.form = form;
+        }
+
+        public int width() {
+            return 124;
+        }
+
+        public int height() {
+            return 66;
+        }
     }
 }

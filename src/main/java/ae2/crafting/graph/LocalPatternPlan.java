@@ -1,10 +1,12 @@
 package ae2.crafting.graph;
 
 import ae2.api.crafting.IPatternDetails;
+import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.inv.CraftingSimulationDiff;
 import ae2.crafting.inv.CraftingSimulationState;
+
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 
@@ -40,51 +42,6 @@ public final class LocalPatternPlan {
         this.displayFragment = displayFragment;
     }
 
-    public IPatternDetails pattern() {
-        return this.pattern;
-    }
-
-    public long craftTimes() {
-        return this.craftTimes;
-    }
-
-    public long requestedAmount() { return requestedAmount; }
-    public KeyCounter outputs() { return copy(outputs); }
-
-    public KeyCounter boundaryDemands() {
-        return copy(this.boundaryDemands);
-    }
-
-    public LocalDisplayFragment displayFragment() {
-        return displayFragment;
-    }
-
-    /**
-     * Whether the frozen inventory diff of this plan can still be applied to the given parent state. Reusing a
-     * previously discovered plan is only safe when the execution inventory still satisfies its extracted inputs.
-     */
-    public boolean canApplyTo(CraftingSimulationState parent) {
-        return this.diff.canApplyTo(parent);
-    }
-
-    public KeyCounter boundarySupply() { return copy(this.boundarySupply); }
-    public long realConsumption(ae2.api.stacks.AEKey key) { return this.diff.consumedAmount(key); }
-
-    public void commit(CraftingCalculation calculation, CraftingSimulationState inventory) {
-        if (this.committed) {
-            throw new IllegalStateException("Local pattern plan was already committed");
-        }
-        var previousMarker = calculation.createCalculationMarker();
-        try {
-            calculation.mergeCalculationDelta(this.calculationDelta);
-            this.diff.applyTo(inventory);
-            this.committed = true;
-        } catch (RuntimeException | Error failure) {
-            calculation.restoreCalculationMarker(previousMarker);
-            throw failure;
-        }
-    }
-
     private static KeyCounter copy(KeyCounter source) {
         var result = KeyCounter.checked();
         result.addAll(source);
@@ -104,5 +61,60 @@ public final class LocalPatternPlan {
             copy(source.recursiveReserveCandidates()),
             recursiveDisplayRequests,
             source.intermediateFinalOutputAmount());
+    }
+
+    public IPatternDetails pattern() {
+        return this.pattern;
+    }
+
+    public long craftTimes() {
+        return this.craftTimes;
+    }
+
+    public long requestedAmount() {
+        return requestedAmount;
+    }
+
+    public KeyCounter outputs() {
+        return copy(outputs);
+    }
+
+    public KeyCounter boundaryDemands() {
+        return copy(this.boundaryDemands);
+    }
+
+    public LocalDisplayFragment displayFragment() {
+        return displayFragment;
+    }
+
+    /**
+     * Whether the frozen inventory diff of this plan can still be applied to the given parent state. Reusing a
+     * previously discovered plan is only safe when the execution inventory still satisfies its extracted inputs.
+     */
+    public boolean canApplyTo(CraftingSimulationState parent) {
+        return this.diff.canApplyTo(parent);
+    }
+
+    public KeyCounter boundarySupply() {
+        return copy(this.boundarySupply);
+    }
+
+    public long realConsumption(AEKey key) {
+        return this.diff.consumedAmount(key);
+    }
+
+    public void commit(CraftingCalculation calculation, CraftingSimulationState inventory) {
+        if (this.committed) {
+            throw new IllegalStateException("Local pattern plan was already committed");
+        }
+        var previousMarker = calculation.createCalculationMarker();
+        try {
+            calculation.mergeCalculationDelta(this.calculationDelta);
+            this.diff.applyTo(inventory);
+            this.committed = true;
+        } catch (RuntimeException | Error failure) {
+            calculation.restoreCalculationMarker(previousMarker);
+            throw failure;
+        }
     }
 }

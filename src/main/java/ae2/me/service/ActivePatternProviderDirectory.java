@@ -46,6 +46,16 @@ import java.util.Set;
 public final class ActivePatternProviderDirectory implements IGridService, IGridServiceProvider {
     private static final long WARNING_INTERVAL_NANOS = 10_000_000_000L;
     private static final VarHandle LAST_DIRECTORY_TEXT_WARNING;
+    private static final Comparator<ProviderReference> PROVIDER_REFERENCE_ORDER = Comparator
+        .comparingInt(ProviderReference::dimension)
+        .thenComparingLong(ProviderReference::pos)
+        .thenComparingInt(ProviderReference::side);
+    private static final Comparator<ProviderDescriptor> PROVIDER_DESCRIPTOR_ORDER = Comparator
+        .comparingLong(ProviderDescriptor::sortBy)
+        .thenComparing(ProviderDescriptor::reference, Comparator.nullsLast(PROVIDER_REFERENCE_ORDER))
+        .thenComparing(ProviderDescriptor::providerName)
+        .thenComparing(ProviderDescriptor::providerClassName)
+        .thenComparingLong(descriptor -> descriptor.providerKey().serial);
     // Updated through LAST_DIRECTORY_TEXT_WARNING; the backing field must remain writable.
     @SuppressWarnings("FieldMayBeFinal")
     private static volatile long lastDirectoryTextWarning = Long.MIN_VALUE;
@@ -58,17 +68,6 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
             throw new ExceptionInInitializerError(e);
         }
     }
-
-    private static final Comparator<ProviderReference> PROVIDER_REFERENCE_ORDER = Comparator
-        .comparingInt(ProviderReference::dimension)
-        .thenComparingLong(ProviderReference::pos)
-        .thenComparingInt(ProviderReference::side);
-    private static final Comparator<ProviderDescriptor> PROVIDER_DESCRIPTOR_ORDER = Comparator
-        .comparingLong(ProviderDescriptor::sortBy)
-        .thenComparing(ProviderDescriptor::reference, Comparator.nullsLast(PROVIDER_REFERENCE_ORDER))
-        .thenComparing(ProviderDescriptor::providerName)
-        .thenComparing(ProviderDescriptor::providerClassName)
-        .thenComparingLong(descriptor -> descriptor.providerKey().serial);
 
     private final Reference2ObjectOpenHashMap<IGridNode, Candidate> candidates = new Reference2ObjectOpenHashMap<>();
     private final Reference2IntOpenHashMap<PatternContainer> candidateNodeCounts = new Reference2IntOpenHashMap<>();
@@ -87,12 +86,6 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         Objects.requireNonNull(grid, "grid");
     }
 
-    /** Returns the current server-only cache of active provider machines. */
-    public List<PatternContainer> getActiveProviders() {
-        refreshActiveProvidersIfNeeded();
-        return this.activeProviders;
-    }
-
     private static int countEmptySlots(InternalInventory inventory, int size) {
         int emptySlots = 0;
         for (int slot = 0; slot < size; slot++) {
@@ -103,7 +96,147 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         return emptySlots;
     }
 
-    /** Resolves a server-only key while its provider remains active and selectable. */
+    private static boolean isSelectableProvider(PatternContainer container) {
+        return container.isVisibleInTerminal() && !container.isAssemblerPatternContainer();
+    }
+
+    private static String getProviderName(PatternContainer container) {
+        ITextComponent name = container.getTerminalGroup().name();
+        return name == null ? container.getClass().getSimpleName() : name.getUnformattedText();
+    }
+
+    /**
+     * Builds one bounded client page entry without exposing the underlying provider.
+     */
+    public static ProviderDirectoryPage.Entry createDirectoryPageEntry(long providerEntryId,
+                                                                       ProviderDescriptor descriptor,
+                                                                       PatternProviderMappingData mappingData,
+                                                                       String query) {
+        Objects.requireNonNull(descriptor, "descriptor");
+        Objects.requireNonNull(mappingData, "mappingData");
+        ProviderReference reference = descriptor.reference();
+        String providerName = limitPageText("provider-name", descriptor.providerName(), providerEntryId,
+            ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH,
+            ProviderPageLimits.MAX_PROVIDER_NAME_UTF8_BYTES);
+        int recipeTypeCount = reference == null ? 0 : mappingData.getRecipeTypeCount(reference);
+        List<String> recipeTypeUids = reference == null ? List.of()
+            : mappingData.getRecipeTypePreview(reference, query.trim().toLowerCase(Locale.ROOT));
+        return new ProviderDirectoryPage.Entry(providerEntryId, descriptor.group().icon(), providerName,
+            descriptor.emptySlots(), recipeTypeCount, recipeTypeUids, descriptor.acceptsProcessingPatterns(),
+            descriptor.hasLocation(), descriptor.locationDimension(), descriptor.locationPos(),
+            descriptor.locationSide());
+    }
+
+    /**
+     * Returns whether a descriptor matches a Provider Selection directory query.
+     */
+    public static boolean matchesDirectoryQuery(ProviderDescriptor descriptor, PatternProviderMappingData mappingData,
+                                                String query) {
+        Objects.requireNonNull(descriptor, "descriptor");
+        Objects.requireNonNull(mappingData, "mappingData");
+        String normalizedQuery = Objects.requireNonNull(query, "query").trim().toLowerCase(Locale.ROOT);
+        if (normalizedQuery.isEmpty() || descriptor.providerName().toLowerCase(Locale.ROOT).contains(normalizedQuery)
+            || formatLocationSearchText(descriptor).contains(normalizedQuery)) {
+            return true;
+        }
+        ProviderReference reference = descriptor.reference();
+        if (reference != null) {
+            for (String recipeType : mappingData.getRecipeTypes(reference)) {
+                if (recipeType.toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String formatLocationSearchText(ProviderDescriptor descriptor) {
+        if (!descriptor.hasLocation()) {
+            return "";
+        }
+        BlockPos pos = BlockPos.fromLong(descriptor.locationPos());
+        String side = descriptor.locationSide() < 0
+            ? ""
+            : EnumFacing.VALUES[descriptor.locationSide()].getName().toLowerCase(Locale.ROOT);
+        return (descriptor.locationDimension() + ":" + pos.getX() + "," + pos.getY() + "," + pos.getZ()
+            + " " + descriptor.locationDimension() + " " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
+            + " " + side).toLowerCase(Locale.ROOT);
+    }
+
+    @SuppressWarnings("SameParameterValue")
+    private static String limitPageText(String field, String value, Object providerIdentity,
+                                        int maxUtf16Length, int maxUtf8Bytes) {
+        if (value.length() <= maxUtf16Length && value.getBytes(StandardCharsets.UTF_8).length <= maxUtf8Bytes) {
+            return value;
+        }
+
+        StringBuilder result = new StringBuilder(Math.min(value.length(), maxUtf16Length));
+        int utf8Bytes = 0;
+        for (int offset = 0; offset < value.length(); ) {
+            int codePoint = value.codePointAt(offset);
+            String character = new String(Character.toChars(codePoint));
+            int characterBytes = character.getBytes(StandardCharsets.UTF_8).length;
+            if (result.length() + character.length() > maxUtf16Length || utf8Bytes + characterBytes > maxUtf8Bytes) {
+                break;
+            }
+            result.append(character);
+            utf8Bytes += characterBytes;
+            offset += character.length();
+        }
+        if (shouldLogDirectoryWarning()) {
+            AELog.warn("Truncated provider directory %s for provider entry %s to fit packet bounds", field,
+                providerIdentity);
+        }
+        return result.toString();
+    }
+
+    private static boolean shouldLogDirectoryWarning() {
+        long now = System.nanoTime();
+        while (true) {
+            long previous = lastDirectoryTextWarning;
+            if (previous != Long.MIN_VALUE && now - previous < WARNING_INTERVAL_NANOS) {
+                return false;
+            }
+            if (LAST_DIRECTORY_TEXT_WARNING.compareAndSet(previous, now)) {
+                return true;
+            }
+        }
+    }
+
+    @Nullable
+    private static ProviderLocation getProviderLocation(PatternContainer container) {
+        if (container instanceof TileEntity tile) {
+            return getProviderLocation(tile, null);
+        }
+        if (container instanceof AEBasePart part) {
+            return getProviderLocation(part.getTileEntity(), part.getSide());
+        }
+        if (container instanceof PatternProviderLogicHost host) {
+            return getProviderLocation(host.getTileEntity(), null);
+        }
+        return null;
+    }
+
+    @Nullable
+    private static ProviderLocation getProviderLocation(@Nullable TileEntity tile, @Nullable EnumFacing side) {
+        if (tile == null || tile.getWorld() == null) {
+            return null;
+        }
+        return new ProviderLocation(tile.getWorld().provider.getDimension(), tile.getPos().toLong(),
+            side == null ? -1 : side.ordinal());
+    }
+
+    /**
+     * Returns the current server-only cache of active provider machines.
+     */
+    public List<PatternContainer> getActiveProviders() {
+        refreshActiveProvidersIfNeeded();
+        return this.activeProviders;
+    }
+
+    /**
+     * Resolves a server-only key while its provider remains active and selectable.
+     */
     @Nullable
     public PatternContainer resolveSelectableProvider(ProviderKey providerKey) {
         return resolveSelectableProvider(providerKey, false);
@@ -117,7 +250,9 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         return container != null && container.isVisibleInTerminal() && container.isAssemblerPatternContainer() == assembler ? container : null;
     }
 
-    /** Returns whether a live provider remains active and eligible for Provider Selection. */
+    /**
+     * Returns whether a live provider remains active and eligible for Provider Selection.
+     */
     public boolean isSelectableActiveProvider(PatternContainer container) {
         Objects.requireNonNull(container, "container");
         refreshActiveProvidersIfNeeded();
@@ -236,10 +371,6 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         this.activeProviders = List.of();
     }
 
-    private static boolean isSelectableProvider(PatternContainer container) {
-        return container.isVisibleInTerminal() && !container.isAssemblerPatternContainer();
-    }
-
     public @Nullable ProviderDescriptor describeActive(PatternContainer provider) {
         refreshActiveProvidersIfNeeded();
         var key = this.providerKeysByContainer.get(provider);
@@ -301,129 +432,9 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
     private record EmptySlotCount(InternalInventory inventory, int size, long version, int emptySlots) {
     }
 
-    private static String getProviderName(PatternContainer container) {
-        ITextComponent name = container.getTerminalGroup().name();
-        return name == null ? container.getClass().getSimpleName() : name.getUnformattedText();
-    }
-
-    /** Builds one bounded client page entry without exposing the underlying provider. */
-    public static ProviderDirectoryPage.Entry createDirectoryPageEntry(long providerEntryId,
-                                                                        ProviderDescriptor descriptor,
-                                                                        PatternProviderMappingData mappingData,
-                                                                        String query) {
-        Objects.requireNonNull(descriptor, "descriptor");
-        Objects.requireNonNull(mappingData, "mappingData");
-        ProviderReference reference = descriptor.reference();
-        String providerName = limitPageText("provider-name", descriptor.providerName(), providerEntryId,
-            ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH,
-            ProviderPageLimits.MAX_PROVIDER_NAME_UTF8_BYTES);
-        int recipeTypeCount = reference == null ? 0 : mappingData.getRecipeTypeCount(reference);
-        List<String> recipeTypeUids = reference == null ? List.of()
-            : mappingData.getRecipeTypePreview(reference, query.trim().toLowerCase(Locale.ROOT));
-        return new ProviderDirectoryPage.Entry(providerEntryId, descriptor.group().icon(), providerName,
-            descriptor.emptySlots(), recipeTypeCount, recipeTypeUids, descriptor.acceptsProcessingPatterns(),
-            descriptor.hasLocation(), descriptor.locationDimension(), descriptor.locationPos(),
-            descriptor.locationSide());
-    }
-
-    /** Returns whether a descriptor matches a Provider Selection directory query. */
-    public static boolean matchesDirectoryQuery(ProviderDescriptor descriptor, PatternProviderMappingData mappingData,
-                                                String query) {
-        Objects.requireNonNull(descriptor, "descriptor");
-        Objects.requireNonNull(mappingData, "mappingData");
-        String normalizedQuery = Objects.requireNonNull(query, "query").trim().toLowerCase(Locale.ROOT);
-        if (normalizedQuery.isEmpty() || descriptor.providerName().toLowerCase(Locale.ROOT).contains(normalizedQuery)
-            || formatLocationSearchText(descriptor).contains(normalizedQuery)) {
-            return true;
-        }
-        ProviderReference reference = descriptor.reference();
-        if (reference != null) {
-            for (String recipeType : mappingData.getRecipeTypes(reference)) {
-                if (recipeType.toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static String formatLocationSearchText(ProviderDescriptor descriptor) {
-        if (!descriptor.hasLocation()) {
-            return "";
-        }
-        BlockPos pos = BlockPos.fromLong(descriptor.locationPos());
-        String side = descriptor.locationSide() < 0
-            ? ""
-            : EnumFacing.VALUES[descriptor.locationSide()].getName().toLowerCase(Locale.ROOT);
-        return (descriptor.locationDimension() + ":" + pos.getX() + "," + pos.getY() + "," + pos.getZ()
-            + " " + descriptor.locationDimension() + " " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
-            + " " + side).toLowerCase(Locale.ROOT);
-    }
-
-    @SuppressWarnings("SameParameterValue")
-    private static String limitPageText(String field, String value, Object providerIdentity,
-                                        int maxUtf16Length, int maxUtf8Bytes) {
-        if (value.length() <= maxUtf16Length && value.getBytes(StandardCharsets.UTF_8).length <= maxUtf8Bytes) {
-            return value;
-        }
-
-        StringBuilder result = new StringBuilder(Math.min(value.length(), maxUtf16Length));
-        int utf8Bytes = 0;
-        for (int offset = 0; offset < value.length();) {
-            int codePoint = value.codePointAt(offset);
-            String character = new String(Character.toChars(codePoint));
-            int characterBytes = character.getBytes(StandardCharsets.UTF_8).length;
-            if (result.length() + character.length() > maxUtf16Length || utf8Bytes + characterBytes > maxUtf8Bytes) {
-                break;
-            }
-            result.append(character);
-            utf8Bytes += characterBytes;
-            offset += character.length();
-        }
-        if (shouldLogDirectoryWarning()) {
-            AELog.warn("Truncated provider directory %s for provider entry %s to fit packet bounds", field,
-                providerIdentity);
-        }
-        return result.toString();
-    }
-
-    private static boolean shouldLogDirectoryWarning() {
-        long now = System.nanoTime();
-        while (true) {
-            long previous = lastDirectoryTextWarning;
-            if (previous != Long.MIN_VALUE && now - previous < WARNING_INTERVAL_NANOS) {
-                return false;
-            }
-            if (LAST_DIRECTORY_TEXT_WARNING.compareAndSet(previous, now)) {
-                return true;
-            }
-        }
-    }
-
-    @Nullable
-    private static ProviderLocation getProviderLocation(PatternContainer container) {
-        if (container instanceof TileEntity tile) {
-            return getProviderLocation(tile, null);
-        }
-        if (container instanceof AEBasePart part) {
-            return getProviderLocation(part.getTileEntity(), part.getSide());
-        }
-        if (container instanceof PatternProviderLogicHost host) {
-            return getProviderLocation(host.getTileEntity(), null);
-        }
-        return null;
-    }
-
-    @Nullable
-    private static ProviderLocation getProviderLocation(@Nullable TileEntity tile, @Nullable EnumFacing side) {
-        if (tile == null || tile.getWorld() == null) {
-            return null;
-        }
-        return new ProviderLocation(tile.getWorld().provider.getDimension(), tile.getPos().toLong(),
-            side == null ? -1 : side.ordinal());
-    }
-
-    /** Opaque server-only identity for a currently active provider. */
+    /**
+     * Opaque server-only identity for a currently active provider.
+     */
     public static final class ProviderKey {
         private final long serial;
 
@@ -432,7 +443,9 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         }
     }
 
-    /** Immutable provider metadata safe to retain in server-side sessions and page construction. */
+    /**
+     * Immutable provider metadata safe to retain in server-side sessions and page construction.
+     */
     public record ProviderDescriptor(ProviderKey providerKey, long sortBy, PatternContainerGroup group, int emptySlots,
                                      boolean acceptsProcessingPatterns, @Nullable ProviderReference reference,
                                      boolean hasLocation, int locationDimension, long locationPos, int locationSide,

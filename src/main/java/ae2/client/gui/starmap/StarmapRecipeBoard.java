@@ -38,7 +38,9 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** The same two 124x66 slot layouts as the encoding terminal's pattern_modes texture. */
+/**
+ * The same two 124x66 slot layouts as the encoding terminal's pattern_modes texture.
+ */
 final class StarmapRecipeBoard implements StarmapEditorPanel {
     private final GuiStarmap screen;
     private final SlotPosition inputPosition, outputPosition;
@@ -48,14 +50,14 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     private final Supplier<GenericStack> craftingResult;
     private final boolean crafting;
     private final ObjectArrayList<FakeSlot> slots = new ObjectArrayList<>();
-    private int row;
     private final BiConsumer<GenericStack, Consumer<GenericStack>> editAmount;
+    private final SmallTextTooltipButton[] amounts;
+    private int row;
     private FakeSlot dragged;
     private boolean scrolling;
-    private final SmallTextTooltipButton[] amounts;
 
     StarmapRecipeBoard(boolean crafting, Supplier<GenericStack> craftingResult, Context context,
-                      GuiStarmap screen, GuiStyle style, Rectangle footerBounds) {
+                       GuiStarmap screen, GuiStyle style, Rectangle footerBounds) {
         this(crafting, craftingResult, context, screen, style, footerBounds,
             screen::editPatternAmount);
     }
@@ -69,9 +71,9 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
         inputPosition = style.getSlots().get((crafting ? SlotSemantics.CRAFTING_GRID : SlotSemantics.PROCESSING_INPUTS).id());
         outputPosition = style.getSlots().get((crafting ? SlotSemantics.CRAFTING_RESULT : SlotSemantics.PROCESSING_OUTPUTS).id());
         inputs = ConfigInventory.configStacks(crafting ? 9 : AEProcessingPattern.MAX_INPUT_SLOTS)
-            .allowOverstacking(true).build().createGuiWrapper();
+                                .allowOverstacking(true).build().createGuiWrapper();
         outputs = ConfigInventory.configStacks(crafting ? 1 : AEProcessingPattern.MAX_OUTPUT_SLOTS)
-            .allowOverstacking(true).build().createGuiWrapper();
+                                 .allowOverstacking(true).build().createGuiWrapper();
         amounts = crafting ? new SmallTextTooltipButton[0]
             : ProcessingEncodingPanel.createAmountButtons(op -> scaleAmounts(context, op));
         for (int i = 0; i < amounts.length; i++) {
@@ -81,6 +83,17 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
         this.crafting = crafting;
         this.craftingResult = craftingResult;
         positionSlots(0);
+    }
+
+    private static void scaleAmounts(Context ctx, ProcessingPatternAmountHelper.Operation operation) {
+        var f = ctx.form();
+        if (ctx.readOnly() || !ProcessingPatternAmountHelper.canApply(f.inputs(), operation)
+            || !ProcessingPatternAmountHelper.canApply(f.outputs(), operation)) return;
+        var inputs = new ObjectArrayList<>(f.inputs());
+        var outputs = new ObjectArrayList<>(f.outputs());
+        inputs.replaceAll(stack -> ProcessingPatternAmountHelper.apply(stack, operation));
+        outputs.replaceAll(stack -> ProcessingPatternAmountHelper.apply(stack, operation));
+        ctx.setForm(new StarmapPatternForm(f.type(), inputs, outputs, f.options()));
     }
 
     private void positionSlots(int firstRow) {
@@ -140,17 +153,6 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
             output ? list : f.outputs(), f.options()));
     }
 
-    private static void scaleAmounts(Context ctx, ProcessingPatternAmountHelper.Operation operation) {
-        var f = ctx.form();
-        if (ctx.readOnly() || !ProcessingPatternAmountHelper.canApply(f.inputs(), operation)
-            || !ProcessingPatternAmountHelper.canApply(f.outputs(), operation)) return;
-        var inputs = new ObjectArrayList<>(f.inputs());
-        var outputs = new ObjectArrayList<>(f.outputs());
-        inputs.replaceAll(stack -> ProcessingPatternAmountHelper.apply(stack, operation));
-        outputs.replaceAll(stack -> ProcessingPatternAmountHelper.apply(stack, operation));
-        ctx.setForm(new StarmapPatternForm(f.type(), inputs, outputs, f.options()));
-    }
-
     private boolean showControl(Context ctx, int i) {
         if (crafting || i == 0) return true;
         if (i == 1) {
@@ -170,11 +172,11 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
         var opts = ctx.form().options();
         if (i == 1)
             return opts.getBoolean("substitute")
-                    ? Icon.S_SUBSTITUTION_ENABLED
-                    : Icon.S_SUBSTITUTION_DISABLED;
+                ? Icon.S_SUBSTITUTION_ENABLED
+                : Icon.S_SUBSTITUTION_DISABLED;
         return opts.getBoolean("fluids")
-                ? Icon.S_FLUID_SUBSTITUTION_ENABLED
-                : Icon.S_FLUID_SUBSTITUTION_DISABLED;
+            ? Icon.S_FLUID_SUBSTITUTION_ENABLED
+            : Icon.S_FLUID_SUBSTITUTION_DISABLED;
     }
 
     private Rectangle control(int i) {
@@ -224,11 +226,11 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
             if (!control(i).contains(x, y) || button != 0) continue;
             if (i == 0)
                 ctx.setForm(
-                        new StarmapPatternForm(
-                                f.type(),
-                                ObjectLists.emptyList(),
-                                ObjectLists.emptyList(),
-                                f.options()));
+                    new StarmapPatternForm(
+                        f.type(),
+                        ObjectLists.emptyList(),
+                        ObjectLists.emptyList(),
+                        f.options()));
             else if (crafting) {
                 var opts = f.options();
                 String name = i == 1 ? "substitute" : "fluids";
@@ -264,7 +266,8 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
         var inventory = syncSlot(ctx, slot);
         InventoryAction action;
         if (button == 0) action = InventoryAction.PICKUP_OR_SET_DOWN;
-        else if (!crafting && FakeSlotFilterSupport.getEmptyingAction(slot, hand) != null) action = InventoryAction.EMPTY_ITEM;
+        else if (!crafting && FakeSlotFilterSupport.getEmptyingAction(slot, hand) != null)
+            action = InventoryAction.EMPTY_ITEM;
         else action = drag ? InventoryAction.PLACE_SINGLE : InventoryAction.SPLIT_OR_PLACE_SINGLE;
         slot.applyAction(action, hand);
         var value = inventory.getDelegate().getStack(slot.getSlotIndex());
@@ -283,9 +286,9 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
         }
         var slot = slotAt(x, y);
         if (dragged != null
-                && editable(slot, ctx)
-                && !slot.equals(dragged)
-                && !mc.player.inventory.getItemStack().isEmpty()) {
+            && editable(slot, ctx)
+            && !slot.equals(dragged)
+            && !mc.player.inventory.getItemStack().isEmpty()) {
             dragged = slot;
             applyHand(ctx, slot, button, true);
             return true;
@@ -337,15 +340,15 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
                 }
                 if (control(i).contains(x, y))
                     lines.add(
-                            I18n.format(
-                                    "gui.ae2.StarmapEditor."
-                                            + (i == 0
-                                                    ? "clear"
-                                                    : !crafting
-                                                            ? "rotate"
-                                                            : i == 1
-                                                                    ? "substitute"
-                                                                    : "fluidSubstitute")));
+                        I18n.format(
+                            "gui.ae2.StarmapEditor."
+                                + (i == 0
+                                ? "clear"
+                                : !crafting
+                                ? "rotate"
+                                : i == 1
+                                ? "substitute"
+                                : "fluidSubstitute")));
             }
         }
         return lines;
@@ -363,7 +366,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     public boolean placeGhost(Context ctx, int x, int y, GenericStack ingredient) {
         var slot = slotAt(x, y);
         if (!editable(slot, ctx)
-                || (crafting && !(ingredient.what() instanceof AEItemKey))) return false;
+            || (crafting && !(ingredient.what() instanceof AEItemKey))) return false;
         put(ctx, slot, crafting ? new GenericStack(ingredient.what(), 1) : ingredient);
         return true;
     }

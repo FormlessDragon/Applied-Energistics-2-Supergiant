@@ -21,6 +21,7 @@ package ae2.client.render.cablebus;
 import ae2.api.parts.IPartBakedModel;
 import ae2.api.util.AEColor;
 import ae2.util.Platform;
+
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import net.minecraft.block.state.IBlockState;
@@ -30,7 +31,7 @@ import net.minecraft.client.renderer.block.model.ItemOverrideList;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.util.EnumFacing;
-import org.jspecify.annotations.NonNull;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
 import java.util.List;
@@ -62,7 +63,7 @@ public class P2PTunnelFrequencyBakedModel implements IBakedModel, IPartBakedMode
     }
 
     @Override
-    public @NonNull List<BakedQuad> getQuads(IBlockState state, EnumFacing side, long rand) {
+    public @NotNull List<BakedQuad> getQuads(IBlockState state, EnumFacing side, long rand) {
         if (side != null) {
             return Collections.emptyList();
         }
@@ -114,12 +115,12 @@ public class P2PTunnelFrequencyBakedModel implements IBakedModel, IPartBakedMode
     }
 
     @Override
-    public @NonNull TextureAtlasSprite getParticleTexture() {
+    public @NotNull TextureAtlasSprite getParticleTexture() {
         return this.texture;
     }
 
     @Override
-    public @NonNull ItemOverrideList getOverrides() {
+    public @NotNull ItemOverrideList getOverrides() {
         return ItemOverrideList.NONE;
     }
 }

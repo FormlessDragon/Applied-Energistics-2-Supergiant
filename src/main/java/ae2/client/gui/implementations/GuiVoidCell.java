@@ -12,6 +12,7 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.List;
 
 public class GuiVoidCell extends AEBaseGui<ContainerVoidCell> {
@@ -62,7 +63,7 @@ public class GuiVoidCell extends AEBaseGui<ContainerVoidCell> {
         }
 
         @Override
-        public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+        public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
             this.setFocused(GuiVoidCell.this.container.getOutput() == this.output);
             super.drawButton(minecraft, mouseX, mouseY, partialTicks);
         }

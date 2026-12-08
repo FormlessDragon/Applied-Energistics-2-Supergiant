@@ -45,6 +45,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.text.ITextComponent;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -82,6 +83,7 @@ public class GuiCellWorkbench extends GuiUpgradeable<ContainerCellWorkbench> {
         this.widgets.add("previousPage", this.previousPageButton);
         this.widgets.add("nextPage", this.nextPageButton);
     }
+
     @Override
     protected void updateBeforeRender() {
         super.updateBeforeRender();
@@ -130,7 +132,7 @@ public class GuiCellWorkbench extends GuiUpgradeable<ContainerCellWorkbench> {
     }
 
     @Override
-    public List<String> getItemToolTip(ItemStack stack) {
+    public @NotNull List<String> getItemToolTip(@NotNull ItemStack stack) {
         List<String> lines = new ObjectArrayList<>(super.getItemToolTip(stack));
         ItemStack cell = this.container.getWorkbenchItem();
         if (cell.isEmpty() || cell == stack) {

@@ -91,6 +91,12 @@ public interface ICraftingGridContainer {
     }
 
     /**
+     * @return True if the given player inventory slot is locked by the current container and should not be used for
+     * crafting. (i.e. the wireless terminal itself in case of a wireless crafting terminal).
+     */
+    boolean isPlayerInventorySlotLocked(int invSlot);
+
+    /**
      * One crafting grid slot of a transferred recipe that is missing its material and is ordered as part of a batch.
      *
      * @param slot   index of the crafting grid slot the material belongs to
@@ -99,12 +105,6 @@ public interface ICraftingGridContainer {
      */
     record GridFill(int slot, AEKey what, long amount) {
     }
-
-    /**
-     * @return True if the given player inventory slot is locked by the current container and should not be used for
-     * crafting. (i.e. the wireless terminal itself in case of a wireless crafting terminal).
-     */
-    boolean isPlayerInventorySlotLocked(int invSlot);
 
     record AutoCraftEntry(AEItemKey what, long amount, IntList slots) {
     }

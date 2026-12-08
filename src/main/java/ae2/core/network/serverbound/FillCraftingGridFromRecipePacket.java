@@ -189,6 +189,12 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         return result;
     }
 
+    private static boolean canMergeIntoIngredientStack(ItemStack currentItem, ItemStack candidate) {
+        return currentItem.isEmpty()
+            || ItemStack.areItemsEqual(currentItem, candidate)
+            && ItemStack.areItemStackTagsEqual(currentItem, candidate);
+    }
+
     @Override
     protected void read(ByteBuf buf) {
         if (buf.readableBytes() > MAX_PACKET_BYTES) {
@@ -276,12 +282,6 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         packetBuffer.writeBoolean(this.craftMissing);
         writeGenericStacks(packetBuffer, this.temporaryPseudoInputs);
         writeGenericStacks(packetBuffer, this.temporaryPseudoOutputs);
-    }
-
-    private static boolean canMergeIntoIngredientStack(ItemStack currentItem, ItemStack candidate) {
-        return currentItem.isEmpty()
-            || ItemStack.areItemsEqual(currentItem, candidate)
-            && ItemStack.areItemStackTagsEqual(currentItem, candidate);
     }
 
     private ItemStack growIngredientFromGridCache(List<ItemStack> gridCache, Ingredient ingredient,

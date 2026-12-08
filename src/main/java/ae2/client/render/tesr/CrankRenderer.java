@@ -38,6 +38,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.model.ModelLoaderRegistry;
 import net.minecraftforge.common.model.TRSRTransformation;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 
 public class CrankRenderer extends TileEntitySpecialRenderer<TileCrank> {
@@ -60,7 +61,7 @@ public class CrankRenderer extends TileEntitySpecialRenderer<TileCrank> {
     }
 
     @Override
-    public void render(TileCrank crank, double x, double y, double z, float partialTicks, int destroyStage,
+    public void render(@NotNull TileCrank crank, double x, double y, double z, float partialTicks, int destroyStage,
                        float alpha) {
         IBakedModel base = this.getBaseModel();
         IBakedModel handle = this.getHandleModel();

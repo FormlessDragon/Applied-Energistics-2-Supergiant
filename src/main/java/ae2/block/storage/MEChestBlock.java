@@ -38,6 +38,7 @@ import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 import net.minecraftforge.common.property.ExtendedBlockState;
 import net.minecraftforge.common.property.IUnlistedProperty;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
 
@@ -55,7 +56,7 @@ public class MEChestBlock extends AEBaseTileBlock<TileMEChest> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         var properties = getOrientationStrategy().getProperties().toArray(new IProperty<?>[0]);
         IProperty<?>[] listedProperties = Arrays.copyOf(properties, properties.length + 1);
         listedProperties[properties.length] = LIGHTS_ON;
@@ -68,13 +69,13 @@ public class MEChestBlock extends AEBaseTileBlock<TileMEChest> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return super.getStateFromMeta(meta).withProperty(LIGHTS_ON, false);
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public IBlockState getActualState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getActualState(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         TileMEChest tile = this.getTileEntity(world, pos);
         if (tile == null) {
             return super.getActualState(state, world, pos).withProperty(LIGHTS_ON, false);
@@ -91,11 +92,11 @@ public class MEChestBlock extends AEBaseTileBlock<TileMEChest> {
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT;
     }
 

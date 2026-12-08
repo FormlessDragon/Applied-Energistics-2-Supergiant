@@ -79,11 +79,6 @@ public class TileCrystalAssembler extends AENetworkedPoweredTile
     private final ConfigManager configManager = new ConfigManager(this::onConfigChanged);
     private final EnumMap<EnumFacing, ItemTransfer> neighbors = new EnumMap<>(EnumFacing.class);
     private final EnumSet<EnumFacing> outputSides = EnumSet.allOf(EnumFacing.class);
-    private int processingTime;
-    private boolean working;
-    private boolean powered;
-    @Nullable
-    private CrystalAssemblerRecipe cachedTask;
     private final GenericStackInv tank = new GenericStackInv(Set.of(AEKeyType.fluids()), this::onTankChanged,
         GenericStackInv.Mode.STORAGE, 1) {
         @Override
@@ -92,6 +87,11 @@ public class TileCrystalAssembler extends AENetworkedPoweredTile
         }
     };
     private final IFluidHandler fluidHandler = new GenericStackFluidStorage(this.tank);
+    private int processingTime;
+    private boolean working;
+    private boolean powered;
+    @Nullable
+    private CrystalAssemblerRecipe cachedTask;
 
     public TileCrystalAssembler() {
         this.setInternalMaxPower(8000);
@@ -400,15 +400,15 @@ public class TileCrystalAssembler extends AENetworkedPoweredTile
         return this.working;
     }
 
-    public boolean onPlayerUse(EntityPlayer player, EnumHand hand) {
-        return FluidUtil.interactWithFluidHandler(player, hand, this.fluidHandler);
-    }
-
     private void setWorking(boolean working) {
         if (this.working != working) {
             this.working = working;
             markForUpdate();
         }
+    }
+
+    public boolean onPlayerUse(EntityPlayer player, EnumHand hand) {
+        return FluidUtil.interactWithFluidHandler(player, hand, this.fluidHandler);
     }
 
     public boolean isPowered() {

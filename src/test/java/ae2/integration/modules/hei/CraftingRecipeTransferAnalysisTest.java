@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CraftingRecipeTransferAnalysisTest {
     @Test
     void onlyEnablesMissingTransferWhenMaterialsCanBeMovedOrRequested() {
-        var missing = new IntOpenHashSet(new int[] { 0 });
+        var missing = new IntOpenHashSet(new int[]{0});
         var none = new IntOpenHashSet();
 
         assertFalse(CraftingRecipeTransferAnalysis.analyzeGuiSlots(missing, none, 1, false, false).canTransfer());
@@ -21,9 +21,9 @@ class CraftingRecipeTransferAnalysisTest {
 
     @Test
     void networkAvailableSlotsAreExposedSeparatelyFromCraftableSlots() {
-        var missing = new IntOpenHashSet(new int[] { 1 });
+        var missing = new IntOpenHashSet(new int[]{1});
         var craftable = new IntOpenHashSet();
-        var network = new IntOpenHashSet(new int[] { 0 });
+        var network = new IntOpenHashSet(new int[]{0});
 
         var analysis = CraftingRecipeTransferAnalysis.analyzeGuiSlots(missing, craftable, network, 2,
             false, false);
@@ -36,7 +36,7 @@ class CraftingRecipeTransferAnalysisTest {
 
     @Test
     void directMeGuiAnalysisDoesNotExposeWirelessNetworkHighlights() {
-        var missing = new IntOpenHashSet(new int[] { 0 });
+        var missing = new IntOpenHashSet(new int[]{0});
         var craftable = new IntOpenHashSet();
 
         var analysis = CraftingRecipeTransferAnalysis.analyze(

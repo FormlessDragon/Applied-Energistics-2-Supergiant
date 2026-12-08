@@ -49,10 +49,10 @@ public interface IPatternAccess extends IPatternAccessDisplay {
      * Quick-move packets use this method to keep encoded-pattern transfer behavior common across Pattern Access
      * containers while still letting each container validate its own player-side slots.
      *
-     * @param player the server-side player that requested the move
-     * @param sourceSlot the already resolved source slot from the open container
+     * @param player                     the server-side player that requested the move
+     * @param sourceSlot                 the already resolved source slot from the open container
      * @param visiblePatternContainerIds provider inventory ids currently visible to the client
-     * @param visiblePatternSlots provider slot indexes paired with {@code visiblePatternContainerIds}
+     * @param visiblePatternSlots        provider slot indexes paired with {@code visiblePatternContainerIds}
      */
     void quickMovePattern(EntityPlayerMP player, Slot sourceSlot, LongList visiblePatternContainerIds,
                           LongList visiblePatternSlots);

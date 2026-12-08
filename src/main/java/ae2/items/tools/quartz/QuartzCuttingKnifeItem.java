@@ -22,6 +22,7 @@ import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 public class QuartzCuttingKnifeItem extends AEBaseItem implements IGuiItem {
     public QuartzCuttingKnifeItem() {
@@ -41,30 +42,14 @@ public class QuartzCuttingKnifeItem extends AEBaseItem implements IGuiItem {
         return damaged;
     }
 
-    @Nullable
-    @Override
-    public ItemGuiHost<?> getGuiHost(EntityPlayer player, ItemGuiHostLocator locator,
-                                     @Nullable RayTraceResult hitResult) {
-        return new ItemGuiHost<>(this, player, locator);
-    }
-
-    @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
-        ItemStack held = player.getHeldItem(hand);
-        if (!world.isRemote) {
-            GuiOpener.openItemGui(player, GuiIds.GuiKey.QUARTZ_KNIFE, GuiHostLocators.forHand(player, hand));
-        }
-        return new ActionResult<>(EnumActionResult.SUCCESS, held);
-    }
-
     private static boolean openRenamer(EntityPlayer player, World world, BlockPos pos, float hitX, float hitY,
                                        float hitZ) {
         TileEntity tile = world.getTileEntity(pos);
         if (tile instanceof TileCableBus cableBus) {
             SelectedPart selectedPart = cableBus.selectPartLocal(new Vec3d(hitX, hitY, hitZ));
-            if (selectedPart.part instanceof ICustomName) {
+            if (selectedPart.part() instanceof ICustomName) {
                 if (!world.isRemote) {
-                    GuiOpener.openPartGui(player, GuiIds.GuiKey.RENAMER, cableBus, selectedPart.side);
+                    GuiOpener.openPartGui(player, GuiIds.GuiKey.RENAMER, cableBus, selectedPart.side());
                 }
                 return true;
             }
@@ -78,9 +63,25 @@ public class QuartzCuttingKnifeItem extends AEBaseItem implements IGuiItem {
         return false;
     }
 
+    @Nullable
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public ItemGuiHost<?> getGuiHost(EntityPlayer player, ItemGuiHostLocator locator,
+                                     @Nullable RayTraceResult hitResult) {
+        return new ItemGuiHost<>(this, player, locator);
+    }
+
+    @Override
+    public @NotNull ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, @NotNull EnumHand hand) {
+        ItemStack held = player.getHeldItem(hand);
+        if (!world.isRemote) {
+            GuiOpener.openItemGui(player, GuiIds.GuiKey.QUARTZ_KNIFE, GuiHostLocators.forHand(player, hand));
+        }
+        return new ActionResult<>(EnumActionResult.SUCCESS, held);
+    }
+
+    @Override
+    public @NotNull EnumActionResult onItemUseFirst(EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         if (player.isSneaking()) {
             return EnumActionResult.PASS;
         }

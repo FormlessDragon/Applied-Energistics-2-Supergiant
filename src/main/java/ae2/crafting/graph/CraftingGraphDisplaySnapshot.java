@@ -162,12 +162,15 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
             this.buildRequestedAmount = requestedAmount;
         }
 
-        /** Takes ownership of a sealed numeric attempt; the compiled DAG has no mutable edge decisions. */
+        /**
+         * Takes ownership of a sealed numeric attempt; the compiled DAG has no mutable edge decisions.
+         */
         void sealIndexed(long requestedAmount, long[] amounts) {
             if (requestedAmount <= 0 || planningAmounts != null || topology.isCondensed() || amounts.length != allNodes.size() * 2)
                 throw new IllegalStateException("Invalid indexed display attempt");
             planningAmounts = amounts;
-            remainingOutput = null; remainingPrimaryOutput = null;
+            remainingOutput = null;
+            remainingPrimaryOutput = null;
             buildRequestedAmount = requestedAmount;
         }
 

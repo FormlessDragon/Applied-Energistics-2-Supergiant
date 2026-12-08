@@ -23,6 +23,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class EnergyFx extends Particle {
 
@@ -67,7 +68,7 @@ public class EnergyFx extends Particle {
     }
 
     @Override
-    public void renderParticle(BufferBuilder buffer, Entity entityIn, float partialTicks,
+    public void renderParticle(@NotNull BufferBuilder buffer, @NotNull Entity entityIn, float partialTicks,
                                float rotationX, float rotationZ, float rotationYZ, float rotationXY, float rotationXZ) {
         int blockX = MathHelper.floor(this.posX);
         int blockY = MathHelper.floor(this.posY);

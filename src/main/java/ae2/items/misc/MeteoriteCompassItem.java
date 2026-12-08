@@ -11,6 +11,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -26,8 +27,11 @@ public class MeteoriteCompassItem extends AEBaseItem {
     }
 
     public static boolean hasBeacon(ItemStack stack) {
-        return !stack.isEmpty() && stack.getItem() instanceof MeteoriteCompassItem
-            && stack.hasTagCompound() && stack.getTagCompound().getBoolean(BEACON_TAG);
+        if (stack.isEmpty() || !(stack.getItem() instanceof MeteoriteCompassItem)) {
+            return false;
+        }
+        var tag = stack.getTagCompound();
+        return tag != null && tag.getBoolean(BEACON_TAG);
     }
 
     public static ItemStack createBeaconCompass(ItemStack baseStack) {
@@ -63,7 +67,7 @@ public class MeteoriteCompassItem extends AEBaseItem {
     }
 
     @Override
-    public boolean hasEffect(ItemStack stack) {
+    public boolean hasEffect(@NotNull ItemStack stack) {
         return hasBeacon(stack) || super.hasEffect(stack);
     }
 }

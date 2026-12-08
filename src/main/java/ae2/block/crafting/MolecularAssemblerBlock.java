@@ -33,6 +33,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class MolecularAssemblerBlock extends AEBaseTileBlock<TileMolecularAssembler>
     implements ICraftingPatternQuickMoveHost {
@@ -49,7 +50,7 @@ public class MolecularAssemblerBlock extends AEBaseTileBlock<TileMolecularAssemb
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(POWERED);
     }
 
@@ -59,7 +60,7 @@ public class MolecularAssemblerBlock extends AEBaseTileBlock<TileMolecularAssemb
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return this.getDefaultState().withProperty(POWERED, meta != 0);
     }
 
@@ -69,11 +70,11 @@ public class MolecularAssemblerBlock extends AEBaseTileBlock<TileMolecularAssemb
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT || layer == BlockRenderLayer.TRANSLUCENT;
     }
 

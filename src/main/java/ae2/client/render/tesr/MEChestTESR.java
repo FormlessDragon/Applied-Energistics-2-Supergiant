@@ -42,6 +42,7 @@ import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.item.Item;
 import net.minecraft.util.EnumFacing;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 
 import java.util.List;
@@ -126,7 +127,7 @@ public class MEChestTESR extends TileEntitySpecialRenderer<TileMEChest> {
         }
 
         @Override
-        public List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
+        public @NotNull List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
             EnumFacing sourceSide = side == null ? null : this.orientation.resultingRotate(side);
             List<BakedQuad> quads = new ObjectArrayList<>(super.getQuads(state, sourceSide, rand));
 

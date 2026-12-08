@@ -18,19 +18,19 @@
 
 package ae2.crafting;
 
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
-import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
-import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
+import ae2.api.stacks.KeyCounter;
 import ae2.crafting.graph.CompiledCraftingGraph;
+import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
 import ae2.integration.data.LiteCraftTreeNode;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
@@ -52,8 +52,8 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     private final List<ICraftingProvider> temporaryProviders;
     private final @Nullable CraftingGraphDisplaySnapshot.Builder graphDisplayBuilder;
     private final @Nullable CraftingCalculation calculation;
-    private volatile @Nullable CraftingPlanDisplay display;
     private final CraftingAttemptMetrics attemptMetrics;
+    private volatile @Nullable CraftingPlanDisplay display;
     // Written by the calculation's successful CPU replay before publishing the plan, then read only by its display.
     private Map<IPatternDetails, KeyCounter> inputAllocations = Map.of();
     private Map<IPatternDetails, KeyCounter> remainderAllocations = Map.of();
@@ -86,11 +86,31 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         this.recursiveReserveTargets = calculation == null ? KeyCounter.checked() : calculation.recursiveReserveTargets();
     }
 
+    /**
+     * How much of the final output the crafts make. What they make beyond the request first returns to the CPU, for
+     * the crafts that take it.
+     */
+    private static long getFinalOutputCrafted(AEKey finalOutput, Object2LongMap<IPatternDetails> patternTimes) {
+        long crafted = 0;
+        for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext(); ) {
+            var entry = entryIterator.next();
+            for (var output : entry.getKey().getOutputs()) {
+                if (finalOutput.matches(output)) {
+                    crafted = KeyAmounts.add(finalOutput, crafted,
+                        KeyAmounts.multiply(finalOutput, entry.getLongValue(), output.amount()));
+                }
+            }
+        }
+        return crafted;
+    }
+
     void recordRequiredItems(KeyCounter required) {
         this.requiredItems = required;
     }
 
-    void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt attempt) { this.indexedOutputAmounts = attempt; }
+    void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt attempt) {
+        this.indexedOutputAmounts = attempt;
+    }
 
     boolean hasVerifiedOutputAmounts() {
         return indexedOutputAmounts != null && indexedOutputAmounts.verifiesOutputAmounts(patternTimes);
@@ -140,7 +160,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                               Object2LongMap<IPatternDetails> patternTimes, CraftingCalculation calculation) {
         // Additional crafts also need storage; retain the original bound when a repair only reduces crafts.
         double additionalBytes = 0;
-        for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext();) {
+        for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext(); ) {
             var entry = entryIterator.next();
             long added = entry.getLongValue() - this.patternTimes.getLong(entry.getKey());
             if (added <= 0) continue;
@@ -165,24 +185,6 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
             result.remainderAllocations = this.remainderAllocations;
         }
         return result;
-    }
-
-    /**
-     * How much of the final output the crafts make. What they make beyond the request first returns to the CPU, for
-     * the crafts that take it.
-     */
-    private static long getFinalOutputCrafted(AEKey finalOutput, Object2LongMap<IPatternDetails> patternTimes) {
-        long crafted = 0;
-        for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext();) {
-            var entry = entryIterator.next();
-            for (var output : entry.getKey().getOutputs()) {
-                if (finalOutput.matches(output)) {
-                    crafted = KeyAmounts.add(finalOutput, crafted,
-                        KeyAmounts.multiply(finalOutput, entry.getLongValue(), output.amount()));
-                }
-            }
-        }
-        return crafted;
     }
 
     public GenericStack finalOutput() {

@@ -18,11 +18,10 @@
 
 package ae2.items.contents;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
 import ae2.api.stacks.GenericStack;
+import ae2.util.CollectionLoops;
 import ae2.util.ConfigInventory;
 import ae2.util.Platform;
 import com.google.common.base.Preconditions;

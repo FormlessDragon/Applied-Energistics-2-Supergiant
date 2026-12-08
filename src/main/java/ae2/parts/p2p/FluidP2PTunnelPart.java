@@ -95,7 +95,8 @@ public class FluidP2PTunnelPart extends CapabilityP2PTunnelPart<FluidP2PTunnelPa
                 return 0;
             }
 
-            final int outputTunnels = FluidP2PTunnelPart.this.getOutputs().size();
+            var outputs = FluidP2PTunnelPart.this.getOutputs();
+            final int outputTunnels = outputs.size();
             final int amount = resource.amount;
             if (outputTunnels == 0 || amount == 0) {
                 return 0;
@@ -105,7 +106,7 @@ public class FluidP2PTunnelPart extends CapabilityP2PTunnelPart<FluidP2PTunnelPa
             int overflow = amount % outputTunnels;
             int total = 0;
 
-            for (FluidP2PTunnelPart target : FluidP2PTunnelPart.this.getOutputs()) {
+            for (FluidP2PTunnelPart target : outputs) {
                 try (CapabilityGuard capabilityGuard = target.getAdjacentCapability()) {
                     final IFluidHandler output = capabilityGuard.get();
                     final int toSend = amountPerOutput + overflow;

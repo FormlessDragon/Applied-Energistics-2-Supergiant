@@ -29,6 +29,7 @@ import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 
 @SideOnly(Side.CLIENT)
 public class TinyTNTPrimedRenderer extends Render<TinyTNTPrimedEntity> {
@@ -93,7 +94,7 @@ public class TinyTNTPrimedRenderer extends Render<TinyTNTPrimedEntity> {
     }
 
     @Override
-    protected ResourceLocation getEntityTexture(final TinyTNTPrimedEntity entity) {
+    protected ResourceLocation getEntityTexture(final @NotNull TinyTNTPrimedEntity entity) {
         return TextureMap.LOCATION_BLOCKS_TEXTURE;
     }
 }

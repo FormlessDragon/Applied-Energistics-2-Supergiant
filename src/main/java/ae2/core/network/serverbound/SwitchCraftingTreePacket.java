@@ -26,21 +26,6 @@ public class SwitchCraftingTreePacket extends ServerboundPacket {
         this.windowId = windowId;
     }
 
-    @Override
-    protected void read(ByteBuf buf) {
-        PacketBuffer packetBuffer = new PacketBuffer(buf);
-        this.windowId = packetBuffer.readVarInt();
-        if (packetBuffer.isReadable()) {
-            throw new IllegalArgumentException("Trailing crafting tree switch packet payload bytes: "
-                + packetBuffer.readableBytes());
-        }
-    }
-
-    @Override
-    protected void write(ByteBuf buf) {
-        new PacketBuffer(buf).writeVarInt(this.windowId);
-    }
-
     private static void processTreeGUI(final ContainerCraftingTree craftingTree, final EntityPlayerMP player) {
         var locator = craftingTree.getLocator();
         if (locator == null) {
@@ -90,28 +75,43 @@ public class SwitchCraftingTreePacket extends ServerboundPacket {
         int windowId = craftingTree.windowId;
         int requestId = CraftingTreeDataPacket.nextRequestId();
         displaySource.requestDisplayTree()
-           .thenCompose(CraftingTreeDataPacket::encodeAsync)
-           .whenComplete((payload, failure) -> player.getServerWorld().addScheduledTask(() -> {
-               if (player.openContainer != craftingTree || craftingTree.windowId != windowId) {
-                   return;
-               }
+                     .thenCompose(CraftingTreeDataPacket::encodeAsync)
+                     .whenComplete((payload, failure) -> player.getServerWorld().addScheduledTask(() -> {
+                         if (player.openContainer != craftingTree || craftingTree.windowId != windowId) {
+                             return;
+                         }
 
-               if (failure != null) {
-                   InitNetwork.sendToClient(player, CraftingTreeDataPacket.error(windowId, requestId));
-                   AELog.error(failure);
-                   return;
-               }
+                         if (failure != null) {
+                             InitNetwork.sendToClient(player, CraftingTreeDataPacket.error(windowId, requestId));
+                             AELog.error(failure);
+                             return;
+                         }
 
-               int chunkCount = (payload.length + CraftingTreeDataPacket.CHUNK_BYTES - 1)
-                   / CraftingTreeDataPacket.CHUNK_BYTES;
-               InitNetwork.sendToClient(player,
-                   CraftingTreeDataPacket.begin(windowId, requestId, chunkCount, payload.length));
-               for (int i = 0; i < chunkCount; i++) {
-                   InitNetwork.sendToClient(player, CraftingTreeDataPacket.chunk(windowId, requestId, i,
-                       CraftingTreeDataPacket.chunkBytes(payload, i)));
-               }
-               InitNetwork.sendToClient(player, CraftingTreeDataPacket.complete(windowId, requestId));
-           }));
+                         int chunkCount = (payload.length + CraftingTreeDataPacket.CHUNK_BYTES - 1)
+                             / CraftingTreeDataPacket.CHUNK_BYTES;
+                         InitNetwork.sendToClient(player,
+                             CraftingTreeDataPacket.begin(windowId, requestId, chunkCount, payload.length));
+                         for (int i = 0; i < chunkCount; i++) {
+                             InitNetwork.sendToClient(player, CraftingTreeDataPacket.chunk(windowId, requestId, i,
+                                 CraftingTreeDataPacket.chunkBytes(payload, i)));
+                         }
+                         InitNetwork.sendToClient(player, CraftingTreeDataPacket.complete(windowId, requestId));
+                     }));
+    }
+
+    @Override
+    protected void read(ByteBuf buf) {
+        PacketBuffer packetBuffer = new PacketBuffer(buf);
+        this.windowId = packetBuffer.readVarInt();
+        if (packetBuffer.isReadable()) {
+            throw new IllegalArgumentException("Trailing crafting tree switch packet payload bytes: "
+                + packetBuffer.readableBytes());
+        }
+    }
+
+    @Override
+    protected void write(ByteBuf buf) {
+        new PacketBuffer(buf).writeVarInt(this.windowId);
     }
 
     @Override

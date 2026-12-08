@@ -607,12 +607,12 @@ public class CompositeStorage implements MEStorageMonitor, ITickingMonitor {
             }
         }
 
-        private volatile boolean invalidationQueued;
         private final ExternalStorageMonitor monitor;
         private final StorageFilter storageFilter;
         private final Thread ownerThread;
-        private volatile CompositeStorage owner;
         private final ObjectList<ExternalStorageFacade> facades = new ObjectArrayList<>();
+        private volatile boolean invalidationQueued;
+        private volatile CompositeStorage owner;
 
         private SourceGroup(CompositeStorage owner, ExternalStorageMonitor monitor,
                             StorageFilter storageFilter, Thread ownerThread) {

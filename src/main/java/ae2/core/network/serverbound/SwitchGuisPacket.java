@@ -312,6 +312,21 @@ public class SwitchGuisPacket extends ServerboundPacket {
         };
     }
 
+    private static boolean supportsCraftingStatus(ContainerMEStorage source) {
+        return switch (source.getGuiKey()) {
+            case ME_STORAGE_TERMINAL,
+                 BASIC_CELL_CHEST,
+                 CRAFTING_TERMINAL,
+                 PATTERN_ENCODING_TERMINAL,
+                 PATTERN_STARMAP_DISPATCHER,
+                 WIRELESS_TERMINAL,
+                 WIRELESS_CRAFTING_TERMINAL,
+                 WIRELESS_PATTERN_ENCODING_TERMINAL,
+                 WIRELESS_PEA_TERMINAL -> true;
+            default -> false;
+        };
+    }
+
     @Override
     protected void write(ByteBuf buf) {
         PacketBuffer data = new PacketBuffer(buf);
@@ -329,21 +344,6 @@ public class SwitchGuisPacket extends ServerboundPacket {
         } else if (this.returnToParentGui) {
             doReturnToParentGui(player);
         }
-    }
-
-    private static boolean supportsCraftingStatus(ContainerMEStorage source) {
-        return switch (source.getGuiKey()) {
-            case ME_STORAGE_TERMINAL,
-                 BASIC_CELL_CHEST,
-                 CRAFTING_TERMINAL,
-                 PATTERN_ENCODING_TERMINAL,
-                 PATTERN_STARMAP_DISPATCHER,
-                 WIRELESS_TERMINAL,
-                 WIRELESS_CRAFTING_TERMINAL,
-                 WIRELESS_PATTERN_ENCODING_TERMINAL,
-                 WIRELESS_PEA_TERMINAL -> true;
-            default -> false;
-        };
     }
 
     @Override

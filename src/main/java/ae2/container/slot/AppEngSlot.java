@@ -11,6 +11,7 @@ import net.minecraft.inventory.Slot;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.function.Supplier;
@@ -60,7 +61,7 @@ public class AppEngSlot extends Slot {
     }
 
     @Override
-    public boolean isItemValid(ItemStack stack) {
+    public boolean isItemValid(@NotNull ItemStack stack) {
         if (containsWrapperItem()) {
             return false;
         }
@@ -71,7 +72,7 @@ public class AppEngSlot extends Slot {
     }
 
     @Override
-    public ItemStack getStack() {
+    public @NotNull ItemStack getStack() {
         if (this.display) {
             this.display = false;
             ItemStack displayStack = getDisplayStack();
@@ -88,7 +89,7 @@ public class AppEngSlot extends Slot {
     }
 
     @Override
-    public void putStack(ItemStack stack) {
+    public void putStack(@NotNull ItemStack stack) {
         if (!this.isSlotEnabled() && this.invSlot >= this.inventory.size() && stack.isEmpty()) {
             return;
         }
@@ -116,7 +117,7 @@ public class AppEngSlot extends Slot {
     }
 
     @Override
-    public boolean canTakeStack(EntityPlayer player) {
+    public boolean canTakeStack(@NotNull EntityPlayer player) {
         if (containsWrapperItem()) {
             return false;
         }
@@ -127,7 +128,7 @@ public class AppEngSlot extends Slot {
     }
 
     @Override
-    public ItemStack decrStackSize(int amount) {
+    public @NotNull ItemStack decrStackSize(int amount) {
         if (containsWrapperItem()) {
             return ItemStack.EMPTY;
         }

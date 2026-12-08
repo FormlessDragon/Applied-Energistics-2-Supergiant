@@ -36,6 +36,7 @@ import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public final class InitDispenserBehavior {
 
@@ -58,7 +59,7 @@ public final class InitDispenserBehavior {
 
     private static final class ToolDispenseBehavior extends BehaviorDefaultDispenseItem {
         @Override
-        protected ItemStack dispenseStack(IBlockSource source, ItemStack stack) {
+        protected @NotNull ItemStack dispenseStack(IBlockSource source, @NotNull ItemStack stack) {
             EnumFacing facing = source.getBlockState().getValue(BlockDispenser.FACING);
             BlockPos targetPos = source.getBlockPos().offset(facing);
             World world = source.getWorld();
@@ -77,7 +78,7 @@ public final class InitDispenserBehavior {
 
     private static final class MatterCannonDispenseBehavior extends BehaviorDefaultDispenseItem {
         @Override
-        protected ItemStack dispenseStack(IBlockSource source, ItemStack stack) {
+        protected @NotNull ItemStack dispenseStack(IBlockSource source, @NotNull ItemStack stack) {
             World world = source.getWorld();
             if (!world.isRemote && stack.getItem() instanceof MatterCannonItem cannon) {
                 EnumFacing facing = source.getBlockState().getValue(BlockDispenser.FACING);

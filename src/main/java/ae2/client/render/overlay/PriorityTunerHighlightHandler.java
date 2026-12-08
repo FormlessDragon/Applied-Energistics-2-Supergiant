@@ -35,6 +35,36 @@ public class PriorityTunerHighlightHandler {
             || AEItems.PRIORITY_TUNER.is(minecraft.player.getHeldItemOffhand());
     }
 
+    private static void renderPriorityText(Minecraft minecraft, PendingPriority entry) {
+        String text = Integer.toString(entry.priority());
+        BlockPos pos = entry.pos();
+        GlStateManager.pushMatrix();
+        GlStateManager.translate(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D);
+        GlStateManager.rotate(-minecraft.getRenderManager().playerViewY, 0.0F, 1.0F, 0.0F);
+        GlStateManager.rotate(minecraft.getRenderManager().playerViewX, 1.0F, 0.0F, 0.0F);
+        GlStateManager.scale(-0.025F, -0.025F, 0.025F);
+        GlStateManager.disableLighting();
+        GlStateManager.depthMask(false);
+        GlStateManager.disableDepth();
+
+        int width = minecraft.fontRenderer.getStringWidth(text) / 2;
+        BufferBuilder builder = Tessellator.getInstance().getBuffer();
+        GlStateManager.disableTexture2D();
+        builder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_COLOR);
+        builder.pos(-width - 2, -6, 0).color(0, 0, 0, 120).endVertex();
+        builder.pos(-width - 2, 5, 0).color(0, 0, 0, 120).endVertex();
+        builder.pos(width + 2, 5, 0).color(0, 0, 0, 120).endVertex();
+        builder.pos(width + 2, -6, 0).color(0, 0, 0, 120).endVertex();
+        Tessellator.getInstance().draw();
+        GlStateManager.enableTexture2D();
+
+        minecraft.fontRenderer.drawString(text, -width, -4, 0xFFFFFF);
+        GlStateManager.enableDepth();
+        GlStateManager.depthMask(true);
+        GlStateManager.enableLighting();
+        GlStateManager.popMatrix();
+    }
+
     public void add(int dimensionId, BlockPos pos, @Nullable EnumFacing side, int priority) {
         if (dimensionId != this.highlightedDimension) {
             this.currentDimensionEntries.clear();
@@ -113,36 +143,6 @@ public class PriorityTunerHighlightHandler {
         }
 
         GlStateManager.disableBlend();
-        GlStateManager.popMatrix();
-    }
-
-    private static void renderPriorityText(Minecraft minecraft, PendingPriority entry) {
-        String text = Integer.toString(entry.priority());
-        BlockPos pos = entry.pos();
-        GlStateManager.pushMatrix();
-        GlStateManager.translate(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D);
-        GlStateManager.rotate(-minecraft.getRenderManager().playerViewY, 0.0F, 1.0F, 0.0F);
-        GlStateManager.rotate(minecraft.getRenderManager().playerViewX, 1.0F, 0.0F, 0.0F);
-        GlStateManager.scale(-0.025F, -0.025F, 0.025F);
-        GlStateManager.disableLighting();
-        GlStateManager.depthMask(false);
-        GlStateManager.disableDepth();
-
-        int width = minecraft.fontRenderer.getStringWidth(text) / 2;
-        BufferBuilder builder = Tessellator.getInstance().getBuffer();
-        GlStateManager.disableTexture2D();
-        builder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_COLOR);
-        builder.pos(-width - 2, -6, 0).color(0, 0, 0, 120).endVertex();
-        builder.pos(-width - 2, 5, 0).color(0, 0, 0, 120).endVertex();
-        builder.pos(width + 2, 5, 0).color(0, 0, 0, 120).endVertex();
-        builder.pos(width + 2, -6, 0).color(0, 0, 0, 120).endVertex();
-        Tessellator.getInstance().draw();
-        GlStateManager.enableTexture2D();
-
-        minecraft.fontRenderer.drawString(text, -width, -4, 0xFFFFFF);
-        GlStateManager.enableDepth();
-        GlStateManager.depthMask(true);
-        GlStateManager.enableLighting();
         GlStateManager.popMatrix();
     }
 

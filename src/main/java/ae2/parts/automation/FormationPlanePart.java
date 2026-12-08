@@ -496,6 +496,9 @@ public class FormationPlanePart extends UpgradeablePart
         return filter == null || filter.matchesFilter(what, filterMode);
     }
 
+    private record MonitorRegistration(MEStorageChangeListener listener, Object verificationToken) {
+    }
+
     /**
      * Models the block adjacent to this formation plane as storage.
      */
@@ -549,9 +552,6 @@ public class FormationPlanePart extends UpgradeablePart
         public ITextComponent getDescription() {
             return TextComponentItemStack.of(getPartItem().asItemStack());
         }
-    }
-
-    private record MonitorRegistration(MEStorageChangeListener listener, Object verificationToken) {
     }
 
 }

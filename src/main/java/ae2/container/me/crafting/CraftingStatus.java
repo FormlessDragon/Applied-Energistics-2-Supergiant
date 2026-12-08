@@ -31,11 +31,10 @@ import java.util.List;
 public record CraftingStatus(boolean fullStatus, long elapsedTime, long remainingItemCount, long startItemCount,
                              List<CraftingStatusEntry> entries, boolean suspended, int priority,
                              @Nullable GenericStack finalOutput) {
-    private static final int MAX_ENTRY_COUNT = 4096;
-    private static final int MIN_ENTRY_BYTES = 5;
-
     public static final CraftingStatus EMPTY = new CraftingStatus(true, 0, 0, 0, Collections.emptyList(), false, 0,
         null);
+    private static final int MAX_ENTRY_COUNT = 4096;
+    private static final int MIN_ENTRY_BYTES = 5;
 
     public static CraftingStatus read(PacketBuffer buffer) {
         boolean fullStatus = buffer.readBoolean();

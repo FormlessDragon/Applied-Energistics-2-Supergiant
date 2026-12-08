@@ -426,6 +426,15 @@ public class NetworkStorage implements MEStorageMonitor {
         return this.queuedRemovals != null && this.queuedRemovals.contains(inventory);
     }
 
+    /**
+     * Receives the signed content changes performed on this network storage. Only invoked for actual changes, i.e.
+     * never for {@link Actionable#SIMULATE} and never with a zero delta.
+     */
+    @FunctionalInterface
+    public interface FlowRecorder {
+        void record(AEKey what, long delta, IActionSource source);
+    }
+
     private record QueuedOperation(boolean mount, int priority, MEStorageMonitor inventory) {
     }
 
@@ -517,14 +526,5 @@ public class NetworkStorage implements MEStorageMonitor {
             this.listener = listener;
             this.verificationToken = verificationToken;
         }
-    }
-
-    /**
-     * Receives the signed content changes performed on this network storage. Only invoked for actual changes, i.e.
-     * never for {@link Actionable#SIMULATE} and never with a zero delta.
-     */
-    @FunctionalInterface
-    public interface FlowRecorder {
-        void record(AEKey what, long delta, IActionSource source);
     }
 }

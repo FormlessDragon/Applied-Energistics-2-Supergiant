@@ -8,13 +8,14 @@ import ae2.helpers.InventoryAction;
 import mezz.jei.api.gui.IGhostIngredientHandler.Target;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.NotNull;
+
 import org.lwjgl.input.Mouse;
 
 import java.awt.Rectangle;
 
 public record FakeSlotTarget<T>(AEBaseGui<?> gui, FakeSlot slot) implements Target<T> {
     @Override
-    public Rectangle getArea() {
+    public @NotNull Rectangle getArea() {
         return new Rectangle(this.gui.getGuiLeft() + this.slot.xPos, this.gui.getGuiTop() + this.slot.yPos, 16, 16);
     }
 

@@ -19,7 +19,7 @@ class CraftConfirmStartButtonStateTest {
     }
 
     private static CraftConfirmStartButtonState state(CraftingPlanSummary plan, boolean noCpu,
-                                                       boolean shift, boolean merge, boolean ctrl) {
+                                                      boolean shift, boolean merge, boolean ctrl) {
         return CraftConfirmStartButtonState.compute(noCpu, CraftConfirmStartButtonState.canSelectCpu(plan),
             plan != null && plan.hasMissingEntries(), shift, merge, ctrl);
     }

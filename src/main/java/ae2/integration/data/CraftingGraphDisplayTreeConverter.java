@@ -163,75 +163,6 @@ public final class CraftingGraphDisplayTreeConverter {
         return edge.cycleCut() && edge.producerIndex() >= 0 && edge.amountPerCraft() > 0;
     }
 
-    private sealed interface BudgetTask permits GraphNodeBudgetTask, LocalNodeBudgetTask, LeafNodeBudgetTask {
-    }
-
-    private record GraphNodeBudgetTask(int nodeIndex, int depth) implements BudgetTask {
-    }
-
-    private record LocalNodeBudgetTask(LocalDisplayFragment fragment, int depth) implements BudgetTask {
-    }
-
-    private record LeafNodeBudgetTask(AEKey what, int depth) implements BudgetTask {
-    }
-
-    private static final class Budget {
-        private int nodes;
-        private int processes;
-        private int machineLocations;
-        private final Set<AEKey> registryKeys = new ObjectOpenHashSet<>();
-
-        void addNode(AEKey what, int depth) {
-            if (depth > CraftingTreeStackRegistry.MAX_TREE_DEPTH) {
-                throw new IllegalArgumentException("Crafting tree depth limit exceeded: " + depth);
-            }
-            nodes++;
-            if (nodes > CraftingTreeStackRegistry.MAX_TREE_NODES) {
-                throw new IllegalArgumentException("Crafting tree node limit exceeded: " + nodes);
-            }
-            if (registryKeys.add(what)
-                && registryKeys.size() > CraftingTreeStackRegistry.MAX_REGISTRY_ENTRIES) {
-                throw new IllegalArgumentException("Crafting tree registry size out of range: " + registryKeys.size());
-            }
-        }
-
-        void addProcess(int childCount, List<?> machines, Map<?, ? extends List<?>> locations) {
-            processes++;
-            if (processes > CraftingTreeStackRegistry.MAX_TREE_PROCESSES) {
-                throw new IllegalArgumentException("Crafting tree process limit exceeded: " + processes);
-            }
-            checkProcessChildCount(childCount);
-            if (machines.size() > CraftingTreeStackRegistry.MAX_MACHINES_PER_PROCESS) {
-                throw new IllegalArgumentException("Crafting tree machine count out of range: " + machines.size());
-            }
-            for (var machine : machines) {
-                var machineLocationList = locations.get(machine);
-                int locationCount = machineLocationList == null ? 0 : machineLocationList.size();
-                if (locationCount > CraftingTreeStackRegistry.MAX_MACHINE_LOCATIONS_PER_MACHINE) {
-                    throw new IllegalArgumentException(
-                        "Crafting tree machine location count out of range: " + locationCount);
-                }
-                machineLocations += locationCount;
-                if (machineLocations > CraftingTreeStackRegistry.MAX_MACHINE_LOCATIONS_TOTAL) {
-                    throw new IllegalArgumentException(
-                        "Crafting tree machine location limit exceeded: " + machineLocations);
-                }
-            }
-        }
-
-        void checkNodeChildCount(int count) {
-            if (count > CraftingTreeStackRegistry.MAX_CHILDREN_PER_NODE) {
-                throw new IllegalArgumentException("Crafting tree node child count out of range: " + count);
-            }
-        }
-
-        private void checkProcessChildCount(int count) {
-            if (count > CraftingTreeStackRegistry.MAX_CHILDREN_PER_PROCESS) {
-                throw new IllegalArgumentException("Crafting tree process child count out of range: " + count);
-            }
-        }
-    }
-
     private static LiteCraftTreeNode materialize(CraftingGraphDisplaySnapshot snapshot, int nodeIndex,
                                                  LiteCraftTreeProc parent, long amount,
                                                  BitSet path, BitSet materializedProcesses,
@@ -350,6 +281,75 @@ public final class CraftingGraphDisplayTreeConverter {
             if (terminalAmount > 0) {
                 children.add(new LiteCraftTreeNode(process, new GenericStack(edge.inputKey(), terminalAmount),
                     List.of(), missingAllocator.allocate(edge.inputKey(), edge.missing())));
+            }
+        }
+    }
+
+    private sealed interface BudgetTask permits GraphNodeBudgetTask, LocalNodeBudgetTask, LeafNodeBudgetTask {
+    }
+
+    private record GraphNodeBudgetTask(int nodeIndex, int depth) implements BudgetTask {
+    }
+
+    private record LocalNodeBudgetTask(LocalDisplayFragment fragment, int depth) implements BudgetTask {
+    }
+
+    private record LeafNodeBudgetTask(AEKey what, int depth) implements BudgetTask {
+    }
+
+    private static final class Budget {
+        private final Set<AEKey> registryKeys = new ObjectOpenHashSet<>();
+        private int nodes;
+        private int processes;
+        private int machineLocations;
+
+        void addNode(AEKey what, int depth) {
+            if (depth > CraftingTreeStackRegistry.MAX_TREE_DEPTH) {
+                throw new IllegalArgumentException("Crafting tree depth limit exceeded: " + depth);
+            }
+            nodes++;
+            if (nodes > CraftingTreeStackRegistry.MAX_TREE_NODES) {
+                throw new IllegalArgumentException("Crafting tree node limit exceeded: " + nodes);
+            }
+            if (registryKeys.add(what)
+                && registryKeys.size() > CraftingTreeStackRegistry.MAX_REGISTRY_ENTRIES) {
+                throw new IllegalArgumentException("Crafting tree registry size out of range: " + registryKeys.size());
+            }
+        }
+
+        void addProcess(int childCount, List<?> machines, Map<?, ? extends List<?>> locations) {
+            processes++;
+            if (processes > CraftingTreeStackRegistry.MAX_TREE_PROCESSES) {
+                throw new IllegalArgumentException("Crafting tree process limit exceeded: " + processes);
+            }
+            checkProcessChildCount(childCount);
+            if (machines.size() > CraftingTreeStackRegistry.MAX_MACHINES_PER_PROCESS) {
+                throw new IllegalArgumentException("Crafting tree machine count out of range: " + machines.size());
+            }
+            for (var machine : machines) {
+                var machineLocationList = locations.get(machine);
+                int locationCount = machineLocationList == null ? 0 : machineLocationList.size();
+                if (locationCount > CraftingTreeStackRegistry.MAX_MACHINE_LOCATIONS_PER_MACHINE) {
+                    throw new IllegalArgumentException(
+                        "Crafting tree machine location count out of range: " + locationCount);
+                }
+                machineLocations += locationCount;
+                if (machineLocations > CraftingTreeStackRegistry.MAX_MACHINE_LOCATIONS_TOTAL) {
+                    throw new IllegalArgumentException(
+                        "Crafting tree machine location limit exceeded: " + machineLocations);
+                }
+            }
+        }
+
+        void checkNodeChildCount(int count) {
+            if (count > CraftingTreeStackRegistry.MAX_CHILDREN_PER_NODE) {
+                throw new IllegalArgumentException("Crafting tree node child count out of range: " + count);
+            }
+        }
+
+        private void checkProcessChildCount(int count) {
+            if (count > CraftingTreeStackRegistry.MAX_CHILDREN_PER_PROCESS) {
+                throw new IllegalArgumentException("Crafting tree process child count out of range: " + count);
             }
         }
     }

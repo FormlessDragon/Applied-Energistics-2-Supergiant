@@ -19,6 +19,7 @@ import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Random;
 
@@ -62,21 +63,21 @@ public class CertusQuartzClusterBlock extends AEBaseBlock {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return this.getDefaultState().withProperty(BlockDirectional.FACING, EnumFacing.byIndex(meta));
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT;
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return switch (state.getValue(BlockDirectional.FACING)) {
             case NORTH -> northAabb;
             case SOUTH -> southAabb;
@@ -88,7 +89,7 @@ public class CertusQuartzClusterBlock extends AEBaseBlock {
     }
 
     @Override
-    public boolean canPlaceBlockAt(World world, BlockPos pos) {
+    public boolean canPlaceBlockAt(@NotNull World world, @NotNull BlockPos pos) {
         for (EnumFacing facing : EnumFacing.VALUES) {
             if (canStay(world, pos, facing)) {
                 return true;
@@ -98,13 +99,13 @@ public class CertusQuartzClusterBlock extends AEBaseBlock {
     }
 
     @Override
-    public boolean canPlaceBlockOnSide(World world, BlockPos pos, EnumFacing side) {
+    public boolean canPlaceBlockOnSide(@NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         return canStay(world, pos, side);
     }
 
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn,
-                                BlockPos fromPos) {
+    public void neighborChanged(IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn,
+                                @NotNull BlockPos fromPos) {
         EnumFacing facing = state.getValue(BlockDirectional.FACING);
         if (!canStay(world, pos, facing)) {
             this.dropBlockAsItem(world, pos, state, 0);
@@ -113,29 +114,29 @@ public class CertusQuartzClusterBlock extends AEBaseBlock {
     }
 
     @Override
-    public boolean canSilkHarvest(World world, BlockPos pos, IBlockState state, EntityPlayer player) {
+    public boolean canSilkHarvest(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state, @NotNull EntityPlayer player) {
         return true;
     }
 
     @Override
-    protected ItemStack getSilkTouchDrop(IBlockState state) {
+    protected @NotNull ItemStack getSilkTouchDrop(@NotNull IBlockState state) {
         return new ItemStack(Item.getItemFromBlock(this));
     }
 
     @Override
-    public Item getItemDropped(IBlockState state, Random rand, int fortune) {
+    public @NotNull Item getItemDropped(@NotNull IBlockState state, @NotNull Random rand, int fortune) {
         return this == AEBlocks.QUARTZ_CLUSTER.block()
             ? AEItems.CERTUS_QUARTZ_CRYSTAL.item()
             : AEItems.CERTUS_QUARTZ_DUST.item();
     }
 
     @Override
-    public int quantityDropped(Random random) {
+    public int quantityDropped(@NotNull Random random) {
         return this == AEBlocks.QUARTZ_CLUSTER.block() ? 4 : 1;
     }
 
     @Override
-    public int quantityDroppedWithBonus(int fortune, Random random) {
+    public int quantityDroppedWithBonus(int fortune, @NotNull Random random) {
         if (this != AEBlocks.QUARTZ_CLUSTER.block()) {
             return 1;
         }
@@ -143,7 +144,7 @@ public class CertusQuartzClusterBlock extends AEBaseBlock {
     }
 
     @Override
-    public void getDrops(NonNullList<ItemStack> drops, IBlockAccess world, BlockPos pos, IBlockState state, int fortune) {
+    public void getDrops(NonNullList<ItemStack> drops, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull IBlockState state, int fortune) {
         drops.add(new ItemStack(this.getItemDropped(state, RANDOM, fortune), this.quantityDroppedWithBonus(fortune, RANDOM)));
     }
 

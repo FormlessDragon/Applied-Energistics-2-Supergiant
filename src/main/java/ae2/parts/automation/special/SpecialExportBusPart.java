@@ -17,6 +17,13 @@ abstract class SpecialExportBusPart extends ExportBusPart {
         super(partItem);
     }
 
+    static ObjectArrayList<AEKey> snapshotKeys(KeyCounter inventory) {
+        // Transfers can change the live counter. Snapshot keys in traversal order; its fast entries are reused.
+        var keys = new ObjectArrayList<AEKey>(inventory.size());
+        inventory.forEach((key, amount) -> keys.add(key));
+        return keys;
+    }
+
     @Override
     public void readFromNBT(NBTTagCompound extra) {
         super.readFromNBT(extra);
@@ -37,13 +44,6 @@ abstract class SpecialExportBusPart extends ExportBusPart {
     }
 
     protected abstract IPartitionList createSpecialFilter();
-
-    static ObjectArrayList<AEKey> snapshotKeys(KeyCounter inventory) {
-        // Transfers can change the live counter. Snapshot keys in traversal order; its fast entries are reused.
-        var keys = new ObjectArrayList<AEKey>(inventory.size());
-        inventory.forEach((key, amount) -> keys.add(key));
-        return keys;
-    }
 
     @Override
     protected boolean doBusWork(IGrid grid) {

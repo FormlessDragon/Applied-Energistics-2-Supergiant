@@ -94,58 +94,6 @@ public class ContainerCraftingStatus extends ContainerCraftingCPU implements ISu
         registerClientAction(ACTION_RENAME_CPU, RenameCpuPayload.class, this::renameCpu);
     }
 
-    @Override
-    public ISubGuiHost getHost() {
-        return host;
-    }
-
-    @Override
-    protected void setCPU(@Nullable ICraftingCPU cpu) {
-        super.setCPU(cpu);
-        this.selectedCpu = cpu;
-        this.selectedCpuSerial = cpu == null ? -1 : getOrAssignCpuSerial(cpu);
-    }
-
-    @Override
-    public void detectAndSendChanges() {
-        IGrid network = this.getGrid();
-        if (isServerSide() && network != null) {
-            if (!lastCpuSet.equals(network.getCraftingService().getCpus())
-                || ++lastUpdate >= 20) {
-                lastCpuSet = network.getCraftingService().getCpus();
-                cpuList = createCpuList();
-                lastUpdate = 0;
-            }
-        } else {
-            lastUpdate = 20;
-            if (!lastCpuSet.isEmpty()) {
-                cpuList = EMPTY_CPU_LIST;
-                lastCpuSet = ImmutableSet.of();
-            }
-        }
-
-        if (selectedCpuSerial != -1) {
-            if (!containsCpuSerial(selectedCpuSerial)) {
-                selectCpu(-1);
-            }
-        }
-
-        if (selectedCpuSerial == -1) {
-            for (var cpu : cpuList.cpus()) {
-                if (cpu.currentJob() != null) {
-                    selectCpu(cpu.serial());
-                    break;
-                }
-            }
-
-            if (selectedCpuSerial == -1 && !cpuList.cpus().isEmpty()) {
-                selectCpu(cpuList.cpus().getFirst().serial());
-            }
-        }
-
-        super.detectAndSendChanges();
-    }
-
     private static Icon getCpuListBackgroundIcon(CraftingCPUCluster cluster, int serial, boolean focused) {
         String state = focused ? "focused" : "unfocused";
         Icon icon;
@@ -251,6 +199,102 @@ public class ContainerCraftingStatus extends ContainerCraftingCPU implements ISu
         throw new IllegalStateException(message);
     }
 
+    /**
+     * Reads the optional list group from a CPU, validating it the same way the row background icons are validated so
+     * a broken addon fails loudly instead of corrupting the packet.
+     */
+    @Nullable
+    private static CraftingCpuGroup getCpuListGroup(CraftingCPUCluster cluster, int serial) {
+        CraftingCpuGroup group;
+        try {
+            group = cluster.getCpuListGroup();
+        } catch (RuntimeException e) {
+            AELog.error(e, String.format(
+                "Failed to get crafting CPU list group from %s for serial %d",
+                cluster.getClass().getName(),
+                serial));
+            throw e;
+        }
+
+        if (group != null) {
+            validateGroupIdLength(group.groupId());
+        }
+        return group;
+    }
+
+    private static CraftingCpuListEntry withUpdatedCpuMode(CraftingCpuListEntry cpu, CpuSelectionMode mode) {
+        return new CraftingCpuListEntry(
+            cpu.serial(),
+            cpu.storage(),
+            cpu.coProcessors(),
+            cpu.name(),
+            mode,
+            cpu.currentJob(),
+            cpu.progress(),
+            cpu.elapsedTimeNanos(),
+            cpu.priority(),
+            cpu.unfocusedBackgroundIcon(),
+            cpu.focusedBackgroundIcon(),
+            cpu.dimensionId(),
+            cpu.corePos(),
+            cpu.boundsMin(),
+            cpu.boundsMax(),
+            cpu.groupId(),
+            cpu.groupMemberOrdinal());
+    }
+
+    @Override
+    public ISubGuiHost getHost() {
+        return host;
+    }
+
+    @Override
+    protected void setCPU(@Nullable ICraftingCPU cpu) {
+        super.setCPU(cpu);
+        this.selectedCpu = cpu;
+        this.selectedCpuSerial = cpu == null ? -1 : getOrAssignCpuSerial(cpu);
+    }
+
+    @Override
+    public void detectAndSendChanges() {
+        IGrid network = this.getGrid();
+        if (isServerSide() && network != null) {
+            if (!lastCpuSet.equals(network.getCraftingService().getCpus())
+                || ++lastUpdate >= 20) {
+                lastCpuSet = network.getCraftingService().getCpus();
+                cpuList = createCpuList();
+                lastUpdate = 0;
+            }
+        } else {
+            lastUpdate = 20;
+            if (!lastCpuSet.isEmpty()) {
+                cpuList = EMPTY_CPU_LIST;
+                lastCpuSet = ImmutableSet.of();
+            }
+        }
+
+        if (selectedCpuSerial != -1) {
+            if (!containsCpuSerial(selectedCpuSerial)) {
+                selectCpu(-1);
+            }
+        }
+
+        if (selectedCpuSerial == -1) {
+            for (var cpu : cpuList.cpus()) {
+                if (cpu.currentJob() != null) {
+                    selectCpu(cpu.serial());
+                    break;
+                }
+            }
+
+            if (selectedCpuSerial == -1 && !cpuList.cpus().isEmpty()) {
+                selectCpu(cpuList.cpus().getFirst().serial());
+            }
+        }
+
+        super.detectAndSendChanges();
+    }
+
     private int getOrAssignCpuSerial(ICraftingCPU cpu) {
         return cpuSerialMap.computeIfAbsent(cpu, ignored -> nextCpuSerial++);
     }
@@ -339,29 +383,6 @@ public class ContainerCraftingStatus extends ContainerCraftingCPU implements ISu
             entries,
             CraftingCpuListEntry::groupId,
             CraftingCpuListEntry::groupMemberOrdinal)));
-    }
-
-    /**
-     * Reads the optional list group from a CPU, validating it the same way the row background icons are validated so
-     * a broken addon fails loudly instead of corrupting the packet.
-     */
-    @Nullable
-    private static CraftingCpuGroup getCpuListGroup(CraftingCPUCluster cluster, int serial) {
-        CraftingCpuGroup group;
-        try {
-            group = cluster.getCpuListGroup();
-        } catch (RuntimeException e) {
-            AELog.error(e, String.format(
-                "Failed to get crafting CPU list group from %s for serial %d",
-                cluster.getClass().getName(),
-                serial));
-            throw e;
-        }
-
-        if (group != null) {
-            validateGroupIdLength(group.groupId());
-        }
-        return group;
     }
 
     public void cycleCpuMode(int serial, boolean backwards) {
@@ -538,27 +559,6 @@ public class ContainerCraftingStatus extends ContainerCraftingCPU implements ISu
                 this.schedulingMode = mode;
             }
         }
-    }
-
-    private static CraftingCpuListEntry withUpdatedCpuMode(CraftingCpuListEntry cpu, CpuSelectionMode mode) {
-        return new CraftingCpuListEntry(
-            cpu.serial(),
-            cpu.storage(),
-            cpu.coProcessors(),
-            cpu.name(),
-            mode,
-            cpu.currentJob(),
-            cpu.progress(),
-            cpu.elapsedTimeNanos(),
-            cpu.priority(),
-            cpu.unfocusedBackgroundIcon(),
-            cpu.focusedBackgroundIcon(),
-            cpu.dimensionId(),
-            cpu.corePos(),
-            cpu.boundsMin(),
-            cpu.boundsMax(),
-            cpu.groupId(),
-            cpu.groupMemberOrdinal());
     }
 
     public int getSelectedCpuSerial() {

@@ -24,7 +24,9 @@ public interface IProviderSelectionPageReceiver {
         this.getProviderSelectionOverlay().receiveProviderDirectoryPage(page);
     }
 
-    /** Receives one mapping-management page after window, nonce and revision validation. */
+    /**
+     * Receives one mapping-management page after window, nonce and revision validation.
+     */
     default void receiveProviderMappingPage(ProviderMappingPage page) {
         this.getProviderSelectionOverlay().receiveProviderMappingPage(page);
     }

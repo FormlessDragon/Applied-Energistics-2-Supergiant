@@ -36,6 +36,7 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.util.List;
 
 public class CachedPlane {

@@ -10,7 +10,9 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-/** Client-side panel factories for starmap encoder types. */
+/**
+ * Client-side panel factories for starmap encoder types.
+ */
 @SideOnly(Side.CLIENT)
 public final class StarmapClientEditors {
     private static final Object2ObjectOpenHashMap<ResourceLocation, Supplier<? extends StarmapEditorPanel>> FACTORIES =
@@ -31,7 +33,9 @@ public final class StarmapClientEditors {
         }
     }
 
-    /** Create the registered panel for a new editing session; returns null when the type uses the standard panel. */
+    /**
+     * Create the registered panel for a new editing session; returns null when the type uses the standard panel.
+     */
     public static @Nullable StarmapEditorPanel create(ResourceLocation type) {
         Supplier<? extends StarmapEditorPanel> factory;
         synchronized (StarmapClientEditors.class) {

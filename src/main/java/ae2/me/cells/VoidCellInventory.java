@@ -318,12 +318,12 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
         if (this.dispatchingListeners) {
             if (this.currentListener != null) {
                 AELog.error(
-                        "Void cell storage listener {} modified the cell during its callback; disabling it and requesting a full storage refresh.",
-                        this.currentListener.listener);
+                    "Void cell storage listener {} modified the cell during its callback; disabling it and requesting a full storage refresh.",
+                    this.currentListener.listener);
                 this.currentListener.active = false;
             } else {
                 AELog.error(
-                        "Void cell storage was modified during listener dispatch without an active listener; requesting a full storage refresh.");
+                    "Void cell storage was modified during listener dispatch without an active listener; requesting a full storage refresh.");
             }
             this.listUpdateRequired = true;
             return;

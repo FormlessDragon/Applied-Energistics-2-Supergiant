@@ -86,20 +86,6 @@ public class GuiCraftingCPU<T extends ContainerCraftingCPU> extends AEBaseGui<T>
     private long lastElapsedSecond = Long.MIN_VALUE;
     private @Nullable CraftingStatus lastElapsedStatus;
     private @Nullable String lastElapsedTitleSuffix;
-
-    @Nullable
-    private String formatElapsedSecond(@Nullable CraftingStatus status, long elapsedNanos) {
-        if (status == null || elapsedNanos <= 0) {
-            return null;
-        }
-        long second = TimeUnit.SECONDS.convert(elapsedNanos, TimeUnit.NANOSECONDS);
-        if (status != this.lastElapsedStatus || second != this.lastElapsedSecond) {
-            this.lastElapsedStatus = status;
-            this.lastElapsedSecond = second;
-            this.lastElapsedTitleSuffix = CraftingTimeDisplay.getElapsedTimeTitleSuffix(status, status.entries().size());
-        }
-        return this.lastElapsedTitleSuffix;
-    }
     @Nullable
     private CraftingStatus status;
 
@@ -133,6 +119,20 @@ public class GuiCraftingCPU<T extends ContainerCraftingCPU> extends AEBaseGui<T>
         if (title != null) {
             setTextContent(TEXT_ID_DIALOG_TITLE, title);
         }
+    }
+
+    @Nullable
+    private String formatElapsedSecond(@Nullable CraftingStatus status, long elapsedNanos) {
+        if (status == null || elapsedNanos <= 0) {
+            return null;
+        }
+        long second = TimeUnit.SECONDS.convert(elapsedNanos, TimeUnit.NANOSECONDS);
+        if (status != this.lastElapsedStatus || second != this.lastElapsedSecond) {
+            this.lastElapsedStatus = status;
+            this.lastElapsedSecond = second;
+            this.lastElapsedTitleSuffix = CraftingTimeDisplay.getElapsedTimeTitleSuffix(status, status.entries().size());
+        }
+        return this.lastElapsedTitleSuffix;
     }
 
     @Override

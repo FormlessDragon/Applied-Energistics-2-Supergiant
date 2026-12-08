@@ -40,6 +40,13 @@ public class GuiThresholdLevelEmitter extends GuiUpgradeable<ContainerThresholdL
         this.lowerLevel.setFocused(false);
     }
 
+    private static void syncValueFromContainer(NumberEntryWidget field, long value) {
+        var currentValue = field.getLongValue();
+        if (!field.isFocused() && (currentValue.isEmpty() || currentValue.getAsLong() != value)) {
+            field.setLongValue(value);
+        }
+    }
+
     @Override
     protected void updateBeforeRender() {
         super.updateBeforeRender();
@@ -54,13 +61,6 @@ public class GuiThresholdLevelEmitter extends GuiUpgradeable<ContainerThresholdL
     private void syncValuesFromContainer() {
         syncValueFromContainer(this.upperLevel, this.container.getUpperValue());
         syncValueFromContainer(this.lowerLevel, this.container.getLowerValue());
-    }
-
-    private static void syncValueFromContainer(NumberEntryWidget field, long value) {
-        var currentValue = field.getLongValue();
-        if (!field.isFocused() && (currentValue.isEmpty() || currentValue.getAsLong() != value)) {
-            field.setLongValue(value);
-        }
     }
 
     private void saveValues() {

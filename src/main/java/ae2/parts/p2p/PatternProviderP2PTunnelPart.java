@@ -87,6 +87,22 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
         return Math.floorMod(index, outputCount);
     }
 
+    @Nullable
+    private static TunnelIdentity readIdentity(NBTTagCompound tag) {
+        if (tag.getKeySet().isEmpty() || !tag.hasKey(LAST_INPUT_SIDE_TAG)) {
+            return null;
+        }
+        EnumFacing[] values = EnumFacing.VALUES;
+        int sideOrdinal = tag.getInteger(LAST_INPUT_SIDE_TAG);
+        if (sideOrdinal < 0 || sideOrdinal >= values.length) {
+            return null;
+        }
+        return new TunnelIdentity(tag.getInteger(LAST_INPUT_DIM_TAG),
+            new BlockPos(tag.getInteger(LAST_INPUT_X_TAG), tag.getInteger(LAST_INPUT_Y_TAG),
+                tag.getInteger(LAST_INPUT_Z_TAG)),
+            values[sideOrdinal]);
+    }
+
     @Override
     public IPartModel getStaticModels() {
         return MODELS.getModel(this.isPowered(), this.isActive());
@@ -365,22 +381,6 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
             Platform.notifyBlocksOfNeighbors(getLevel(), getTileEntity().getPos());
             getHost().markForUpdate();
         }
-    }
-
-    @Nullable
-    private static TunnelIdentity readIdentity(NBTTagCompound tag) {
-        if (tag.getKeySet().isEmpty() || !tag.hasKey(LAST_INPUT_SIDE_TAG)) {
-            return null;
-        }
-        EnumFacing[] values = EnumFacing.VALUES;
-        int sideOrdinal = tag.getInteger(LAST_INPUT_SIDE_TAG);
-        if (sideOrdinal < 0 || sideOrdinal >= values.length) {
-            return null;
-        }
-        return new TunnelIdentity(tag.getInteger(LAST_INPUT_DIM_TAG),
-            new BlockPos(tag.getInteger(LAST_INPUT_X_TAG), tag.getInteger(LAST_INPUT_Y_TAG),
-                tag.getInteger(LAST_INPUT_Z_TAG)),
-            values[sideOrdinal]);
     }
 
     public record RemoteMachineTarget(ICraftingMachine machine, @Nullable IPatternProviderBatchTarget batchTarget,

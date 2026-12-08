@@ -31,18 +31,6 @@ class CraftingJobStatusPacketTest {
         material = AEItemKey.of(new ItemStack(Items.SLIME_BALL));
     }
 
-    @Test
-    void startedJobWithTrackedItemsRoundTrips() {
-        assertRoundTrips(new CraftingJobStatusPacket(UUID.randomUUID(), output, 4, 4,
-            CraftingJobStatusPacket.Status.STARTED, false, List.of(material)));
-    }
-
-    @Test
-    void jobWithoutTrackedItemsRoundTrips() {
-        assertRoundTrips(new CraftingJobStatusPacket(UUID.randomUUID(), output, 1, 0,
-            CraftingJobStatusPacket.Status.FINISHED, true));
-    }
-
     private static void assertRoundTrips(CraftingJobStatusPacket packet) {
         ByteBuf encoded = Unpooled.buffer();
         packet.toBytes(encoded);
@@ -60,5 +48,17 @@ class CraftingJobStatusPacketTest {
         reEncoded.release();
 
         assertArrayEquals(written, rewritten, "the client has to read exactly what the server wrote");
+    }
+
+    @Test
+    void startedJobWithTrackedItemsRoundTrips() {
+        assertRoundTrips(new CraftingJobStatusPacket(UUID.randomUUID(), output, 4, 4,
+            CraftingJobStatusPacket.Status.STARTED, false, List.of(material)));
+    }
+
+    @Test
+    void jobWithoutTrackedItemsRoundTrips() {
+        assertRoundTrips(new CraftingJobStatusPacket(UUID.randomUUID(), output, 1, 0,
+            CraftingJobStatusPacket.Status.FINISHED, true));
     }
 }

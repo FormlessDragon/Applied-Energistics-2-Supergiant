@@ -28,6 +28,7 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Locale;
 
@@ -47,7 +48,7 @@ public class ConfigModifierItem extends AEBaseItem implements IGuiItem {
         }
         if (tile instanceof IPartHost partHost) {
             SelectedPart selectedPart = partHost.selectPartLocal(hit);
-            if (selectedPart.part instanceof IConfigInvHost configHost) {
+            if (selectedPart.part() instanceof IConfigInvHost configHost) {
                 return configHost;
             }
         }
@@ -75,7 +76,7 @@ public class ConfigModifierItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, @NotNull EnumHand hand) {
         ItemStack held = player.getHeldItem(hand);
         if (!world.isRemote) {
             GuiOpener.openItemGui(player, GuiIds.GuiKey.CONFIG_MODIFIER, GuiHostLocators.forHand(player, hand));
@@ -84,8 +85,8 @@ public class ConfigModifierItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(@NotNull EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         IConfigInvHost host = findConfigHost(world, pos, new Vec3d(hitX, hitY, hitZ));
         if (host == null) {
             return EnumActionResult.PASS;

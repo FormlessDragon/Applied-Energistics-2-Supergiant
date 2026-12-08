@@ -1,11 +1,10 @@
 package ae2.crafting;
 
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
-
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.execution.CraftingCpuTestDriver;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -47,10 +46,22 @@ class CraftingRecursiveDispatchTest extends CraftingPlanningTestSupport {
         var dispatched = new Object2LongOpenHashMap<IPatternDetails>();
         boolean[] rejected = {true};
         var provider = new ICraftingProvider() {
-            public List<IPatternDetails> getAvailablePatterns() { return List.copyOf(f.patterns.values()); }
-            public boolean isBusy() { return false; }
-            public boolean canMergePatternPush(IPatternDetails pattern) { return merge; }
-            public int getMaxPatternPushMultiplier(IPatternDetails pattern, int max) { return max; }
+            public List<IPatternDetails> getAvailablePatterns() {
+                return List.copyOf(f.patterns.values());
+            }
+
+            public boolean isBusy() {
+                return false;
+            }
+
+            public boolean canMergePatternPush(IPatternDetails pattern) {
+                return merge;
+            }
+
+            public int getMaxPatternPushMultiplier(IPatternDetails pattern, int max) {
+                return max;
+            }
+
             public boolean pushPattern(IPatternDetails pattern, KeyCounter[] inputs, int multiplier) {
                 if (rejected[0]) return false;
                 for (int slot = 0; slot < inputs.length; slot++) {
@@ -84,12 +95,13 @@ class CraftingRecursiveDispatchTest extends CraftingPlanningTestSupport {
         assertEquals(17, pending.get(f.key("result")));
         assertEquals(17, cpu.pending(f.key("result")));
         // Reload decodes new pattern instances. Compare by their persistent encoded definitions.
-        for (var iterator = Object2LongMaps.fastIterator(plan.patternTimes()); iterator.hasNext();) {
+        for (var iterator = Object2LongMaps.fastIterator(plan.patternTimes()); iterator.hasNext(); ) {
             var entry = iterator.next();
             long actual = 0;
-            for (var dispatchIterator = Object2LongMaps.fastIterator(dispatched); dispatchIterator.hasNext();) {
+            for (var dispatchIterator = Object2LongMaps.fastIterator(dispatched); dispatchIterator.hasNext(); ) {
                 var dispatchedEntry = dispatchIterator.next();
-                if (dispatchedEntry.getKey().getDefinition().equals(entry.getKey().getDefinition())) actual += dispatchedEntry.getLongValue();
+                if (dispatchedEntry.getKey().getDefinition().equals(entry.getKey().getDefinition()))
+                    actual += dispatchedEntry.getLongValue();
             }
             assertEquals(entry.getLongValue(), actual, "CPU dispatch counts must match the calculated plan");
         }

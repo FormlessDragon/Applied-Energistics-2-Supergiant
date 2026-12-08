@@ -129,8 +129,14 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         return result;
     }
 
+    private static boolean matchesPlannedInput(ItemStack actual, ItemStack expected, int amount) {
+        return !actual.isEmpty() && actual.getCount() == amount
+            && ItemStack.areItemsEqual(actual, expected)
+            && ItemStack.areItemStackTagsEqual(actual, expected);
+    }
+
     @Override
-    public boolean canTakeStack(EntityPlayer player) {
+    public boolean canTakeStack(@NotNull EntityPlayer player) {
         return false;
     }
 
@@ -395,7 +401,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
     }
 
     private SlotUse tryUseFuzzyNetworkItem(PlanContext ctx, int slot, ItemStack template,
-                                       List<ItemStack> recipeInputs, boolean validateOutput, boolean required) {
+                                           List<ItemStack> recipeInputs, boolean validateOutput, boolean required) {
         AEItemKey requested = AEItemKey.of(template);
         if (requested == null || !shouldCheckFuzzy(template)) {
             return null;
@@ -608,12 +614,6 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         if (getContainer() != null) {
             getContainer().onCraftMatrixChanged(this.craftInv.toContainer());
         }
-    }
-
-    private static boolean matchesPlannedInput(ItemStack actual, ItemStack expected, int amount) {
-        return !actual.isEmpty() && actual.getCount() == amount
-            && ItemStack.areItemsEqual(actual, expected)
-            && ItemStack.areItemStackTagsEqual(actual, expected);
     }
 
     private void refundEscrow(EntityPlayer player, AEKey2LongMap escrow) {

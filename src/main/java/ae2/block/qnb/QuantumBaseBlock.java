@@ -34,6 +34,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.property.ExtendedBlockState;
 import net.minecraftforge.common.property.IExtendedBlockState;
 import net.minecraftforge.common.property.IUnlistedProperty;
+import org.jetbrains.annotations.NotNull;
 
 public abstract class QuantumBaseBlock extends AEBaseTileBlock<TileQuantumBridge> {
 
@@ -53,13 +54,13 @@ public abstract class QuantumBaseBlock extends AEBaseTileBlock<TileQuantumBridge
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return new ExtendedBlockState(this, new IProperty<?>[]{FORMED},
             new IUnlistedProperty<?>[]{QnbFormedState.PROPERTY});
     }
 
     @Override
-    public IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
         if (!(state instanceof IExtendedBlockState)) {
             return state;
         }
@@ -79,7 +80,7 @@ public abstract class QuantumBaseBlock extends AEBaseTileBlock<TileQuantumBridge
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return this.getDefaultState().withProperty(FORMED, meta != 0);
     }
 
@@ -89,22 +90,22 @@ public abstract class QuantumBaseBlock extends AEBaseTileBlock<TileQuantumBridge
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return SHAPE;
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT;
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         super.neighborChanged(state, world, pos, blockIn, fromPos);
 
         TileQuantumBridge bridge = this.getTileEntity(world, pos);

@@ -58,6 +58,14 @@ public class AppEngInternalInventory extends BaseInternalInventory {
         this(inventory, size, 64);
     }
 
+    private static ItemStack readStack(NBTTagCompound tag) {
+        try {
+            return new ItemStack(tag);
+        } catch (RuntimeException ignored) {
+            return ItemStack.EMPTY;
+        }
+    }
+
     public void setFilter(IAEItemFilter filter) {
         this.filter = filter;
     }
@@ -176,14 +184,6 @@ public class AppEngInternalInventory extends BaseInternalInventory {
             }
         }
         data.setTag(name, items);
-    }
-
-    private static ItemStack readStack(NBTTagCompound tag) {
-        try {
-            return new ItemStack(tag);
-        } catch (RuntimeException ignored) {
-            return ItemStack.EMPTY;
-        }
     }
 
     public void readFromNBT(NBTTagCompound data, String name) {

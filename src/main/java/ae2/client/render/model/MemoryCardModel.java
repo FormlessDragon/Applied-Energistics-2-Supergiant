@@ -32,6 +32,7 @@ import net.minecraftforge.common.model.IModelState;
 import net.minecraftforge.common.model.TRSRTransformation;
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.function.Function;
@@ -62,18 +63,18 @@ public class MemoryCardModel implements IModel {
     }
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return Collections.singletonList(this.baseModelId);
     }
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         return Collections.singletonList(TEXTURE);
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         TextureAtlasSprite texture = bakedTextureGetter.apply(TEXTURE);
         IBakedModel baseModel = this.getBaseModel(state, format, bakedTextureGetter);
         return new MemoryCardBakedModel(format, baseModel, texture, this.colorProvider);
@@ -89,7 +90,7 @@ public class MemoryCardModel implements IModel {
     }
 
     @Override
-    public IModelState getDefaultState() {
+    public @NotNull IModelState getDefaultState() {
         return TRSRTransformation.identity().toItemTransform();
     }
 }

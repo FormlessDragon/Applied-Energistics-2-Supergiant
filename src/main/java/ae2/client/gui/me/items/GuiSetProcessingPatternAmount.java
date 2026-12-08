@@ -37,19 +37,6 @@ public class GuiSetProcessingPatternAmount extends AEBaseGui<AEBaseContainer> {
     @Nullable
     private Slot displaySlot;
 
-    public static void openForSlot(AEBaseGui<?> parent, FakeSlot slot, ITextComponent backTooltip) {
-        var stack = GenericStack.fromItemStack(slot.getRawStack());
-        if (stack != null) parent.switchToScreen(new GuiSetProcessingPatternAmount(parent, stack,
-            value -> slot.setFilterTo(GenericStack.wrapInItemStack(value)), backTooltip));
-    }
-
-    public static List<ITextComponent> amountTooltip(GenericStack stack) {
-        var lines = new ObjectArrayList<>(AEKeyRendering.getTooltip(stack.what()));
-        lines.add(Tooltips.getAmountTooltip(ButtonToolTips.Amount, stack));
-        lines.add(new TextComponentString(Tooltips.getSetAmountTooltipLocal()));
-        return lines;
-    }
-
     public GuiSetProcessingPatternAmount(GuiPatternEncodingTerm parent, GenericStack currentStack,
                                          Consumer<GenericStack> setter) {
         this(parent, currentStack, setter,
@@ -80,6 +67,19 @@ public class GuiSetProcessingPatternAmount extends AEBaseGui<AEBaseContainer> {
         this.amount.setOnConfirm(this::confirm);
 
         setSlotsHidden(SlotSemantics.TOOLBOX, true);
+    }
+
+    public static void openForSlot(AEBaseGui<?> parent, FakeSlot slot, ITextComponent backTooltip) {
+        var stack = GenericStack.fromItemStack(slot.getRawStack());
+        if (stack != null) parent.switchToScreen(new GuiSetProcessingPatternAmount(parent, stack,
+            value -> slot.setFilterTo(GenericStack.wrapInItemStack(value)), backTooltip));
+    }
+
+    public static List<ITextComponent> amountTooltip(GenericStack stack) {
+        var lines = new ObjectArrayList<>(AEKeyRendering.getTooltip(stack.what()));
+        lines.add(Tooltips.getAmountTooltip(ButtonToolTips.Amount, stack));
+        lines.add(new TextComponentString(Tooltips.getSetAmountTooltipLocal()));
+        return lines;
     }
 
     @Override

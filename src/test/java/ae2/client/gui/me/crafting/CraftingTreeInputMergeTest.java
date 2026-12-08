@@ -1,26 +1,25 @@
 package ae2.client.gui.me.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
 import ae2.integration.data.LiteCraftTreeNode;
 import ae2.integration.data.LiteCraftTreeProc;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingTreeInputMergeTest {
@@ -106,7 +105,8 @@ class CraftingTreeInputMergeTest {
         Bootstrap.register();
         var key = AEItemKey.of(Items.APPLE);
         var processes = new ArrayList<LiteCraftTreeProc>();
-        for (int id = 0; id < 8; id++) processes.add(new LiteCraftTreeProc(new ArrayList<>(), List.of(), Map.of(), null, 0, id));
+        for (int id = 0; id < 8; id++)
+            processes.add(new LiteCraftTreeProc(new ArrayList<>(), List.of(), Map.of(), null, 0, id));
         for (int id = 0; id < 7; id++) {
             processes.get(id).inputs().add(new LiteCraftTreeNode(processes.get(id), new GenericStack(key, 20),
                 new ArrayList<>(List.of(processes.get(id + 1))), 0));

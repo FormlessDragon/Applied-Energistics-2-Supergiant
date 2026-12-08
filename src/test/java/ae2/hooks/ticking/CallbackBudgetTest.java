@@ -1,8 +1,7 @@
 package ae2.hooks.ticking;
 
-import ae2.util.IterationTestData;
-
 import ae2.util.ILevelRunnable;
+import ae2.util.IterationTestData;
 import com.google.common.base.Ticker;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;

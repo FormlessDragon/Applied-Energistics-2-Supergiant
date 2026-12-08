@@ -125,12 +125,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
     private final ConfigInventory encodedInputsInv;
     private final ConfigInventory encodedOutputsInv;
     private final PatternModifierPanel patternModifierPanel;
-
-    @GuiSync(77)
-    private String automaticUploadTarget = "?";
-    private long nextUploadTargetQuery;
-
-    private boolean patternModifierPanelVisible;
+    private final DeferredRecipeLookup deferredRecipeLookup = new DeferredRecipeLookup();
     @GuiSync(97)
     public EncodingMode mode;
     @GuiSync(96)
@@ -145,10 +140,13 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
     public long networkBlankPatternCount;
     @GuiSync(82)
     public boolean mergeHeiProcessingInputs;
+    @GuiSync(77)
+    private String automaticUploadTarget = "?";
+    private long nextUploadTargetQuery;
+    private boolean patternModifierPanelVisible;
     @Nullable
     private IRecipe currentRecipe;
     private List<RecipeSelection.Candidate> recipeCandidates = List.of();
-    private final DeferredRecipeLookup deferredRecipeLookup = new DeferredRecipeLookup();
     private boolean recipeCandidatesInitialized;
     @Nullable
     private ItemStack[] lastCraftingIngredients;
@@ -261,7 +259,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
                     return ProcessingPatternUploadResult.NO_ENCODED_PATTERN;
                 }
                 var provider = grid.getService(ActivePatternProviderDirectory.class)
-                    .resolveSelectableProvider(target, mode != EncodingMode.PROCESSING);
+                                   .resolveSelectableProvider(target, mode != EncodingMode.PROCESSING);
                 if (provider != null) return uploadToProvider(encodedPattern, grid, provider);
                 getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);
                 return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
@@ -356,6 +354,66 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             copy[i] = ingredients[i].copy();
         }
         return copy;
+    }
+
+    private static List<RecipeSelection.Candidate> simulateCandidateOutputs(List<RecipeSelection.Candidate> candidates,
+                                                                            InventoryCrafting input, World world) {
+        var processed = new ObjectArrayList<RecipeSelection.Candidate>(candidates.size());
+        for (var candidate : candidates) {
+            try {
+                processed.add(new RecipeSelection.Candidate(candidate.id(), candidate.recipe(),
+                    CraftingEventSimulation.processCraftingResult(candidate.output(), input, world)));
+            } catch (RuntimeException ignored) {
+                // The simulation failed for this candidate, so it cannot be encoded.
+            }
+        }
+        return processed;
+    }
+
+    private static boolean isAcceptedByContainer(PatternContainer container, @Nullable IPatternDetails details) {
+        return details != null && (details instanceof IAssemblerPattern) == container.isAssemblerPatternContainer();
+    }
+
+    private static boolean matchesSlots(ConfigInventory inventory, List<GenericStack> slots) {
+        for (int i = 0; i < Math.max(inventory.size(), slots.size()); i++) {
+            if (!Objects.equals(i < inventory.size() ? inventory.getStack(i) : null,
+                i < slots.size() ? slots.get(i) : null)) return false;
+        }
+        return true;
+    }
+
+    private static boolean fitsHeiProcessingRecipePayload(String recipeTypeUid,
+                                                          @Nullable List<List<String>> inputCandidateKeyTags) {
+        long estimate = 128L + 2L * recipeTypeUid.length();
+        if (inputCandidateKeyTags != null) {
+            for (List<String> candidates : inputCandidateKeyTags) {
+                if (candidates == null) {
+                    continue;
+                }
+                for (String candidate : candidates) {
+                    if (candidate != null) {
+                        estimate += 4L + 2L * candidate.length();
+                    }
+                }
+            }
+        }
+        return estimate <= MAX_SET_HEI_PROCESSING_RECIPE_PAYLOAD_LENGTH;
+    }
+
+    @Nullable
+    private static AEKey parseKey(@Nullable String serializedKey) {
+        if (serializedKey == null || serializedKey.isEmpty()
+            || serializedKey.length() > MAX_HEI_PROCESSING_RECIPE_KEY_TAG_LENGTH) {
+            return null;
+        }
+
+        try {
+            return AEKey.fromTagGeneric(JsonToNBT.getTagFromJson(serializedKey));
+        } catch (NBTException | RuntimeException e) {
+            NetworkPacketHelper.warnMalformedPacket(e, "hei-processing-recipe-key",
+                "Ignoring malformed HEI processing recipe key");
+            return null;
+        }
     }
 
     @Override
@@ -699,20 +757,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         }
     }
 
-    private static List<RecipeSelection.Candidate> simulateCandidateOutputs(List<RecipeSelection.Candidate> candidates,
-                                                                            InventoryCrafting input, World world) {
-        var processed = new ObjectArrayList<RecipeSelection.Candidate>(candidates.size());
-        for (var candidate : candidates) {
-            try {
-                processed.add(new RecipeSelection.Candidate(candidate.id(), candidate.recipe(),
-                    CraftingEventSimulation.processCraftingResult(candidate.output(), input, world)));
-            } catch (RuntimeException ignored) {
-                // The simulation failed for this candidate, so it cannot be encoded.
-            }
-        }
-        return processed;
-    }
-
     public boolean hasRecipeConflict() {
         return this.mode == EncodingMode.CRAFTING && this.recipeConflict;
     }
@@ -765,10 +809,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         insertEncodedPatternIntoOutputSlot(encodedPattern.copy());
     }
 
-    private static boolean isAcceptedByContainer(PatternContainer container, @Nullable IPatternDetails details) {
-        return details != null && (details instanceof IAssemblerPattern) == container.isAssemblerPatternContainer();
-    }
-
     private boolean insertEncodedPatternIntoModifierOrInventory(ItemStack encodedPattern) {
         ItemStack remaining = this.patternModifierPanel.insertPattern(encodedPattern, false);
         if (remaining.isEmpty()) {
@@ -802,7 +842,8 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         if (encoded.isEmpty()) return;
         var details = PatternDetailsHelper.decodePattern(encoded, getPlayer().world);
         var key = AEItemKey.of(encoded);
-        if (details == null || details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(key)) return;
+        if (details == null || details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(key))
+            return;
         var candidates = details instanceof AEProcessingPattern processing
             ? PatternProviderUploadService.processingUploadCandidates(grid, getPlayer().world, processing.getRecipeTypeUid())
             : details instanceof IAssemblerPattern ? collectAssemblerPatternContainers(grid) : ObjectLists.<PatternContainer>emptyList();
@@ -1154,14 +1195,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         return encoded;
     }
 
-    private static boolean matchesSlots(ConfigInventory inventory, List<GenericStack> slots) {
-        for (int i = 0; i < Math.max(inventory.size(), slots.size()); i++) {
-            if (!Objects.equals(i < inventory.size() ? inventory.getStack(i) : null,
-                i < slots.size() ? slots.get(i) : null)) return false;
-        }
-        return true;
-    }
-
     private void tryAutoFillBlankPatterns() {
         if (!shouldAutoFillBlankPatterns()) {
             return;
@@ -1390,6 +1423,16 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         return this.mode;
     }
 
+    public void setMode(EncodingMode mode) {
+        if (this.mode == mode) {
+            return;
+        }
+        if (isClientSide()) {
+            sendClientAction(ACTION_SET_MODE, mode);
+        }
+        changeMode(mode);
+    }
+
     public List<RecipeSelection.Candidate> getRecipeCandidates() {
         ensureRecipeCandidates();
         return this.recipeCandidates;
@@ -1434,16 +1477,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             this.slotsSupportingFluidSubstitution.clear();
             this.fluidSubstitutionSupportKnown = false;
         }
-    }
-
-    public void setMode(EncodingMode mode) {
-        if (this.mode == mode) {
-            return;
-        }
-        if (isClientSide()) {
-            sendClientAction(ACTION_SET_MODE, mode);
-        }
-        changeMode(mode);
     }
 
     private void changeMode(EncodingMode mode) {
@@ -1508,15 +1541,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
 
     public long getSyncedNetworkBlankPatternCount() {
         return this.networkBlankPatternCount;
-    }
-
-    private record PatternSlotFilter(PatternContainer container, World level) implements IAEItemFilter {
-
-        @Override
-        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-            return !stack.isEmpty()
-                && isAcceptedByContainer(this.container, PatternDetailsHelper.decodePattern(stack, this.level));
-        }
     }
 
     private long computeNetworkBlankPatternCount() {
@@ -1614,24 +1638,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             sendClientAction(ACTION_SET_HEI_PROCESSING_RECIPE,
                 new HeiProcessingRecipeRequest(recipeTypeUid, inputCandidateKeyTags));
         }
-    }
-
-    private static boolean fitsHeiProcessingRecipePayload(String recipeTypeUid,
-                                                          @Nullable List<List<String>> inputCandidateKeyTags) {
-        long estimate = 128L + 2L * recipeTypeUid.length();
-        if (inputCandidateKeyTags != null) {
-            for (List<String> candidates : inputCandidateKeyTags) {
-                if (candidates == null) {
-                    continue;
-                }
-                for (String candidate : candidates) {
-                    if (candidate != null) {
-                        estimate += 4L + 2L * candidate.length();
-                    }
-                }
-            }
-        }
-        return estimate <= MAX_SET_HEI_PROCESSING_RECIPE_PAYLOAD_LENGTH;
     }
 
     public void setHeiCraftingRecipe(@Nullable ResourceLocation recipeId) {
@@ -1743,22 +1749,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         }
 
         this.heiProcessingRecipeSnapshot = parseHeiProcessingRecipeSnapshot(request);
-    }
-
-    @Nullable
-    private static AEKey parseKey(@Nullable String serializedKey) {
-        if (serializedKey == null || serializedKey.isEmpty()
-            || serializedKey.length() > MAX_HEI_PROCESSING_RECIPE_KEY_TAG_LENGTH) {
-            return null;
-        }
-
-        try {
-            return AEKey.fromTagGeneric(JsonToNBT.getTagFromJson(serializedKey));
-        } catch (NBTException | RuntimeException e) {
-            NetworkPacketHelper.warnMalformedPacket(e, "hei-processing-recipe-key",
-                "Ignoring malformed HEI processing recipe key");
-            return null;
-        }
     }
 
     @Override
@@ -1971,6 +1961,15 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             }
         }
         return null;
+    }
+
+    private record PatternSlotFilter(PatternContainer container, World level) implements IAEItemFilter {
+
+        @Override
+        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
+            return !stack.isEmpty()
+                && isAcceptedByContainer(this.container, PatternDetailsHelper.decodePattern(stack, this.level));
+        }
     }
 
     @SuppressWarnings("ClassCanBeRecord")

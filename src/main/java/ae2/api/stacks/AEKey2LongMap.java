@@ -49,7 +49,9 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
             super(inventory);
         }
 
-        /** Copy dense tables directly, but do not retain oversized tables left behind by iterator removals. */
+        /**
+         * Copy dense tables directly, but do not retain oversized tables left behind by iterator removals.
+         */
         public OpenHashMap copy() {
             if (isOversized()) {
                 var result = new OpenHashMap(this);
@@ -72,7 +74,9 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
             return positive;
         }
 
-        /** Copies positive entries without a callback or a hash lookup for the discarded entries. */
+        /**
+         * Copies positive entries without a callback or a hash lookup for the discarded entries.
+         */
         public OpenHashMap copyPositive(int expected) {
             var result = new OpenHashMap(expected);
             if (containsNullKey && value[n] > 0) result.put(null, value[n]);
@@ -170,7 +174,9 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
 
     }
 
-    /** Primitive material map that rejects an unrepresentable accumulation. */
+    /**
+     * Primitive material map that rejects an unrepresentable accumulation.
+     */
     final class CheckedOpenHashMap extends Object2LongOpenHashMap<AEKey> implements AEKey2LongMap {
         public CheckedOpenHashMap() {
         }

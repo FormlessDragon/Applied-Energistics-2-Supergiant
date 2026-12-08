@@ -12,6 +12,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TerminalStyleHeightTest {
+    private static TerminalStyle terminalStyle(int headerHeight, int firstRowHeight, int lastRowHeight,
+                                               int bottomHeight) {
+        var style = new TerminalStyle();
+        style.setHeader(slice(headerHeight));
+        style.setFirstRow(slice(firstRowHeight));
+        style.setRow(slice(18));
+        style.setLastRow(slice(lastRowHeight));
+        style.setBottom(slice(bottomHeight));
+        return style;
+    }
+
+    private static Blitter slice(int height) {
+        return Blitter.texture(new ResourceLocation("ae2", "textures/guis/terminal.png"))
+                      .src(0, 0, 195, height);
+    }
+
     @ParameterizedTest
     @CsvSource({"0, 2", "152, 2", "153, 3", "170, 3", "171, 4", "188, 4", "189, 5"})
     void roundsMinimumHeightUpToCompleteRows(int minimumHeight, int expectedRows) {
@@ -57,21 +73,5 @@ class TerminalStyleHeightTest {
                     terminalStyle + " with " + buttonCount + " buttons");
             }
         }
-    }
-
-    private static TerminalStyle terminalStyle(int headerHeight, int firstRowHeight, int lastRowHeight,
-                                                int bottomHeight) {
-        var style = new TerminalStyle();
-        style.setHeader(slice(headerHeight));
-        style.setFirstRow(slice(firstRowHeight));
-        style.setRow(slice(18));
-        style.setLastRow(slice(lastRowHeight));
-        style.setBottom(slice(bottomHeight));
-        return style;
-    }
-
-    private static Blitter slice(int height) {
-        return Blitter.texture(new ResourceLocation("ae2", "textures/guis/terminal.png"))
-            .src(0, 0, 195, height);
     }
 }

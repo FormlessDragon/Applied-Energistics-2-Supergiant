@@ -29,6 +29,7 @@ import net.minecraft.util.ActionResult;
 import net.minecraft.util.EnumActionResult;
 import net.minecraft.util.EnumHand;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class CraftingBlockItem extends AEBaseBlockItem {
     public CraftingBlockItem(Block block) {
@@ -44,7 +45,7 @@ public class CraftingBlockItem extends AEBaseBlockItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World world, @NotNull EntityPlayer player, @NotNull EnumHand hand) {
         if (!InteractionUtil.isInAlternateUseMode(player)) {
             return super.onItemRightClick(world, player, hand);
         }

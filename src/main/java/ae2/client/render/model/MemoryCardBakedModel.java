@@ -40,6 +40,8 @@ import net.minecraftforge.common.model.TRSRTransformation;
 import org.apache.commons.lang3.tuple.Pair;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
+
 import javax.vecmath.Matrix4f;
 import java.util.Collections;
 import java.util.List;
@@ -57,8 +59,8 @@ class MemoryCardBakedModel implements IBakedModel {
     private final List<BakedQuad> generalQuads;
     private final ItemOverrideList overrides = new ItemOverrideList(Collections.emptyList()) {
         @Override
-        public IBakedModel handleItemState(IBakedModel originalModel, ItemStack stack, World world,
-                                           EntityLivingBase entity) {
+        public @NotNull IBakedModel handleItemState(@NotNull IBakedModel originalModel, ItemStack stack, World world,
+                                                    EntityLivingBase entity) {
             try {
                 if (!stack.isEmpty()) {
                     MemoryCardColors colors = MemoryCardBakedModel.this.colorProvider.apply(stack);
@@ -97,7 +99,7 @@ class MemoryCardBakedModel implements IBakedModel {
     }
 
     @Override
-    public List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
+    public @NotNull List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
         List<BakedQuad> quads = this.baseModel.getQuads(state, side, rand);
         if (side != null) {
             return quads;
@@ -140,22 +142,22 @@ class MemoryCardBakedModel implements IBakedModel {
     }
 
     @Override
-    public TextureAtlasSprite getParticleTexture() {
+    public @NotNull TextureAtlasSprite getParticleTexture() {
         return this.baseModel.getParticleTexture();
     }
 
     @Override
-    public ItemCameraTransforms getItemCameraTransforms() {
+    public @NotNull ItemCameraTransforms getItemCameraTransforms() {
         return this.baseModel.getItemCameraTransforms();
     }
 
     @Override
-    public ItemOverrideList getOverrides() {
+    public @NotNull ItemOverrideList getOverrides() {
         return this.overrides;
     }
 
     @Override
-    public Pair<? extends IBakedModel, Matrix4f> handlePerspective(ItemCameraTransforms.TransformType type) {
+    public @NotNull Pair<? extends IBakedModel, Matrix4f> handlePerspective(ItemCameraTransforms.@NotNull TransformType type) {
         Pair<? extends IBakedModel, Matrix4f> pair = this.baseModel.handlePerspective(type);
         if (pair != null) {
             return Pair.of(this, pair.getValue());

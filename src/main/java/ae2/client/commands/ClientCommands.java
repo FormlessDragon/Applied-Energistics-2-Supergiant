@@ -13,6 +13,7 @@ import net.minecraft.command.WrongUsageException;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.client.ClientCommandHandler;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
 import java.util.List;
@@ -31,12 +32,12 @@ public final class ClientCommands {
 
     private static final class AE2ClientCommand extends CommandBase {
         @Override
-        public String getName() {
+        public @NotNull String getName() {
             return "ae2client";
         }
 
         @Override
-        public String getUsage(ICommandSender sender) {
+        public @NotNull String getUsage(@NotNull ICommandSender sender) {
             return "commands.ae2client.usage";
         }
 
@@ -46,12 +47,12 @@ public final class ClientCommands {
         }
 
         @Override
-        public boolean checkPermission(MinecraftServer server, ICommandSender sender) {
+        public boolean checkPermission(@NotNull MinecraftServer server, @NotNull ICommandSender sender) {
             return true;
         }
 
         @Override
-        public void execute(MinecraftServer server, ICommandSender sender, String[] args) throws CommandException {
+        public void execute(@NotNull MinecraftServer server, @NotNull ICommandSender sender, String[] args) throws CommandException {
             if (args.length != 1) {
                 throw new WrongUsageException(getUsage(sender));
             }
@@ -72,8 +73,8 @@ public final class ClientCommands {
         }
 
         @Override
-        public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args,
-                                              BlockPos targetPos) {
+        public @NotNull List<String> getTabCompletions(@NotNull MinecraftServer server, @NotNull ICommandSender sender, String[] args,
+                                                       BlockPos targetPos) {
             if (args.length != 1) {
                 return Collections.emptyList();
             }

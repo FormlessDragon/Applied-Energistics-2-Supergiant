@@ -14,6 +14,7 @@ import net.minecraft.client.gui.GuiButton;
 import net.minecraft.util.ResourceLocation;
 
 import java.awt.Rectangle;
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -58,6 +59,18 @@ public class ColorWindow extends ClickableArea {
 
     public ColorData getColor() {
         return this.preview.getColor();
+    }
+
+    private void setColor(ColorData color) {
+        this.red.setValue(color.red());
+        this.green.setValue(color.green());
+        this.blue.setValue(color.blue());
+        this.alpha.setValue(color.alpha());
+        this.buttons.forEach(button -> {
+            button.visible = true;
+            button.enabled = true;
+        });
+        updatePreview();
     }
 
     public void open(Enum<?> configType, ColorData color) {
@@ -186,25 +199,13 @@ public class ColorWindow extends ClickableArea {
         return this.visible;
     }
 
-    private void setColor(ColorData color) {
-        this.red.setValue(color.red());
-        this.green.setValue(color.green());
-        this.blue.setValue(color.blue());
-        this.alpha.setValue(color.alpha());
-        this.buttons.forEach(button -> {
-            button.visible = true;
-            button.enabled = true;
-        });
-        updatePreview();
-    }
-
     private void updatePreview() {
         this.preview.setColor(new ColorData(this.alpha.getValue(), this.red.getValue(),
             this.green.getValue(), this.blue.getValue()));
     }
 
     private void positionButton(String id, GuiButton button, Rectangle bounds, AEBaseGui<?> screen) {
-        WidgetStyle widgetStyle = screen.getStyle().getWidget(id);
+        WidgetStyle widgetStyle = Objects.requireNonNull(screen.getStyle(), "Color window requires a GUI style").getWidget(id);
         Point position = widgetStyle.resolve(bounds);
         button.x = screen.getGuiLeft() + position.x();
         button.y = screen.getGuiTop() + position.y();

@@ -21,8 +21,8 @@ public class FlowSearchDTO {
 
     public FlowSearchDTO(DimensionalBlockPos location, long in, long out) {
         this.location = location;
-        this.dimension = location.getLevel().provider.getDimension();
-        this.position = location.getPos();
+        this.dimension = location.level().provider.getDimension();
+        this.position = location.pos();
         this.in = in;
         this.out = out;
     }
@@ -35,17 +35,13 @@ public class FlowSearchDTO {
         this.readFromNBT(data, fallbackWorld);
     }
 
-    public long netTotal() {
-        return in - out;
-    }
-
     public static List<FlowSearchDTO> readAsListFromNBT(final NBTTagCompound tag) {
         return readAsListFromNBT(tag, null);
     }
 
     public static void writeListToNBT(final NBTTagCompound tag, List<FlowSearchDTO> list) {
         int i = 0;
-        for(FlowSearchDTO d : list) {
+        for (FlowSearchDTO d : list) {
             NBTTagCompound data = new NBTTagCompound();
             d.writeToNBT(data);
             tag.setTag("pos#" + i, data);
@@ -56,12 +52,16 @@ public class FlowSearchDTO {
     public static List<FlowSearchDTO> readAsListFromNBT(final NBTTagCompound tag, @Nullable World fallbackWorld) {
         List<FlowSearchDTO> list = new ArrayList<>();
         int i = 0;
-        while(tag.hasKey("pos#" + i)) {
+        while (tag.hasKey("pos#" + i)) {
             NBTTagCompound data = tag.getCompoundTag("pos#" + i);
             list.add(new FlowSearchDTO(data, fallbackWorld));
             i++;
         }
         return list;
+    }
+
+    public long netTotal() {
+        return in - out;
     }
 
     public void writeToNBT(final NBTTagCompound data) {

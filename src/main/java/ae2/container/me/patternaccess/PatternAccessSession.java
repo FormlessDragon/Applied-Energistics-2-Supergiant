@@ -1,7 +1,5 @@
 package ae2.container.me.patternaccess;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.ShowPatternProviders;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
@@ -24,6 +22,7 @@ import ae2.helpers.patternprovider.PatternContainer;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.parts.AEBasePart;
+import ae2.util.CollectionLoops;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.FilteredInternalInventory;
 import ae2.util.inv.filter.IAEItemFilter;
@@ -107,12 +106,6 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         this.providerIdentityOrdinals.defaultReturnValue(-1);
     }
 
-    public void updateProviderVisibility() {
-        IGrid grid = this.gridSupplier.get();
-        updateProviderVisibility(grid == null ? null
-            : grid.getService(ActivePatternProviderDirectory.class).getActiveProviders());
-    }
-
     static boolean isVisibleInPatternAccess(PatternContainer container, ShowPatternProviders shownProviders,
                                             boolean pinned, ActivePatternProviderDirectory directory) {
         Objects.requireNonNull(container, "container");
@@ -130,6 +123,92 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         };
     }
 
+    private static List<ProviderStamp> createProviderSignature(List<ProviderDirectoryEntry> providers) {
+        List<ProviderStamp> signature = new ObjectArrayList<>(providers.size());
+        for (int i = 0; i < providers.size(); i++) {
+            signature.add(new ProviderStamp(providers.get(i)));
+        }
+        return Collections.unmodifiableList(signature);
+    }
+
+    private static boolean isAcceptedByContainer(PatternContainer container, @Nullable IPatternDetails details) {
+        return details != null && (details instanceof IAssemblerPattern) == container.isAssemblerPatternContainer();
+    }
+
+    private static int compareProviderEntries(ProviderDirectoryEntry left, ProviderDirectoryEntry right) {
+        int comparison = Long.compare(left.sortBy(), right.sortBy());
+        if (comparison != 0) {
+            return comparison;
+        }
+        comparison = compareProviderReferences(left.reference(), right.reference());
+        if (comparison != 0) {
+            return comparison;
+        }
+        return Long.compare(left.identityOrdinal(), right.identityOrdinal());
+    }
+
+    private static int compareProviderReferences(@Nullable ProviderReference left,
+                                                 @Nullable ProviderReference right) {
+        if (left == right) {
+            return 0;
+        }
+        if (left == null) {
+            return 1;
+        }
+        if (right == null) {
+            return -1;
+        }
+        int comparison = Integer.compare(left.dimension(), right.dimension());
+        if (comparison != 0) {
+            return comparison;
+        }
+        comparison = Long.compare(left.pos(), right.pos());
+        return comparison != 0 ? comparison : Integer.compare(left.side(), right.side());
+    }
+
+    @Nullable
+    private static ProviderLocation getProviderLocation(PatternContainer container) {
+        if (container instanceof TileEntity tile) {
+            return getProviderLocation(tile, null);
+        }
+        if (container instanceof AEBasePart part) {
+            return getProviderLocation(part.getTileEntity(), part.getSide());
+        }
+        if (container instanceof PatternProviderLogicHost host) {
+            return getProviderLocation(host.getTileEntity(), null);
+        }
+        return null;
+    }
+
+    @Nullable
+    private static ProviderLocation getProviderLocation(@Nullable TileEntity tile, @Nullable EnumFacing side) {
+        if (tile == null || tile.getWorld() == null) {
+            return null;
+        }
+
+        return new ProviderLocation(tile.getWorld().provider.getDimension(), tile.getPos().toLong(),
+            side == null ? -1 : side.ordinal());
+    }
+
+    @Nullable
+    private static Class<? extends PatternContainer> tryCastMachineToContainer(Class<?> machineClass) {
+        if (PatternContainer.class.isAssignableFrom(machineClass)) {
+            return machineClass.asSubclass(PatternContainer.class);
+        }
+        return null;
+    }
+
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
+    private static boolean isValidCustomName(@Nullable String name) {
+        return name != null && name.length() <= MAX_CUSTOM_NAME_LENGTH;
+    }
+
+    public void updateProviderVisibility() {
+        IGrid grid = this.gridSupplier.get();
+        updateProviderVisibility(grid == null ? null
+            : grid.getService(ActivePatternProviderDirectory.class).getActiveProviders());
+    }
+
     private void updateDisconnectedDirectory(ShowPatternProviders shownProviders) {
         boolean directoryChanged = this.observedGrid != null || !this.diList.isEmpty();
         this.pinnedHosts.clear();
@@ -144,14 +223,6 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         } else {
             sendIncrementalUpdate();
         }
-    }
-
-    private static List<ProviderStamp> createProviderSignature(List<ProviderDirectoryEntry> providers) {
-        List<ProviderStamp> signature = new ObjectArrayList<>(providers.size());
-        for (int i = 0; i < providers.size(); i++) {
-            signature.add(new ProviderStamp(providers.get(i)));
-        }
-        return Collections.unmodifiableList(signature);
     }
 
     public void openProvider(EntityPlayer player, long inventoryId) {
@@ -481,10 +552,6 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         this.ticksUntilProviderDirectoryScan = 0;
     }
 
-    private static boolean isAcceptedByContainer(PatternContainer container, @Nullable IPatternDetails details) {
-        return details != null && (details instanceof IAssemblerPattern) == container.isAssemblerPatternContainer();
-    }
-
     private void synchronizeDirectory(@Nullable IGrid grid, List<ProviderDirectoryEntry> providers, boolean reset) {
         Objects.requireNonNull(providers, "providers");
         if (grid == null) {
@@ -576,37 +643,6 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         return ordinal;
     }
 
-    private static int compareProviderEntries(ProviderDirectoryEntry left, ProviderDirectoryEntry right) {
-        int comparison = Long.compare(left.sortBy(), right.sortBy());
-        if (comparison != 0) {
-            return comparison;
-        }
-        comparison = compareProviderReferences(left.reference(), right.reference());
-        if (comparison != 0) {
-            return comparison;
-        }
-        return Long.compare(left.identityOrdinal(), right.identityOrdinal());
-    }
-
-    private static int compareProviderReferences(@Nullable ProviderReference left,
-                                                 @Nullable ProviderReference right) {
-        if (left == right) {
-            return 0;
-        }
-        if (left == null) {
-            return 1;
-        }
-        if (right == null) {
-            return -1;
-        }
-        int comparison = Integer.compare(left.dimension(), right.dimension());
-        if (comparison != 0) {
-            return comparison;
-        }
-        comparison = Long.compare(left.pos(), right.pos());
-        return comparison != 0 ? comparison : Integer.compare(left.side(), right.side());
-    }
-
     private List<ProviderDirectoryEntry> collectPatternAccessProviders(List<PatternContainer> discoveredProviders,
                                                                        ShowPatternProviders shownProviders,
                                                                        ActivePatternProviderDirectory directory) {
@@ -637,43 +673,6 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         this.providerIdentityOrdinals.keySet().removeIf(container -> !activeProviders.contains(container));
         providers.sort(PatternAccessSession::compareProviderEntries);
         return Collections.unmodifiableList(providers);
-    }
-
-    @Nullable
-    private static ProviderLocation getProviderLocation(PatternContainer container) {
-        if (container instanceof TileEntity tile) {
-            return getProviderLocation(tile, null);
-        }
-        if (container instanceof AEBasePart part) {
-            return getProviderLocation(part.getTileEntity(), part.getSide());
-        }
-        if (container instanceof PatternProviderLogicHost host) {
-            return getProviderLocation(host.getTileEntity(), null);
-        }
-        return null;
-    }
-
-    @Nullable
-    private static ProviderLocation getProviderLocation(@Nullable TileEntity tile, @Nullable EnumFacing side) {
-        if (tile == null || tile.getWorld() == null) {
-            return null;
-        }
-
-        return new ProviderLocation(tile.getWorld().provider.getDimension(), tile.getPos().toLong(),
-            side == null ? -1 : side.ordinal());
-    }
-
-    @Nullable
-    private static Class<? extends PatternContainer> tryCastMachineToContainer(Class<?> machineClass) {
-        if (PatternContainer.class.isAssignableFrom(machineClass)) {
-            return machineClass.asSubclass(PatternContainer.class);
-        }
-        return null;
-    }
-
-    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
-    private static boolean isValidCustomName(@Nullable String name) {
-        return name != null && name.length() <= MAX_CUSTOM_NAME_LENGTH;
     }
 
     private ShowPatternProviders getShownProviders() {
@@ -769,16 +768,16 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         void setCarried(ItemStack stack);
     }
 
-    public record RenamePatternProviderPayload(long inventoryId, String name) {
-    }
-
-    public record RenamePatternGroupPayload(long[] inventoryIds, String name) {
-    }
-
     @FunctionalInterface
     interface PatternDecoder {
         @Nullable
         IPatternDetails decode(ItemStack stack, @Nullable World level);
+    }
+
+    public record RenamePatternProviderPayload(long inventoryId, String name) {
+    }
+
+    public record RenamePatternGroupPayload(long[] inventoryIds, String name) {
     }
 
     private record QuickMoveTarget(ContainerTracker container, int slot) {
@@ -864,11 +863,6 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         private final ProviderStamp stamp;
         private final ItemStack[] decodedStacks;
         private final boolean[] acceptedSlots;
-        private boolean contentsVersionKnown;
-        private long contentsVersion;
-        private long preparedVersion;
-        private boolean snapshotPrepared;
-        private boolean assemblerContainer;
         private final PatternContainer container;
         private final long sortBy;
         private final long serverId;
@@ -885,6 +879,11 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         @Nullable
         private final World level;
         private final PatternDecoder patternDecoder;
+        private boolean contentsVersionKnown;
+        private long contentsVersion;
+        private long preparedVersion;
+        private boolean snapshotPrepared;
+        private boolean assemblerContainer;
 
         ContainerTracker(ProviderDirectoryEntry provider,
                          @Nullable World level, PatternDecoder patternDecoder,

@@ -36,6 +36,7 @@ import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.common.model.TRSRTransformation;
+import org.jetbrains.annotations.NotNull;
 
 import javax.vecmath.Vector4f;
 import java.util.List;
@@ -59,54 +60,6 @@ public class SkyChestBlock extends AEBaseTileBlock<TileSkyChest> implements ICus
         setHardness(50);
         setResistance(150.0f);
         setTileEntity(TileSkyChest.class);
-    }
-
-    @Override
-    public IOrientationStrategy getOrientationStrategy() {
-        return OrientationStrategies.horizontalFacing();
-    }
-
-    @SuppressWarnings("deprecation")
-    @Override
-    public EnumBlockRenderType getRenderType(IBlockState state) {
-        return EnumBlockRenderType.ENTITYBLOCK_ANIMATED;
-    }
-
-    @Override
-    public boolean onBlockActivated(World world, BlockPos pos, IBlockState state, EntityPlayer player, EnumHand hand,
-                                    EnumFacing facing, float hitX, float hitY, float hitZ) {
-        if (super.onBlockActivated(world, pos, state, player, hand, facing, hitX, hitY, hitZ)) {
-            return true;
-        }
-
-        TileSkyChest tile = this.getTileEntity(world, pos);
-        if (tile != null) {
-            if (!world.isRemote) {
-                GuiOpener.openGui(player, GuiIds.GuiKey.SKY_CHEST, tile);
-            }
-            return true;
-        }
-        return false;
-    }
-
-    @Override
-    public Iterable<AxisAlignedBB> getSelectedBoundingBoxesFromPool(World world, BlockPos pos, Entity entity,
-                                                                    boolean hitFluids) {
-        return ORIENTED_BOUND_LISTS[getOrientation(world, pos).ordinal()];
-    }
-
-    @Override
-    public void addCollidingBlockToList(World world, BlockPos pos, AxisAlignedBB bb, List<AxisAlignedBB> out,
-                                        Entity entity) {
-        AxisAlignedBB blockBounds = ORIENTED_BOUNDS[getOrientation(world, pos).ordinal()];
-        if (bb == null || intersectsWorld(bb, blockBounds, pos)) {
-            out.add(blockBounds);
-        }
-    }
-
-    private BlockOrientation getOrientation(World world, BlockPos pos) {
-        TileSkyChest chest = this.getTileEntity(world, pos);
-        return chest != null ? chest.getOrientation() : BlockOrientation.NORTH_UP;
     }
 
     private static boolean intersectsWorld(AxisAlignedBB worldBox, AxisAlignedBB localBox, BlockPos pos) {
@@ -177,6 +130,54 @@ public class SkyChestBlock extends AEBaseTileBlock<TileSkyChest> implements ICus
 
     private static double clamp(double value) {
         return Math.clamp(value, 0.0, 1.0);
+    }
+
+    @Override
+    public IOrientationStrategy getOrientationStrategy() {
+        return OrientationStrategies.horizontalFacing();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public @NotNull EnumBlockRenderType getRenderType(@NotNull IBlockState state) {
+        return EnumBlockRenderType.ENTITYBLOCK_ANIMATED;
+    }
+
+    @Override
+    public boolean onBlockActivated(World world, BlockPos pos, IBlockState state, EntityPlayer player, EnumHand hand,
+                                    EnumFacing facing, float hitX, float hitY, float hitZ) {
+        if (super.onBlockActivated(world, pos, state, player, hand, facing, hitX, hitY, hitZ)) {
+            return true;
+        }
+
+        TileSkyChest tile = this.getTileEntity(world, pos);
+        if (tile != null) {
+            if (!world.isRemote) {
+                GuiOpener.openGui(player, GuiIds.GuiKey.SKY_CHEST, tile);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public Iterable<AxisAlignedBB> getSelectedBoundingBoxesFromPool(World world, BlockPos pos, Entity entity,
+                                                                    boolean hitFluids) {
+        return ORIENTED_BOUND_LISTS[getOrientation(world, pos).ordinal()];
+    }
+
+    @Override
+    public void addCollidingBlockToList(World world, BlockPos pos, AxisAlignedBB bb, List<AxisAlignedBB> out,
+                                        Entity entity) {
+        AxisAlignedBB blockBounds = ORIENTED_BOUNDS[getOrientation(world, pos).ordinal()];
+        if (bb == null || intersectsWorld(bb, blockBounds, pos)) {
+            out.add(blockBounds);
+        }
+    }
+
+    private BlockOrientation getOrientation(World world, BlockPos pos) {
+        TileSkyChest chest = this.getTileEntity(world, pos);
+        return chest != null ? chest.getOrientation() : BlockOrientation.NORTH_UP;
     }
 
     public enum SkyChestType {

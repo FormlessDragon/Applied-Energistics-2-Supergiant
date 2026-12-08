@@ -38,9 +38,13 @@ import java.util.Objects;
  * notification and does not require this event.
  */
 public final class GridPowerStorageChanged extends GridEvent {
-    /** The storage whose cached state changed. Identity, rather than {@link Object#equals(Object)}, is significant. */
+    /**
+     * The storage whose cached state changed. Identity, rather than {@link Object#equals(Object)}, is significant.
+     */
     public final IAEPowerStorage storage;
-    /** The class of cached state that changed. */
+    /**
+     * The class of cached state that changed.
+     */
     public final ChangeType type;
 
     /**

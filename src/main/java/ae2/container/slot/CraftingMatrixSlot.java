@@ -4,6 +4,8 @@ import ae2.api.inventories.InternalInventory;
 import ae2.container.AEBaseContainer;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
+
 
 public class CraftingMatrixSlot extends AppEngSlot {
     private final AEBaseContainer container;
@@ -22,13 +24,13 @@ public class CraftingMatrixSlot extends AppEngSlot {
     }
 
     @Override
-    public void putStack(ItemStack stack) {
+    public void putStack(@NotNull ItemStack stack) {
         super.putStack(stack);
         this.container.onCraftMatrixChanged(this.wrappedInventory);
     }
 
     @Override
-    public ItemStack decrStackSize(int amount) {
+    public @NotNull ItemStack decrStackSize(int amount) {
         ItemStack result = super.decrStackSize(amount);
         this.container.onCraftMatrixChanged(this.wrappedInventory);
         return result;

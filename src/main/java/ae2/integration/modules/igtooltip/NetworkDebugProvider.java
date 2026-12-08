@@ -261,8 +261,8 @@ public final class NetworkDebugProvider {
     private static @Nullable ResolvedContext resolveContext(TileEntity blockEntity, Vec3d hitLocation) {
         if (blockEntity instanceof IPartHost partHost) {
             SelectedPart selected = partHost.selectPartWorld(hitLocation);
-            if (selected != null && selected.part != null) {
-                IGridNode node = selected.part.getGridNode();
+            if (selected != null && selected.part() != null) {
+                IGridNode node = selected.part().getGridNode();
                 if (node != null) {
                     return new ResolvedContext(node, isPivot(node.grid(), node));
                 }
@@ -283,11 +283,11 @@ public final class NetworkDebugProvider {
                                                            NBTTagCompound serverData) {
         if (blockEntity instanceof IPartHost partHost) {
             SelectedPart selected = partHost.selectPartWorld(hitLocation);
-            if (selected == null || selected.part == null) {
+            if (selected == null || selected.part() == null) {
                 return null;
             }
 
-            var tagName = getPartNetworkDataName(selected.side);
+            var tagName = getPartNetworkDataName(selected.side());
             if (serverData.hasKey(tagName, Constants.NBT.TAG_COMPOUND)) {
                 return serverData.getCompoundTag(tagName);
             }

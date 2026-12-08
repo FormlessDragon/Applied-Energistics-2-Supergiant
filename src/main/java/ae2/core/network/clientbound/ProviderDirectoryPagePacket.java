@@ -30,76 +30,6 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
         this.page = Objects.requireNonNull(page, "page");
     }
 
-    @Override
-    protected void read(ByteBuf buf) {
-        this.page = null;
-        this.malformed = false;
-        try {
-            if (buf.readableBytes() > ProviderPageLimits.MAX_PACKET_BYTES) {
-                throw new IllegalArgumentException("Provider directory page packet exceeds "
-                    + ProviderPageLimits.MAX_PACKET_BYTES + " bytes: " + buf.readableBytes());
-            }
-
-            PacketBuffer data = new PacketBuffer(buf);
-            int windowId = data.readVarInt();
-            long nonce = data.readVarLong();
-            long directoryRevision = data.readVarLong();
-            int pageIndex = data.readVarInt();
-            int total = data.readVarInt();
-            int entryCount = data.readVarInt();
-            if (entryCount < 0 || entryCount > ProviderPageLimits.PAGE_SIZE) {
-                throw new IllegalArgumentException("Invalid provider directory page entry count: " + entryCount);
-            }
-
-            List<ProviderDirectoryPage.Entry> entries = new ArrayList<>(entryCount);
-            for (int i = 0; i < entryCount; i++) {
-                entries.add(readEntry(data));
-            }
-            if (data.isReadable()) {
-                throw new IllegalArgumentException("Trailing provider directory page packet bytes: "
-                    + data.readableBytes());
-            }
-
-            this.page = new ProviderDirectoryPage(
-                windowId, nonce, directoryRevision, pageIndex, total, entries);
-        } catch (RuntimeException e) {
-            reject(buf, e);
-        }
-    }
-
-    @Override
-    protected void write(ByteBuf buf) {
-        ProviderDirectoryPage currentPage = Objects.requireNonNull(this.page, "page");
-        ByteBuf encoded = Unpooled.buffer();
-        try {
-            PacketBuffer data = new PacketBuffer(encoded);
-            data.writeVarInt(currentPage.windowId());
-            data.writeVarLong(currentPage.nonce());
-            data.writeVarLong(currentPage.directoryRevision());
-            data.writeVarInt(currentPage.page());
-            data.writeVarInt(currentPage.total());
-            data.writeVarInt(currentPage.entries().size());
-            for (ProviderDirectoryPage.Entry entry : currentPage.entries()) {
-                writeEntry(data, entry);
-            }
-
-            int encodedBytes = encoded.readableBytes();
-            if (encodedBytes > ProviderPageLimits.MAX_PACKET_BYTES) {
-                IllegalArgumentException exception = new IllegalArgumentException(
-                    "Provider directory page packet exceeds " + ProviderPageLimits.MAX_PACKET_BYTES
-                        + " bytes: " + encodedBytes);
-                NetworkPacketHelper.warnFailedPacket(
-                    exception,
-                    "provider-directory-page:encode-size",
-                    "Refusing oversized provider directory page packet");
-                throw exception;
-            }
-            buf.writeBytes(encoded, encoded.readerIndex(), encodedBytes);
-        } finally {
-            encoded.release();
-        }
-    }
-
     private static ProviderDirectoryPage.Entry readEntry(PacketBuffer data) {
         long providerEntryId = data.readVarLong();
         AEItemKey icon = readIcon(data);
@@ -268,6 +198,83 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
             fieldName, value, maxUtf16Length, maxUtf8Bytes));
     }
 
+    static void dispatchToReceiver(IProviderSelectionPageReceiver receiver, int openWindowId,
+                                   ProviderDirectoryPage page) {
+        if (openWindowId == page.windowId()) {
+            receiver.receiveProviderDirectoryPage(page);
+        }
+    }
+
+    @Override
+    protected void read(ByteBuf buf) {
+        this.page = null;
+        this.malformed = false;
+        try {
+            if (buf.readableBytes() > ProviderPageLimits.MAX_PACKET_BYTES) {
+                throw new IllegalArgumentException("Provider directory page packet exceeds "
+                    + ProviderPageLimits.MAX_PACKET_BYTES + " bytes: " + buf.readableBytes());
+            }
+
+            PacketBuffer data = new PacketBuffer(buf);
+            int windowId = data.readVarInt();
+            long nonce = data.readVarLong();
+            long directoryRevision = data.readVarLong();
+            int pageIndex = data.readVarInt();
+            int total = data.readVarInt();
+            int entryCount = data.readVarInt();
+            if (entryCount < 0 || entryCount > ProviderPageLimits.PAGE_SIZE) {
+                throw new IllegalArgumentException("Invalid provider directory page entry count: " + entryCount);
+            }
+
+            List<ProviderDirectoryPage.Entry> entries = new ArrayList<>(entryCount);
+            for (int i = 0; i < entryCount; i++) {
+                entries.add(readEntry(data));
+            }
+            if (data.isReadable()) {
+                throw new IllegalArgumentException("Trailing provider directory page packet bytes: "
+                    + data.readableBytes());
+            }
+
+            this.page = new ProviderDirectoryPage(
+                windowId, nonce, directoryRevision, pageIndex, total, entries);
+        } catch (RuntimeException e) {
+            reject(buf, e);
+        }
+    }
+
+    @Override
+    protected void write(ByteBuf buf) {
+        ProviderDirectoryPage currentPage = Objects.requireNonNull(this.page, "page");
+        ByteBuf encoded = Unpooled.buffer();
+        try {
+            PacketBuffer data = new PacketBuffer(encoded);
+            data.writeVarInt(currentPage.windowId());
+            data.writeVarLong(currentPage.nonce());
+            data.writeVarLong(currentPage.directoryRevision());
+            data.writeVarInt(currentPage.page());
+            data.writeVarInt(currentPage.total());
+            data.writeVarInt(currentPage.entries().size());
+            for (ProviderDirectoryPage.Entry entry : currentPage.entries()) {
+                writeEntry(data, entry);
+            }
+
+            int encodedBytes = encoded.readableBytes();
+            if (encodedBytes > ProviderPageLimits.MAX_PACKET_BYTES) {
+                IllegalArgumentException exception = new IllegalArgumentException(
+                    "Provider directory page packet exceeds " + ProviderPageLimits.MAX_PACKET_BYTES
+                        + " bytes: " + encodedBytes);
+                NetworkPacketHelper.warnFailedPacket(
+                    exception,
+                    "provider-directory-page:encode-size",
+                    "Refusing oversized provider directory page packet");
+                throw exception;
+            }
+            buf.writeBytes(encoded, encoded.readerIndex(), encodedBytes);
+        } finally {
+            encoded.release();
+        }
+    }
+
     private void reject(ByteBuf buf, RuntimeException exception) {
         this.page = null;
         this.malformed = true;
@@ -289,13 +296,6 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
         }
         if (minecraft.currentScreen instanceof IProviderSelectionPageReceiver receiver) {
             dispatchToReceiver(receiver, minecraft.player.openContainer.windowId, this.page);
-        }
-    }
-
-    static void dispatchToReceiver(IProviderSelectionPageReceiver receiver, int openWindowId,
-                                   ProviderDirectoryPage page) {
-        if (openWindowId == page.windowId()) {
-            receiver.receiveProviderDirectoryPage(page);
         }
     }
 

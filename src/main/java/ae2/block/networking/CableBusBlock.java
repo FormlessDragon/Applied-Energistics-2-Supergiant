@@ -65,6 +65,7 @@ import net.minecraftforge.common.property.IUnlistedProperty;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
 import java.util.List;
@@ -115,13 +116,13 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return new ExtendedBlockState(this, getOrientationStrategy().getProperties().toArray(new IProperty<?>[0]),
             new IUnlistedProperty<?>[]{RENDER_STATE});
     }
 
     @Override
-    public IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
         if (!(state instanceof IExtendedBlockState)) {
             return state;
         }
@@ -149,22 +150,22 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
 
     @Override
     @SuppressWarnings("deprecation")
-    public boolean shouldSideBeRendered(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
+    public boolean shouldSideBeRendered(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         return true;
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return true;
     }
 
     @Override
     @SideOnly(Side.CLIENT)
-    public boolean addHitEffects(IBlockState state, World world, RayTraceResult target, ParticleManager manager) {
+    public boolean addHitEffects(@NotNull IBlockState state, World world, @NotNull RayTraceResult target, @NotNull ParticleManager manager) {
         if (world.rand.nextBoolean() || target.typeOfHit != RayTraceResult.Type.BLOCK) {
             return true;
         }
@@ -184,7 +185,7 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
 
     @Override
     @SideOnly(Side.CLIENT)
-    public boolean addDestroyEffects(World world, BlockPos pos, ParticleManager manager) {
+    public boolean addDestroyEffects(@NotNull World world, @NotNull BlockPos pos, @NotNull ParticleManager manager) {
         List<TextureAtlasSprite> textures = getParticleTextures(world, pos);
         if (textures.isEmpty()) {
             return true;
@@ -225,7 +226,7 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
     }
 
     @Override
-    public void randomDisplayTick(IBlockState state, World worldIn, BlockPos pos, Random rand) {
+    public void randomDisplayTick(@NotNull IBlockState state, @NotNull World worldIn, @NotNull BlockPos pos, @NotNull Random rand) {
         TileCableBus tile = getTileEntity(worldIn, pos);
         if (tile != null) {
             tile.getCableBus().randomDisplayTick(worldIn, pos, rand);
@@ -234,19 +235,19 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
 
     @Override
     @SuppressWarnings("deprecation")
-    public int getWeakPower(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
+    public int getWeakPower(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         TileCableBus tile = getTileEntity(world, pos);
         return tile == null ? 0 : tile.getCableBus().isProvidingWeakPower(side.getOpposite());
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public boolean canProvidePower(IBlockState state) {
+    public boolean canProvidePower(@NotNull IBlockState state) {
         return true;
     }
 
     @Override
-    public void onEntityCollision(World worldIn, BlockPos pos, IBlockState state, Entity entityIn) {
+    public void onEntityCollision(@NotNull World worldIn, @NotNull BlockPos pos, @NotNull IBlockState state, @NotNull Entity entityIn) {
         TileCableBus tile = getTileEntity(worldIn, pos);
         if (tile != null) {
             tile.getCableBus().onEntityCollision(entityIn);
@@ -255,48 +256,48 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
 
     @Override
     @SuppressWarnings("deprecation")
-    public int getStrongPower(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
+    public int getStrongPower(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         TileCableBus tile = getTileEntity(world, pos);
         return tile == null ? 0 : tile.getCableBus().isProvidingStrongPower(side.getOpposite());
     }
 
     @Override
-    public int getLightValue(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public int getLightValue(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         TileCableBus tile = getTileEntity(world, pos);
         return tile == null ? super.getLightValue(state, world, pos) : tile.getCableBus().getLightValue();
     }
 
     @Override
-    public boolean isLadder(IBlockState state, IBlockAccess world, BlockPos pos, EntityLivingBase entity) {
+    public boolean isLadder(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull EntityLivingBase entity) {
         TileCableBus tile = getTileEntity(world, pos);
         return tile != null && tile.getCableBus().isLadder(entity);
     }
 
     @Override
-    public boolean isReplaceable(IBlockAccess world, BlockPos pos) {
+    public boolean isReplaceable(@NotNull IBlockAccess world, @NotNull BlockPos pos) {
         TileCableBus tile = getTileEntity(world, pos);
         return tile != null && tile.getCableBus().isEmpty();
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public boolean isSideSolid(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
+    public boolean isSideSolid(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         TileCableBus tile = getTileEntity(world, pos);
         return tile != null && tile.getCableBus().isSolidOnSide(side);
     }
 
     @Override
-    public Item getItemDropped(IBlockState state, Random rand, int fortune) {
+    public @NotNull Item getItemDropped(@NotNull IBlockState state, @NotNull Random rand, int fortune) {
         return Items.AIR;
     }
 
     @Override
-    public int quantityDropped(Random random) {
+    public int quantityDropped(@NotNull Random random) {
         return 0;
     }
 
     @Override
-    public boolean removedByPlayer(IBlockState state, World world, BlockPos pos, EntityPlayer player,
+    public boolean removedByPlayer(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, EntityPlayer player,
                                    boolean willHarvest) {
         if (player.capabilities.isCreativeMode) {
             TileCableBus tile = getTileEntity(world, pos);
@@ -321,7 +322,7 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
     }
 
     @Override
-    public boolean canConnectRedstone(IBlockState state, IBlockAccess world, BlockPos pos, @Nullable EnumFacing side) {
+    public boolean canConnectRedstone(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos, @Nullable EnumFacing side) {
         if (side == null) {
             return false;
         }
@@ -331,7 +332,7 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
     }
 
     @Override
-    public boolean recolorBlock(World world, BlockPos pos, EnumFacing side, EnumDyeColor color) {
+    public boolean recolorBlock(@NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, @NotNull EnumDyeColor color) {
         return this.recolorBlock(world, pos, side, color, null);
     }
 
@@ -342,8 +343,8 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
     }
 
     @Override
-    public ItemStack getPickBlock(IBlockState state, RayTraceResult target, World world, BlockPos pos,
-                                  EntityPlayer player) {
+    public @NotNull ItemStack getPickBlock(IBlockState state, RayTraceResult target, World world, BlockPos pos,
+                                           EntityPlayer player) {
         TileCableBus tile = getTileEntity(world, pos);
         if (tile == null) {
             return ItemStack.EMPTY;
@@ -351,22 +352,22 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
 
         Vec3d localPos = target.hitVec.subtract(pos.getX(), pos.getY(), pos.getZ());
         SelectedPart selectedPart = tile.getCableBus().selectPartLocal(localPos);
-        if (selectedPart.part != null) {
-            var i = new ItemStack(selectedPart.part.getPartItem().asItem());
-            if (selectedPart.part instanceof ICustomName p && p.hasCustomName()) {
+        if (selectedPart.part() != null) {
+            var i = new ItemStack(selectedPart.part().getPartItem().asItem());
+            if (selectedPart.part() instanceof ICustomName p && p.hasCustomName()) {
                 i.setStackDisplayName(p.getCustomName());
             }
             return i;
         }
-        if (selectedPart.facade != null) {
-            return selectedPart.facade.getItemStack();
+        if (selectedPart.facade() != null) {
+            return selectedPart.facade().getItemStack();
         }
         return ItemStack.EMPTY;
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         TileCableBus tile = getTileEntity(world, pos);
         if (tile != null) {
             EnumFacing side = getChangedSide(pos, fromPos);
@@ -381,7 +382,7 @@ public class CableBusBlock extends AEBaseTileBlock<TileCableBus> implements ICus
     }
 
     @Override
-    public void onBlockClicked(World worldIn, BlockPos pos, EntityPlayer playerIn) {
+    public void onBlockClicked(World worldIn, @NotNull BlockPos pos, @NotNull EntityPlayer playerIn) {
         if (!worldIn.isRemote) {
             return;
         }

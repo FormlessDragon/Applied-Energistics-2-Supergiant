@@ -34,15 +34,15 @@ import net.minecraft.util.IStringSerializable;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 @SuppressWarnings("deprecation")
 public class ControllerBlock extends AEBaseTileBlock<TileController> {
-    private static final ControllerBlockState[] CONTROLLER_STATES = ControllerBlockState.values();
-
     public static final PropertyEnum<ControllerBlockState> CONTROLLER_STATE = PropertyEnum.create("state",
         ControllerBlockState.class);
     public static final PropertyEnum<ControllerRenderType> CONTROLLER_TYPE = PropertyEnum.create("type",
         ControllerRenderType.class);
+    private static final ControllerBlockState[] CONTROLLER_STATES = ControllerBlockState.values();
 
     public ControllerBlock() {
         super(Material.IRON);
@@ -61,12 +61,12 @@ public class ControllerBlock extends AEBaseTileBlock<TileController> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(CONTROLLER_STATE, CONTROLLER_TYPE);
     }
 
     @Override
-    public IBlockState getActualState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getActualState(@NotNull IBlockState state, @NotNull IBlockAccess world, BlockPos pos) {
 // Only used for columns, really
         ControllerRenderType type = ControllerRenderType.block;
 
@@ -99,13 +99,13 @@ public class ControllerBlock extends AEBaseTileBlock<TileController> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         int safeMeta = meta < 0 || meta >= CONTROLLER_STATES.length ? 0 : meta;
         return this.getDefaultState().withProperty(CONTROLLER_STATE, CONTROLLER_STATES[safeMeta]);
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
@@ -145,7 +145,7 @@ public class ControllerBlock extends AEBaseTileBlock<TileController> {
         conflicted;
 
         @Override
-        public String getName() {
+        public @NotNull String getName() {
             return this.name();
         }
     }
@@ -159,7 +159,7 @@ public class ControllerBlock extends AEBaseTileBlock<TileController> {
         inside_b;
 
         @Override
-        public String getName() {
+        public @NotNull String getName() {
             return this.name();
         }
     }

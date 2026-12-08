@@ -30,6 +30,18 @@ public final class ProviderMappingPagePacket extends ClientboundPacket {
         this.page = Objects.requireNonNull(page, "page");
     }
 
+    private static String readRecipeTypeUid(PacketBuffer data) {
+        return PatternProviderMappingData.requireRecipeTypeUid(
+            data.readString(PatternProviderMappingData.MAX_RECIPE_TYPE_UID_UTF16_LENGTH));
+    }
+
+    static void dispatchToReceiver(IProviderSelectionPageReceiver receiver, int openWindowId,
+                                   ProviderMappingPage page) {
+        if (openWindowId == page.windowId()) {
+            receiver.receiveProviderMappingPage(page);
+        }
+    }
+
     @Override
     protected void read(ByteBuf buf) {
         this.page = null;
@@ -93,11 +105,6 @@ public final class ProviderMappingPagePacket extends ClientboundPacket {
         }
     }
 
-    private static String readRecipeTypeUid(PacketBuffer data) {
-        return PatternProviderMappingData.requireRecipeTypeUid(
-            data.readString(PatternProviderMappingData.MAX_RECIPE_TYPE_UID_UTF16_LENGTH));
-    }
-
     @Override
     @SideOnly(Side.CLIENT)
     public void handleClient(Minecraft minecraft) {
@@ -107,13 +114,6 @@ public final class ProviderMappingPagePacket extends ClientboundPacket {
         }
         if (minecraft.currentScreen instanceof IProviderSelectionPageReceiver receiver) {
             dispatchToReceiver(receiver, minecraft.player.openContainer.windowId, this.page);
-        }
-    }
-
-    static void dispatchToReceiver(IProviderSelectionPageReceiver receiver, int openWindowId,
-                                   ProviderMappingPage page) {
-        if (openWindowId == page.windowId()) {
-            receiver.receiveProviderMappingPage(page);
         }
     }
 }

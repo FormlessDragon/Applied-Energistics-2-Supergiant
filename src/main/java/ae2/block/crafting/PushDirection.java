@@ -19,6 +19,7 @@ package ae2.block.crafting;
 
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.IStringSerializable;
+import org.jetbrains.annotations.NotNull;
 
 /**
  * Extends the set of block facings with an all-direction state.
@@ -50,7 +51,7 @@ public enum PushDirection implements IStringSerializable {
     }
 
     @Override
-    public String getName() {
+    public @NotNull String getName() {
         return name().toLowerCase();
     }
 }

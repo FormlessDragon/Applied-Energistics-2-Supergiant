@@ -8,7 +8,9 @@ import org.junit.jupiter.api.Test;
 import java.util.Random;
 
 import static ae2.crafting.CraftingTestNetwork.key;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CraftingFlowTest extends CraftingPlanningTestSupport {
     @Test
@@ -60,12 +62,14 @@ class CraftingFlowTest extends CraftingPlanningTestSupport {
         var index = new CraftingFlow.Index();
         var delta = new AEKey2LongMap.CheckedOpenHashMap();
         var peak = KeyCounter.checked();
-        delta.put(key("catalyst"), 0); peak.add(key("catalyst"), 1);
+        delta.put(key("catalyst"), 0);
+        peak.add(key("catalyst"), 1);
         var catalyst = CraftingFlow.of(index, delta, peak);
         var result = CraftingFlow.append(index, CraftingFlow.EMPTY, catalyst, Long.MAX_VALUE);
         assertEquals(1, result.peak[0]);
         assertEquals(0, result.delta[0]);
-        delta.put(key("catalyst"), -1); peak.set(key("catalyst"), 2);
+        delta.put(key("catalyst"), -1);
+        peak.set(key("catalyst"), 2);
         var loss = CraftingFlow.of(index, delta, peak);
         assertThrows(AmountOverflowException.class,
             () -> CraftingFlow.append(index, CraftingFlow.EMPTY, loss, Long.MAX_VALUE));

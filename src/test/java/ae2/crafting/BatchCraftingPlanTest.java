@@ -44,6 +44,12 @@ class BatchCraftingPlanTest {
         stick = AEItemKey.of(new ItemStack(Items.SNOWBALL));
     }
 
+    private static KeyCounter counter(AEKey what, long amount) {
+        var counter = new KeyCounter();
+        counter.add(what, amount);
+        return counter;
+    }
+
     @Test
     void combineUnionsSubPlansAndAddsThePlaceholderTask() {
         var coalPattern = new TestPattern();
@@ -123,7 +129,6 @@ class BatchCraftingPlanTest {
         assertEquals(coal, patternFailure.getKey());
     }
 
-
     @Test
     void batchTargetsAreTheMaterialsTheOrderCrafts() {
         var first = new TestPlan(new GenericStack(coal, 1), 1, new KeyCounter(), new KeyCounter());
@@ -147,12 +152,6 @@ class BatchCraftingPlanTest {
         assertEquals(new GenericStack(mainOutput, 4), root.output());
         assertEquals(1, root.inputs().size(), "the ordered material is a sub-tree of the batch");
         assertEquals(materialTree, root.inputs().getFirst().inputs().getFirst());
-    }
-
-    private static KeyCounter counter(AEKey what, long amount) {
-        var counter = new KeyCounter();
-        counter.add(what, amount);
-        return counter;
     }
 
     private static final class TestPlan implements ICraftingPlan, CraftingPlanDisplaySource {
@@ -256,26 +255,21 @@ class BatchCraftingPlanTest {
         }
     }
 
-    private static final class TestProvider implements ICraftingProvider {
-        private final IPatternDetails pattern;
-
-        private TestProvider(IPatternDetails pattern) {
-            this.pattern = pattern;
-        }
+    private record TestProvider(IPatternDetails pattern) implements ICraftingProvider {
 
         @Override
-        public List<? extends IPatternDetails> getAvailablePatterns() {
-            return List.of(pattern);
-        }
+            public List<? extends IPatternDetails> getAvailablePatterns() {
+                return List.of(pattern);
+            }
 
-        @Override
-        public boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
-            return patternDetails == pattern;
-        }
+            @Override
+            public boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
+                return patternDetails == pattern;
+            }
 
-        @Override
-        public boolean isBusy() {
-            return false;
+            @Override
+            public boolean isBusy() {
+                return false;
+            }
         }
-    }
 }

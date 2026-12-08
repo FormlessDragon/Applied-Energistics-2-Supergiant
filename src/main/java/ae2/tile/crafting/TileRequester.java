@@ -122,6 +122,10 @@ public class TileRequester extends AENetworkedTile implements RequestHost, IGrid
         }
     }
 
+    private static long craftingRevision(IGrid grid) {
+        return grid.getCraftingService().getCraftablesVersion();
+    }
+
     @Override
     public ItemStack getItemFromTile() {
         return AEBlocks.REQUESTER.stack();
@@ -336,33 +340,6 @@ public class TileRequester extends AENetworkedTile implements RequestHost, IGrid
             if (output.equals(this.requestManager.get(i).getKey())) {
                 this.materialSubsets.put(i, output, grid, revision, keys);
             }
-        }
-    }
-
-    private static long craftingRevision(IGrid grid) {
-        return grid.getCraftingService().getCraftablesVersion();
-    }
-
-    /**
-     * Simulation requester handed to the crafting calculation: forwards the request lifecycle to the tile while
-     * answering with the material subset cached for it.
-     */
-    private final class RequesterSimulationSource implements ICraftingSimulationRequester {
-        @Override
-        public IActionSource getActionSource() {
-            return actionSource;
-        }
-
-        @Nullable
-        @Override
-        public IGridNode getGridNode() {
-            return TileRequester.this.getMainNode().getNode();
-        }
-
-        @Nullable
-        @Override
-        public Collection<AEKey> getSimulationSubset(AEKey output) {
-            return TileRequester.this.getSimulationSubset(output);
         }
     }
 
@@ -1063,6 +1040,19 @@ public class TileRequester extends AENetworkedTile implements RequestHost, IGrid
         }
     }
 
+    interface RequesterServices {
+        long getStoredAmount(AEKey key);
+
+        boolean hasIdleCpu();
+
+        Future<ICraftingPlan> beginPlan(AEKey key, long amount);
+
+        ICraftingSubmitResult submitPlan(ICraftingPlan plan, ICraftingRequester requester, IActionHost actionHost,
+                                         boolean forceStart);
+
+        long insert(AEKey key, long amount);
+    }
+
     public record CalculationSource(int slot, long generation, @Nullable IGrid grid,
                                     @Nullable IGridNode node, @Nullable World world) {
     }
@@ -1165,24 +1155,34 @@ public class TileRequester extends AENetworkedTile implements RequestHost, IGrid
         }
     }
 
-    interface RequesterServices {
-        long getStoredAmount(AEKey key);
-
-        boolean hasIdleCpu();
-
-        Future<ICraftingPlan> beginPlan(AEKey key, long amount);
-
-        ICraftingSubmitResult submitPlan(ICraftingPlan plan, ICraftingRequester requester, IActionHost actionHost,
-                                         boolean forceStart);
-
-        long insert(AEKey key, long amount);
-    }
-
     private record SubmitResult(CraftingSubmitErrorCode errorCode, ICraftingLink link)
         implements ICraftingSubmitResult {
         @Override
         public Object errorDetail() {
             return null;
+        }
+    }
+
+    /**
+     * Simulation requester handed to the crafting calculation: forwards the request lifecycle to the tile while
+     * answering with the material subset cached for it.
+     */
+    private final class RequesterSimulationSource implements ICraftingSimulationRequester {
+        @Override
+        public IActionSource getActionSource() {
+            return actionSource;
+        }
+
+        @Nullable
+        @Override
+        public IGridNode getGridNode() {
+            return TileRequester.this.getMainNode().getNode();
+        }
+
+        @Nullable
+        @Override
+        public Collection<AEKey> getSimulationSubset(AEKey output) {
+            return TileRequester.this.getSimulationSubset(output);
         }
     }
 

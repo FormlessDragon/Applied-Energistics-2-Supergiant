@@ -1,8 +1,7 @@
 package ae2.recipes.transform;
 
-import ae2.util.CollectionLoops;
-
 import ae2.recipes.AERecipeTypes;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -24,12 +23,12 @@ import java.util.List;
 import java.util.function.Predicate;
 
 public final class TransformLogic {
-    private static ReferenceSet<Item> explosionCache;
-    private static ReferenceSet<Item> anyFluidCache;
     private static final Object2ObjectMap<String, ReferenceSet<Item>> fluidCache = new Object2ObjectOpenHashMap<>();
-    private static ReferenceSet<Item> anyFluidDamageProtectionCache;
     private static final Object2ObjectMap<String, ReferenceSet<Item>> fluidDamageProtectionCache =
         new Object2ObjectOpenHashMap<>();
+    private static ReferenceSet<Item> explosionCache;
+    private static ReferenceSet<Item> anyFluidCache;
+    private static ReferenceSet<Item> anyFluidDamageProtectionCache;
 
     private TransformLogic() {
     }

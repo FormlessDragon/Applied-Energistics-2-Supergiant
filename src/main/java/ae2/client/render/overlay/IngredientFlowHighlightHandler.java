@@ -71,7 +71,7 @@ public class IngredientFlowHighlightHandler {
         GlStateManager.translate(x, y, z);
         GlStateManager.rotate(-renderManager.playerViewY, 0.0F, 1.0F, 0.0F);
         GlStateManager.rotate((renderManager.options.thirdPersonView == 2 ? -1.0F : 1.0F)
-                * renderManager.playerViewX, 1.0F, 0.0F, 0.0F);
+            * renderManager.playerViewX, 1.0F, 0.0F, 0.0F);
         GlStateManager.scale(-scale, -scale, scale);
 
         String text = highlight.label();
@@ -87,7 +87,7 @@ public class IngredientFlowHighlightHandler {
         GlStateManager.enableTexture2D();
 
         minecraft.fontRenderer.drawString(text, -halfWidth, -4,
-                highlight.isEntering() ? ENTER_TEXT_COLOR : LEAVE_TEXT_COLOR);
+            highlight.isEntering() ? ENTER_TEXT_COLOR : LEAVE_TEXT_COLOR);
         GlStateManager.popMatrix();
     }
 
@@ -115,14 +115,14 @@ public class IngredientFlowHighlightHandler {
             ITextComponent rate = FlowRateFormatter.formatTotalForChat(flow.netTotal());
             if (flow.dimension != currentDimension) {
                 sendFlowMessage(minecraft, PlayerMessages.IngredientFlowInOtherDim.text(
-                        ingredientName, rate, flow.dimension));
+                    ingredientName, rate, flow.dimension));
                 continue;
             }
             BlockPos pos = flow.position;
 
             String label = what != null
-                    ? FlowRateFormatter.formatSignedAmount(what, flow.netTotal())
-                    : TextFormatting.getTextWithoutFormattingCodes(rate.getUnformattedText());
+                ? FlowRateFormatter.formatSignedAmount(what, flow.netTotal())
+                : TextFormatting.getTextWithoutFormattingCodes(rate.getUnformattedText());
             this.highlights.add(new FlowHighlight(pos, flow.netTotal(), label));
             sendFlowMessage(minecraft, PlayerMessages.IngredientFlowHighlighted.text(
                 ingredientName, rate, pos.getX(), pos.getY(), pos.getZ()));

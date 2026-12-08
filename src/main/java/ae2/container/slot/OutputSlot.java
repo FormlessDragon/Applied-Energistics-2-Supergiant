@@ -2,6 +2,7 @@ package ae2.container.slot;
 
 import ae2.api.inventories.InternalInventory;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 public class OutputSlot extends AppEngSlot {
     public OutputSlot(InternalInventory inventory, int slotIndex, int x, int y) {
@@ -14,7 +15,7 @@ public class OutputSlot extends AppEngSlot {
     }
 
     @Override
-    public boolean isItemValid(ItemStack stack) {
+    public boolean isItemValid(@NotNull ItemStack stack) {
         return false;
     }
 }

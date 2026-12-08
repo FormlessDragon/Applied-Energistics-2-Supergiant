@@ -85,19 +85,6 @@ public final class CraftingPlanTree {
         trimRemainderCredit();
     }
 
-    private void trimRemainderCredit() {
-        for (var input : this.totalInputs) {
-            var key = input.getKey();
-            long returned = this.remainderCredit.get(key);
-            if (returned <= 0) continue;
-            long demand = input.getLongValue();
-            long external = LongMath.saturatedAdd(this.external.get(key), this.missing.get(key));
-            long credit = Math.max(0, demand - Math.min(demand, external));
-            if (returned > credit) this.remainderCredit.set(key, credit);
-        }
-        this.remainderCredit.removeZeros();
-    }
-
     public static LiteCraftTreeNode build(GenericStack output, Object2LongMap<IPatternDetails> times,
                                           KeyCounter used, KeyCounter emitted, KeyCounter missing,
                                           CraftingCalculation calculation, Map<IPatternDetails, KeyCounter> allocations) {
@@ -144,6 +131,19 @@ public final class CraftingPlanTree {
         long taken = Math.clamp(source.get(key), 0, amount);
         if (taken > 0) source.remove(key, taken);
         return taken;
+    }
+
+    private void trimRemainderCredit() {
+        for (var input : this.totalInputs) {
+            var key = input.getKey();
+            long returned = this.remainderCredit.get(key);
+            if (returned <= 0) continue;
+            long demand = input.getLongValue();
+            long external = LongMath.saturatedAdd(this.external.get(key), this.missing.get(key));
+            long credit = Math.max(0, demand - Math.min(demand, external));
+            if (returned > credit) this.remainderCredit.set(key, credit);
+        }
+        this.remainderCredit.removeZeros();
     }
 
     private LiteCraftTreeNode node(AEKey key, long amount, LiteCraftTreeProc parent, int depth) {

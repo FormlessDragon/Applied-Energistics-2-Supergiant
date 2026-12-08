@@ -9,6 +9,7 @@ import net.minecraft.world.WorldType;
 import net.minecraft.world.biome.Biome;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 public class FacadeBlockAccess implements IBlockAccess {
 
@@ -24,17 +25,17 @@ public class FacadeBlockAccess implements IBlockAccess {
 
     @Nullable
     @Override
-    public TileEntity getTileEntity(BlockPos pos) {
+    public TileEntity getTileEntity(@NotNull BlockPos pos) {
         return this.level.getTileEntity(pos);
     }
 
     @Override
-    public int getCombinedLight(BlockPos pos, int lightValue) {
+    public int getCombinedLight(@NotNull BlockPos pos, int lightValue) {
         return this.level.getCombinedLight(pos, lightValue);
     }
 
     @Override
-    public IBlockState getBlockState(BlockPos pos) {
+    public @NotNull IBlockState getBlockState(@NotNull BlockPos pos) {
         if (this.pos.equals(pos)) {
             return this.state;
         }
@@ -42,28 +43,28 @@ public class FacadeBlockAccess implements IBlockAccess {
     }
 
     @Override
-    public boolean isAirBlock(BlockPos pos) {
+    public boolean isAirBlock(@NotNull BlockPos pos) {
         IBlockState state = this.getBlockState(pos);
         return state.getBlock().isAir(state, this, pos);
     }
 
     @Override
-    public Biome getBiome(BlockPos pos) {
+    public @NotNull Biome getBiome(@NotNull BlockPos pos) {
         return this.level.getBiome(pos);
     }
 
     @Override
-    public int getStrongPower(BlockPos pos, EnumFacing direction) {
+    public int getStrongPower(@NotNull BlockPos pos, @NotNull EnumFacing direction) {
         return this.level.getStrongPower(pos, direction);
     }
 
     @Override
-    public WorldType getWorldType() {
+    public @NotNull WorldType getWorldType() {
         return this.level.getWorldType();
     }
 
     @Override
-    public boolean isSideSolid(BlockPos pos, EnumFacing side, boolean _default) {
+    public boolean isSideSolid(BlockPos pos, @NotNull EnumFacing side, boolean _default) {
         if (pos.getX() < -30000000 || pos.getZ() < -30000000 || pos.getX() >= 30000000 || pos.getZ() >= 30000000) {
             return _default;
         }

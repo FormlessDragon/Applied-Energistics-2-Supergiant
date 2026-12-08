@@ -58,7 +58,10 @@ class NetworkCraftingProvidersTest {
         var registry = new NetworkCraftingProviders();
         var first = new TestPattern();
         var second = new TestPattern() {
-            @Override public AEItemKey getDefinition() { return first.getDefinition(); }
+            @Override
+            public AEItemKey getDefinition() {
+                return first.getDefinition();
+            }
         };
         var a = new TestProvider(List.of(first, first));
         var b = new TestProvider(List.of(second));
@@ -542,101 +545,101 @@ class NetworkCraftingProvidersTest {
     private record TestNode(ICraftingProvider provider) implements IGridNode {
 
         @Override
-            public <T extends IGridNodeService> T getService(Class<T> serviceClass) {
-                return serviceClass == ICraftingProvider.class ? serviceClass.cast(provider) : null;
-            }
-
-            @Override
-            public Object getOwner() {
-                return this;
-            }
-
-            @Override
-            public void beginVisit(IGridVisitor visitor) {
-            }
-
-            @Override
-            public IGrid grid() {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public WorldServer getLevel() {
-                return null;
-            }
-
-            @Override
-            public Set<EnumFacing> getConnectedSides() {
-                return Set.of();
-            }
-
-            @Override
-            public Map<EnumFacing, IGridConnection> getInWorldConnections() {
-                return Map.of();
-            }
-
-            @Override
-            public List<IGridConnection> getConnections() {
-                return List.of();
-            }
-
-            @Override
-            public boolean hasGridBooted() {
-                return false;
-            }
-
-            @Override
-            public boolean isPowered() {
-                return false;
-            }
-
-            @Override
-            public boolean meetsChannelRequirements() {
-                return false;
-            }
-
-            @Override
-            public boolean hasFlag(GridFlags flag) {
-                return false;
-            }
-
-            @Override
-            public int getOwningPlayerId() {
-                return -1;
-            }
-
-            @Override
-            public UUID getOwningPlayerProfileId() {
-                return null;
-            }
-
-            @Override
-            public double getIdlePowerUsage() {
-                return 0;
-            }
-
-            @Override
-            public AEItemKey getVisualRepresentation() {
-                return null;
-            }
-
-            @Override
-            public AEColor getGridColor() {
-                return AEColor.TRANSPARENT;
-            }
-
-            @Override
-            public void fillCrashReportCategory(CrashReportCategory category) {
-            }
-
-            @Override
-            public int getMaxChannels() {
-                return 0;
-            }
-
-            @Override
-            public int getUsedChannels() {
-                return 0;
-            }
+        public <T extends IGridNodeService> T getService(Class<T> serviceClass) {
+            return serviceClass == ICraftingProvider.class ? serviceClass.cast(provider) : null;
         }
+
+        @Override
+        public Object getOwner() {
+            return this;
+        }
+
+        @Override
+        public void beginVisit(IGridVisitor visitor) {
+        }
+
+        @Override
+        public IGrid grid() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public WorldServer getLevel() {
+            return null;
+        }
+
+        @Override
+        public Set<EnumFacing> getConnectedSides() {
+            return Set.of();
+        }
+
+        @Override
+        public Map<EnumFacing, IGridConnection> getInWorldConnections() {
+            return Map.of();
+        }
+
+        @Override
+        public List<IGridConnection> getConnections() {
+            return List.of();
+        }
+
+        @Override
+        public boolean hasGridBooted() {
+            return false;
+        }
+
+        @Override
+        public boolean isPowered() {
+            return false;
+        }
+
+        @Override
+        public boolean meetsChannelRequirements() {
+            return false;
+        }
+
+        @Override
+        public boolean hasFlag(GridFlags flag) {
+            return false;
+        }
+
+        @Override
+        public int getOwningPlayerId() {
+            return -1;
+        }
+
+        @Override
+        public UUID getOwningPlayerProfileId() {
+            return null;
+        }
+
+        @Override
+        public double getIdlePowerUsage() {
+            return 0;
+        }
+
+        @Override
+        public AEItemKey getVisualRepresentation() {
+            return null;
+        }
+
+        @Override
+        public AEColor getGridColor() {
+            return AEColor.TRANSPARENT;
+        }
+
+        @Override
+        public void fillCrashReportCategory(CrashReportCategory category) {
+        }
+
+        @Override
+        public int getMaxChannels() {
+            return 0;
+        }
+
+        @Override
+        public int getUsedChannels() {
+            return 0;
+        }
+    }
 }

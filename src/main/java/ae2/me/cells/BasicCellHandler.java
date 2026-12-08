@@ -28,6 +28,7 @@ import ae2.core.definitions.AEItems;
 import ae2.core.localization.GuiText;
 import ae2.core.localization.Tooltips;
 import ae2.items.storage.StorageCellTooltipComponent;
+
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -98,11 +99,11 @@ public class BasicCellHandler implements ICellHandler {
             int maxCountShown = AEConfig.instance().getTooltipMaxCellContentShown();
             inventory.getAvailableStacks().forEach((key, amount) -> availableContent.add(new GenericStack(key, amount)));
             content.sort(Comparator.comparingLong(GenericStack::amount).reversed()
-                .thenComparing(entry -> entry.what().getDisplayName().getFormattedText()));
+                                   .thenComparing(entry -> entry.what().getDisplayName().getFormattedText()));
 
             hasMoreContent = content.size() > maxCountShown;
-            if (content.size() > maxCountShown) {
-                content = new ObjectArrayList<>(content.subList(0, maxCountShown));
+            if (hasMoreContent) {
+                content.subList(maxCountShown, content.size()).clear();
             }
         } else {
             content = Collections.emptyList();

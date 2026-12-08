@@ -23,26 +23,10 @@ import java.util.Objects;
 import java.util.RandomAccess;
 
 public class AEProcessingPattern implements IPatternDetails {
-    @Override
-    public boolean canCopy() {
-        return true;
-    }
-
-    @Override
-    public AEKey getCopyMaterial() {
-        return AEItemKey.of(AEItems.BLANK_PATTERN.asItem());
-    }
-
-    @Override
-    public boolean supportsStaticExecution() {
-        return getClass() == AEProcessingPattern.class;
-    }
-
     public static final int MAX_INPUT_SLOTS = 9 * 9;
     public static final int MAX_OUTPUT_SLOTS = 3 * 9;
     private static final String ENCODED_PROCESSING_PATTERN = "encoded_processing_pattern";
     private static final String TAG_RECIPE_TYPE_UID = "recipeTypeUid";
-
     private final AEItemKey definition;
     private final List<GenericStack> sparseInputs;
     private final List<GenericStack> sparseOutputs;
@@ -50,7 +34,6 @@ public class AEProcessingPattern implements IPatternDetails {
     private final List<GenericStack> condensedOutputs;
     @Nullable
     private final String recipeTypeUid;
-
     public AEProcessingPattern(AEItemKey definition) {
         this.definition = definition;
 
@@ -207,6 +190,21 @@ public class AEProcessingPattern implements IPatternDetails {
                 }
             }
         }
+    }
+
+    @Override
+    public boolean canCopy() {
+        return true;
+    }
+
+    @Override
+    public AEKey getCopyMaterial() {
+        return AEItemKey.of(AEItems.BLANK_PATTERN.asItem());
+    }
+
+    @Override
+    public boolean supportsStaticExecution() {
+        return getClass() == AEProcessingPattern.class;
     }
 
     @Override

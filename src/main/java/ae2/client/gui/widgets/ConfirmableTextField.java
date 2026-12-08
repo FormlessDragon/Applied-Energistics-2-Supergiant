@@ -20,6 +20,7 @@ package ae2.client.gui.widgets;
 
 import ae2.client.gui.style.GuiStyle;
 import net.minecraft.client.gui.FontRenderer;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.input.Keyboard;
 
 import java.util.function.Consumer;
@@ -51,7 +52,7 @@ public class ConfirmableTextField extends AETextField {
     }
 
     @Override
-    public void setText(String textIn) {
+    public void setText(@NotNull String textIn) {
         String oldValue = this.getText();
         super.setText(textIn);
         if (!oldValue.equals(this.getText())) {

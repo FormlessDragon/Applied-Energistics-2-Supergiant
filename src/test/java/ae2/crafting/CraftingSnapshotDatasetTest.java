@@ -1,39 +1,36 @@
 package ae2.crafting;
 
-import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
-
-import it.unimi.dsi.fastutil.objects.Reference2IntMaps;
-
-import it.unimi.dsi.fastutil.objects.Reference2IntMap;
-
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
-
-import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
-
-import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
-
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
-
-import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
-
-import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-
 import ae2.api.crafting.IPatternDetails;
-import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.CalculationStrategy;
+import ae2.api.networking.crafting.ICraftingPlan;
+import ae2.api.networking.crafting.ICraftingSimulationRequester;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
+import ae2.crafting.graph.GraphBuilder;
 import ae2.hooks.ticking.TickHandler;
+
+import com.google.common.base.Stopwatch;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2IntMap;
+import it.unimi.dsi.fastutil.objects.Reference2IntMaps;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.nbt.JsonToNBT;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.world.World;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -44,6 +41,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -51,24 +49,32 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Opt-in replay of an exported recipe/stock snapshot through the real CraftingService. */
+/**
+ * Opt-in replay of an exported recipe/stock snapshot through the real CraftingService.
+ */
 @EnabledIfEnvironmentVariable(named = "AE2_SNAPSHOT_INPUT", matches = ".+")
 class CraftingSnapshotDatasetTest {
-    private record Identity(String id, int meta, NBTTagCompound nbt) { }
-
     private final Object2ObjectMap<Identity, String> names = new Object2ObjectLinkedOpenHashMap<>();
     private final Object2ObjectMap<AEKey, JsonObject> stacks = new Object2ObjectOpenHashMap<>();
     private final Reference2IntMap<IPatternDetails> indices = new Reference2IntOpenHashMap<>();
     private final JsonArray samples = new JsonArray();
     private CraftingCalculation lastCalculation;
 
+    private static Object field(Object object, String name) throws Exception {
+        var field = object.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(object);
+    }
+
     private JsonObject runtimeDiagnostics(CraftingCalculation job) throws Exception {
         var result = new JsonObject();
         result.addProperty("memoCacheEnabled", (Boolean) field(job, "memoCacheEnabled"));
         result.addProperty("memoReplayEnabled", (Boolean) field(job, "memoReplayEnabled"));
-        var cache = (com.google.common.cache.Cache<?, ?>) field(job, "memoCache");
+        var cache = (Cache<?, ?>) field(job, "memoCache");
         result.addProperty("memoEntries", cache.size());
         var stats = cache.stats();
         result.addProperty("keyLookups", stats.requestCount());
@@ -80,14 +86,9 @@ class CraftingSnapshotDatasetTest {
             var names = List.of("memoLookups", "memoKeyHits", "memoApplied", "memoRejectedQuantity",
                 "memoRejectedInventory", "memoStored", "memoRejectedSideEffects", "availabilityProbes", "maximumCraftProbes");
             for (int i = 0, nameCount = names.size(); i < nameCount; i++) result.addProperty(names.get(i), counters[i]);
-        } catch (NoSuchFieldException ignored) { }
+        } catch (NoSuchFieldException ignored) {
+        }
         return result;
-    }
-
-    private static Object field(Object object, String name) throws Exception {
-        var field = object.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(object);
     }
 
     private void sample(CraftingCalculation job, long elapsed) throws Exception {
@@ -104,7 +105,7 @@ class CraftingSnapshotDatasetTest {
         for (var process : (List<?>) field(job, "processStack")) {
             var p = (CraftingTreeProcess) process;
             var record = new JsonObject();
-            record.addProperty("patternIndex", indices.get(p.getDetails()));
+            record.addProperty("patternIndex", indices.getInt(p.getDetails()));
             record.addProperty("activeRequestTimes", (Number) field(p, "activeRequestTimes"));
             processes.add(record);
         }
@@ -130,31 +131,32 @@ class CraftingSnapshotDatasetTest {
             var time = CraftingCalculation.class.getDeclaredField("time");
             time.setAccessible(true);
             time.setInt(calculation, Integer.MAX_VALUE);
-            ((com.google.common.base.Stopwatch) field(calculation, "watch")).start();
+            ((Stopwatch) field(calculation, "watch")).start();
             var compute = CraftingCalculation.class.getDeclaredMethod("computePlan");
             compute.setAccessible(true);
             var repair = CraftingCalculation.class.getDeclaredMethod("repairPlan", CraftingPlan.class);
             repair.setAccessible(true);
-            return (CraftingPlan) repair.invoke(calculation, compute.invoke(calculation));
+            var computedPlan = (CraftingPlan) compute.invoke(calculation);
+            return (CraftingPlan) repair.invoke(calculation, computedPlan);
         }
         var requesterMethod = CraftingTestNetwork.class.getDeclaredMethod("requester");
         requesterMethod.setAccessible(true);
-        var requester = (ae2.api.networking.crafting.ICraftingSimulationRequester) requesterMethod.invoke(net);
+        var requester = (ICraftingSimulationRequester) requesterMethod.invoke(net);
         var service = net.grid().getCraftingService();
         if (field(service, "craftingMemoCache") == null) {
             var memo = service.getClass().getDeclaredField("craftingMemoCache");
             memo.setAccessible(true);
-            memo.set(service, com.google.common.cache.CacheBuilder.newBuilder()
-                .maximumSize(AEConfig.CRAFTING.memoizationCacheSize).recordStats().build());
+            memo.set(service, CacheBuilder.newBuilder()
+                                          .maximumSize(AEConfig.CRAFTING.memoizationCacheSize).recordStats().build());
         }
         var future = net.grid().getCraftingService().beginCraftingCalculation(CraftingTestNetwork.world(),
             requester, key, amount, CalculationStrategy.REPORT_MISSING_ITEMS);
         var tick = TickHandler.instance();
         this.lastCalculation = null;
-        var drive = TickHandler.class.getDeclaredMethod("simulateCraftingJobs", net.minecraft.world.World.class);
+        var drive = TickHandler.class.getDeclaredMethod("simulateCraftingJobs", World.class);
         drive.setAccessible(true);
         var registry = field(tick, "craftingJobs");
-        var snapshot = registry.getClass().getDeclaredMethod("snapshot", net.minecraft.world.World.class);
+        var snapshot = registry.getClass().getDeclaredMethod("snapshot", World.class);
         snapshot.setAccessible(true);
         long start = System.nanoTime(), nextSample = start + TimeUnit.SECONDS.toNanos(5);
         while (!future.isDone()) {
@@ -164,11 +166,11 @@ class CraftingSnapshotDatasetTest {
             }
             drive.invoke(tick, CraftingTestNetwork.world());
             if (this.lastCalculation == null) {
-                for (var job : (java.util.Collection<?>) snapshot.invoke(registry, CraftingTestNetwork.world()))
+                for (var job : (Collection<?>) snapshot.invoke(registry, CraftingTestNetwork.world()))
                     this.lastCalculation = (CraftingCalculation) job;
             }
             if (System.nanoTime() >= nextSample && !future.isDone()) {
-                for (var job : (java.util.Collection<?>) snapshot.invoke(registry, CraftingTestNetwork.world())) {
+                for (var job : (Collection<?>) snapshot.invoke(registry, CraftingTestNetwork.world())) {
                     sample((CraftingCalculation) job, System.nanoTime() - start);
                 }
                 nextSample = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -241,7 +243,8 @@ class CraftingSnapshotDatasetTest {
         var tasks = new JsonArray();
         BigInteger total = BigInteger.ZERO;
         var orderedPatterns = new ObjectArrayList<IPatternDetails>(indices.size());
-        for (var iterator = Reference2IntMaps.fastIterator(indices); iterator.hasNext();) orderedPatterns.add(iterator.next().getKey());
+        for (var iterator = Reference2IntMaps.fastIterator(indices); iterator.hasNext(); )
+            orderedPatterns.add(iterator.next().getKey());
         orderedPatterns.sort(Comparator.comparingInt(indices::getInt));
         Object[] patternElements = orderedPatterns.elements();
         for (int patternPosition = 0, patternCount = orderedPatterns.size(); patternPosition < patternCount; patternPosition++) {
@@ -249,7 +252,7 @@ class CraftingSnapshotDatasetTest {
             long times = plan.patternTimes().getLong(pattern);
             if (times == 0) continue;
             var task = new JsonObject();
-            task.addProperty("patternIndex", indices.get(pattern));
+            task.addProperty("patternIndex", indices.getInt(pattern));
             task.addProperty("crafts", times);
             if (plan instanceof CraftingPlan concrete && concrete.inputAllocations().containsKey(pattern)) {
                 task.add("actualInputTotals", counter(concrete.inputAllocations().get(pattern)));
@@ -274,7 +277,7 @@ class CraftingSnapshotDatasetTest {
                     index = stepTable.size();
                     stepIndices.put(step, index);
                     var s = new JsonObject();
-                    s.addProperty("patternIndex", indices.get(step.pattern()));
+                    s.addProperty("patternIndex", indices.getInt(step.pattern()));
                     s.addProperty("crafts", step.crafts());
                     stepTable.add(s);
                 }
@@ -290,8 +293,9 @@ class CraftingSnapshotDatasetTest {
         for (var used : plan.usedItems()) assertTrue(used.getLongValue() <= net.stock.get(used.getKey()));
         long replayStart = System.nanoTime();
         BigInteger visits = BigInteger.ZERO;
-        for (var batch : CraftingDispatchOrder.forPlan(plan)) visits = visits.add(
-            BigInteger.valueOf(batch.repetitions()).multiply(BigInteger.valueOf(batch.steps().size())));
+        for (var batch : CraftingDispatchOrder.forPlan(plan))
+            visits = visits.add(
+                BigInteger.valueOf(batch.repetitions()).multiply(BigInteger.valueOf(batch.steps().size())));
         String replay;
         if (visits.compareTo(BigInteger.valueOf(1_000_000)) > 0 && lastCalculation != null) {
             int interval = AEConfig.CRAFTING.craftingCalculationPausingInterval;
@@ -314,7 +318,7 @@ class CraftingSnapshotDatasetTest {
         if (replay != null) result.addProperty("replayFailure", replay);
         if (plan instanceof CraftingPlan concrete) {
             result.addProperty("wholeTreeAllocated", concrete.tree() != null);
-            assertTrue(concrete.tree() == null, "snapshot planning must not allocate a whole legacy tree");
+            assertNull(concrete.tree(), "snapshot planning must not allocate a whole legacy tree");
             result.add("metrics", new GsonBuilder().create().toJsonTree(concrete.attemptMetrics()));
         }
         return result;
@@ -339,7 +343,7 @@ class CraftingSnapshotDatasetTest {
             }
             var inputs = new IPatternDetails.IInput[inputAmounts.size()];
             int inputPosition = 0;
-            for (var iterator = Object2LongMaps.fastIterator(inputAmounts); iterator.hasNext();) {
+            for (var iterator = Object2LongMaps.fastIterator(inputAmounts); iterator.hasNext(); ) {
                 var entry = iterator.next();
                 inputs[inputPosition++] = net.input(entry.getLongValue(), entry.getKey());
             }
@@ -360,7 +364,7 @@ class CraftingSnapshotDatasetTest {
                     }
                     var variants = new GenericStack[options.size()];
                     int variantPosition = 0;
-                    for (var iterator = Object2LongMaps.fastIterator(options); iterator.hasNext();) {
+                    for (var iterator = Object2LongMaps.fastIterator(options); iterator.hasNext(); ) {
                         var entry = iterator.next();
                         variants[variantPosition++] = new GenericStack(CraftingTestNetwork.key(entry.getKey()), entry.getLongValue());
                     }
@@ -385,7 +389,7 @@ class CraftingSnapshotDatasetTest {
 
     ObjectArrayList<IPatternDetails> patternsByIndex() {
         var result = new ObjectArrayList<IPatternDetails>(indices.size());
-        for (var iterator = Reference2IntMaps.fastIterator(indices); iterator.hasNext();) {
+        for (var iterator = Reference2IntMaps.fastIterator(indices); iterator.hasNext(); ) {
             result.add(iterator.next().getKey());
         }
         result.sort(Comparator.comparingInt(indices::getInt));
@@ -437,13 +441,13 @@ class CraftingSnapshotDatasetTest {
             if (graphOnly) {
                 result.addProperty("status", "graph_inspected");
             } else {
-            var plan = calculate(net, rootKey, root.get("count").getAsLong());
-            cold = plan(plan, System.nanoTime() - start, net);
-            result.add("cold", cold);
-            start = System.nanoTime();
-            var warmPlan = calculate(net, rootKey, root.get("count").getAsLong());
-            result.add("warm", plan(warmPlan, System.nanoTime() - start, net));
-            result.addProperty("status", "computed");
+                var plan = calculate(net, rootKey, root.get("count").getAsLong());
+                cold = plan(plan, System.nanoTime() - start, net);
+                result.add("cold", cold);
+                start = System.nanoTime();
+                var warmPlan = calculate(net, rootKey, root.get("count").getAsLong());
+                result.add("warm", plan(warmPlan, System.nanoTime() - start, net));
+                result.addProperty("status", "computed");
             }
         } catch (Throwable failure) {
             result.addProperty("status", "failed");
@@ -462,7 +466,7 @@ class CraftingSnapshotDatasetTest {
             int previousInterval = AEConfig.CRAFTING.craftingCalculationPausingInterval;
             AEConfig.CRAFTING.craftingCalculationPausingInterval = Integer.MAX_VALUE;
             try {
-                cachedGraph = new ae2.crafting.graph.GraphBuilder(net.calculation(rootKey,
+                cachedGraph = new GraphBuilder(net.calculation(rootKey,
                     root.get("count").getAsLong())).buildGraph(rootKey, root.get("count").getAsLong());
             } finally {
                 AEConfig.CRAFTING.craftingCalculationPausingInterval = previousInterval;
@@ -479,10 +483,10 @@ class CraftingSnapshotDatasetTest {
             for (var node : cachedGraph.getAllNodes()) {
                 if (!node.isLocalUnit()) continue;
                 var n = stack(node.getWhat(), 0);
-                n.addProperty("patternIndex", indices.get(node.getPattern()));
+                n.addProperty("patternIndex", indices.getInt(node.getPattern()));
                 n.addProperty("reason", node.getLocalReason());
                 var candidates = new JsonArray();
-                for (var p : node.getPatternCandidates()) candidates.add(indices.get(p));
+                for (var p : node.getPatternCandidates()) candidates.add(indices.getInt(p));
                 n.add("patternCandidates", candidates);
                 localUnits.add(n);
             }
@@ -495,7 +499,7 @@ class CraftingSnapshotDatasetTest {
                 var nodes = new JsonArray();
                 for (var node : component.nodes()) {
                     var n = stack(node.getWhat(), node.getDemandAmount());
-                    n.addProperty("patternIndex", indices.get(node.getPattern()));
+                    n.addProperty("patternIndex", indices.getInt(node.getPattern()));
                     n.addProperty("kind", node.getKind().toString());
                     n.addProperty("localReason", node.getLocalReason());
                     nodes.add(n);
@@ -507,7 +511,7 @@ class CraftingSnapshotDatasetTest {
             result.add("graph", graph);
         }
         var keyMapping = new JsonObject();
-        for (var iterator = Object2ObjectMaps.fastIterator(stacks); iterator.hasNext();) {
+        for (var iterator = Object2ObjectMaps.fastIterator(stacks); iterator.hasNext(); ) {
             var entry = iterator.next();
             var key = entry.getKey().toString();
             if (keyMapping.has(key)) throw new IllegalStateException("Duplicate key label: " + key);
@@ -522,9 +526,12 @@ class CraftingSnapshotDatasetTest {
         System.out.println("Snapshot result: " + output.toAbsolutePath());
         System.out.println(result.get("status") + "; cold=" + (cold == null ? "failed" : cold.get("elapsedMillis")));
         if (!graphOnly) {
-            assertTrue("computed".equals(result.get("status").getAsString()), () -> result.get("failure").toString());
+            assertEquals("computed", result.get("status").getAsString(), () -> result.get("failure").toString());
             assertTrue(cold.get("replayPassed").getAsBoolean(), "cold replay: " + cold.get("replayFailure"));
             assertTrue(result.getAsJsonObject("warm").get("replayPassed").getAsBoolean(), "warm replay failed");
         }
+    }
+
+    private record Identity(String id, int meta, NBTTagCompound nbt) {
     }
 }

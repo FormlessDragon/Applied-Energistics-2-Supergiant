@@ -18,8 +18,6 @@
 
 package ae2.helpers;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.crafting.CalculationStrategy;
@@ -37,6 +35,7 @@ import ae2.core.AELog;
 import ae2.crafting.graph.MaterialClosure;
 import ae2.hooks.ticking.TickHandler;
 import ae2.me.service.CraftingService;
+import ae2.util.CollectionLoops;
 import com.google.common.collect.ImmutableSet;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
@@ -681,6 +680,85 @@ public class MultiCraftingTracker {
         return this.links[slot];
     }
 
+    private boolean isRetryCoolingDown(int slot, AEKey what, long amount) {
+        if (this.retryAfterTick == null || this.retryAfterTick[slot] <= 0) {
+            return false;
+        }
+
+        if (this.retryKeys[slot] == null || !this.retryKeys[slot].equals(what) || this.retryAmounts[slot] != amount) {
+            this.clearRetry(slot);
+            return false;
+        }
+
+        if (TickHandler.instance().getCurrentTick() < this.retryAfterTick[slot]) {
+            return true;
+        }
+
+        this.retryAfterTick[slot] = 0;
+        return false;
+    }
+
+    private void markFailure(int slot, AEKey what, long amount) {
+        this.ensureRetryArrays();
+
+        int failures = this.retryFailures[slot] + 1;
+        this.retryFailures[slot] = failures;
+        this.retryKeys[slot] = what;
+        this.retryAmounts[slot] = amount;
+        this.retryAfterTick[slot] = TickHandler.instance().getCurrentTick()
+            + Math.min(MAX_FAILURE_COOLDOWN_TICKS, INITIAL_FAILURE_COOLDOWN_TICKS * failures);
+    }
+
+    private void clearRetry(int slot) {
+        if (this.retryAfterTick == null) {
+            return;
+        }
+
+        this.retryAfterTick[slot] = 0;
+        this.retryFailures[slot] = 0;
+        this.retryKeys[slot] = null;
+        this.retryAmounts[slot] = 0;
+    }
+
+    private void clearRetries() {
+        this.retryAfterTick = null;
+        this.retryFailures = null;
+        this.retryKeys = null;
+        this.retryAmounts = null;
+    }
+
+    private void ensureRetryArrays() {
+        if (this.retryAfterTick == null) {
+            this.retryAfterTick = new long[this.size];
+            this.retryFailures = new int[this.size];
+            this.retryKeys = new AEKey[this.size];
+            this.retryAmounts = new long[this.size];
+        }
+    }
+
+    private @Nullable Future<ICraftingPlan> getJob(int slot) {
+        if (this.jobs == null) {
+            return null;
+        }
+
+        return this.jobs[slot];
+    }
+
+    /**
+     * Judges the request top-down against the inventory using the cached material closure, or null when no closure is
+     * known or the owner may force-start plans: the walk only settles requests that can exclusively miss.
+     */
+    @Nullable
+    private MaterialClosure.CheckResult materialClosureCheck(ICraftingService cg, AEKey what, long amount) {
+        if (this.owner instanceof ICraftingForceStartRequester || !(cg instanceof CraftingService service)) {
+            return null;
+        }
+        var closure = service.peekSimulationClosure(what);
+        return closure == null
+            ? null
+            : closure.check(amount, service.getGrid().getStorageService().getCachedInventory());
+    }
+
     private static final class Submission {
         private final NBTBase original;
         @Nullable
@@ -751,70 +829,6 @@ public class MultiCraftingTracker {
         }
     }
 
-    private boolean isRetryCoolingDown(int slot, AEKey what, long amount) {
-        if (this.retryAfterTick == null || this.retryAfterTick[slot] <= 0) {
-            return false;
-        }
-
-        if (this.retryKeys[slot] == null || !this.retryKeys[slot].equals(what) || this.retryAmounts[slot] != amount) {
-            this.clearRetry(slot);
-            return false;
-        }
-
-        if (TickHandler.instance().getCurrentTick() < this.retryAfterTick[slot]) {
-            return true;
-        }
-
-        this.retryAfterTick[slot] = 0;
-        return false;
-    }
-
-    private void markFailure(int slot, AEKey what, long amount) {
-        this.ensureRetryArrays();
-
-        int failures = this.retryFailures[slot] + 1;
-        this.retryFailures[slot] = failures;
-        this.retryKeys[slot] = what;
-        this.retryAmounts[slot] = amount;
-        this.retryAfterTick[slot] = TickHandler.instance().getCurrentTick()
-            + Math.min(MAX_FAILURE_COOLDOWN_TICKS, INITIAL_FAILURE_COOLDOWN_TICKS * failures);
-    }
-
-    private void clearRetry(int slot) {
-        if (this.retryAfterTick == null) {
-            return;
-        }
-
-        this.retryAfterTick[slot] = 0;
-        this.retryFailures[slot] = 0;
-        this.retryKeys[slot] = null;
-        this.retryAmounts[slot] = 0;
-    }
-
-    private void clearRetries() {
-        this.retryAfterTick = null;
-        this.retryFailures = null;
-        this.retryKeys = null;
-        this.retryAmounts = null;
-    }
-
-    private void ensureRetryArrays() {
-        if (this.retryAfterTick == null) {
-            this.retryAfterTick = new long[this.size];
-            this.retryFailures = new int[this.size];
-            this.retryKeys = new AEKey[this.size];
-            this.retryAmounts = new long[this.size];
-        }
-    }
-
-    private @Nullable Future<ICraftingPlan> getJob(int slot) {
-        if (this.jobs == null) {
-            return null;
-        }
-
-        return this.jobs[slot];
-    }
-
     private record CalculationContext(AEKey key, long amount, World world, ICraftingService crafting,
                                       IActionSource source, @Nullable IGridNode node, @Nullable IGrid grid) {
         boolean matches(AEKey key, long amount, World world, ICraftingService crafting, IActionSource source,
@@ -826,21 +840,6 @@ public class MultiCraftingTracker {
         boolean isCurrent(ICraftingRequester owner) {
             return this.node == owner.getActionableNode() && (this.node == null || this.grid == this.node.grid());
         }
-    }
-
-    /**
-     * Judges the request top-down against the inventory using the cached material closure, or null when no closure is
-     * known or the owner may force-start plans: the walk only settles requests that can exclusively miss.
-     */
-    @Nullable
-    private MaterialClosure.CheckResult materialClosureCheck(ICraftingService cg, AEKey what, long amount) {
-        if (this.owner instanceof ICraftingForceStartRequester || !(cg instanceof CraftingService service)) {
-            return null;
-        }
-        var closure = service.peekSimulationClosure(what);
-        return closure == null
-            ? null
-            : closure.check(amount, service.getGrid().getStorageService().getCachedInventory());
     }
 
     /**

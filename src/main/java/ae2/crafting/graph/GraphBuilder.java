@@ -1,19 +1,21 @@
 package ae2.crafting.graph;
 
-import ae2.api.stacks.AEKey2LongMap;
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
-import ae2.util.CollectionLoops;
-
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
-import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
+import ae2.api.stacks.KeyAmounts;
 import ae2.crafting.CraftingCalculation;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
+import ae2.util.CollectionLoops;
+
+import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2DoubleMap;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
@@ -25,11 +27,11 @@ import java.util.Set;
 public class GraphBuilder {
     private final CraftingCalculation calc;
     private final boolean trackPerformance;
+    private final Set<AEKey> substituteClosureVisited = new ObjectOpenHashSet<>();
+    private final Map<AEKey, IPatternDetails> choices;
     private long patternLookupNanos;
     private long emitLookupNanos;
     private long nodeCount;
-    private final Set<AEKey> substituteClosureVisited = new ObjectOpenHashSet<>();
-    private final Map<AEKey, IPatternDetails> choices;
 
     public GraphBuilder(CraftingCalculation calc) {
         this(calc, Map.of());
@@ -42,6 +44,54 @@ public class GraphBuilder {
         this.calc = calc;
         this.trackPerformance = calc.isPerformanceTrackingEnabled();
         this.choices = choices;
+    }
+
+    private static List<MaterialClosure.Input> copyInputs(AEKey2LongMap.LinkdOpenHashMap inputs) {
+        var result = new ObjectArrayList<MaterialClosure.Input>(inputs.size());
+        for (var entryIterator = Object2LongMaps.fastIterator(inputs); entryIterator.hasNext(); ) {
+            var entry = entryIterator.next();
+            result.add(new MaterialClosure.Input(entry.getKey(), entry.getLongValue()));
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /**
+     * @return how much of the key one craft of the pattern yields, or 0 when the pattern cannot produce the key
+     */
+    private static long candidateOutputAmount(AEKey what, IPatternDetails pattern) {
+        long amount = 0;
+        for (var output : pattern.getOutputs()) {
+            if (output.amount() > 0 && output.what().equals(what)) {
+                amount = KeyAmounts.add(what, amount, output.amount());
+            }
+        }
+        return amount;
+    }
+
+    private static long getRequestedOutputAmount(AEKey what, IPatternDetails pattern) {
+        var outputs = pattern.getOutputs();
+        long requestedOutputAmount = 0;
+        for (var output : outputs) {
+            if (output.amount() <= 0) {
+                throw invalidPattern("empty pattern output");
+            }
+            if (output.what().equals(what)) {
+                requestedOutputAmount = KeyAmounts.add(what, requestedOutputAmount, output.amount());
+            }
+        }
+        if (requestedOutputAmount <= 0) {
+            throw invalidPattern("mismatched pattern outputs");
+        }
+        return requestedOutputAmount;
+    }
+
+    private static void addExactClosure(CraftingGraphNode node, CraftingGraph graph, List<MaterialClosure.Input> inputs) {
+        graph.addClosureNode(node.getWhat(), new MaterialClosure.Node(false, null, inputs,
+            List.of(new MaterialClosure.Candidate(node.getOutputPerCraft(), inputs))));
+    }
+
+    private static IllegalArgumentException invalidPattern(String reason) {
+        return new IllegalArgumentException("Invalid graph crafting pattern: " + reason);
     }
 
     /**
@@ -142,8 +192,9 @@ public class GraphBuilder {
         // Stateful returns can couple two otherwise independent consumers. Keep their common consumers in
         // the same compatibility transaction; ordinary producer subgraphs remain outside its boundary.
         for (var node : graph.getAllNodes()) {
-            if (!node.isLocalUnit() || CollectionLoops.noneMatch(node.getPatternCandidates(), calc::hasStatefulReturns)) continue;
-            var pending = new it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue<CraftingGraphNode>();
+            if (!node.isLocalUnit() || CollectionLoops.noneMatch(node.getPatternCandidates(), calc::hasStatefulReturns))
+                continue;
+            var pending = new ObjectArrayFIFOQueue<CraftingGraphNode>();
             CollectionLoops.forEach(node.getParents(), pending::enqueue);
             var seen = new ObjectOpenHashSet<CraftingGraphNode>();
             while (!pending.isEmpty()) {
@@ -152,7 +203,8 @@ public class GraphBuilder {
                 CollectionLoops.forEach(parent.getParents(), pending::enqueue);
             }
             for (var parent : seen) {
-                if (CollectionLoops.anyMatch(node.getInputs(), edge -> edge.producer() == parent && edge.amountPerCraft() == 0)) continue;
+                if (CollectionLoops.anyMatch(node.getInputs(), edge -> edge.producer() == parent && edge.amountPerCraft() == 0))
+                    continue;
                 node.addInput(new CraftingGraphEdge(parent.getWhat(), 0, parent, false));
                 parent.addParent(node);
             }
@@ -205,7 +257,7 @@ public class GraphBuilder {
                     patternInputs.put(possible.what(), Math.max(patternInputs.getLong(possible.what()), amount));
                 }
             }
-            for (var entryIterator = Object2LongMaps.fastIterator(patternInputs); entryIterator.hasNext();) {
+            for (var entryIterator = Object2LongMaps.fastIterator(patternInputs); entryIterator.hasNext(); ) {
                 var entry = entryIterator.next();
                 aggregated.put(entry.getKey(), Math.max(aggregated.getLong(entry.getKey()), entry.getLongValue()));
             }
@@ -238,28 +290,6 @@ public class GraphBuilder {
         }
     }
 
-    private static List<MaterialClosure.Input> copyInputs(AEKey2LongMap.LinkdOpenHashMap inputs) {
-        var result = new ObjectArrayList<MaterialClosure.Input>(inputs.size());
-        for (var entryIterator = Object2LongMaps.fastIterator(inputs); entryIterator.hasNext();) {
-            var entry = entryIterator.next();
-            result.add(new MaterialClosure.Input(entry.getKey(), entry.getLongValue()));
-        }
-        return Collections.unmodifiableList(result);
-    }
-
-    /**
-     * @return how much of the key one craft of the pattern yields, or 0 when the pattern cannot produce the key
-     */
-    private static long candidateOutputAmount(AEKey what, IPatternDetails pattern) {
-        long amount = 0;
-        for (var output : pattern.getOutputs()) {
-            if (output.amount() > 0 && output.what().equals(what)) {
-                amount = KeyAmounts.add(what, amount, output.amount());
-            }
-        }
-        return amount;
-    }
-
     private void collectFuzzyVariants(AEKey what, CraftingGraph graph) throws InterruptedException {
         var collected = new ObjectOpenHashSet<AEKey>();
         while (true) {
@@ -270,23 +300,6 @@ public class GraphBuilder {
             collected.add(variant);
             collectSubstituteClosure(variant, graph);
         }
-    }
-
-    private static long getRequestedOutputAmount(AEKey what, IPatternDetails pattern) {
-        var outputs = pattern.getOutputs();
-        long requestedOutputAmount = 0;
-        for (var output : outputs) {
-            if (output.amount() <= 0) {
-                throw invalidPattern("empty pattern output");
-            }
-            if (output.what().equals(what)) {
-                requestedOutputAmount = KeyAmounts.add(what, requestedOutputAmount, output.amount());
-            }
-        }
-        if (requestedOutputAmount <= 0) {
-            throw invalidPattern("mismatched pattern outputs");
-        }
-        return requestedOutputAmount;
     }
 
     private CraftingGraphNode buildNodeRecursive(
@@ -346,7 +359,10 @@ public class GraphBuilder {
             localUnit = CollectionLoops.anyMatch(preferred.getInputs(), input ->
                 CollectionLoops.anyMatch(input.possibleInputs(), stack -> stack.what().equals(what)));
             if (localUnit) localReason = "recursive-alternatives";
-            else { localUnit = true; localReason = "alternative-producers"; }
+            else {
+                localUnit = true;
+                localReason = "alternative-producers";
+            }
         }
 
         var primaryPattern = this.choices.getOrDefault(what, patterns.getFirst());
@@ -370,7 +386,7 @@ public class GraphBuilder {
         if (outputAmount <= 0) {
             throw invalidPattern("mismatched pattern outputs");
         }
-        if (( !localUnit || "alternative-producers".equals(localReason)) && !isNativePattern(primaryPattern)) {
+        if ((!localUnit || "alternative-producers".equals(localReason)) && !isNativePattern(primaryPattern)) {
             localUnit = true;
             localReason = "unsupported-pattern-semantics";
         }
@@ -429,7 +445,7 @@ public class GraphBuilder {
             }
             // A local unit is previewed with one selected pattern. Keep the largest per-key demand
             // across candidates, while still summing repeated slots within the same candidate.
-            for (var inputIterator = Object2LongMaps.fastIterator(patternInputs); inputIterator.hasNext();) {
+            for (var inputIterator = Object2LongMaps.fastIterator(patternInputs); inputIterator.hasNext(); ) {
                 var input = inputIterator.next();
                 closureInputs.put(input.getKey(),
                     Math.max(closureInputs.getLong(input.getKey()), input.getLongValue()));
@@ -456,14 +472,14 @@ public class GraphBuilder {
                 if (!graphInputs.containsKey(first.what())) continue;
                 primaryInputs.addTo(first.what(), KeyAmounts.multiply(first.what(), first.amount(), input.getMultiplier()));
                 long unit = extractionUnits.getLong(first.what());
-                extractionUnits.put(first.what(), unit == 0 ? first.amount() : com.google.common.math.LongMath.gcd(unit, first.amount()));
+                extractionUnits.put(first.what(), unit == 0 ? first.amount() : LongMath.gcd(unit, first.amount()));
             }
             CollectionLoops.forEach(primaryPattern.getOutputs(), output -> {
                 if (!output.what().equals(what) && graphInputs.containsKey(output.what()))
                     returnedOutputs.addTo(output.what(), output.amount());
             });
         }
-        for (var graphInputIterator = Object2LongMaps.fastIterator(graphInputs); graphInputIterator.hasNext();) {
+        for (var graphInputIterator = Object2LongMaps.fastIterator(graphInputs); graphInputIterator.hasNext(); ) {
             var graphInput = graphInputIterator.next();
             var inputKey = graphInput.getKey();
             long inputAmount = graphInput.getLongValue();
@@ -534,7 +550,7 @@ public class GraphBuilder {
             KeyAmounts.add(key, amounts.addTo(key, amount), amount);
             long previousUnit = extractionUnits.getLong(key);
             extractionUnits.put(key, previousUnit == 0 ? stack.amount()
-                : com.google.common.math.LongMath.gcd(previousUnit, stack.amount()));
+                : LongMath.gcd(previousUnit, stack.amount()));
         }
         addExactClosure(node, graph, copyInputs(amounts));
 
@@ -551,17 +567,12 @@ public class GraphBuilder {
                 }
             }
         }
-        for (var iterator = Object2LongMaps.fastIterator(amounts); iterator.hasNext();) {
+        for (var iterator = Object2LongMaps.fastIterator(amounts); iterator.hasNext(); ) {
             var input = iterator.next();
             var key = input.getKey();
             addExactEdge(node, graph, requestStack, key, input.getLongValue(), extractionUnits.getLong(key),
                 returned == null ? 0 : returned.getLong(key));
         }
-    }
-
-    private static void addExactClosure(CraftingGraphNode node, CraftingGraph graph, List<MaterialClosure.Input> inputs) {
-        graph.addClosureNode(node.getWhat(), new MaterialClosure.Node(false, null, inputs,
-            List.of(new MaterialClosure.Candidate(node.getOutputPerCraft(), inputs))));
     }
 
     private void addExactEdge(CraftingGraphNode node, CraftingGraph graph, Set<AEKey> requestStack,
@@ -573,9 +584,5 @@ public class GraphBuilder {
         edge.setReturnedPerCraft(returned);
         node.addInput(edge);
         if (child != null) child.addParent(node);
-    }
-
-    private static IllegalArgumentException invalidPattern(String reason) {
-        return new IllegalArgumentException("Invalid graph crafting pattern: " + reason);
     }
 }

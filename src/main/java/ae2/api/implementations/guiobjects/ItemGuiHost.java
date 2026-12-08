@@ -59,6 +59,17 @@ public class ItemGuiHost<T extends Item> implements IUpgradeableObject {
         this.upgrades = new DelegateItemUpgradeInventory(this::getItemStack);
     }
 
+    private static int calculateRemainingEnergyTicks(double actualExtracted, double powerDrainPerTick) {
+        var ticks = Math.ceil(actualExtracted / powerDrainPerTick);
+        if (!Double.isFinite(ticks)) {
+            return ticks > 0 ? Integer.MAX_VALUE : 0;
+        }
+        if (ticks <= 0) {
+            return 0;
+        }
+        return ticks >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) ticks;
+    }
+
     /**
      * @return The player holding the item.
      */
@@ -110,17 +121,6 @@ public class ItemGuiHost<T extends Item> implements IUpgradeableObject {
     public boolean isValid() {
         var currentItem = getItemStack();
         return !currentItem.isEmpty() && currentItem.getItem() == item;
-    }
-
-    private static int calculateRemainingEnergyTicks(double actualExtracted, double powerDrainPerTick) {
-        var ticks = Math.ceil(actualExtracted / powerDrainPerTick);
-        if (!Double.isFinite(ticks)) {
-            return ticks > 0 ? Integer.MAX_VALUE : 0;
-        }
-        if (ticks <= 0) {
-            return 0;
-        }
-        return ticks >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) ticks;
     }
 
     /**

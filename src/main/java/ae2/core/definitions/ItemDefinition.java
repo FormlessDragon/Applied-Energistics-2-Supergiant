@@ -27,6 +27,7 @@ import net.minecraft.creativetab.CreativeTabs;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
@@ -52,9 +53,9 @@ public class ItemDefinition<T extends Item> implements Supplier<T> {
     }
 
     public ItemDefinition(String englishName, ResourceLocation id, T item, @Nullable CreativeTabs creativeTab) {
-        this.englishName = englishName;
-        this.id = id;
-        this.item = item;
+        this.englishName = Objects.requireNonNull(englishName, "englishName");
+        this.id = Objects.requireNonNull(id, "id");
+        this.item = Objects.requireNonNull(item, "item");
         this.item.setRegistryName(id);
         this.item.setTranslationKey(id.getNamespace() + "." + id.getPath());
         if (creativeTab != null) {
@@ -84,7 +85,7 @@ public class ItemDefinition<T extends Item> implements Supplier<T> {
     }
 
     @SuppressWarnings("unused")
-    public String getEnglishName() {
+    public String englishName() {
         return this.englishName;
     }
 
@@ -104,12 +105,12 @@ public class ItemDefinition<T extends Item> implements Supplier<T> {
         return new GenericStack(Objects.requireNonNull(AEItemKey.of(this.item)), stackSize);
     }
 
-    @Nullable
+    @NotNull
     public T item() {
         return this.item;
     }
 
-    @Nullable
+    @NotNull
     public T asItem() {
         return this.item;
     }

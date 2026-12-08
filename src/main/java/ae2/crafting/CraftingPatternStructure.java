@@ -8,47 +8,63 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
-import ae2.util.CollectionLoops;
+
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
 import org.jetbrains.annotations.Nullable;
 
 import java.math.BigInteger;
+import java.util.RandomAccess;
 
-/** Stock-independent exact recipe metadata, shared only by explicitly immutable pattern instances. */
+/**
+ * Stock-independent exact recipe metadata, shared only by explicitly immutable pattern instances.
+ */
 public final class CraftingPatternStructure {
     static final Object CACHE_KEY = new Object();
-    private final IPatternDetails pattern;
-    private final GenericStack[] slots, outputs;
-    private final long[] multipliers;
     final KeyCounter inputs = KeyCounter.checked(), produced = KeyCounter.checked();
     final AEKey2LongMap delta = new AEKey2LongMap.CheckedOpenHashMap();
     final boolean nonGrowing;
     final int retainedSlots;
+    private final IPatternDetails pattern;
+    private final GenericStack[] slots, outputs;
+    private final long[] multipliers;
 
     private CraftingPatternStructure(IPatternDetails pattern, GenericStack[] slots, long[] multipliers, GenericStack[] outputs) {
-        this.pattern = pattern; this.slots = slots; this.multipliers = multipliers; this.outputs = outputs;
-        for (int i = 0; i < slots.length; i++) {
-            var stack = slots[i]; long amount = KeyAmounts.multiply(stack.what(), stack.amount(), multipliers[i]);
-            inputs.add(stack.what(), amount); delta.addTo(stack.what(), -amount);
-        }
-        for (var stack : outputs) { produced.add(stack.what(), stack.amount()); delta.addTo(stack.what(), stack.amount()); }
+        this.pattern = pattern;
+        this.slots = slots;
+        this.multipliers = multipliers;
+        this.outputs = outputs;
         BigInteger in = BigInteger.ZERO, out = BigInteger.ZERO;
-        for (int i = 0; i < slots.length; i++) in = in.add(BigInteger.valueOf(slots[i].amount()).multiply(BigInteger.valueOf(multipliers[i])));
-        for (var stack : outputs) out = out.add(BigInteger.valueOf(stack.amount()));
+        for (int i = 0; i < slots.length; i++) {
+            var stack = slots[i];
+            long amount = KeyAmounts.multiply(stack.what(), stack.amount(), multipliers[i]);
+            inputs.add(stack.what(), amount);
+            delta.addTo(stack.what(), -amount);
+            in = in.add(BigInteger.valueOf(amount));
+        }
+        for (var stack : outputs) {
+            produced.add(stack.what(), stack.amount());
+            delta.addTo(stack.what(), stack.amount());
+            out = out.add(BigInteger.valueOf(stack.amount()));
+        }
         nonGrowing = out.compareTo(in) <= 0;
         retainedSlots = slots.length + outputs.length + inputs.size() + produced.size();
     }
 
     static @Nullable CraftingPatternStructure capture(IPatternDetails pattern) {
-        if (!pattern.supportsStaticExecution() || pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)) return null;
-        var raw = pattern.getInputs(); var slots = new GenericStack[raw.length]; var multipliers = new long[raw.length];
+        if (!pattern.supportsStaticExecution() || pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern))
+            return null;
+        var raw = pattern.getInputs();
+        var slots = new GenericStack[raw.length];
+        var multipliers = new long[raw.length];
         for (int i = 0; i < raw.length; i++) {
             var options = raw[i].possibleInputs();
             if (options.length != 1 || options[0].amount() <= 0 || raw[i].getMultiplier() <= 0
                 || raw[i].getRemainingKey(options[0].what()) != null) return null;
-            slots[i] = options[0]; multipliers[i] = raw[i].getMultiplier();
+            slots[i] = options[0];
+            multipliers[i] = raw[i].getMultiplier();
         }
-        var outputs = CollectionLoops.copy(pattern.getOutputs()).toArray(GenericStack[]::new);
+        var outputs = pattern.getOutputs().toArray(GenericStack[]::new);
         for (var output : outputs) if (output.amount() <= 0) return null;
         return new CraftingPatternStructure(pattern, slots, multipliers, outputs);
     }
@@ -64,10 +80,10 @@ public final class CraftingPatternStructure {
         }
         var currentOutputs = pattern.getOutputs();
         if (currentOutputs.size() != outputs.length) return false;
-        if (currentOutputs instanceof it.unimi.dsi.fastutil.objects.ObjectArrayList<?> list) {
+        if (currentOutputs instanceof ObjectArrayList<?> list) {
             Object[] elements = list.elements();
             for (int i = 0; i < outputs.length; i++) if (!outputs[i].equals(elements[i])) return false;
-        } else if (currentOutputs instanceof java.util.RandomAccess) {
+        } else if (currentOutputs instanceof RandomAccess) {
             for (int i = 0; i < outputs.length; i++) if (!outputs[i].equals(currentOutputs.get(i))) return false;
         } else {
             var iterator = currentOutputs.iterator();
@@ -76,23 +92,31 @@ public final class CraftingPatternStructure {
         return true;
     }
 
-    boolean consumes(AEKey key) { return inputs.get(key) > 0; }
+    boolean consumes(AEKey key) {
+        return inputs.get(key) > 0;
+    }
 
     static final class Cache {
         private static final int MAX_ENTRIES = 4096, MAX_SLOTS = 131_072;
         private final Reference2ObjectLinkedOpenHashMap<IPatternDetails, CraftingPatternStructure> entries = new Reference2ObjectLinkedOpenHashMap<>();
         private int slots;
+
         synchronized @Nullable CraftingPatternStructure get(IPatternDetails pattern) {
             var result = entries.getAndMoveToLast(pattern);
             if (result != null && result.matches()) return result;
-            if (result != null) { entries.remove(pattern); slots -= result.retainedSlots; }
+            if (result != null) {
+                entries.remove(pattern);
+                slots -= result.retainedSlots;
+            }
             result = capture(pattern);
             if (result == null || result.retainedSlots > MAX_SLOTS) return result;
             int count = entries.size();
             while (count > 0 && (count >= MAX_ENTRIES || slots + result.retainedSlots > MAX_SLOTS)) {
-                slots -= entries.removeFirst().retainedSlots; count--;
+                slots -= entries.removeFirst().retainedSlots;
+                count--;
             }
-            entries.put(pattern, result); slots += result.retainedSlots;
+            entries.put(pattern, result);
+            slots += result.retainedSlots;
             return result;
         }
     }

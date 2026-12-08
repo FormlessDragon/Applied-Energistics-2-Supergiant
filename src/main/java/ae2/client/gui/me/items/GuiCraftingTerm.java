@@ -86,6 +86,24 @@ public class GuiCraftingTerm extends GuiMEStorage<ContainerCraftingTerm> {
         return new TextComponentString("");
     }
 
+    private static boolean isShiftDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
+    }
+
+    private static List<ITextComponent> rotateGridTooltip() {
+        return List.of(
+            ButtonToolTips.RotateCraftingGrid.text(),
+            Tooltips.muted(ButtonToolTips.RotateCraftingGridDesc.text(Tooltips.getMouseButtonText(0))),
+            Tooltips.muted(ButtonToolTips.RotateCraftingGridShiftDesc.text(Tooltips.getMouseButtonText(0))));
+    }
+
+    private static List<ITextComponent> balanceGridTooltip() {
+        return List.of(
+            ButtonToolTips.BalanceCraftingGrid.text(),
+            Tooltips.muted(ButtonToolTips.BalanceCraftingGridDesc.text(Tooltips.getMouseButtonText(0))),
+            Tooltips.muted(ButtonToolTips.BalanceCraftingGridShiftDesc.text(Tooltips.getMouseButtonText(0))));
+    }
+
     @Override
     public void initGui() {
         super.initGui();
@@ -139,22 +157,9 @@ public class GuiCraftingTerm extends GuiMEStorage<ContainerCraftingTerm> {
         super.keyTyped(typedChar, keyCode);
     }
 
-    private static boolean isShiftDown() {
-        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
-    }
-
-    private static List<ITextComponent> rotateGridTooltip() {
-        return List.of(
-            ButtonToolTips.RotateCraftingGrid.text(),
-            Tooltips.muted(ButtonToolTips.RotateCraftingGridDesc.text(Tooltips.getMouseButtonText(0))),
-            Tooltips.muted(ButtonToolTips.RotateCraftingGridShiftDesc.text(Tooltips.getMouseButtonText(0))));
-    }
-
-    private static List<ITextComponent> balanceGridTooltip() {
-        return List.of(
-            ButtonToolTips.BalanceCraftingGrid.text(),
-            Tooltips.muted(ButtonToolTips.BalanceCraftingGridDesc.text(Tooltips.getMouseButtonText(0))),
-            Tooltips.muted(ButtonToolTips.BalanceCraftingGridShiftDesc.text(Tooltips.getMouseButtonText(0))));
+    @Override
+    public void onGuiClosed() {
+        super.onGuiClosed();
     }
 
     private static final class CompactCraftingIconButton extends SimpleIconButton {
@@ -188,11 +193,6 @@ public class GuiCraftingTerm extends GuiMEStorage<ContainerCraftingTerm> {
             icon.getBlitter().dest(0, 0).blit();
             GlStateManager.popMatrix();
         }
-    }
-
-    @Override
-    public void onGuiClosed() {
-        super.onGuiClosed();
     }
 
 }

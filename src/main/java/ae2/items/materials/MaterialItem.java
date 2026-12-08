@@ -6,6 +6,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class MaterialItem extends AEBaseItem {
     public MaterialItem() {
@@ -13,12 +14,12 @@ public class MaterialItem extends AEBaseItem {
     }
 
     @Override
-    public boolean hasCustomEntity(ItemStack stack) {
+    public boolean hasCustomEntity(@NotNull ItemStack stack) {
         return EntitySingularity.applies(stack);
     }
 
     @Override
-    public Entity createEntity(World world, Entity location, ItemStack itemstack) {
+    public Entity createEntity(@NotNull World world, @NotNull Entity location, @NotNull ItemStack itemstack) {
         Entity entity;
         if (EntitySingularity.applies(itemstack)) {
             entity = new EntitySingularity(world, location.posX, location.posY, location.posZ, itemstack);

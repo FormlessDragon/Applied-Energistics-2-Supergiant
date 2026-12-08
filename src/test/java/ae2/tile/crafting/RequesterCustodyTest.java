@@ -1,7 +1,5 @@
 package ae2.tile.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.networking.crafting.ICraftingLink;
 import ae2.api.stacks.AEItemKey;
@@ -13,6 +11,7 @@ import ae2.tile.crafting.requester.LinkState;
 import ae2.tile.crafting.requester.RequestList;
 import ae2.tile.crafting.requester.RequesterStorageTracker;
 import ae2.tile.crafting.requester.StatusState;
+import ae2.util.CollectionLoops;
 import ae2.util.SettingsFrom;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;

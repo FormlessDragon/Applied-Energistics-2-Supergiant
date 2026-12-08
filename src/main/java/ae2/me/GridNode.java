@@ -71,9 +71,7 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
     protected final IGridNodeListener<?> listener;
     protected final Reference2ObjectLinkedOpenHashMap<GridNode, GridConnection> connections =
         new Reference2ObjectLinkedOpenHashMap<>(2);
-    private List<IGridConnection> connectionSnapshot;
     private final ObjectList<GridConnection> pathConnections = new ObjectArrayList<>();
-    private boolean pathConnectionsDirty = true;
     private final WorldServer level;
     /**
      * This is the logical host of the node, which could be any object. In many cases this will be a tile entity or
@@ -86,6 +84,8 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
      * Will be modified during pathing and should not be exposed outside of that purpose.
      */
     int usedChannels = 0;
+    private List<IGridConnection> connectionSnapshot;
+    private boolean pathConnectionsDirty = true;
     /**
      * Indicates whether this node will be available for connections or will attempt to make connections.
      */
@@ -321,7 +321,7 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
         if (this.connections.size() == 1) {
             var connection = this.connections.get(this.connections.firstKey());
             if (myGrid != null) {
-                myGrid.setPivot((GridNode) connection.getOtherSide(this));
+                myGrid.setPivot(connection.getOtherSide(this));
             }
             // A leaf cannot split the surviving network. The single-edge search stops at this pivot.
             connection.destroy();
@@ -337,7 +337,7 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
                 }
             }
             if (!movedPivot && myGrid != null && myGrid.getPivot() == this) {
-                myGrid.setPivot((GridNode) detached.getFirst().getOtherSide(this));
+                myGrid.setPivot(detached.getFirst().getOtherSide(this));
             }
             GridConnection.destroyConnections(detached);
         }
@@ -553,7 +553,7 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
                                    Deque<IGridConnection> nextConnections) {
         if (g.visitNode(this)) {
             for (var gc : this.connections.values()) {
-                final GridNode gn = (GridNode) gc.getOtherSide(this);
+                final GridNode gn = gc.getOtherSide(this);
 
                 if (gc.getVisitorIterationNumber() != tracker) {
                     gc.setVisitorIterationNumber(tracker);
@@ -574,7 +574,7 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
     private void visitorNode(Object tracker, IGridVisitor g, Deque<GridNode> nextRun) {
         if (g.visitNode(this)) {
             for (var gc : this.connections.values()) {
-                var gn = (GridNode) gc.getOtherSide(this);
+                var gn = gc.getOtherSide(this);
 
                 if (tracker == gn.visitorIterationNumber) {
                     continue;
@@ -629,7 +629,7 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
 
         GridConnection connection = (GridConnection) fast;
 
-        var other = (GridNode) connection.getOtherSide(this);
+        var other = connection.getOtherSide(this);
         Preconditions.checkState(this.connections.get(other) == connection, "Controller route is not attached");
         if (this.connections.firstKey() != other) {
             this.connections.getAndMoveToFirst(other);

@@ -9,7 +9,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.model.ModelLoaderRegistry;
 import net.minecraftforge.common.model.IModelState;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
+
 
 import java.util.Collection;
 import java.util.function.Function;
@@ -20,13 +20,13 @@ public class MeteoriteCompassModel implements BasicUnbakedModel {
     private static final ResourceLocation MODEL_POINTER = new ResourceLocation("ae2", "item/meteorite_compass_pointer");
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return ImmutableSet.of(MODEL_BASE, MODEL_POINTER);
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         try {
             IBakedModel baseModel = ModelLoaderRegistry.getModel(MODEL_BASE)
                                                        .bake(state, format, bakedTextureGetter);
@@ -38,9 +38,4 @@ public class MeteoriteCompassModel implements BasicUnbakedModel {
         }
     }
 
-    @Nullable
-    @Override
-    public IModelState getDefaultState() {
-        return BasicUnbakedModel.super.getDefaultState();
-    }
 }

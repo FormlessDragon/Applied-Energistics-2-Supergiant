@@ -331,10 +331,10 @@ public final class Icon {
     public static final Icon FLOW_TRACKING_OFF = registerBuiltin("flow_tracking_off");
 
     private final Size manualSize;
-    public int width;
     private final ResourceLocation id;
     private final ResourceLocation texture;
     private final int hash;
+    public int width;
     public int height;
 
     private Icon(ResourceLocation id, ResourceLocation texture, int width, int height, Size manualSize) {
@@ -429,18 +429,6 @@ public final class Icon {
         IconAtlas.invalidate();
     }
 
-    public ResourceLocation id() {
-        return this.id;
-    }
-
-    public ResourceLocation texture() {
-        return this.texture;
-    }
-
-    public Blitter getBlitter() {
-        return IconAtlas.getBlitter(this);
-    }
-
     private static String definitionDescription(ResourceLocation texture, int width, int height, Size manualSize) {
         if (manualSize != null) {
             return texture + " manualSize=" + width + "x" + height;
@@ -459,6 +447,18 @@ public final class Icon {
             throw new IllegalArgumentException("GUI icon " + id + " size must be positive, got "
                 + width + "x" + height);
         }
+    }
+
+    public ResourceLocation id() {
+        return this.id;
+    }
+
+    public ResourceLocation texture() {
+        return this.texture;
+    }
+
+    public Blitter getBlitter() {
+        return IconAtlas.getBlitter(this);
     }
 
     public boolean hasResolvedSize() {

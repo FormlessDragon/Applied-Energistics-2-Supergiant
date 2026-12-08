@@ -24,28 +24,26 @@ import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 
 public class EnergyThreshold implements Comparable<EnergyThreshold> {
 
-    private final double threshold;
-    private final IEnergyWatcher watcher;
-    private final int watcherHash;
     private static final Reference2LongMap<IEnergyWatcher> WATCHER_ORDERS = new Reference2LongOpenHashMap<>();
+    private static long nextWatcherOrder = 1;
 
     static {
         WATCHER_ORDERS.defaultReturnValue(-1);
     }
 
-    private static long nextWatcherOrder = 1;
+    private final double threshold;
+    private final IEnergyWatcher watcher;
     private final long watcherOrder;
 
     /**
      * Special constructor to allow querying a for a subset of thresholds.
      *
-     * @param lim the energy threshold
+     * @param lim     the energy threshold
      * @param watcher the watcher associated with the threshold
      */
     public EnergyThreshold(double lim, IEnergyWatcher watcher) {
         this.threshold = lim;
         this.watcher = watcher;
-        this.watcherHash = watcher.hashCode();
         this.watcherOrder = watcherOrder(watcher);
     }
 
@@ -55,12 +53,7 @@ public class EnergyThreshold implements Comparable<EnergyThreshold> {
     public EnergyThreshold(double lim, int bound) {
         this.threshold = lim;
         this.watcher = null;
-        this.watcherHash = bound;
         this.watcherOrder = bound < 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
-    }
-
-    public IEnergyWatcher getEnergyWatcher() {
-        return this.watcher;
     }
 
     /**
@@ -81,6 +74,10 @@ public class EnergyThreshold implements Comparable<EnergyThreshold> {
         long assigned = nextWatcherOrder++;
         WATCHER_ORDERS.put(watcher, assigned);
         return assigned;
+    }
+
+    public IEnergyWatcher getEnergyWatcher() {
+        return this.watcher;
     }
 
     @Override

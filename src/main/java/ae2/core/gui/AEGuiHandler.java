@@ -1,7 +1,5 @@
 package ae2.core.gui;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.cellterminal.CellTerminalContainerHost;
 import ae2.api.implementations.guiobjects.IGuiItem;
 import ae2.api.implementations.guiobjects.IPortableTerminal;
@@ -102,8 +100,6 @@ import ae2.container.implementations.ContainerNetworkStatus;
 import ae2.container.implementations.ContainerNetworkTool;
 import ae2.container.implementations.ContainerODFilterBus;
 import ae2.container.implementations.ContainerODStorageBus;
-import ae2.container.me.patternencode.ContainerPEATerm;
-import ae2.container.me.patternaccess.ContainerPatternAccessTerm;
 import ae2.container.implementations.ContainerPatternModifier;
 import ae2.container.implementations.ContainerPatternProvider;
 import ae2.container.implementations.ContainerPortableCellPickupFilter;
@@ -129,8 +125,10 @@ import ae2.container.implementations.ContainerWirelessAccessPoint;
 import ae2.container.me.common.ContainerMEStorage;
 import ae2.container.me.items.ContainerBasicCellChest;
 import ae2.container.me.items.ContainerCraftingTerm;
-import ae2.container.me.patternencode.ContainerPatternEncodingTerm;
 import ae2.container.me.items.ContainerWirelessCraftingTerm;
+import ae2.container.me.patternaccess.ContainerPatternAccessTerm;
+import ae2.container.me.patternencode.ContainerPEATerm;
+import ae2.container.me.patternencode.ContainerPatternEncodingTerm;
 import ae2.container.me.starmap.ContainerStarmap;
 import ae2.core.gui.locator.GuiHostLocator;
 import ae2.core.gui.locator.GuiHostLocators;
@@ -203,6 +201,7 @@ import ae2.tile.storage.TileDrive;
 import ae2.tile.storage.TileIOPort;
 import ae2.tile.storage.TileMEChest;
 import ae2.tile.storage.TileSkyChest;
+import ae2.util.CollectionLoops;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
@@ -1501,7 +1500,7 @@ public class AEGuiHandler implements IGuiHandler {
 
     private ItemGuiHostLocator getInventoryOrBaublesLocator(int x, int y, int z) {
         if (x < 0 && y >= 0 && z == 0) {
-            return GuiHostLocators.forBaubleSlot(- x - 1);
+            return GuiHostLocators.forBaubleSlot(-x - 1);
         }
         return GuiHostLocators.forInventorySlot(x);
     }
@@ -1580,7 +1579,7 @@ public class AEGuiHandler implements IGuiHandler {
     }
 
     private @Nullable ContainerPEATerm createWirelessPEATerminalContainer(EntityPlayer player,
-                                                                                           int slot, int guiId) {
+                                                                          int slot, int guiId) {
         ItemGuiHostLocator locator = GuiHostLocators.forInventorySlot(slot);
         ItemGuiHost<?> host = createItemGuiHost(player, locator, GuiIds.GuiKey.WIRELESS_PEA_TERMINAL);
         if (!(host instanceof WirelessPEATerminalGuiHost wirelessHost)) {
@@ -1666,7 +1665,7 @@ public class AEGuiHandler implements IGuiHandler {
             return;
         }
         CollectionLoops.findFirst(WirelessTerminalRegistry.allDefinitions(), definition -> definition.item().getLegacyGuiKey(stack) == requestedGui)
-                                .ifPresent(definition -> universalTerminal.selectTerminal(stack, definition.id()));
+                       .ifPresent(definition -> universalTerminal.selectTerminal(stack, definition.id()));
     }
 
     private boolean selectTerminalForDefinition(ItemStack stack, WirelessTerminalDefinition requestedDefinition) {

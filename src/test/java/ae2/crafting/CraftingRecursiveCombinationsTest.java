@@ -2,6 +2,8 @@ package ae2.crafting;
 
 import ae2.api.stacks.AEFluidKey;
 import ae2.client.gui.me.crafting.CraftingTreeCycleView;
+import ae2.integration.data.LiteCraftTreeProc;
+
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraftforge.fluids.FluidRegistry;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,7 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Combinations of recursive features, checked against independently executable schedules. */
+/**
+ * Combinations of recursive features, checked against independently executable schedules.
+ */
 class CraftingRecursiveCombinationsTest extends CraftingPlanningTestSupport {
     @ParameterizedTest
     @ValueSource(ints = {0, 1})
@@ -40,7 +44,7 @@ class CraftingRecursiveCombinationsTest extends CraftingPlanningTestSupport {
         assertNull(CraftingTestNetwork.replay(plan));
         CraftingTreeAudit.audit(f, plan, tree(plan));
         var contracted = CraftingTreeCycleView.contract(tree(plan));
-        var shown = new ReferenceOpenHashSet<ae2.integration.data.LiteCraftTreeProc>();
+        var shown = new ReferenceOpenHashSet<LiteCraftTreeProc>();
         for (var region : contracted.entries().values()) shown.addAll(region.procs());
         assertEquals(2, shown.size(), "both recursive producers must be reachable in the cycle view");
     }

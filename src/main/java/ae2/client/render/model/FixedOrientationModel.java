@@ -15,6 +15,8 @@ import net.minecraftforge.client.model.pipeline.QuadGatheringTransformer;
 import net.minecraftforge.client.model.pipeline.UnpackedBakedQuad;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
+
 import javax.annotation.ParametersAreNonnullByDefault;
 import javax.vecmath.Vector3f;
 import javax.vecmath.Vector4f;
@@ -32,7 +34,7 @@ public class FixedOrientationModel extends DelegateBakedModel {
     }
 
     @Override
-    public List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
+    public @NotNull List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
         if (this.rotation == BlockOrientation.NORTH_UP) {
             return super.getQuads(state, side, rand);
         }

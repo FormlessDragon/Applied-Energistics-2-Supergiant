@@ -562,7 +562,8 @@ class StarmapChartTest {
             for (int j : inputs[i]) {
                 var line = new Line2D.Double(nodes[i].geometry().x, nodes[i].geometry().y, nodes[j].geometry().x, nodes[j].geometry().y);
                 for (int k = 0; k < nodes.length; k++) {
-                    if (k != i && k != j) assertTrue(line.ptSegDist(nodes[k].geometry().x, nodes[k].geometry().y) >= 19);
+                    if (k != i && k != j)
+                        assertTrue(line.ptSegDist(nodes[k].geometry().x, nodes[k].geometry().y) >= 19);
                 }
                 for (var other : lines) {
                     if (other.getP1().equals(line.getP1()) || other.getP2().equals(line.getP1())
@@ -602,7 +603,8 @@ class StarmapChartTest {
         chart.setViewport(1536, 864);
         chart.setRows(rows);
         var nodes = new ObjectArrayList<StarmapChart.Node>();
-        for (var row : rows) nodes.add(requireNonNull(chart.find(AEItemKey.fromTag(row.getCompoundTag("definition")), false)));
+        for (var row : rows)
+            nodes.add(requireNonNull(chart.find(AEItemKey.fromTag(row.getCompoundTag("definition")), false)));
         nodes.add(requireNonNull(chart.findMaterial(key(Items.COAL))));
         nodes.add(requireNonNull(chart.findMaterial(key(Items.STICK))));
         for (int i = 0; i < 30; i++) chart.zoom(768, 432, -1);
@@ -766,12 +768,21 @@ class StarmapChartTest {
             }
             double cx = 0, cy = 0, bx = 0, by = 0;
             int coreSize = rows.size() + 1;
-            for (int i = 0; i < coreSize; i++) { cx += symbols.get(i).x; cy += symbols.get(i).y; }
-            cx /= coreSize; cy /= coreSize;
-            for (var node : branchNodes) { bx += node.x; by += node.y; }
-            bx /= branchNodes.size(); by /= branchNodes.size();
+            for (int i = 0; i < coreSize; i++) {
+                cx += symbols.get(i).x;
+                cy += symbols.get(i).y;
+            }
+            cx /= coreSize;
+            cy /= coreSize;
+            for (var node : branchNodes) {
+                bx += node.x;
+                by += node.y;
+            }
+            bx /= branchNodes.size();
+            by /= branchNodes.size();
             double coreRadius = 0, branchRadius = 0;
-            for (int i = 0; i < coreSize; i++) coreRadius = Math.max(coreRadius, Math.hypot(symbols.get(i).x - cx, symbols.get(i).y - cy));
+            for (int i = 0; i < coreSize; i++)
+                coreRadius = Math.max(coreRadius, Math.hypot(symbols.get(i).x - cx, symbols.get(i).y - cy));
             for (var node : branchNodes) branchRadius = Math.max(branchRadius, Math.hypot(node.x - bx, node.y - by));
             double angle = Math.atan2(by - cy, bx - cx), distance = coreRadius + branchRadius + 62;
             var island = requireNonNull(chart.find(key(Items.MAP), false)).geometry();
@@ -846,7 +857,8 @@ class StarmapChartTest {
         var checked = new ObjectArrayList<>(List.of(first, coal));
         for (var row : additions) {
             var node = requireNonNull(chart.find(AEItemKey.fromTag(row.getCompoundTag("definition")), false));
-            for (var other : checked) assertTrue(Math.hypot(node.geometry().x - other.geometry().x, node.geometry().y - other.geometry().y) >= 47.999);
+            for (var other : checked)
+                assertTrue(Math.hypot(node.geometry().x - other.geometry().x, node.geometry().y - other.geometry().y) >= 47.999);
             checked.add(node);
         }
     }

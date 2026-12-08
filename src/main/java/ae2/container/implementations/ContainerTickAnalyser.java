@@ -8,16 +8,19 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
 
 public class ContainerTickAnalyser extends AEBaseContainer {
+    private final ItemGuiHost<?> host;
+
     public ContainerTickAnalyser(InventoryPlayer playerInventory, ItemGuiHost<?> host) {
         super(playerInventory, host);
+        this.host = host;
     }
 
     public TickAnalyserConfig getConfig() {
-        return TickAnalyserItem.getConfig(getItemGuiHost().getItemStack());
+        return TickAnalyserItem.getConfig(this.host.getItemStack());
     }
 
     public void saveConfig(TickAnalyserConfig config) {
-        ItemStack stack = getItemGuiHost().getItemStack();
+        ItemStack stack = this.host.getItemStack();
         if (stack.getItem() instanceof TickAnalyserItem) {
             TickAnalyserItem.setConfig(stack, config);
         }

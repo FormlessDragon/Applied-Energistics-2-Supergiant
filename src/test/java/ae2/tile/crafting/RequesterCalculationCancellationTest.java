@@ -1,7 +1,5 @@
 package ae2.tile.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNodeListener;
@@ -25,6 +23,8 @@ import ae2.tile.crafting.requester.NoPatternState;
 import ae2.tile.crafting.requester.PlanState;
 import ae2.tile.crafting.requester.RequestStatus;
 import ae2.tile.crafting.requester.StatusState;
+import ae2.util.CollectionLoops;
+
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
@@ -841,6 +841,9 @@ class RequesterCalculationCancellationTest {
                 case "isDone" -> true;
                 case "isCancelled" -> false;
                 case "get" -> throw new CancellationException("completed check raced cancellation");
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "equals" -> proxy == args[0];
+                case "toString" -> "Cancelled crafting plan";
                 default -> false;
             });
         assertSame(StatusState.IDLE, new PlanState(future).handle(tile, 0));

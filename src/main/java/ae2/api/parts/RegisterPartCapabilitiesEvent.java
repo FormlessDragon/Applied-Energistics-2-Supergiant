@@ -13,6 +13,7 @@ import net.minecraftforge.common.capabilities.Capability;
 import net.minecraftforge.fml.common.eventhandler.Event;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Map;

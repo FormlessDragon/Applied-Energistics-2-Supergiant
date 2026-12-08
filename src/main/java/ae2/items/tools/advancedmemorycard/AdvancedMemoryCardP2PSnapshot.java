@@ -33,7 +33,7 @@ public record AdvancedMemoryCardP2PSnapshot(List<AdvancedMemoryCardP2PEntry> ent
 
     public static AdvancedMemoryCardP2PSnapshot of(List<AdvancedMemoryCardP2PEntry> entries, int initialFocusEntryId) {
         List<AdvancedMemoryCardP2PEntry> sortedEntries = CollectionLoops.sortedLimited(entries, ENTRY_COMPARATOR, MAX_ENTRIES);
-        return new AdvancedMemoryCardP2PSnapshot(sortedEntries, normalizeFocus(sortedEntries, initialFocusEntryId));
+        return new AdvancedMemoryCardP2PSnapshot(sortedEntries, initialFocusEntryId);
     }
 
     public static AdvancedMemoryCardP2PSnapshot read(PacketBuffer data) {

@@ -5,16 +5,17 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.AfterEach;
 
 import java.util.List;
 
 import static ae2.crafting.CraftingTestNetwork.key;
 import static ae2.crafting.CraftingTestNetwork.of;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class CraftingPlanPruningTest extends CraftingPlanningTestSupport {
     private int previousPauseInterval;
@@ -31,8 +32,8 @@ class CraftingPlanPruningTest extends CraftingPlanningTestSupport {
     }
 
     private CraftingPlan plan(CraftingCalculation calculation, KeyCounter used,
-                               Object2LongLinkedOpenHashMap<IPatternDetails> counts,
-                               List<CraftingDispatchOrder.Batch> order) {
+                              Object2LongLinkedOpenHashMap<IPatternDetails> counts,
+                              List<CraftingDispatchOrder.Batch> order) {
         var plan = new CraftingPlan(new GenericStack(key("result"), 1), 0, false, false,
             used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, null, List.of(), null,
             new CraftingAttemptMetrics(), calculation);

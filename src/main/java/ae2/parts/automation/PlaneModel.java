@@ -48,18 +48,18 @@ public class PlaneModel implements IModel {
     }
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return Collections.emptyList();
     }
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         return Arrays.asList(this.frontTexture, this.sidesTexture, this.backTexture);
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         TextureAtlasSprite frontSprite = bakedTextureGetter.apply(this.frontTexture);
         TextureAtlasSprite sidesSprite = bakedTextureGetter.apply(this.sidesTexture);
         TextureAtlasSprite backSprite = bakedTextureGetter.apply(this.backTexture);
@@ -68,7 +68,7 @@ public class PlaneModel implements IModel {
     }
 
     @Override
-    public IModelState getDefaultState() {
+    public @NotNull IModelState getDefaultState() {
         return TRSRTransformation.identity();
     }
 

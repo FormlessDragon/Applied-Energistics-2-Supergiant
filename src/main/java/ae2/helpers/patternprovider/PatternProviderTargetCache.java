@@ -30,6 +30,7 @@ import net.minecraft.world.WorldServer;
 import net.minecraftforge.items.IItemHandler;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.util.Map;
 
 class PatternProviderTargetCache {

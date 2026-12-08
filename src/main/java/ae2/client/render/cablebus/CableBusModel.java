@@ -21,6 +21,7 @@ import net.minecraftforge.common.model.TRSRTransformation;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.Map;
@@ -49,22 +50,22 @@ public class CableBusModel implements IModel {
     }
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         ObjectList<ResourceLocation> dependencies = new ObjectArrayList<>(getRegisteredPartModels());
         dependencies.add(CABLE_ANCHOR_STILT_MODEL);
         return dependencies;
     }
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         ObjectList<ResourceLocation> textures = new ObjectArrayList<>(CableBuilder.getTextureDependencies());
         textures.add(AppEng.makeId("part/cable_anchor"));
         return textures;
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         Map<ResourceLocation, IBakedModel> partModels = this.loadPartModels(state, format, bakedTextureGetter);
         CableBuilder cableBuilder = new CableBuilder(bakedTextureGetter);
         IBakedModel cableAnchorStiltModel = this.loadOptionalModel(state, format, bakedTextureGetter);
@@ -74,7 +75,7 @@ public class CableBusModel implements IModel {
     }
 
     @Override
-    public IModelState getDefaultState() {
+    public @NotNull IModelState getDefaultState() {
         return TRSRTransformation.identity();
     }
 

@@ -12,7 +12,8 @@ import org.jetbrains.annotations.Nullable;
  */
 public interface IProviderSelectionEndpoint {
 
-    default void closeProviderSelection() {}
+    default void closeProviderSelection() {
+    }
 
 
     /**
@@ -36,7 +37,9 @@ public interface IProviderSelectionEndpoint {
     void requestProviderDirectoryPage(long nonce, String query, int page,
                                       @Nullable ProviderDirectoryPageRequest.Focus focus);
 
-    /** Requests one mapping-management page for a provider in the current directory. */
+    /**
+     * Requests one mapping-management page for a provider in the current directory.
+     */
     void requestProviderMappingPage(long nonce, long directoryRevision, long providerEntryId, int page);
 
     /**
@@ -45,7 +48,7 @@ public interface IProviderSelectionEndpoint {
      * Implementations reject stale directory revisions and unknown entry IDs.
      *
      * @param directoryRevision directory revision shown to the client
-     * @param providerEntryId Provider Selection entry id selected by the client
+     * @param providerEntryId   Provider Selection entry id selected by the client
      */
     void uploadProcessingPatternToProvider(long directoryRevision, long providerEntryId);
 
@@ -56,8 +59,8 @@ public interface IProviderSelectionEndpoint {
      * mapping data.
      *
      * @param directoryRevision directory revision shown to the client
-     * @param providerEntryId Provider Selection entry id selected by the client
-     * @param mappingText recipeUid or title hint requested by the client
+     * @param providerEntryId   Provider Selection entry id selected by the client
+     * @param mappingText       recipeUid or title hint requested by the client
      */
     void bindProviderMapping(long directoryRevision, long providerEntryId, String mappingText);
 
@@ -70,7 +73,7 @@ public interface IProviderSelectionEndpoint {
      *
      * @param directoryRevision directory revision shown to the client
      * @param providerEntryId   Provider Selection entry id selected by the client
-     * @param recipeTypeUid recipe type UID requested by the client
+     * @param recipeTypeUid     recipe type UID requested by the client
      */
     void bindAndUploadProcessingPatternToProvider(long directoryRevision, long providerEntryId, String recipeTypeUid);
 
@@ -81,7 +84,7 @@ public interface IProviderSelectionEndpoint {
      * mutated.
      *
      * @param directoryRevision directory revision shown to the client
-     * @param providerEntryId Provider Selection entry id selected by the client
+     * @param providerEntryId   Provider Selection entry id selected by the client
      */
     void unbindProviderMapping(long directoryRevision, long providerEntryId);
 
@@ -92,8 +95,8 @@ public interface IProviderSelectionEndpoint {
      * UIDs are rejected and do not remove mappings.
      *
      * @param directoryRevision directory revision shown to the client
-     * @param providerEntryId Provider Selection entry id selected by the client
-     * @param recipeType  recipeUid to remove, or {@code null} to remove all mappings
+     * @param providerEntryId   Provider Selection entry id selected by the client
+     * @param recipeType        recipeUid to remove, or {@code null} to remove all mappings
      */
     void unbindProviderMapping(long directoryRevision, long providerEntryId, @Nullable String recipeType);
 

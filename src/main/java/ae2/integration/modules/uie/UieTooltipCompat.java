@@ -3,21 +3,23 @@ package ae2.integration.modules.uie;
 import ae2.api.storage.cells.IStackTooltipDataProvider;
 import ae2.client.gui.StackTooltipRenderer;
 import ae2.items.storage.StorageCellTooltipComponent;
+import neofontrender.api.client.tooltip.NfrTooltipApi;
+import neofontrender.api.text.StructuredTextApi;
+import neofontrender.api.text.route.TextRenderRouteApi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
-import neofontrender.api.client.tooltip.NfrTooltipApi;
-import neofontrender.api.text.StructuredTextApi;
-import neofontrender.api.text.route.TextRenderRouteApi;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/** Registers native AE2 tooltip content with UIE's layout pipeline. */
+/**
+ * Registers native AE2 tooltip content with UIE's layout pipeline.
+ */
 @SideOnly(Side.CLIENT)
 public final class UieTooltipCompat {
     private static final boolean LOADED = Loader.isModLoaded("neofontrender_ui_enhancements");
@@ -65,7 +67,7 @@ public final class UieTooltipCompat {
                 return Optional.empty();
             }
             return provider.getTooltipImage(stack).filter(data -> data.getRowCount() > 0)
-                .map(data -> NfrTooltipApi.TooltipDocument.builder(stack, lines).add(new NativeContent(data)).build());
+                           .map(data -> NfrTooltipApi.TooltipDocument.builder(stack, lines).add(new NativeContent(data)).build());
         }
 
         static NfrTooltipApi.TooltipDocument normalizeDocument(NfrTooltipApi.TooltipDocument document) {
@@ -75,8 +77,8 @@ public final class UieTooltipCompat {
         static NfrTooltipApi.TooltipDocument normalizeDocument(NfrTooltipApi.TooltipDocument document, FontRenderer font) {
             StorageCellTooltipComponent data = null;
             for (var node : document.nodes) {
-                if (node instanceof NativeContent content) {
-                    data = content.data();
+                if (node instanceof NativeContent(StorageCellTooltipComponent data1)) {
+                    data = data1;
                     break;
                 }
             }
@@ -102,7 +104,9 @@ public final class UieTooltipCompat {
             return -1;
         }
 
-        /** Zero-size document contribution activates UIE's public document pipeline. */
+        /**
+         * Zero-size document contribution activates UIE's public document pipeline.
+         */
         public record NativeContent(StorageCellTooltipComponent data) implements NfrTooltipApi.VisualNode {
             @Override
             public NfrTooltipApi.Kind kind() {

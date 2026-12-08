@@ -205,11 +205,6 @@ public final class PatternProviderTargets {
         };
     }
 
-    private record TargetResolution(
-        @Nullable MEStorage storage,
-        Reference2ObjectMap<AEKeyType, ExternalTarget> externalTargets) {
-    }
-
     private interface ExternalTarget {
         long insert(AEKey what, long amount, Actionable type, PatternProviderInsertionMode insertionMode,
                     IActionSource src);
@@ -219,6 +214,11 @@ public final class PatternProviderTargets {
         boolean containsAnyStack();
 
         boolean hasEmptySlots();
+    }
+
+    private record TargetResolution(
+        @Nullable MEStorage storage,
+        Reference2ObjectMap<AEKeyType, ExternalTarget> externalTargets) {
     }
 
     private record ItemHandlerExternalTarget(IItemHandler handler) implements ExternalTarget {

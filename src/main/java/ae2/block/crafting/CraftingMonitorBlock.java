@@ -28,6 +28,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.common.property.IExtendedBlockState;
 import net.minecraftforge.common.property.IUnlistedProperty;
+import org.jetbrains.annotations.NotNull;
 
 public class CraftingMonitorBlock extends AbstractCraftingUnitBlock<TileCraftingMonitor> {
     public static final IUnlistedProperty<AEColor> COLOR = new IUnlistedProperty<>() {
@@ -71,7 +72,7 @@ public class CraftingMonitorBlock extends AbstractCraftingUnitBlock<TileCrafting
     }
 
     @Override
-    public IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
         state = super.getExtendedState(state, world, pos);
         if (!(state instanceof IExtendedBlockState)) {
             return state;

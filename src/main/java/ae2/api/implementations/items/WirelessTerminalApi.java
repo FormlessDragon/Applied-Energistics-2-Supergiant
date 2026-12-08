@@ -211,8 +211,8 @@ public final class WirelessTerminalApi {
     }
 
     public record TerminalContext(EntityPlayerMP player, ItemGuiHostLocator locator, ItemStack stack,
-                                   WirelessTerminalItem terminal, WirelessTerminalGuiHost<?> host,
-                                   IActionHost actionHost,
-                                   IGridNode node, IEnergySource energySource) {
+                                  WirelessTerminalItem terminal, WirelessTerminalGuiHost<?> host,
+                                  IActionHost actionHost,
+                                  IGridNode node, IEnergySource energySource) {
     }
 }

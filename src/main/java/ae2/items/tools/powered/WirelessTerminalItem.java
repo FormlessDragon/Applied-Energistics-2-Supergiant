@@ -4,8 +4,6 @@
  */
 package ae2.items.tools.powered;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.config.Settings;
 import ae2.api.config.SortDir;
@@ -32,6 +30,7 @@ import ae2.core.localization.GuiText;
 import ae2.core.localization.PlayerMessages;
 import ae2.core.localization.Tooltips;
 import ae2.helpers.WirelessTerminalGuiHost;
+import ae2.util.CollectionLoops;
 import ae2.util.Platform;
 import baubles.api.BaubleType;
 import baubles.api.IBauble;
@@ -50,6 +49,7 @@ import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.fml.common.Optional;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -165,7 +165,7 @@ public class WirelessTerminalItem extends PoweredContainerItem implements IGuiIt
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World level, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World level, EntityPlayer player, @NotNull EnumHand hand) {
         var is = player.getHeldItem(hand);
 
         if (!player.world.isRemote && checkPreconditions(is)) {
@@ -178,7 +178,7 @@ public class WirelessTerminalItem extends PoweredContainerItem implements IGuiIt
     }
 
     @Override
-    public boolean shouldCauseReequipAnimation(ItemStack oldStack, ItemStack newStack, boolean slotChanged) {
+    public boolean shouldCauseReequipAnimation(@NotNull ItemStack oldStack, @NotNull ItemStack newStack, boolean slotChanged) {
         return slotChanged;
     }
 
@@ -240,14 +240,14 @@ public class WirelessTerminalItem extends PoweredContainerItem implements IGuiIt
             return null;
         }
 
-        if (!(linkedPos.getLevel() instanceof WorldServer linkedLevel)) {
+        if (!(linkedPos.level() instanceof WorldServer linkedLevel)) {
             if (errorConsumer != null) {
                 errorConsumer.accept(PlayerMessages.LinkedNetworkNotFound.text());
             }
             return null;
         }
 
-        var be = linkedLevel.getTileEntity(linkedPos.getPos());
+        var be = linkedLevel.getTileEntity(linkedPos.pos());
         if (!(be instanceof IWirelessAccessPoint accessPoint)) {
             if (errorConsumer != null) {
                 errorConsumer.accept(PlayerMessages.LinkedNetworkNotFound.text());

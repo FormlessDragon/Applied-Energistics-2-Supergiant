@@ -42,6 +42,7 @@ import net.minecraftforge.common.property.ExtendedBlockState;
 import net.minecraftforge.common.property.IExtendedBlockState;
 import net.minecraftforge.common.property.IUnlistedProperty;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
 import java.util.Random;
@@ -62,12 +63,12 @@ public class PaintSplotchesBlock extends AEBaseTileBlock<TilePaint> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return new ExtendedBlockState(this, new IProperty<?>[0], new IUnlistedProperty<?>[]{SPLOTCHES});
     }
 
     @Override
-    public IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
         if (!(state instanceof IExtendedBlockState)) {
             return state;
         }
@@ -78,39 +79,39 @@ public class PaintSplotchesBlock extends AEBaseTileBlock<TilePaint> {
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT;
     }
 
     @Override
-    public boolean isReplaceable(IBlockAccess worldIn, BlockPos pos) {
+    public boolean isReplaceable(@NotNull IBlockAccess worldIn, @NotNull BlockPos pos) {
         return true;
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return NULL_AABB;
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public AxisAlignedBB getCollisionBoundingBox(IBlockState blockState, IBlockAccess worldIn, BlockPos pos) {
+    public AxisAlignedBB getCollisionBoundingBox(@NotNull IBlockState blockState, @NotNull IBlockAccess worldIn, @NotNull BlockPos pos) {
         return NULL_AABB;
     }
 
     @Override
-    public boolean canCollideCheck(IBlockState state, boolean hitIfLiquid) {
+    public boolean canCollideCheck(@NotNull IBlockState state, boolean hitIfLiquid) {
         return false;
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public void neighborChanged(IBlockState state, World worldIn, BlockPos pos, Block blockIn,
-                                BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World worldIn, @NotNull BlockPos pos, @NotNull Block blockIn,
+                                @NotNull BlockPos fromPos) {
         TilePaint tile = this.getTileEntity(worldIn, pos);
         if (tile != null) {
             tile.neighborChanged();
@@ -125,23 +126,23 @@ public class PaintSplotchesBlock extends AEBaseTileBlock<TilePaint> {
     }
 
     @Override
-    public @Nullable Item getItemDropped(IBlockState state, Random rand, int fortune) {
+    public @Nullable Item getItemDropped(@NotNull IBlockState state, @NotNull Random rand, int fortune) {
         return null;
     }
 
     @Override
-    public void dropBlockAsItemWithChance(World worldIn, BlockPos pos, IBlockState state, float chance, int fortune) {
+    public void dropBlockAsItemWithChance(@NotNull World worldIn, @NotNull BlockPos pos, @NotNull IBlockState state, float chance, int fortune) {
     }
 
     @Override
-    public void fillWithRain(World worldIn, BlockPos pos) {
+    public void fillWithRain(@NotNull World worldIn, @NotNull BlockPos pos) {
         if (Platform.isServer()) {
             worldIn.setBlockToAir(pos);
         }
     }
 
     @Override
-    public boolean canPlaceBlockAt(World worldIn, BlockPos pos) {
+    public boolean canPlaceBlockAt(@NotNull World worldIn, @NotNull BlockPos pos) {
         return true;
     }
 
@@ -150,13 +151,13 @@ public class PaintSplotchesBlock extends AEBaseTileBlock<TilePaint> {
      * 12, 2 = 15.
      */
     @Override
-    public int getLightValue(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public int getLightValue(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         TilePaint tile = this.getTileEntity(world, pos);
         return tile != null ? tile.getLightLevel() : 0;
     }
 
     @Override
-    public boolean isAir(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public boolean isAir(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         return true;
     }
 }

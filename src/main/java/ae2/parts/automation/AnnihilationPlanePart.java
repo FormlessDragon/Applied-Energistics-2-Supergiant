@@ -87,14 +87,14 @@ public class AnnihilationPlanePart extends UpgradeablePart implements IGridTicka
         "part/annihilation_plane_on");
     private final IActionSource actionSource = new MachineSource(this);
     private final PlaneConnectionHelper connectionHelper = new PlaneConnectionHelper(this);
-    @Nullable
-    protected List<PickupStrategy> pickupStrategies;
-    private IPartitionList filter;
-    private Object2IntMap<Enchantment> enchantments = new Object2IntLinkedOpenHashMap<>();
     private final ConfigInventory config = ConfigInventory.configTypes(63)
                                                           .supportedTypes(AEKeyType.items(), AEKeyType.fluids())
                                                           .changeListener(this::updateFilter)
                                                           .build();
+    @Nullable
+    protected List<PickupStrategy> pickupStrategies;
+    private IPartitionList filter;
+    private Object2IntMap<Enchantment> enchantments = new Object2IntLinkedOpenHashMap<>();
     private ContinuousGeneration continuousGeneration;
     private int continuousGenerationTicks;
     private IncludeExclude listMode = IncludeExclude.WHITELIST;
@@ -374,7 +374,8 @@ public class AnnihilationPlanePart extends UpgradeablePart implements IGridTicka
 
     @Override
     public void onNeighborChanged(IBlockAccess level, BlockPos pos, BlockPos neighbor) {
-        if (pos.offset(this.getSide()).equals(neighbor) && !isClientSide()) {
+        var side = this.getSide();
+        if (side != null && pos.offset(side).equals(neighbor) && !isClientSide()) {
             this.refresh();
         }
     }

@@ -55,6 +55,7 @@ public abstract class AbstractTableRenderer<T> {
     private final float lineHeight;
     private final int x;
     private final int y;
+    private final Reference2ObjectMap<T, List<String>> descriptionCache = new Reference2ObjectOpenHashMap<>();
     private int rows;
     @Nullable
     private StackWithBounds hoveredStack;
@@ -62,17 +63,6 @@ public abstract class AbstractTableRenderer<T> {
     private List<ITextComponent> hoveredTooltip;
     @Nullable
     private T hoveredEntry;
-    private final Reference2ObjectMap<T, List<String>> descriptionCache = new Reference2ObjectOpenHashMap<>();
-
-    /**
-     * Clears descriptions and hover state when the owning screen publishes a new table snapshot.
-     */
-    public final void clearSnapshotCache() {
-        this.descriptionCache.clear();
-        this.hoveredStack = null;
-        this.hoveredTooltip = null;
-        this.hoveredEntry = null;
-    }
 
     public AbstractTableRenderer(AEBaseGui<?> screen, int x, int y, int rows) {
         this.screen = screen;
@@ -85,6 +75,16 @@ public abstract class AbstractTableRenderer<T> {
 
     protected static int getScrollableRows(int size, int rows) {
         return (size + COLS - 1) / COLS - rows;
+    }
+
+    /**
+     * Clears descriptions and hover state when the owning screen publishes a new table snapshot.
+     */
+    public final void clearSnapshotCache() {
+        this.descriptionCache.clear();
+        this.hoveredStack = null;
+        this.hoveredTooltip = null;
+        this.hoveredEntry = null;
     }
 
     public final void render(int mouseX, int mouseY, List<T> entries, int scrollOffset) {

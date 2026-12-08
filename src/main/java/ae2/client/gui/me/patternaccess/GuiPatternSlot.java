@@ -23,6 +23,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
+
 
 /**
  * This slot is used in the {@link GuiPatternAccessTerm} to interact with the internal inventory of pattern
@@ -57,12 +59,12 @@ public class GuiPatternSlot extends AppEngSlot {
     }
 
     @Override
-    public final boolean isItemValid(ItemStack stack) {
+    public final boolean isItemValid(@NotNull ItemStack stack) {
         return false;
     }
 
     @Override
-    public final void putStack(ItemStack stack) {
+    public final void putStack(@NotNull ItemStack stack) {
     }
 
     @Override
@@ -71,12 +73,12 @@ public class GuiPatternSlot extends AppEngSlot {
     }
 
     @Override
-    public final ItemStack decrStackSize(int amount) {
+    public final @NotNull ItemStack decrStackSize(int amount) {
         return ItemStack.EMPTY;
     }
 
     @Override
-    public final boolean canTakeStack(EntityPlayer player) {
+    public final boolean canTakeStack(@NotNull EntityPlayer player) {
         return false;
     }
 }

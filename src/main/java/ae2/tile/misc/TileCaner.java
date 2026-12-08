@@ -76,6 +76,14 @@ public class TileCaner extends AENetworkedPoweredTile
             .addService(IGridTickable.class, this);
     }
 
+    private static ItemStack readStack(NBTTagCompound tag) {
+        try {
+            return new ItemStack(tag);
+        } catch (RuntimeException ignored) {
+            return ItemStack.EMPTY;
+        }
+    }
+
     @Override
     public ItemStack getItemFromTile() {
         return AEBlocks.CANER.stack();
@@ -318,14 +326,6 @@ public class TileCaner extends AENetworkedPoweredTile
         data.setByte("mode", (byte) this.mode.ordinal());
         if (this.emptyKey != null) {
             data.setTag("emptyKey", this.emptyKey.toTagGeneric());
-        }
-    }
-
-    private static ItemStack readStack(NBTTagCompound tag) {
-        try {
-            return new ItemStack(tag);
-        } catch (RuntimeException ignored) {
-            return ItemStack.EMPTY;
         }
     }
 

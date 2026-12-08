@@ -1,16 +1,14 @@
 package ae2.container.me.patternencode;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-
-import java.util.List;
-
 import ae2.me.service.ActivePatternProviderDirectory;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;

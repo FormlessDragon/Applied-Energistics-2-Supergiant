@@ -27,6 +27,7 @@ import net.minecraftforge.client.model.IModel;
 import net.minecraftforge.common.model.IModelState;
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.function.Function;
@@ -35,13 +36,13 @@ public class P2PTunnelFrequencyModel implements IModel {
     private static final ResourceLocation TEXTURE = AppEng.makeId("part/p2p_tunnel_frequency");
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         return Collections.singletonList(TEXTURE);
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         try {
             TextureAtlasSprite texture = bakedTextureGetter.apply(TEXTURE);
             return new P2PTunnelFrequencyBakedModel(format, texture);

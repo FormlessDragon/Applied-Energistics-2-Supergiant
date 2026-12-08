@@ -19,6 +19,10 @@ public class ContainerModStorageBus extends ContainerStorageBus {
         registerClientAction(ACTION_SET, String.class, this::setModExpression);
     }
 
+    private static boolean isModExpressionAllowed(String expression) {
+        return expression == null || expression.length() <= MAX_MOD_EXPRESSION_LENGTH;
+    }
+
     @Override
     protected void setupConfig() {
     }
@@ -34,10 +38,6 @@ public class ContainerModStorageBus extends ContainerStorageBus {
             this.modExpression = ((ModFilterHost) getHost()).getModFilter();
         }
         super.broadcastChanges();
-    }
-
-    private static boolean isModExpressionAllowed(String expression) {
-        return expression == null || expression.length() <= MAX_MOD_EXPRESSION_LENGTH;
     }
 
     public void setModExpression(String expression) {

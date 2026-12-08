@@ -14,6 +14,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.IStringSerializable;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Random;
 
@@ -44,37 +45,37 @@ public abstract class AEDecorativeSlabBlock extends BlockSlab {
     }
 
     @Override
-    public String getTranslationKey(int meta) {
+    public @NotNull String getTranslationKey(int meta) {
         return this.getTranslationKey();
     }
 
     @Override
-    public IProperty<?> getVariantProperty() {
+    public @NotNull IProperty<?> getVariantProperty() {
         return VARIANT;
     }
 
     @Override
-    public Comparable<?> getTypeForItem(ItemStack stack) {
+    public @NotNull Comparable<?> getTypeForItem(@NotNull ItemStack stack) {
         return Variant.DEFAULT;
     }
 
     @Override
-    public int quantityDropped(Random random) {
+    public int quantityDropped(@NotNull Random random) {
         return this.isDouble() ? 2 : 1;
     }
 
     @Override
-    public Item getItemDropped(IBlockState state, Random rand, int fortune) {
+    public @NotNull Item getItemDropped(@NotNull IBlockState state, @NotNull Random rand, int fortune) {
         return Item.getItemFromBlock(this.itemBlock == null ? this : this.itemBlock);
     }
 
     @Override
-    public ItemStack getItem(World worldIn, BlockPos pos, IBlockState state) {
+    public @NotNull ItemStack getItem(@NotNull World worldIn, @NotNull BlockPos pos, @NotNull IBlockState state) {
         return new ItemStack(this.itemBlock == null ? this : this.itemBlock);
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         IBlockState state = this.getDefaultState().withProperty(VARIANT, Variant.DEFAULT);
         if (!this.isDouble()) {
             state = state.withProperty(HALF, (meta & 8) == 0 ? EnumBlockHalf.BOTTOM : EnumBlockHalf.TOP);
@@ -83,7 +84,7 @@ public abstract class AEDecorativeSlabBlock extends BlockSlab {
     }
 
     @Override
-    public int getMetaFromState(IBlockState state) {
+    public int getMetaFromState(@NotNull IBlockState state) {
         int meta = 0;
         if (!this.isDouble() && state.getValue(HALF) == EnumBlockHalf.TOP) {
             meta |= 8;
@@ -92,7 +93,7 @@ public abstract class AEDecorativeSlabBlock extends BlockSlab {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return this.isDouble() ? new BlockStateContainer(this, VARIANT)
             : new BlockStateContainer(this, HALF, VARIANT);
     }
@@ -101,7 +102,7 @@ public abstract class AEDecorativeSlabBlock extends BlockSlab {
         DEFAULT;
 
         @Override
-        public String getName() {
+        public @NotNull String getName() {
             return "default";
         }
     }

@@ -16,7 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Marks strongly connected recipe groups, including references to producers on sibling branches. */
+/**
+ * Marks strongly connected recipe groups, including references to producers on sibling branches.
+ */
 public final class CraftingTreeCycles {
     private final ObjectArrayList<LiteCraftTreeProc> above = new ObjectArrayList<>();
     private final ObjectArrayList<LiteCraftTreeProc> processes = new ObjectArrayList<>();
@@ -38,7 +40,9 @@ public final class CraftingTreeCycles {
         return new CraftingTreeCycles(Map.of(), false).annotateTree(root);
     }
 
-    /** Final-plan inputs distinguish physical stock from circulating materials, even without remainders. */
+    /**
+     * Final-plan inputs distinguish physical stock from circulating materials, even without remainders.
+     */
     public static LiteCraftTreeNode annotate(LiteCraftTreeNode root, Map<IPatternDetails, KeyCounter> remainders) {
         return new CraftingTreeCycles(remainders, true).annotateTree(root);
     }

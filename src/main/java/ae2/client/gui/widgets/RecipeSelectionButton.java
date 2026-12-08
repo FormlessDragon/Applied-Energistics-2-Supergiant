@@ -1,12 +1,11 @@
 package ae2.client.gui.widgets;
 
-import ae2.util.CollectionLoops;
-
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.Icon;
 import ae2.container.crafting.RecipeSelection;
 import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.Tooltips;
+import ae2.util.CollectionLoops;
 import ae2.util.Platform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GlStateManager;
@@ -14,6 +13,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.Objects;
@@ -59,6 +59,15 @@ public final class RecipeSelectionButton {
         this.button = new CompactTabButton(this::open);
         this.button.visible = false;
         this.button.enabled = false;
+    }
+
+    private static List<ITextComponent> recipeTooltip(RecipeSelection.Candidate candidate) {
+        String modName = Platform.getModName(candidate.id().getNamespace());
+        return List.of(
+            new TextComponentString(candidate.output().getDisplayName()),
+            Tooltips.muted(ButtonToolTips.RecipeId.text(candidate.id().toString())),
+            new TextComponentString(modName).setStyle(Tooltips.muted(new TextComponentString("")).getStyle())
+        );
     }
 
     public TabButton button() {
@@ -148,13 +157,7 @@ public final class RecipeSelectionButton {
             }));
     }
 
-    private static List<ITextComponent> recipeTooltip(RecipeSelection.Candidate candidate) {
-        String modName = Platform.getModName(candidate.id().getNamespace());
-        return List.of(
-            new TextComponentString(candidate.output().getDisplayName()),
-            Tooltips.muted(ButtonToolTips.RecipeId.text(candidate.id().toString())),
-            new TextComponentString(modName).setStyle(Tooltips.muted(new TextComponentString("")).getStyle())
-        );
+    private sealed interface Choice permits RecipeChoice, PageChoice {
     }
 
     private static final class CompactTabButton extends TabButton {
@@ -165,7 +168,7 @@ public final class RecipeSelectionButton {
         }
 
         @Override
-        public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+        public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
             if (!this.visible) {
                 return;
             }
@@ -182,9 +185,6 @@ public final class RecipeSelectionButton {
             Icon.RECIPE_CONFLICT_SELECTION.getBlitter().dest(-8, -8).blit();
             GlStateManager.popMatrix();
         }
-    }
-
-    private sealed interface Choice permits RecipeChoice, PageChoice {
     }
 
     private record RecipeChoice(ResourceLocation id) implements Choice {

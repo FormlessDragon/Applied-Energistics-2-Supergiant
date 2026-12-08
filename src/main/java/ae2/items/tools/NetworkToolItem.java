@@ -177,9 +177,9 @@ public class NetworkToolItem extends AEBaseItem implements IGuiItem, IStackToolt
 
         if (tileEntity instanceof IPartHost partHost) {
             SelectedPart selectedPart = partHost.selectPartLocal(new Vec3d(hitX, hitY, hitZ));
-            if ((selectedPart.part != null || selectedPart.facade != null)
-                && selectedPart.part instanceof INetworkToolAware
-                && !((INetworkToolAware) selectedPart.part).showNetworkInfo(player, world, pos, hand,
+            if ((selectedPart.part() != null || selectedPart.facade() != null)
+                && selectedPart.part() instanceof INetworkToolAware
+                && !((INetworkToolAware) selectedPart.part()).showNetworkInfo(player, world, pos, hand,
                 player.getHeldItem(hand), hitResult)) {
                 return EnumActionResult.PASS;
             }
@@ -285,13 +285,6 @@ public class NetworkToolItem extends AEBaseItem implements IGuiItem, IStackToolt
 
     }
 
-    private static class NetworkToolInventoryFilter implements IAEItemFilter {
-        @Override
-        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-            return Upgrades.isUpgradeCardItem(stack.getItem());
-        }
-    }
-
     @Override
     public boolean canUse(@NotNull EnumHand enumHand, @NotNull EntityPlayer entityPlayer, @NotNull BlockPos blockPos) {
         return true;
@@ -306,5 +299,12 @@ public class NetworkToolItem extends AEBaseItem implements IGuiItem, IStackToolt
     public boolean shouldHideFacades(@NotNull ItemStack itemStack, @NotNull EntityPlayer entityPlayer) {
         ConduitDisplayMode curMode = ConduitDisplayMode.getDisplayMode(itemStack);
         return curMode != ConduitDisplayMode.NONE && curMode != ConduitDisplayMode.NEUTRAL;
+    }
+
+    private static class NetworkToolInventoryFilter implements IAEItemFilter {
+        @Override
+        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
+            return Upgrades.isUpgradeCardItem(stack.getItem());
+        }
     }
 }

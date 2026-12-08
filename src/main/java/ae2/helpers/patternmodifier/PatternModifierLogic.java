@@ -169,7 +169,8 @@ public final class PatternModifierLogic {
         var result = stacks;
         for (int i = 0; i < stacks.size(); i++) {
             var value = stacks.get(i);
-            if (value == null || !from.what().equals(value.what()) || matchAmount && from.amount() != value.amount()) continue;
+            if (value == null || !from.what().equals(value.what()) || matchAmount && from.amount() != value.amount())
+                continue;
             if (result == stacks) result = new ObjectArrayList<>(stacks);
             result.set(i, to == null || matchAmount ? to : new GenericStack(to.what(), value.amount()));
         }

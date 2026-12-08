@@ -95,5 +95,6 @@ public final class GuiStyleReloader {
         return Files.isRegularFile(file) ? file : null;
     }
 
-    public record ReloadResult(int reloaded, List<String> failures) { }
+    public record ReloadResult(int reloaded, List<String> failures) {
+    }
 }

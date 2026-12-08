@@ -49,6 +49,7 @@ import net.minecraftforge.fml.common.ModContainer;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.text.DecimalFormat;
 import java.util.List;
 import java.util.UUID;
@@ -158,7 +159,7 @@ public final class Platform {
         if (!dc.isInWorld(player.world)) {
             return false;
         }
-        return player.canPlayerEdit(dc.getPos(), EnumFacing.UP, ItemStack.EMPTY);
+        return player.canPlayerEdit(dc.pos(), EnumFacing.UP, ItemStack.EMPTY);
     }
 
     public static FakePlayer getFakeEntityPlayer(World level, @Nullable UUID playerUuid) {

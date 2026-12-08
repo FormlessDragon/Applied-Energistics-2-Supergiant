@@ -15,6 +15,7 @@ import static ae2.crafting.CraftingTreeCyclesTest.shownCrafts;
 import static ae2.crafting.CraftingTreeCyclesTest.shownMissing;
 import static ae2.crafting.CraftingTreeCyclesTest.tree;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -42,7 +43,7 @@ class CraftingGraphRingTest {
      */
     private static void assertPlannedNatively(ICraftingPlan plan, String context) throws Exception {
         var craftingPlan = (CraftingPlan) plan;
-        assertTrue(craftingPlan.graphDisplayBuilder() != null, () -> context + ": planned by the graph");
+        assertNotNull(craftingPlan.graphDisplayBuilder(), () -> context + ": planned by the graph");
         assertTrue(craftingPlan.attemptMetrics().nativeSccs() > 0, () -> context + ": the ring solved natively");
         assertEquals(0, craftingPlan.attemptMetrics().localSccs(), context);
         assertNull(replay(plan), () -> context + ": plan does not run: crafts " + plan.patternTimes() + ", used "

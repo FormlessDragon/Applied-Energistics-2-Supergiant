@@ -54,6 +54,22 @@ public final class TileRecipeTest extends AENetworkedTile implements ICraftingPr
         getMainNode().addService(ICraftingProvider.class, this);
     }
 
+    private static ItemStack representative(Ingredient ingredient) {
+        for (var candidate : ingredient.getMatchingStacks()) {
+            var input = representative(candidate);
+            if (!input.isEmpty() && ingredient.apply(input)) return input;
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static ItemStack representative(ItemStack stack) {
+        if (stack.isEmpty()) return ItemStack.EMPTY;
+        var result = stack.copy();
+        result.setCount(1);
+        if (result.getMetadata() == OreDictionary.WILDCARD_VALUE) result.setItemDamage(0);
+        return result;
+    }
+
     @Override
     public ItemStack getItemFromTile() {
         return AEBlocks.RECIPE_TEST.stack();
@@ -123,7 +139,8 @@ public final class TileRecipeTest extends AENetworkedTile implements ICraftingPr
         var ingredients = recipe.getIngredients();
         if (ingredients.isEmpty() || ingredients.size() > 9 || recipe.getRegistryName() == null) return null;
         int width = recipe instanceof IShapedRecipe shaped ? shaped.getRecipeWidth() : 3;
-        if (width < 1 || width > 3 || recipe instanceof IShapedRecipe shaped && shaped.getRecipeHeight() > 3) return null;
+        if (width < 1 || width > 3 || recipe instanceof IShapedRecipe shaped && shaped.getRecipeHeight() > 3)
+            return null;
         var inputs = new ItemStack[9];
         Arrays.fill(inputs, ItemStack.EMPTY);
         var grid = new InventoryCrafting(ContainerConstants.EMPTY_CONTAINER, 3, 3);
@@ -141,21 +158,5 @@ public final class TileRecipeTest extends AENetworkedTile implements ICraftingPr
         if (output.isEmpty()) return null;
         var encoded = PatternDetailsHelper.encodeCraftingPattern(recipe, inputs, output, false, false);
         return new AECraftingPattern(AEItemKey.of(encoded), world);
-    }
-
-    private static ItemStack representative(Ingredient ingredient) {
-        for (var candidate : ingredient.getMatchingStacks()) {
-            var input = representative(candidate);
-            if (!input.isEmpty() && ingredient.apply(input)) return input;
-        }
-        return ItemStack.EMPTY;
-    }
-
-    private static ItemStack representative(ItemStack stack) {
-        if (stack.isEmpty()) return ItemStack.EMPTY;
-        var result = stack.copy();
-        result.setCount(1);
-        if (result.getMetadata() == OreDictionary.WILDCARD_VALUE) result.setItemDamage(0);
-        return result;
     }
 }

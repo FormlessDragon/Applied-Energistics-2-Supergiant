@@ -1,7 +1,5 @@
 package ae2.crafting;
 
-import ae2.util.IterationTestData;
-
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
@@ -9,6 +7,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.integration.data.CraftingPlanTree;
 import ae2.integration.data.CraftingTreeStackRegistry;
+import ae2.util.IterationTestData;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.minecraft.init.Items;
 import org.junit.jupiter.api.Test;
@@ -40,7 +39,7 @@ class CraftingAdversarialTreeTest extends CraftingPlanningTestSupport {
     void oversizedInputTablesAreRejectedBeforeBuildingTheDisplayTree() {
         var net = new CraftingTestNetwork();
         var inputs = IterationTestData.map(IterationTestData.rangeClosed(0, CraftingTreeStackRegistry.MAX_CHILDREN_PER_PROCESS), i -> net.input(1, new GenericStack(CraftingTestNetwork.key("tree-budget-" + i), 1)))
-                              .toArray(IPatternDetails.IInput[]::new);
+                                      .toArray(IPatternDetails.IInput[]::new);
         var output = new GenericStack(CraftingTestNetwork.key("tree-budget-result"), 1);
         var pattern = new IPatternDetails() {
             public AEItemKey getDefinition() {

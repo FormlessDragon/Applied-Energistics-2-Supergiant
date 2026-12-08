@@ -25,11 +25,12 @@ import net.minecraft.dispenser.IBlockSource;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public final class TinyTNTDispenseItemBehavior extends BehaviorDefaultDispenseItem {
 
     @Override
-    protected ItemStack dispenseStack(IBlockSource dispenser, ItemStack dispensedItem) {
+    protected @NotNull ItemStack dispenseStack(IBlockSource dispenser, ItemStack dispensedItem) {
         final EnumFacing facing = dispenser.getBlockState().getValue(BlockDispenser.FACING);
         final World world = dispenser.getWorld();
         final int x = dispenser.getBlockPos().getX() + facing.getXOffset();

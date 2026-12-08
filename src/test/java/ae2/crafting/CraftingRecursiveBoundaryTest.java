@@ -1,8 +1,7 @@
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.stacks.AEKey;
+import ae2.util.CollectionLoops;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -40,7 +39,8 @@ class CraftingRecursiveBoundaryTest extends CraftingPlanningTestSupport {
             balanced(plan);
             var root = tree(plan);
             CraftingTreeAudit.audit(f, plan, root);
-            if (request == 17) assertNull(CraftingTestNetwork.replay(plan), "supplying the reported shortage must unblock the plan");
+            if (request == 17)
+                assertNull(CraftingTestNetwork.replay(plan), "supplying the reported shortage must unblock the plan");
             var filtered = root.withMissingOnly();
             if (plan.missingItems().isEmpty()) assertNull(filtered);
             else {

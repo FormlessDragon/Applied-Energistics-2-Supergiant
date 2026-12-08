@@ -30,12 +30,12 @@ public class FakeSlot extends AppEngSlot {
     }
 
     @Override
-    public boolean isItemValid(ItemStack stack) {
+    public boolean isItemValid(@NotNull ItemStack stack) {
         return false;
     }
 
     @Override
-    public void putStack(ItemStack stack) {
+    public void putStack(@NotNull ItemStack stack) {
         if (!canSetFilterTo(stack)) {
             return;
         }
@@ -50,7 +50,7 @@ public class FakeSlot extends AppEngSlot {
     }
 
     @Override
-    public boolean canTakeStack(EntityPlayer player) {
+    public boolean canTakeStack(@NotNull EntityPlayer player) {
         return false;
     }
 

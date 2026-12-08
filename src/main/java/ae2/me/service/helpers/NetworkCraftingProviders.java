@@ -48,14 +48,10 @@ public class NetworkCraftingProviders {
      * Tracks state for crafting providers that may be provided without a grid node, such as by other grid services.
      */
     private final Reference2ObjectMap<ICraftingProvider, ProviderState> globalProviders = new Reference2ObjectOpenHashMap<>();
-    private volatile boolean initialized;
-    private boolean initializing;
-    private boolean collecting;
     /**
      * Tracks the provider state for each grid node that provides auto-crafting to the network.
      */
     private final Reference2ObjectMap<IGridNode, ProviderState> craftingProviders = new Reference2ObjectOpenHashMap<>();
-    private long registrationsRevision;
     private final Object2ObjectMap<IPatternDetails, CraftingProviderList> craftingMethods = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectMap<AEKey, PatternsForKey> craftableItems = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEItemKey, ProviderHandle> knownPatternDefinitions = new Object2ObjectOpenHashMap<>();
@@ -64,12 +60,22 @@ public class NetworkCraftingProviders {
      */
     private final KeyCounter craftableItemsList = new KeyCounter();
     private final Object2IntOpenHashMap<AEKey> emitableItems = new Object2IntOpenHashMap<>();
+    private final Long2ReferenceOpenHashMap<IGridNode> sourceNodes = new Long2ReferenceOpenHashMap<>();
+    private final ReferenceLinkedOpenHashSet<IGridNode> deferredNodes = new ReferenceLinkedOpenHashSet<>();
+    private final ReferenceLinkedOpenHashSet<ICraftingProvider> deferredProviders = new ReferenceLinkedOpenHashSet<>();
+    private final Reference2ObjectLinkedOpenHashMap<Object, Runnable> deferredRebuilds = new Reference2ObjectLinkedOpenHashMap<>();
+    private volatile boolean initialized;
+    private boolean initializing;
+    private boolean collecting;
+    private long registrationsRevision;
     private volatile Set<AEKey> craftableKeysSnapshot = Set.of();
     private volatile Set<AEKey> emittableKeysSnapshot = Set.of();
     private boolean keySnapshotsDirty;
     private volatile long revision;
     private long nextProviderOrder = 0;
-    private final Long2ReferenceOpenHashMap<IGridNode> sourceNodes = new Long2ReferenceOpenHashMap<>();
+    private int batchDepth;
+    private boolean batchModified;
+    private ObjectSet<AEKey> changedStarmapOutputs;
 
     public NetworkCraftingProviders() {
         this("standalone pattern registry");
@@ -282,7 +288,9 @@ public class NetworkCraftingProviders {
             return;
         }
         var captured = captureProvider(provider, craftingProviders.get(node));
-        synchronized (lock) { publishProvider(node, provider, captured); }
+        synchronized (lock) {
+            publishProvider(node, provider, captured);
+        }
     }
 
     /**
@@ -314,7 +322,9 @@ public class NetworkCraftingProviders {
             return;
         }
         var captured = captureProvider(provider, globalProviders.get(provider));
-        synchronized (lock) { publishProvider(null, provider, captured); }
+        synchronized (lock) {
+            publishProvider(null, provider, captured);
+        }
     }
 
     private void publishProvider(@Nullable IGridNode node, ICraftingProvider provider, ProviderState captured) {
@@ -325,7 +335,8 @@ public class NetworkCraftingProviders {
         replacement.captured.replace(this, previous == null ? null : previous.captured);
         if (node == null) globalProviders.put(provider, replacement);
         else putNodeRegistration(node, replacement);
-        if (captured.hasContents() || previous != null && previous.captured != null && previous.captured.hasContents()) markModified();
+        if (captured.hasContents() || previous != null && previous.captured != null && previous.captured.hasContents())
+            markModified();
     }
 
     public Set<AEKey> getCraftables(AEKeyFilter filter) {
@@ -454,13 +465,6 @@ public class NetworkCraftingProviders {
         return counts;
     }
 
-    private int batchDepth;
-    private boolean batchModified;
-    private final ReferenceLinkedOpenHashSet<IGridNode> deferredNodes = new ReferenceLinkedOpenHashSet<>();
-    private final ReferenceLinkedOpenHashSet<ICraftingProvider> deferredProviders = new ReferenceLinkedOpenHashSet<>();
-
-    private final Reference2ObjectLinkedOpenHashMap<Object, Runnable> deferredRebuilds = new Reference2ObjectLinkedOpenHashMap<>();
-
     public boolean deferPatternRebuild(Object owner, Runnable rebuild) {
         if (batchDepth == 0) return false;
         deferredRebuilds.put(owner, rebuild);
@@ -517,9 +521,9 @@ public class NetworkCraftingProviders {
         }
     }
 
-    private ObjectSet<AEKey> changedStarmapOutputs;
-
-    /** A null result requires a full snapshot. Only the grid's shared starmap index drains this set. */
+    /**
+     * A null result requires a full snapshot. Only the grid's shared starmap index drains this set.
+     */
     public ObjectSet<AEKey> takeStarmapChanges() {
         synchronized (lock) {
             var changes = changedStarmapOutputs;
@@ -589,10 +593,10 @@ public class NetworkCraftingProviders {
         private final PatternOccurrence[] patterns;
         private final ICraftingProvider provider;
         private final ObjectSet<AEKey> emitableItems;
-        @Nullable
-        private ProviderState captured;
         private final int priority;
         private final long order;
+        @Nullable
+        private ProviderState captured;
         private ObjectArrayList<ProviderHandle> handles;
         private int sharedPrefix;
 
@@ -681,7 +685,7 @@ public class NetworkCraftingProviders {
             patternsForKey.sortedPatterns = List.of();
 
             var handle = methods.craftingMethods.computeIfAbsent(pattern, ignored -> methods.new CraftingProviderList())
-                .add(provider, this.order, i, pattern);
+                                                .add(provider, this.order, i, pattern);
             handle.nextDefinition = methods.knownPatternDefinitions.put(occurrence.definition, handle);
             if (handle.nextDefinition != null) handle.nextDefinition.previousDefinition = handle;
             if (i < handles.size()) handles.set(i, handle);

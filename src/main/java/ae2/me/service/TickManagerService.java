@@ -72,6 +72,33 @@ public class TickManagerService implements ITickManager, IGridServiceProvider {
     @Nullable
     private IGridNode currentlyTicking;
 
+    private static TickSnapshot.Category classify(Object owner) {
+        if (owner instanceof StorageBusPart
+            || owner instanceof TileDrive
+            || owner instanceof TileMEChest
+            || owner instanceof TileIOPort) {
+            return TickSnapshot.Category.STORAGE;
+        }
+
+        if (owner instanceof TileMolecularAssembler
+            || owner instanceof TilePatternProvider
+            || owner instanceof ICraftingCPUTileEntity) {
+            return TickSnapshot.Category.CRAFTING;
+        }
+
+        if (owner instanceof CablePart
+            || owner instanceof P2PTunnelPart
+            || owner instanceof TileCableBus) {
+            return TickSnapshot.Category.TICK;
+        }
+
+        return TickSnapshot.Category.MISC;
+    }
+
+    private static int getQueueKey(@Nullable World world) {
+        return world == null ? SERVER_TICK_QUEUE_KEY : world.provider.getDimension();
+    }
+
     @Override
     public void onServerStartTick() {
         this.currentTick++;
@@ -112,9 +139,7 @@ public class TickManagerService implements ITickManager, IGridServiceProvider {
     private void tickQueue(IdentityIndexedHeap<TickTracker> queue) {
         TickTracker tt;
 
-        while (!queue.isEmpty()) {
-            // Peek and stop once it reaches a TickTracker running at a later tick
-            tt = queue.peek();
+        while ((tt = queue.peek()) != null) {
             if (tt.getNextTick() > this.currentTick) {
                 break;
             }
@@ -170,29 +195,6 @@ public class TickManagerService implements ITickManager, IGridServiceProvider {
                 this.removeFromQueue(gridNode, tt);
             }
         }
-    }
-
-    private static TickSnapshot.Category classify(Object owner) {
-        if (owner instanceof StorageBusPart
-            || owner instanceof TileDrive
-            || owner instanceof TileMEChest
-            || owner instanceof TileIOPort) {
-            return TickSnapshot.Category.STORAGE;
-        }
-
-        if (owner instanceof TileMolecularAssembler
-            || owner instanceof TilePatternProvider
-            || owner instanceof ICraftingCPUTileEntity) {
-            return TickSnapshot.Category.CRAFTING;
-        }
-
-        if (owner instanceof CablePart
-            || owner instanceof P2PTunnelPart
-            || owner instanceof TileCableBus) {
-            return TickSnapshot.Category.TICK;
-        }
-
-        return TickSnapshot.Category.MISC;
     }
 
     @Override
@@ -456,15 +458,6 @@ public class TickManagerService implements ITickManager, IGridServiceProvider {
         }
     }
 
-    public record NodeStatus(
-        boolean alertable,
-        boolean sleeping,
-        boolean awake,
-        boolean queued,
-        int currentRate,
-        long lastTick) {
-    }
-
     @Override
     public void addNode(IGridNode gridNode, @Nullable NBTTagCompound savedData) {
         IGridTickable tickable = gridNode.getService(IGridTickable.class);
@@ -486,8 +479,13 @@ public class TickManagerService implements ITickManager, IGridServiceProvider {
         }
     }
 
-    private static int getQueueKey(@Nullable World world) {
-        return world == null ? SERVER_TICK_QUEUE_KEY : world.provider.getDimension();
+    public record NodeStatus(
+        boolean alertable,
+        boolean sleeping,
+        boolean awake,
+        boolean queued,
+        int currentRate,
+        long lastTick) {
     }
 
 }

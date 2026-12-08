@@ -33,6 +33,8 @@ import net.minecraftforge.common.model.IModelState;
 import net.minecraftforge.common.model.TRSRTransformation;
 
 import org.jetbrains.annotations.NotNull;
+
+
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
@@ -43,7 +45,7 @@ public class DriveModel implements BasicUnbakedModel {
     private static final ResourceLocation MODEL_CELL_EMPTY = AppEng.makeId("block/drive/drive_cell_empty");
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return ImmutableSet.<ResourceLocation>builder()
                            .add(MODEL_BASE)
                            .add(MODEL_CELL_EMPTY)
@@ -53,8 +55,8 @@ public class DriveModel implements BasicUnbakedModel {
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         Map<Item, IBakedModel> cellModels = new Reference2ObjectOpenHashMap<>();
 
         try {

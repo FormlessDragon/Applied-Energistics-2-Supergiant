@@ -31,17 +31,6 @@ public class GuiPriorityTuner extends AEBaseGui<ContainerPriorityTuner> {
         this.priority.setOnConfirm(this::savePriority);
     }
 
-    @Override
-    protected void updateBeforeRender() {
-        super.updateBeforeRender();
-        this.modeButton.setMessage(getModeText(this.container.getMode()));
-    }
-
-    private void savePriority() {
-        OptionalInt priority = this.priority.getIntValue();
-        priority.ifPresent(this.container::setPriority);
-    }
-
     private static ITextComponent getModeText(PriorityTunerItem.Mode mode) {
         return switch (mode) {
             case INPUT -> GuiText.PriorityTunerModeInput.text();
@@ -62,5 +51,16 @@ public class GuiPriorityTuner extends AEBaseGui<ContainerPriorityTuner> {
             case INCREMENT -> GuiText.PriorityTunerModeIncrementDesc.text();
             case DECREMENT -> GuiText.PriorityTunerModeDecrementDesc.text();
         };
+    }
+
+    @Override
+    protected void updateBeforeRender() {
+        super.updateBeforeRender();
+        this.modeButton.setMessage(getModeText(this.container.getMode()));
+    }
+
+    private void savePriority() {
+        OptionalInt priority = this.priority.getIntValue();
+        priority.ifPresent(this.container::setPriority);
     }
 }

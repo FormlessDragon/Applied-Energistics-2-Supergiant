@@ -29,6 +29,12 @@ public class CraftingTreeDataPacket extends ClientboundPacket {
     private static final byte COMPLETE = 2;
     private static final byte ERROR = 3;
     private static final VarHandle REQUEST_IDS;
+    private static final ThreadPoolExecutor ENCODER = new ThreadPoolExecutor(
+        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(8), task -> {
+        var thread = new Thread(task, "AE2 Crafting Tree Encoder");
+        thread.setDaemon(true);
+        return thread;
+    }, new ThreadPoolExecutor.AbortPolicy());
     private static volatile int requestIds;
 
     static {
@@ -38,13 +44,6 @@ public class CraftingTreeDataPacket extends ClientboundPacket {
             throw new ExceptionInInitializerError(e);
         }
     }
-
-    private static final ThreadPoolExecutor ENCODER = new ThreadPoolExecutor(
-        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(8), task -> {
-        var thread = new Thread(task, "AE2 Crafting Tree Encoder");
-        thread.setDaemon(true);
-        return thread;
-    }, new ThreadPoolExecutor.AbortPolicy());
 
     private byte mode;
     private int windowId;
@@ -131,6 +130,27 @@ public class CraftingTreeDataPacket extends ClientboundPacket {
         }
     }
 
+    private static LiteCraftTreeNode decode(byte[] payload) {
+        var buffer = Unpooled.wrappedBuffer(payload);
+        try {
+            var limits = new CraftingTreeStackRegistry.DecodeLimits();
+            var registry = new CraftingTreeStackRegistry();
+            registry.read(buffer, limits);
+            var root = LiteCraftTreeNode.fromBuffer(buffer, registry, null, limits, 0);
+            if (buffer.isReadable()) {
+                throw new IllegalArgumentException("Trailing crafting tree payload bytes: " + buffer.readableBytes());
+            }
+            return root;
+        } finally {
+            buffer.release();
+        }
+    }
+
+    public static byte[] chunkBytes(byte[] payload, int index) {
+        int from = index * CHUNK_BYTES;
+        return Arrays.copyOfRange(payload, from, Math.min(from + CHUNK_BYTES, payload.length));
+    }
+
     @Override
     protected void read(ByteBuf buf) {
         var packet = new PacketBuffer(buf);
@@ -212,26 +232,5 @@ public class CraftingTreeDataPacket extends ClientboundPacket {
                 container.setClientError("server");
             }
         }
-    }
-
-    private static LiteCraftTreeNode decode(byte[] payload) {
-        var buffer = Unpooled.wrappedBuffer(payload);
-        try {
-            var limits = new CraftingTreeStackRegistry.DecodeLimits();
-            var registry = new CraftingTreeStackRegistry();
-            registry.read(buffer, limits);
-            var root = LiteCraftTreeNode.fromBuffer(buffer, registry, null, limits, 0);
-            if (buffer.isReadable()) {
-                throw new IllegalArgumentException("Trailing crafting tree payload bytes: " + buffer.readableBytes());
-            }
-            return root;
-        } finally {
-            buffer.release();
-        }
-    }
-
-    public static byte[] chunkBytes(byte[] payload, int index) {
-        int from = index * CHUNK_BYTES;
-        return Arrays.copyOfRange(payload, from, Math.min(from + CHUNK_BYTES, payload.length));
     }
 }

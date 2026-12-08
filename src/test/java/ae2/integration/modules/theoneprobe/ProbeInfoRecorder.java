@@ -1,10 +1,5 @@
 package ae2.integration.modules.theoneprobe;
 
-import java.lang.reflect.Proxy;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-
 import mcjty.theoneprobe.api.IProbeInfo;
 import mcjty.theoneprobe.api.ITextStyle;
 import mcjty.theoneprobe.apiimpl.styles.EntityStyle;
@@ -12,6 +7,11 @@ import mcjty.theoneprobe.apiimpl.styles.IconStyle;
 import mcjty.theoneprobe.apiimpl.styles.ItemStyle;
 import mcjty.theoneprobe.apiimpl.styles.LayoutStyle;
 import mcjty.theoneprobe.apiimpl.styles.ProgressStyle;
+
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Records assembly without loading TOP's client renderer. Uses the styles from the pinned TOP dependency.

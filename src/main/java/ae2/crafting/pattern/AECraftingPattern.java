@@ -39,20 +39,9 @@ import java.util.List;
 import java.util.Objects;
 
 public class AECraftingPattern implements IAssemblerPattern {
-    @Override
-    public boolean canCopy() {
-        return true;
-    }
-
-    @Override
-    public AEKey getCopyMaterial() {
-        return AEItemKey.of(AEItems.BLANK_PATTERN.asItem());
-    }
-
     public static final int CRAFTING_GRID_DIMENSION = 3;
     public static final int CRAFTING_GRID_SLOTS = CRAFTING_GRID_DIMENSION * CRAFTING_GRID_DIMENSION;
     private static final String ENCODED_CRAFTING_PATTERN = "encoded_crafting_pattern";
-
     private final AEItemKey definition;
     private final boolean canSubstitute;
     private final boolean canSubstituteFluids;
@@ -62,7 +51,6 @@ public class AECraftingPattern implements IAssemblerPattern {
     private final Input[] inputs;
     private final ItemStack output;
     private final List<GenericStack> outputsArray;
-
     public AECraftingPattern(AEItemKey definition, World ignoredLevel) {
         this.definition = definition;
         var encoded = getEncodedTag(definition);
@@ -202,6 +190,16 @@ public class AECraftingPattern implements IAssemblerPattern {
             result.add(new ItemStack(list.getCompoundTagAt(i)));
         }
         return result;
+    }
+
+    @Override
+    public boolean canCopy() {
+        return true;
+    }
+
+    @Override
+    public AEKey getCopyMaterial() {
+        return AEItemKey.of(AEItems.BLANK_PATTERN.asItem());
     }
 
     @Override

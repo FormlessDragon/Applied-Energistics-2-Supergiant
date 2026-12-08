@@ -35,6 +35,8 @@ import net.minecraft.util.text.ITextComponent.Serializer;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.player.PlayerDestroyItemEvent;
+import org.jetbrains.annotations.NotNull;
+
 
 public class ContainerQuartzKnife extends AEBaseContainer {
     private static final String NAME_PRESS_NAME_TAG = "name_press_name";
@@ -63,7 +65,7 @@ public class ContainerQuartzKnife extends AEBaseContainer {
     }
 
     @Override
-    public void onContainerClosed(EntityPlayer player) {
+    public void onContainerClosed(@NotNull EntityPlayer player) {
         super.onContainerClosed(player);
         ItemStack item = this.input.extractItem(0, Integer.MAX_VALUE, false);
         if (!item.isEmpty()) {
@@ -77,7 +79,7 @@ public class ContainerQuartzKnife extends AEBaseContainer {
         }
 
         @Override
-        public ItemStack getStack() {
+        public @NotNull ItemStack getStack() {
             ItemStack inputStack = this.getInventory().getStackInSlot(0);
             if (inputStack.isEmpty() || currentName.isBlank()) {
                 return ItemStack.EMPTY;
@@ -90,7 +92,7 @@ public class ContainerQuartzKnife extends AEBaseContainer {
         }
 
         @Override
-        public ItemStack decrStackSize(int amount) {
+        public @NotNull ItemStack decrStackSize(int amount) {
             ItemStack ret = this.getStack();
             if (!ret.isEmpty()) {
                 this.makePlate();
@@ -99,7 +101,7 @@ public class ContainerQuartzKnife extends AEBaseContainer {
         }
 
         @Override
-        public void putStack(ItemStack stack) {
+        public void putStack(@NotNull ItemStack stack) {
             if (stack.isEmpty()) {
                 this.makePlate();
             }

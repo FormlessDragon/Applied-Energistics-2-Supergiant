@@ -1,7 +1,5 @@
 package ae2.integration.modules.hei;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.client.PatternImportPriorityContext;
 import ae2.api.client.PatternRecipeTransferSlot;
 import ae2.api.stacks.AEItemKey;
@@ -19,6 +17,7 @@ import ae2.core.network.serverbound.InventoryActionPacket;
 import ae2.helpers.InventoryAction;
 import ae2.mixins.hei.AccessorRecipeLayout;
 import ae2.parts.encoding.EncodingMode;
+import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -38,7 +37,6 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.Ingredient;
 import net.minecraft.util.ResourceLocation;
-
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -67,30 +65,6 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
             : null;
     }
 
-    private void encodeProcessingRecipe(C container, IRecipeLayout recipeLayout) {
-        String recipeCategoryUid = getRecipeCategoryUid(recipeLayout);
-        PatternImportPriorityContext context = PatternImportPriorityContextImpl.create(container,
-            HeiBookmarkHelper.getBookmarkedStacks());
-
-        List<PatternRecipeTransferSlot> inputs = planProcessingInputs(getGenericInputs(recipeLayout), context,
-            container.isMergeHeiProcessingInputs());
-        List<PatternRecipeTransferSlot> outputs = planStacks(getGenericOutputs(recipeLayout), context);
-
-        if (PatternRecipeTransferEvents.post(container, EncodingMode.PROCESSING, recipeCategoryUid, null, inputs,
-            outputs)) {
-            return;
-        }
-
-        List<PatternRecipeTransferSlot> packedInputs = PatternTransferPlan.packedSlots(inputs);
-        List<PatternRecipeTransferSlot> packedOutputs = PatternTransferPlan.packedSlots(outputs);
-
-        container.setMode(EncodingMode.PROCESSING);
-        writeSlots(container, container.getProcessingInputSlots(), packedInputs);
-        writeSlots(container, container.getProcessingOutputSlots(), packedOutputs);
-        container.setHeiProcessingRecipe(recipeCategoryUid,
-            PatternTransferPlan.serializeCandidateKeyTags(packedInputs));
-    }
-
     private static List<List<GenericStack>> getGenericInputs(IRecipeLayout recipeLayout) {
         return GenericIngredientHelper.getIngredients(recipeLayout, true, false, CRAFTING_GRID_SIZE);
     }
@@ -101,76 +75,6 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
 
     private static List<List<GenericStack>> getCraftingInputs(IRecipeLayout recipeLayout) {
         return GenericIngredientHelper.getIngredients(recipeLayout, true, true, CRAFTING_GRID_SIZE);
-    }
-
-    private RecipeTransferSlots findTransferSlots(C container,
-                                                         IRecipeLayout recipeLayout) {
-        IntList missingSlots = new IntArrayList();
-        IntList craftableSlots = new IntArrayList();
-        IClientRepo repo = container.getClientRepo();
-        var ingredientGroup = recipeLayout.getIngredientsGroup(VanillaTypes.ITEM);
-        if (repo == null) {
-            return new RecipeTransferSlots(missingSlots, craftableSlots);
-        }
-        Object2IntMap<Object> reservedAmounts = new Object2IntOpenHashMap<>();
-        var map = ingredientGroup.getGuiIngredients();
-        if (map.isEmpty()) {
-            return new RecipeTransferSlots(missingSlots, craftableSlots);
-        }
-
-        if (map instanceof Int2ObjectMap<? extends IGuiIngredient<ItemStack>> m) {
-            for (var entry : m.int2ObjectEntrySet()) {
-                IGuiIngredient<ItemStack> guiIngredient = entry.getValue();
-                if (guiIngredient == null || !guiIngredient.isInput()) {
-                    continue;
-                }
-
-                List<ItemStack> allIngredients = guiIngredient.getAllIngredients();
-                if (allIngredients.isEmpty()) {
-                    continue;
-                }
-
-                Ingredient ingredient = createIngredient(allIngredients);
-                if (ingredient == Ingredient.EMPTY || container.hasIngredient(ingredient, reservedAmounts)) {
-                    continue;
-                }
-
-                if (isCraftable(repo, ingredient)) {
-                    craftableSlots.add(entry.getIntKey());
-                } else {
-                    missingSlots.add(entry.getIntKey());
-                }
-            }
-        } else {
-            for (var entry : map.entrySet()) {
-                Integer guiSlotKey = entry.getKey();
-                if (guiSlotKey == null) {
-                    continue;
-                }
-                int guiSlot = guiSlotKey;
-                IGuiIngredient<ItemStack> guiIngredient = entry.getValue();
-                if (guiIngredient == null || !guiIngredient.isInput()) {
-                    continue;
-                }
-
-                List<ItemStack> allIngredients = guiIngredient.getAllIngredients();
-                if (allIngredients.isEmpty()) {
-                    continue;
-                }
-
-                Ingredient ingredient = createIngredient(allIngredients);
-                if (ingredient == Ingredient.EMPTY || container.hasIngredient(ingredient, reservedAmounts)) {
-                    continue;
-                }
-
-                if (isCraftable(repo, ingredient)) {
-                    craftableSlots.add(guiSlot);
-                } else {
-                    missingSlots.add(guiSlot);
-                }
-            }
-        }
-        return new RecipeTransferSlots(missingSlots, craftableSlots);
     }
 
     private static boolean isCraftable(IClientRepo repo, Ingredient ingredient) {
@@ -189,8 +93,8 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
     }
 
     private static List<PatternRecipeTransferSlot> planProcessingInputs(List<List<GenericStack>> possibleInputsBySlot,
-                                                                       PatternImportPriorityContext context,
-                                                                       boolean mergeInputs) {
+                                                                        PatternImportPriorityContext context,
+                                                                        boolean mergeInputs) {
         List<PatternRecipeTransferSlot> slots = new ObjectArrayList<>();
         for (List<GenericStack> genericIngredient : possibleInputsBySlot) {
             if (!genericIngredient.isEmpty()) {
@@ -238,22 +142,6 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
             slots.add(slot);
         }
         return slots;
-    }
-
-    private void writeSlots(C container, FakeSlot[] slots, List<PatternRecipeTransferSlot> packedSlots) {
-        for (int i = 0; i < slots.length; i++) {
-            ItemStack stack = i < packedSlots.size()
-                ? GenericStack.wrapInItemStack(packedSlots.get(i).getStack())
-                : ItemStack.EMPTY;
-            setFilter(container, slots[i], stack);
-        }
-    }
-
-    private void writePositionalSlots(C container, FakeSlot[] slots, List<PatternRecipeTransferSlot> plannedSlots) {
-        for (int i = 0; i < slots.length; i++) {
-            GenericStack stack = i < plannedSlots.size() ? plannedSlots.get(i).getStack() : null;
-            setFilter(container, slots[i], toCraftingStack(stack));
-        }
     }
 
     private static ItemStack toCraftingStack(@Nullable GenericStack stack) {
@@ -358,6 +246,124 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
         slots.add(new PatternRecipeTransferSlot(slots.size(), newStack));
     }
 
+    private static String getRecipeCategoryUid(IRecipeLayout recipeLayout) {
+        return recipeLayout.getRecipeCategory().getUid();
+    }
+
+    private static boolean isValidStack(GenericStack stack) {
+        return stack != null && stack.what() != null && stack.amount() > 0;
+    }
+
+    private void encodeProcessingRecipe(C container, IRecipeLayout recipeLayout) {
+        String recipeCategoryUid = getRecipeCategoryUid(recipeLayout);
+        PatternImportPriorityContext context = PatternImportPriorityContextImpl.create(container,
+            HeiBookmarkHelper.getBookmarkedStacks());
+
+        List<PatternRecipeTransferSlot> inputs = planProcessingInputs(getGenericInputs(recipeLayout), context,
+            container.isMergeHeiProcessingInputs());
+        List<PatternRecipeTransferSlot> outputs = planStacks(getGenericOutputs(recipeLayout), context);
+
+        if (PatternRecipeTransferEvents.post(container, EncodingMode.PROCESSING, recipeCategoryUid, null, inputs,
+            outputs)) {
+            return;
+        }
+
+        List<PatternRecipeTransferSlot> packedInputs = PatternTransferPlan.packedSlots(inputs);
+        List<PatternRecipeTransferSlot> packedOutputs = PatternTransferPlan.packedSlots(outputs);
+
+        container.setMode(EncodingMode.PROCESSING);
+        writeSlots(container, container.getProcessingInputSlots(), packedInputs);
+        writeSlots(container, container.getProcessingOutputSlots(), packedOutputs);
+        container.setHeiProcessingRecipe(recipeCategoryUid,
+            PatternTransferPlan.serializeCandidateKeyTags(packedInputs));
+    }
+
+    private RecipeTransferSlots findTransferSlots(C container,
+                                                  IRecipeLayout recipeLayout) {
+        IntList missingSlots = new IntArrayList();
+        IntList craftableSlots = new IntArrayList();
+        IClientRepo repo = container.getClientRepo();
+        var ingredientGroup = recipeLayout.getIngredientsGroup(VanillaTypes.ITEM);
+        if (repo == null) {
+            return new RecipeTransferSlots(missingSlots, craftableSlots);
+        }
+        Object2IntMap<Object> reservedAmounts = new Object2IntOpenHashMap<>();
+        var map = ingredientGroup.getGuiIngredients();
+        if (map.isEmpty()) {
+            return new RecipeTransferSlots(missingSlots, craftableSlots);
+        }
+
+        if (map instanceof Int2ObjectMap<? extends IGuiIngredient<ItemStack>> m) {
+            for (var entry : m.int2ObjectEntrySet()) {
+                IGuiIngredient<ItemStack> guiIngredient = entry.getValue();
+                if (guiIngredient == null || !guiIngredient.isInput()) {
+                    continue;
+                }
+
+                List<ItemStack> allIngredients = guiIngredient.getAllIngredients();
+                if (allIngredients.isEmpty()) {
+                    continue;
+                }
+
+                Ingredient ingredient = createIngredient(allIngredients);
+                if (ingredient == Ingredient.EMPTY || container.hasIngredient(ingredient, reservedAmounts)) {
+                    continue;
+                }
+
+                if (isCraftable(repo, ingredient)) {
+                    craftableSlots.add(entry.getIntKey());
+                } else {
+                    missingSlots.add(entry.getIntKey());
+                }
+            }
+        } else {
+            for (var entry : map.entrySet()) {
+                Integer guiSlotKey = entry.getKey();
+                if (guiSlotKey == null) {
+                    continue;
+                }
+                int guiSlot = guiSlotKey;
+                IGuiIngredient<ItemStack> guiIngredient = entry.getValue();
+                if (guiIngredient == null || !guiIngredient.isInput()) {
+                    continue;
+                }
+
+                List<ItemStack> allIngredients = guiIngredient.getAllIngredients();
+                if (allIngredients.isEmpty()) {
+                    continue;
+                }
+
+                Ingredient ingredient = createIngredient(allIngredients);
+                if (ingredient == Ingredient.EMPTY || container.hasIngredient(ingredient, reservedAmounts)) {
+                    continue;
+                }
+
+                if (isCraftable(repo, ingredient)) {
+                    craftableSlots.add(guiSlot);
+                } else {
+                    missingSlots.add(guiSlot);
+                }
+            }
+        }
+        return new RecipeTransferSlots(missingSlots, craftableSlots);
+    }
+
+    private void writeSlots(C container, FakeSlot[] slots, List<PatternRecipeTransferSlot> packedSlots) {
+        for (int i = 0; i < slots.length; i++) {
+            ItemStack stack = i < packedSlots.size()
+                ? GenericStack.wrapInItemStack(packedSlots.get(i).getStack())
+                : ItemStack.EMPTY;
+            setFilter(container, slots[i], stack);
+        }
+    }
+
+    private void writePositionalSlots(C container, FakeSlot[] slots, List<PatternRecipeTransferSlot> plannedSlots) {
+        for (int i = 0; i < slots.length; i++) {
+            GenericStack stack = i < plannedSlots.size() ? plannedSlots.get(i).getStack() : null;
+            setFilter(container, slots[i], toCraftingStack(stack));
+        }
+    }
+
     private void setFilter(C container, FakeSlot slot, ItemStack stack) {
         if (slot == null) {
             return;
@@ -373,10 +379,6 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
     @NotNull
     public Class<C> getContainerClass() {
         return this.containerClass;
-    }
-
-    private static String getRecipeCategoryUid(IRecipeLayout recipeLayout) {
-        return recipeLayout.getRecipeCategory().getUid();
     }
 
     private void encodeCraftingRecipe(C container, IRecipeLayout recipeLayout) {
@@ -397,13 +399,6 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
             setFilter(container, slot, ItemStack.EMPTY);
         }
         container.setHeiCraftingRecipe(craftingRecipeId);
-    }
-
-    private record RecipeTransferSlots(IntList missingGuiSlots, IntList craftableGuiSlots) {
-    }
-
-    private static boolean isValidStack(GenericStack stack) {
-        return stack != null && stack.what() != null && stack.amount() > 0;
     }
 
     @Override
@@ -427,5 +422,8 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
             encodeProcessingRecipe(container, recipeLayout);
         }
         return null;
+    }
+
+    private record RecipeTransferSlots(IntList missingGuiSlots, IntList craftableGuiSlots) {
     }
 }

@@ -23,9 +23,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
 
-/** The dispatcher's inventory uses the real container slots and vanilla's pickup/drag/quick-move state machine. */
+/**
+ * The dispatcher's inventory uses the real container slots and vanilla's pickup/drag/quick-move state machine.
+ */
 public final class StarmapInventoryPanel extends GuiContainer {
-    private float scale = StarmapViewport.PANEL_SCALE;
     private static final int SLOT_X = 8;
     private static final int SLOT_Y = 21;
     private static final int HOTBAR_Y = SLOT_Y + 58;
@@ -35,12 +36,9 @@ public final class StarmapInventoryPanel extends GuiContainer {
     private final Slot[] slots = new Slot[36];
     private final InventoryPlayer playerInventory;
     private final Rectangle area = new Rectangle();
+    private float scale = StarmapViewport.PANEL_SCALE;
     private boolean pressed;
     private TerminalGridInteraction terminalInteraction;
-
-    void setTerminalInteraction(TerminalGridInteraction interaction) {
-        terminalInteraction = interaction;
-    }
 
     public StarmapInventoryPanel(AEBaseContainer container, InventoryPlayer inventory) {
         super(container);
@@ -56,6 +54,14 @@ public final class StarmapInventoryPanel extends GuiContainer {
         for (Slot slot : container.getSlots(SlotSemantics.PLAYER_HOTBAR)) {
             slots[27 + slot.getSlotIndex()] = slot;
         }
+    }
+
+    private static int rowY(int row) {
+        return row == 3 ? HOTBAR_Y : SLOT_Y + row * PITCH;
+    }
+
+    void setTerminalInteraction(TerminalGridInteraction interaction) {
+        terminalInteraction = interaction;
     }
 
     public void layout(int virtualWidth, int virtualHeight, float progress) {
@@ -80,10 +86,6 @@ public final class StarmapInventoryPanel extends GuiContainer {
 
     private int localY(int virtualY) {
         return (int) Math.floor((virtualY - area.y) / (double) scale);
-    }
-
-    private static int rowY(int row) {
-        return row == 3 ? HOTBAR_Y : SLOT_Y + row * PITCH;
     }
 
     @Override

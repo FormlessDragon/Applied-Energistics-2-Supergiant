@@ -14,6 +14,7 @@ import net.minecraft.init.Blocks;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.fluids.Fluid;
+import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.List;
@@ -40,22 +41,22 @@ class TransformCategory implements IRecipeCategory<TransformRecipeWrapper> {
     }
 
     @Override
-    public String getUid() {
+    public @NotNull String getUid() {
         return UID;
     }
 
     @Override
-    public String getTitle() {
+    public @NotNull String getTitle() {
         return HeiText.TransformCategory.getLocal();
     }
 
     @Override
-    public String getModName() {
+    public @NotNull String getModName() {
         return AppEng.MOD_NAME;
     }
 
     @Override
-    public IDrawable getBackground() {
+    public @NotNull IDrawable getBackground() {
         return this.background;
     }
 

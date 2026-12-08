@@ -323,7 +323,7 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
                 @Override
                 public int size() {
                     int result = 0;
-                    for (var iterator = Object2LongMaps.fastIterator(records); iterator.hasNext();) {
+                    for (var iterator = Object2LongMaps.fastIterator(records); iterator.hasNext(); ) {
                         if (iterator.next().getKey().fuzzyEquals(key, fuzzy)) {
                             result++;
                         }

@@ -64,6 +64,7 @@ import net.minecraftforge.fml.relauncher.ReflectionHelper;
 import org.apache.commons.io.IOUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
 import org.lwjgl.util.vector.Vector3f;
 
 import java.io.IOException;
@@ -169,7 +170,7 @@ public enum UVLModelLoader implements ICustomModelLoader {
     }
 
     @Override
-    public IModel loadModel(@NotNull ResourceLocation modelLocation) {
+    public @NotNull IModel loadModel(@NotNull ResourceLocation modelLocation) {
         return new UVLModelWrapper(modelLocation);
     }
 
@@ -224,18 +225,18 @@ public enum UVLModelLoader implements ICustomModelLoader {
         }
 
         @Override
-        public Collection<ResourceLocation> getDependencies() {
+        public @NotNull Collection<ResourceLocation> getDependencies() {
             return this.parent.getDependencies();
         }
 
         @Override
-        public Collection<ResourceLocation> getTextures() {
+        public @NotNull Collection<ResourceLocation> getTextures() {
             return this.parent.getTextures();
         }
 
         @Override
-        public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                                @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+        public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                         @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
             setFaceBakery(UVLModelLoader.this.getLoader(), new FaceBakeryOverride());
             IBakedModel model = this.parent.bake(state, format, bakedTextureGetter);
             setFaceBakery(UVLModelLoader.this.getLoader(), new FaceBakery());
@@ -243,7 +244,7 @@ public enum UVLModelLoader implements ICustomModelLoader {
         }
 
         @Override
-        public IModelState getDefaultState() {
+        public @NotNull IModelState getDefaultState() {
             return this.parent.getDefaultState();
         }
 
@@ -287,9 +288,9 @@ public enum UVLModelLoader implements ICustomModelLoader {
 
         private final class FaceBakeryOverride extends FaceBakery {
             @Override
-            public BakedQuad makeBakedQuad(Vector3f posFrom, Vector3f posTo, BlockPartFace face,
-                                           TextureAtlasSprite sprite, EnumFacing facing, ITransformation modelRotationIn,
-                                           BlockPartRotation partRotation, boolean uvLocked, boolean shade) {
+            public @NotNull BakedQuad makeBakedQuad(@NotNull Vector3f posFrom, @NotNull Vector3f posTo, @NotNull BlockPartFace face,
+                                                    @NotNull TextureAtlasSprite sprite, @NotNull EnumFacing facing, @NotNull ITransformation modelRotationIn,
+                                                    @NotNull BlockPartRotation partRotation, boolean uvLocked, boolean shade) {
                 BakedQuad quad = super.makeBakedQuad(posFrom, posTo, face, sprite, facing, modelRotationIn,
                     partRotation, uvLocked, shade);
 

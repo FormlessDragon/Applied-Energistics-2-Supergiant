@@ -18,6 +18,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StarmapWindowMessageTest {
+    private static byte[] randomData(int size) {
+        byte[] data = new byte[size];
+        new Random(247).nextBytes(data);
+        return data;
+    }
+
     @Test
     void largePatternPayloadFitsVanillaRequestsAndReachesTheWindowOnlyOnce() {
         byte[] recipe = new byte[350_000];
@@ -125,12 +131,6 @@ class StarmapWindowMessageTest {
         var receiver = new StarmapWindowMessage.Assembler();
         for (int i = 0; i < frames.size() - 1; i++) assertNull(receiver.accept(frames.get(i)));
         assertEquals(payload, receiver.accept(frames.getLast()));
-    }
-
-    private static byte[] randomData(int size) {
-        byte[] data = new byte[size];
-        new Random(247).nextBytes(data);
-        return data;
     }
 
     @Test

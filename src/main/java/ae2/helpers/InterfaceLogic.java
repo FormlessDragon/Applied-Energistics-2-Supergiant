@@ -50,6 +50,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.text.ITextComponent;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -74,6 +75,7 @@ public class InterfaceLogic implements ICraftingForceStartRequester, IUpgradeabl
     private MEStorage networkStorage = NullInventory.of();
     private int priority;
     private boolean hasConfig;
+    private boolean neighborsActive;
 
     public InterfaceLogic(IManagedGridNode gridNode, InterfaceLogicHost host, Item machineType) {
         this(gridNode, host, machineType, AEConfig.instance().getInterfacePageLimit() * SLOTS_PER_PAGE);
@@ -203,8 +205,6 @@ public class InterfaceLogic implements ICraftingForceStartRequester, IUpgradeabl
             Platform.notifyBlocksOfNeighbors(blockEntity.getWorld(), blockEntity.getPos());
         }
     }
-
-    private boolean neighborsActive;
 
     /**
      * Notifies neighbors only when the externally visible availability changes.

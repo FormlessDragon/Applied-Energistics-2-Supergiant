@@ -20,7 +20,8 @@ public final class QuantumEntangledSingularityItem extends MaterialItem {
                                          ITooltipFlag advancedTooltips) {
         super.addCheckedInformation(stack, world, lines, advancedTooltips);
 
-        NBTBase singularityId = stack.hasTagCompound() ? stack.getTagCompound().getTag(ENTANGLED_SINGULARITY_ID) : null;
+        var tag = stack.getTagCompound();
+        NBTBase singularityId = tag == null ? null : tag.getTag(ENTANGLED_SINGULARITY_ID);
         if (singularityId instanceof NBTTagLong id) {
             lines.add(Tooltips.QuantumKey.getLocal(id.getLong()));
         }

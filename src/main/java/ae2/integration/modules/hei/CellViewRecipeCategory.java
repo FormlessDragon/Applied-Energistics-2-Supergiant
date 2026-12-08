@@ -10,14 +10,13 @@ import mezz.jei.api.gui.IRecipeLayout;
 import mezz.jei.api.ingredients.IIngredients;
 import mezz.jei.api.recipe.IRecipeCategory;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 
 @ParametersAreNonnullByDefault
 final class CellViewRecipeCategory implements IRecipeCategory<CellViewRecipe> {
     static final String UID = "ae2.cell_view";
-
-    private static final ResourceLocation JEI_TEXTURE = AppEng.makeId("textures/guis/jei.png");
     static final int WIDTH = 168;
     static final int HEIGHT = 154;
     static final int GRID_X = 3;
@@ -26,7 +25,7 @@ final class CellViewRecipeCategory implements IRecipeCategory<CellViewRecipe> {
     static final int ROWS = 7;
     static final int SLOT_SIZE = 18;
     static final int HEADER_HEIGHT = 24;
-
+    private static final ResourceLocation JEI_TEXTURE = AppEng.makeId("textures/guis/jei.png");
     private final IDrawable background;
     private final IDrawable slot;
     private final IDrawable icon;
@@ -38,22 +37,22 @@ final class CellViewRecipeCategory implements IRecipeCategory<CellViewRecipe> {
     }
 
     @Override
-    public String getUid() {
+    public @NotNull String getUid() {
         return UID;
     }
 
     @Override
-    public String getTitle() {
+    public @NotNull String getTitle() {
         return GuiText.CellViewTitle.getLocal();
     }
 
     @Override
-    public String getModName() {
+    public @NotNull String getModName() {
         return AppEng.MOD_NAME;
     }
 
     @Override
-    public IDrawable getBackground() {
+    public @NotNull IDrawable getBackground() {
         return this.background;
     }
 

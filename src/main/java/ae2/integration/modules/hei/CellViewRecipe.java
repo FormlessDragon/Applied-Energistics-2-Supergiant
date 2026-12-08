@@ -252,6 +252,11 @@ final class CellViewRecipe implements IRecipeWrapper {
         }
     }
 
+    private static void drawHeaderLine(Minecraft minecraft, String text, int recipeWidth, int y) {
+        minecraft.fontRenderer.drawString(
+            minecraft.fontRenderer.trimStringToWidth(text, recipeWidth - 8), 4, y, 0x404040);
+    }
+
     @Override
     public void getIngredients(@NotNull IIngredients ingredients) {
         var wrapped = new ObjectArrayList<ItemStack>(this.contents.size());
@@ -280,11 +285,6 @@ final class CellViewRecipe implements IRecipeWrapper {
             return List.of();
         }
         return this.text.headerTooltip();
-    }
-
-    private static void drawHeaderLine(Minecraft minecraft, String text, int recipeWidth, int y) {
-        minecraft.fontRenderer.drawString(
-            minecraft.fontRenderer.trimStringToWidth(text, recipeWidth - 8), 4, y, 0x404040);
     }
 
     List<GenericStack> contents() {

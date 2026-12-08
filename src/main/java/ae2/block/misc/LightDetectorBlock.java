@@ -20,6 +20,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
 import java.util.Comparator;
@@ -86,7 +87,7 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return this.createBlockState(ODD);
     }
 
@@ -96,7 +97,7 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         int facingIndex = meta & 7;
         if (facingIndex > 5) {
             facingIndex = 0;
@@ -108,8 +109,8 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    public IBlockState getStateForPlacement(World world, BlockPos pos, EnumFacing facing, float hitX, float hitY,
-                                            float hitZ, int meta, EntityLivingBase placer, EnumHand hand) {
+    public @NotNull IBlockState getStateForPlacement(World world, BlockPos pos, EnumFacing facing, float hitX, float hitY,
+                                                     float hitZ, int meta, EntityLivingBase placer, EnumHand hand) {
         IBlockState state = this.getDefaultState().withProperty(ODD, ((pos.getX() + pos.getY() + pos.getZ()) & 1) != 0);
 
         for (EnumFacing lookDirection : getNearestLookingDirections(placer)) {
@@ -130,7 +131,7 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return switch (state.getValue(BlockDirectional.FACING)) {
             case DOWN -> DOWN_AABB;
             case NORTH -> NORTH_AABB;
@@ -142,12 +143,12 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    public AxisAlignedBB getCollisionBoundingBox(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public AxisAlignedBB getCollisionBoundingBox(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         return EMPTY_AABB;
     }
 
     @Override
-    public boolean canPlaceBlockAt(World world, BlockPos pos) {
+    public boolean canPlaceBlockAt(@NotNull World world, @NotNull BlockPos pos) {
         for (EnumFacing facing : EnumFacing.VALUES) {
             if (this.canBlockStay(world, pos, this.getDefaultState().withProperty(BlockDirectional.FACING, facing))) {
                 return true;
@@ -157,7 +158,7 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    public boolean canPlaceBlockOnSide(World world, BlockPos pos, EnumFacing side) {
+    public boolean canPlaceBlockOnSide(@NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         return this.canBlockStay(world, pos, this.getDefaultState().withProperty(BlockDirectional.FACING, side));
     }
 
@@ -169,7 +170,7 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         if (!this.canBlockStay(world, pos, state)) {
             if (!world.isRemote) {
                 this.dropBlockAsItem(world, pos, state, 0);
@@ -185,7 +186,7 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    public int getWeakPower(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
+    public int getWeakPower(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         TileLightDetector tile = this.getTileEntity(world, pos);
         if (tile == null || !tile.isExposedToLight() || !(world instanceof World level)) {
             return 0;
@@ -195,7 +196,7 @@ public class LightDetectorBlock extends AEBaseTileBlock<TileLightDetector> {
     }
 
     @Override
-    public boolean canProvidePower(IBlockState state) {
+    public boolean canProvidePower(@NotNull IBlockState state) {
         return true;
     }
 

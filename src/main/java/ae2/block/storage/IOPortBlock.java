@@ -33,6 +33,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 @SuppressWarnings("deprecation")
 public class IOPortBlock extends AEBaseTileBlock<TileIOPort> {
@@ -47,7 +48,7 @@ public class IOPortBlock extends AEBaseTileBlock<TileIOPort> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(POWERED);
     }
 
@@ -62,7 +63,7 @@ public class IOPortBlock extends AEBaseTileBlock<TileIOPort> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return super.getStateFromMeta(meta).withProperty(POWERED, (meta & 8) == 8);
     }
 
@@ -72,7 +73,7 @@ public class IOPortBlock extends AEBaseTileBlock<TileIOPort> {
     }
 
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         super.neighborChanged(state, world, pos, blockIn, fromPos);
         TileIOPort tile = this.getTileEntity(world, pos);
         if (tile != null) {

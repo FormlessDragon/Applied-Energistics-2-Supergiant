@@ -21,6 +21,7 @@ package ae2.client.gui.me.common;
 import ae2.api.stacks.GenericStack;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 public class ClientDisplaySlot extends ClientReadOnlySlot {
     private final ItemStack item;
@@ -30,7 +31,7 @@ public class ClientDisplaySlot extends ClientReadOnlySlot {
     }
 
     @Override
-    public ItemStack getStack() {
+    public @NotNull ItemStack getStack() {
         return this.item;
     }
 }

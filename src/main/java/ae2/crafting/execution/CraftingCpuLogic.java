@@ -181,11 +181,6 @@ public class CraftingCpuLogic {
         return demand;
     }
 
-    public ICraftingSubmitResult trySubmitJob(IGrid grid, ICraftingPlan plan, IActionSource src,
-                                              @Nullable ICraftingRequester requester) {
-        return trySubmitJob(grid, plan, src, requester, CraftingJobOptions.DEFAULT);
-    }
-
     protected static void collectInventoryKeys(Set<AEKey> keys, KeyCounter inventory) {
         inventory.forEach((entryKey, entryAmount) -> keys.add(entryKey));
     }
@@ -276,6 +271,11 @@ public class CraftingCpuLogic {
             return keys;
         }
         return List.of();
+    }
+
+    public ICraftingSubmitResult trySubmitJob(IGrid grid, ICraftingPlan plan, IActionSource src,
+                                              @Nullable ICraftingRequester requester) {
+        return trySubmitJob(grid, plan, src, requester, CraftingJobOptions.DEFAULT);
     }
 
     public ICraftingSubmitResult tryMergeJob(IGrid grid, ICraftingPlan plan, IActionSource src) {
@@ -1444,36 +1444,6 @@ public class CraftingCpuLogic {
         this.pendingOutputSnapshotJob = null;
     }
 
-    protected static final class InventoryReturn {
-        private final UUID batchId = UUID.randomUUID();
-        private final WeakReference<IGrid> grid;
-        private final long generation;
-        private final long sourceMin;
-        private final long sourceMax;
-        private long sequence;
-        private AEKey what;
-        private long amount;
-
-        private InventoryReturn(IGrid grid, long generation, long sourceMin, long sourceMax) {
-            this.grid = new WeakReference<>(grid);
-            this.generation = generation;
-            this.sourceMin = sourceMin;
-            this.sourceMax = sourceMax;
-        }
-
-        private NBTTagCompound writeToNBT() {
-            var tag = new NBTTagCompound();
-            tag.setInteger("schema", 1);
-            tag.setUniqueId("batchId", this.batchId);
-            tag.setLong("sequence", this.sequence);
-            tag.setLong("sourceGeneration", this.generation);
-            tag.setLong("sourceMin", this.sourceMin);
-            tag.setLong("sourceMax", this.sourceMax);
-            tag.setTag("requested", GenericStack.writeTag(new GenericStack(this.what, this.amount)));
-            return tag;
-        }
-    }
-
     public List<CraftingSupplierLocation> findSupplierLocations(IGrid grid, AEKey target) {
         if (this.job == null || target == null) {
             return List.of();
@@ -1531,16 +1501,6 @@ public class CraftingCpuLogic {
     protected void notifyJobOwner(ExecutingCraftingJob job, CraftingJobStatusPacket.Status status,
                                   boolean showFinishedToast) {
         notifyJobOwner(job, status, showFinishedToast, List.of());
-    }
-
-    protected static final class ChangeListenerRegistration {
-        private final Consumer<AEKey> listener;
-        private boolean active = true;
-        private boolean failureLogged;
-
-        private ChangeListenerRegistration(Consumer<AEKey> listener) {
-            this.listener = listener;
-        }
     }
 
     protected void notifyJobOwner(ExecutingCraftingJob job, CraftingJobStatusPacket.Status status,
@@ -1624,6 +1584,46 @@ public class CraftingCpuLogic {
         KeyCounter realExtracted();
 
         void reinjectRealInputs(ListCraftingInventory inventory);
+    }
+
+    protected static final class InventoryReturn {
+        private final UUID batchId = UUID.randomUUID();
+        private final WeakReference<IGrid> grid;
+        private final long generation;
+        private final long sourceMin;
+        private final long sourceMax;
+        private long sequence;
+        private AEKey what;
+        private long amount;
+
+        private InventoryReturn(IGrid grid, long generation, long sourceMin, long sourceMax) {
+            this.grid = new WeakReference<>(grid);
+            this.generation = generation;
+            this.sourceMin = sourceMin;
+            this.sourceMax = sourceMax;
+        }
+
+        private NBTTagCompound writeToNBT() {
+            var tag = new NBTTagCompound();
+            tag.setInteger("schema", 1);
+            tag.setUniqueId("batchId", this.batchId);
+            tag.setLong("sequence", this.sequence);
+            tag.setLong("sourceGeneration", this.generation);
+            tag.setLong("sourceMin", this.sourceMin);
+            tag.setLong("sourceMax", this.sourceMax);
+            tag.setTag("requested", GenericStack.writeTag(new GenericStack(this.what, this.amount)));
+            return tag;
+        }
+    }
+
+    protected static final class ChangeListenerRegistration {
+        private final Consumer<AEKey> listener;
+        private boolean active = true;
+        private boolean failureLogged;
+
+        private ChangeListenerRegistration(Consumer<AEKey> listener) {
+            this.listener = listener;
+        }
     }
 
     protected static final class RealInputTrackingInventoryView implements RealInputTrackingInventory {

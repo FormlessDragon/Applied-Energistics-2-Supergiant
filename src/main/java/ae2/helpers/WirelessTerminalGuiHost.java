@@ -302,10 +302,10 @@ public class WirelessTerminalGuiHost<T extends WirelessTerminalItem> extends Ite
         rangeLimit *= rangeLimit;
 
         var dc = wap.getLocation();
-        if (dc.getLevel() == this.getPlayer().world) {
-            var offX = dc.getPos().getX() - this.getPlayer().posX;
-            var offY = dc.getPos().getY() - this.getPlayer().posY;
-            var offZ = dc.getPos().getZ() - this.getPlayer().posZ;
+        if (dc.level() == this.getPlayer().world) {
+            var offX = dc.pos().getX() - this.getPlayer().posX;
+            var offY = dc.pos().getY() - this.getPlayer().posY;
+            var offZ = dc.pos().getZ() - this.getPlayer().posZ;
             double r = offX * offX + offY * offY + offZ * offZ;
             if (r < rangeLimit && wap.isActive()) {
                 return new AccessPointSignal(r, rangeLimit - r);

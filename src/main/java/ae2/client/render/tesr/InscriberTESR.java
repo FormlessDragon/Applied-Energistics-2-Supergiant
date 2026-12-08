@@ -37,6 +37,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.event.TextureStitchEvent;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 
 public final class InscriberTESR extends TileEntitySpecialRenderer<TileInscriber> {
@@ -59,7 +60,7 @@ public final class InscriberTESR extends TileEntitySpecialRenderer<TileInscriber
     }
 
     @Override
-    public void render(TileInscriber tile, double x, double y, double z, float partialTicks, int destroyStage,
+    public void render(@NotNull TileInscriber tile, double x, double y, double z, float partialTicks, int destroyStage,
                        float alpha) {
         GlStateManager.pushMatrix();
         try {

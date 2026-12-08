@@ -271,29 +271,6 @@ public final class RequesterStorageTracker implements IStorageWatcherNode {
         resetWatcher();
     }
 
-    final class ExportObservation implements AutoCloseable {
-        private final int slot;
-        private final AEKey key;
-        private ExportObservation previous;
-        private boolean observed;
-
-        private ExportObservation(int slot, AEKey key, ExportObservation previous) {
-            this.slot = slot;
-            this.key = key;
-            this.previous = previous;
-        }
-
-        boolean observed() {
-            return this.observed;
-        }
-
-        @Override
-        public void close() {
-            exportObservations[this.slot] = this.previous;
-            this.previous = null;
-        }
-    }
-
     public NBTTagCompound writeToNBT() {
         var tag = new NBTTagCompound();
         for (int i = 0; i < buffered.length; i++) {
@@ -345,6 +322,29 @@ public final class RequesterStorageTracker implements IStorageWatcherNode {
             if (watchedKey != null) {
                 this.stackWatcher.add(watchedKey);
             }
+        }
+    }
+
+    final class ExportObservation implements AutoCloseable {
+        private final int slot;
+        private final AEKey key;
+        private ExportObservation previous;
+        private boolean observed;
+
+        private ExportObservation(int slot, AEKey key, ExportObservation previous) {
+            this.slot = slot;
+            this.key = key;
+            this.previous = previous;
+        }
+
+        boolean observed() {
+            return this.observed;
+        }
+
+        @Override
+        public void close() {
+            exportObservations[this.slot] = this.previous;
+            this.previous = null;
         }
     }
 }

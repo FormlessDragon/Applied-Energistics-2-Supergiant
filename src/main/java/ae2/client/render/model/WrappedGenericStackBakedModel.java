@@ -8,6 +8,7 @@ import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraftforge.client.model.BakedItemModel;
 import net.minecraftforge.client.model.PerspectiveMapWrapper;
 import net.minecraftforge.common.model.IModelState;
+import org.jetbrains.annotations.NotNull;
 
 @SuppressWarnings("deprecation")
 class WrappedGenericStackBakedModel extends BakedItemModel {
@@ -23,7 +24,7 @@ class WrappedGenericStackBakedModel extends BakedItemModel {
     }
 
     @Override
-    public ItemCameraTransforms getItemCameraTransforms() {
+    public @NotNull ItemCameraTransforms getItemCameraTransforms() {
         return ItemCameraTransforms.DEFAULT;
     }
 }

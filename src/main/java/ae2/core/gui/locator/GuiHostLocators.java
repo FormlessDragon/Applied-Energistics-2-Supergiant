@@ -90,7 +90,7 @@ public final class GuiHostLocators {
 
     public static GuiHostLocator forPart(AEBasePart part) {
         var pos = part.getHost().getLocation();
-        return new PartLocator(pos.getPos(), part.getSide());
+        return new PartLocator(pos.pos(), part.getSide());
     }
 
     public static ItemGuiHostLocator forStack(ItemStack stack) {

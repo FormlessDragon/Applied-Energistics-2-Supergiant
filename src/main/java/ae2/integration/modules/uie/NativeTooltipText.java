@@ -3,9 +3,6 @@ package ae2.integration.modules.uie;
 import ae2.client.gui.StackTooltipRenderer;
 import ae2.client.gui.TooltipImageLayout;
 import ae2.items.storage.StorageCellTooltipComponent;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.renderer.GlStateManager;
 import neofontrender.api.text.route.TextInlineBounds;
 import neofontrender.api.text.route.TextRenderRoute;
 import neofontrender.api.text.route.TextRenderRouteLayout;
@@ -16,6 +13,9 @@ import neofontrender.text.StructuredText;
 import neofontrender.text.pipeline.StructuredTextMiddleware;
 import neofontrender.text.pipeline.StructuredTextRewriter;
 import neofontrender.text.pipeline.TextPipelinePlugin;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.renderer.GlStateManager;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -25,7 +25,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
-/** Public NFR extension: native AE2 cells are atomic inline objects, never rasterized item substitutes. */
+/**
+ * Public NFR extension: native AE2 cells are atomic inline objects, never rasterized item substitutes.
+ */
 final class NativeTooltipText implements TextPipelinePlugin, StructuredTextMiddleware {
     static final String ID = "ae2:cell_tooltip";
     private static final String KIND = "ae2:cell_tooltip_part";
@@ -39,16 +41,6 @@ final class NativeTooltipText implements TextPipelinePlugin, StructuredTextMiddl
             return size() > 256;
         }
     };
-
-    @Override
-    public String id() {
-        return ID;
-    }
-
-    @Override
-    public Collection<? extends StructuredTextMiddleware> structuredMiddlewares() {
-        return List.of(this);
-    }
 
     static List<String> encode(StorageCellTooltipComponent data, FontRenderer font) {
         List<Part> parts = new ArrayList<>();
@@ -94,6 +86,16 @@ final class NativeTooltipText implements TextPipelinePlugin, StructuredTextMiddl
         } catch (NumberFormatException ignored) {
             return null;
         }
+    }
+
+    @Override
+    public String id() {
+        return ID;
+    }
+
+    @Override
+    public Collection<? extends StructuredTextMiddleware> structuredMiddlewares() {
+        return List.of(this);
     }
 
     @Override
@@ -184,15 +186,44 @@ final class NativeTooltipText implements TextPipelinePlugin, StructuredTextMiddl
             bounds = List.copyOf(measured);
         }
 
-        @Override public String routeId() { return ID; }
-        @Override public boolean handled() { return true; }
-        @Override public String source() { return request.source(); }
-        @Override public StructuredText structuredText() { return request.structuredText(); }
-        @Override public float advance() { return width; }
-        @Override public float height() { return TooltipImageLayout.ROW_HEIGHT; }
-        @Override public List<TextInlineBounds> inlineBounds() { return bounds; }
+        @Override
+        public String routeId() {
+            return ID;
+        }
 
-        List<PlacedPart> parts() { return parts; }
+        @Override
+        public boolean handled() {
+            return true;
+        }
+
+        @Override
+        public String source() {
+            return request.source();
+        }
+
+        @Override
+        public StructuredText structuredText() {
+            return request.structuredText();
+        }
+
+        @Override
+        public float advance() {
+            return width;
+        }
+
+        @Override
+        public float height() {
+            return TooltipImageLayout.ROW_HEIGHT;
+        }
+
+        @Override
+        public List<TextInlineBounds> inlineBounds() {
+            return bounds;
+        }
+
+        List<PlacedPart> parts() {
+            return parts;
+        }
 
         @Override
         public void draw(float x, float y) {

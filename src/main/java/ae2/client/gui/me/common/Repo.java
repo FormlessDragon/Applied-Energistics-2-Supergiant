@@ -65,21 +65,18 @@ import java.util.Set;
  * server-side storage, which is continuously synchronized to the client while it is open.
  */
 public class Repo implements IClientRepo {
+    public static final Comparator<GridInventoryEntry> AMOUNT_ASC = Comparator
+        .comparingDouble((GridInventoryEntry entry) -> {
+            var what = Objects.requireNonNull(entry.what());
+            return ((double) entry.storedAmount()) / ((double) what.getAmountPerUnit());
+        });
+    public static final Comparator<GridInventoryEntry> AMOUNT_DESC = AMOUNT_ASC.reversed();
     private static final int NO_USER_PIN_SLOT = -1;
     /**
      * Serials at or below this value belong to client-only entries; the server only hands out positive serials and
      * uses -1 for "no entry".
      */
     private static final long FIRST_FLOW_ONLY_SERIAL = -2;
-
-    public static final Comparator<GridInventoryEntry> AMOUNT_ASC = Comparator
-        .comparingDouble((GridInventoryEntry entry) -> {
-            var what = Objects.requireNonNull(entry.what());
-            return ((double) entry.storedAmount()) / ((double) what.getAmountPerUnit());
-        });
-
-    public static final Comparator<GridInventoryEntry> AMOUNT_DESC = AMOUNT_ASC.reversed();
-
     private static final Comparator<GridInventoryEntry> PINNED_ROW_COMPARATOR = Comparator.comparing(entry -> {
         var pinInfo = PinnedKeys.getCraftingPinInfo(entry.what());
         return pinInfo != null ? pinInfo.since : Instant.MAX;
@@ -93,13 +90,7 @@ public class Repo implements IClientRepo {
     private final ObjectArrayList<GridInventoryEntry> craftingPinnedEntries = new ObjectArrayList<>();
     private final ObjectArrayList<GridInventoryEntry> playerPinnedEntries = new ObjectArrayList<>();
     private final Map<AEKey, PinnedKeys.PinReason> pinnedReasons = new Object2ObjectOpenHashMap<>();
-    private Map<AEKey, LongLongPair> flowRates = new Object2ObjectOpenHashMap<>();
-    private long flowSourceGeneration = Long.MIN_VALUE;
-    private long flowSnapshotId = Long.MIN_VALUE;
-    @Nullable
-    private FlowPageAssembly flowPages;
     private final AEKey2LongMap flowOnlySerials = new AEKey2LongMap.OpenHashMap();
-    private long nextFlowOnlySerial = FIRST_FLOW_ONLY_SERIAL;
     /**
      * Entries by item ID to speed up ingredient matching.
      */
@@ -111,6 +102,12 @@ public class Repo implements IClientRepo {
     private final RepoSearch search = new RepoSearch();
     private final IScrollSource src;
     private final ISortSource sortSrc;
+    private Map<AEKey, LongLongPair> flowRates = new Object2ObjectOpenHashMap<>();
+    private long flowSourceGeneration = Long.MIN_VALUE;
+    private long flowSnapshotId = Long.MIN_VALUE;
+    @Nullable
+    private FlowPageAssembly flowPages;
+    private long nextFlowOnlySerial = FIRST_FLOW_ONLY_SERIAL;
     private int rowSize = 9;
     private int terminalRows = 1;
     private int pinnedRowCount;
@@ -140,6 +137,32 @@ public class Repo implements IClientRepo {
 
         slots.set(i, serverEntry);
         return true;
+    }
+
+    @Nullable
+    private static GridInventoryEntry findPinnedEntry(List<GridInventoryEntry> entries, AEKey key) {
+        for (GridInventoryEntry entry : entries) {
+            if (key.equals(entry.what())) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    private static void addShownKeys(Set<AEKey> shownKeys, List<GridInventoryEntry> shownEntries) {
+        for (var entry : shownEntries) {
+            if (entry != null && entry.what() != null) {
+                shownKeys.add(entry.what());
+            }
+        }
+    }
+
+    private static boolean isFlowOnlyEntry(GridInventoryEntry entry) {
+        return entry.serial() <= FIRST_FLOW_ONLY_SERIAL;
+    }
+
+    private static boolean isExternalSortOrder(SortOrder sortOrder) {
+        return sortOrder == SortOrder.INVTWEAKS || sortOrder == SortOrder.HEI;
     }
 
     public void setPartitionList(IPartitionList partitionList) {
@@ -200,24 +223,6 @@ public class Repo implements IClientRepo {
         }
     }
 
-    @Nullable
-    private static GridInventoryEntry findPinnedEntry(List<GridInventoryEntry> entries, AEKey key) {
-        for (GridInventoryEntry entry : entries) {
-            if (key.equals(entry.what())) {
-                return entry;
-            }
-        }
-        return null;
-    }
-
-    private static void addShownKeys(Set<AEKey> shownKeys, List<GridInventoryEntry> shownEntries) {
-        for (var entry : shownEntries) {
-            if (entry != null && entry.what() != null) {
-                shownKeys.add(entry.what());
-            }
-        }
-    }
-
     private void addEntriesToView(Collection<GridInventoryEntry> entries) {
         for (var entry : entries) {
             if (PinnedKeys.isCraftingPinned(entry.what())) {
@@ -241,10 +246,6 @@ public class Repo implements IClientRepo {
                 this.view.add(entry);
             }
         }
-    }
-
-    private static boolean isFlowOnlyEntry(GridInventoryEntry entry) {
-        return entry.serial() <= FIRST_FLOW_ONLY_SERIAL;
     }
 
     public final void updateView() {
@@ -342,7 +343,7 @@ public class Repo implements IClientRepo {
         this.flowOnlySerials.keySet().removeIf(key -> !this.flowRates.containsKey(key));
 
         var shownKeys = new ObjectOpenHashSet<AEKey>(this.view.size() + this.playerPinnedEntries.size()
-                + this.craftingPinnedEntries.size());
+            + this.craftingPinnedEntries.size());
         addShownKeys(shownKeys, this.view);
         addShownKeys(shownKeys, this.playerPinnedEntries);
         addShownKeys(shownKeys, this.craftingPinnedEntries);
@@ -564,10 +565,6 @@ public class Repo implements IClientRepo {
             : KeySorters.getFallbackComparator(sortDir);
         return Comparator.comparing(GridInventoryEntry::what, keyComparator)
                          .thenComparingLong(GridInventoryEntry::serial);
-    }
-
-    private static boolean isExternalSortOrder(SortOrder sortOrder) {
-        return sortOrder == SortOrder.INVTWEAKS || sortOrder == SortOrder.HEI;
     }
 
     public List<GridInventoryEntry> getPinnedEntries() {
@@ -848,17 +845,6 @@ public class Repo implements IClientRepo {
         }
     }
 
-    private static final class FlowPageAssembly {
-        private final long snapshotId;
-        private final int pageCount;
-        private final Int2ObjectMap<Map<AEKey, LongLongPair>> pages = new Int2ObjectOpenHashMap<>();
-
-        private FlowPageAssembly(long snapshotId, int pageCount) {
-            this.snapshotId = snapshotId;
-            this.pageCount = pageCount;
-        }
-    }
-
     @Override
     public Set<GridInventoryEntry> getAllEntries() {
         return entries.values();
@@ -949,5 +935,16 @@ public class Repo implements IClientRepo {
             }
         }
         return false;
+    }
+
+    private static final class FlowPageAssembly {
+        private final long snapshotId;
+        private final int pageCount;
+        private final Int2ObjectMap<Map<AEKey, LongLongPair>> pages = new Int2ObjectOpenHashMap<>();
+
+        private FlowPageAssembly(long snapshotId, int pageCount) {
+            this.snapshotId = snapshotId;
+            this.pageCount = pageCount;
+        }
     }
 }

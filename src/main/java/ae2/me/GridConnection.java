@@ -37,6 +37,28 @@ import java.util.RandomAccess;
 
 public class GridConnection implements IGridConnection, IPathItem {
     private static long topologyRevision;
+    /**
+     * Will be modified during pathing and should not be exposed outside of that purpose.
+     */
+    int usedChannels = 0;
+    /**
+     * Finalized version of {@link #usedChannels} once pathing is done.
+     */
+    private int lastUsedChannels = 0;
+    private Object visitorIterationNumber = null;
+    /**
+     * Note that in grids with a controller, following this side will always lead down the closest path towards the
+     * controller.
+     */
+    private GridNode sideA;
+    @Nullable
+    private EnumFacing fromAtoB;
+    private GridNode sideB;
+    private GridConnection(GridNode aNode, GridNode bNode, @Nullable EnumFacing fromAtoB) {
+        this.sideA = aNode;
+        this.fromAtoB = fromAtoB;
+        this.sideB = bNode;
+    }
 
     static void topologyChanged() {
         topologyRevision++;
@@ -178,30 +200,6 @@ public class GridConnection implements IGridConnection, IPathItem {
     }
 
     /**
-     * Will be modified during pathing and should not be exposed outside of that purpose.
-     */
-    int usedChannels = 0;
-    /**
-     * Finalized version of {@link #usedChannels} once pathing is done.
-     */
-    private int lastUsedChannels = 0;
-    private Object visitorIterationNumber = null;
-    /**
-     * Note that in grids with a controller, following this side will always lead down the closest path towards the
-     * controller.
-     */
-    private GridNode sideA;
-    @Nullable
-    private EnumFacing fromAtoB;
-    private GridNode sideB;
-
-    private GridConnection(GridNode aNode, GridNode bNode, @Nullable EnumFacing fromAtoB) {
-        this.sideA = aNode;
-        this.fromAtoB = fromAtoB;
-        this.sideB = bNode;
-    }
-
-    /**
      * @throws IllegalStateException If the nodes are already connected.
      */
     public static GridConnection create(IGridNode aNode, IGridNode bNode,
@@ -284,7 +282,7 @@ public class GridConnection implements IGridConnection, IPathItem {
     }
 
     @Override
-    public IGridNode getOtherSide(IGridNode gridNode) {
+    public GridNode getOtherSide(IGridNode gridNode) {
         if (gridNode == this.sideA) {
             return this.sideB;
         }

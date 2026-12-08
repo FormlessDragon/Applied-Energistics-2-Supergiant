@@ -25,10 +25,11 @@ import ae2.api.storage.cells.StorageCell;
 import ae2.core.AEConfig;
 import ae2.items.storage.CreativeCellItem;
 import ae2.items.storage.StorageCellTooltipComponent;
+
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.item.ItemStack;
-
 import org.jetbrains.annotations.Nullable;
+
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -63,15 +64,15 @@ public class CreativeCellHandler implements ICellHandler {
         List<GenericStack> content;
         boolean hasMoreContent;
         if (AEConfig.instance().isTooltipShowCellContent()) {
-            content = new ObjectArrayList<>();
             int maxCountShown = AEConfig.instance().getTooltipMaxCellContentShown();
-            for (var key : cellItem.getConfigInventory(stack).keySet()) {
-                content.add(new GenericStack(key, 1));
+            var keys = cellItem.getConfigInventory(stack).keySet();
+            int shown = Math.min(keys.size(), maxCountShown);
+            content = new ObjectArrayList<>(shown);
+            var iterator = keys.iterator();
+            for (int i = 0; i < shown; i++) {
+                content.add(new GenericStack(iterator.next(), 1));
             }
-            hasMoreContent = content.size() > maxCountShown;
-            if (content.size() > maxCountShown) {
-                content = new ObjectArrayList<>(content.subList(0, maxCountShown));
-            }
+            hasMoreContent = keys.size() > shown;
         } else {
             content = Collections.emptyList();
             hasMoreContent = false;

@@ -25,7 +25,9 @@ package ae2.api.stacks;
 
 import ae2.api.storage.AEKeyFilter;
 import ae2.util.ReadableNumberConverter;
+
 import com.google.common.base.Preconditions;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.util.ResourceLocation;
@@ -174,6 +176,6 @@ public abstract class AEKeyType {
     }
 
     public List<String> getTagNames() {
-        return it.unimi.dsi.fastutil.objects.ObjectLists.emptyList();
+        return ObjectLists.emptyList();
     }
 }

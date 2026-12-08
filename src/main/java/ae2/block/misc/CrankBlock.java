@@ -38,6 +38,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 import net.minecraftforge.common.util.FakePlayer;
+import org.jetbrains.annotations.NotNull;
 
 @SuppressWarnings("deprecation")
 public class CrankBlock extends AEBaseTileBlock<TileCrank> {
@@ -72,7 +73,7 @@ public class CrankBlock extends AEBaseTileBlock<TileCrank> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return this.createBlockState(new IProperty<?>[0]);
     }
 
@@ -82,7 +83,7 @@ public class CrankBlock extends AEBaseTileBlock<TileCrank> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         int facingIndex = meta & 7;
         if (facingIndex > 5) {
             facingIndex = 0;
@@ -108,14 +109,14 @@ public class CrankBlock extends AEBaseTileBlock<TileCrank> {
     }
 
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         if (this.getAttachedToPos(state, pos).equals(fromPos) && this.getCrankable(state, world, pos) == null) {
             this.dropCrank(world, pos, state);
         }
     }
 
     @Override
-    public boolean canPlaceBlockAt(World world, BlockPos pos) {
+    public boolean canPlaceBlockAt(@NotNull World world, @NotNull BlockPos pos) {
         for (EnumFacing facing : EnumFacing.VALUES) {
             if (this.canBlockStay(world, pos, this.getDefaultState().withProperty(BlockDirectional.FACING, facing))) {
                 return true;
@@ -125,7 +126,7 @@ public class CrankBlock extends AEBaseTileBlock<TileCrank> {
     }
 
     @Override
-    public boolean canPlaceBlockOnSide(World world, BlockPos pos, EnumFacing side) {
+    public boolean canPlaceBlockOnSide(@NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         return this.canBlockStay(world, pos, this.getDefaultState().withProperty(BlockDirectional.FACING, side));
     }
 
@@ -134,7 +135,7 @@ public class CrankBlock extends AEBaseTileBlock<TileCrank> {
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return switch (state.getValue(BlockDirectional.FACING)) {
             case DOWN -> DOWN_AABB;
             case NORTH -> NORTH_AABB;
@@ -146,7 +147,7 @@ public class CrankBlock extends AEBaseTileBlock<TileCrank> {
     }
 
     @Override
-    public EnumBlockRenderType getRenderType(IBlockState state) {
+    public @NotNull EnumBlockRenderType getRenderType(@NotNull IBlockState state) {
         return EnumBlockRenderType.ENTITYBLOCK_ANIMATED;
     }
 

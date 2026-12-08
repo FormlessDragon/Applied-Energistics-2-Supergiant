@@ -28,11 +28,11 @@ import net.minecraft.util.text.ITextComponent;
 import java.util.List;
 
 public class GuiMolecularAssembler extends AEBaseGui<ContainerMolecularAssembler> {
-    private int lastRepositionedPage = Integer.MIN_VALUE;
     private final PageNavigationButton previousPageButton;
     private final PageNavigationButton nextPageButton;
     private final ToggleButton showInPatternAccessTerminalButton;
     private final PatternModifierPanelWidget patternModifierPanel;
+    private int lastRepositionedPage = Integer.MIN_VALUE;
 
     public GuiMolecularAssembler(ContainerMolecularAssembler container, InventoryPlayer playerInventory, ITextComponent title,
                                  GuiStyle style) {

@@ -1,7 +1,5 @@
 package ae2.integration.modules.theoneprobe;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.integrations.igtooltip.styles.Alignment;
 import ae2.api.integrations.igtooltip.styles.EntityStyle;
 import ae2.api.integrations.igtooltip.styles.IconStyle;
@@ -11,15 +9,33 @@ import ae2.api.integrations.igtooltip.styles.NumberFormat;
 import ae2.api.integrations.igtooltip.styles.ProgressStyle;
 import ae2.api.integrations.theoneprobe.TopBlockContext;
 import ae2.api.integrations.theoneprobe.TopEntityContext;
-import mcjty.theoneprobe.api.*;
+import ae2.util.CollectionLoops;
+import mcjty.theoneprobe.api.ElementAlignment;
+import mcjty.theoneprobe.api.IEntityStyle;
+import mcjty.theoneprobe.api.IIconStyle;
+import mcjty.theoneprobe.api.IItemStyle;
+import mcjty.theoneprobe.api.ILayoutStyle;
+import mcjty.theoneprobe.api.IProbeHitData;
+import mcjty.theoneprobe.api.IProgressStyle;
+import mcjty.theoneprobe.api.ProbeMode;
 import net.minecraft.entity.Entity;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
+import java.util.List;
+
+import static net.minecraft.util.EnumFacing.UP;
+import static net.minecraft.util.math.BlockPos.ORIGIN;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TopTooltipBuilderTest {
     @BeforeAll
@@ -31,16 +47,16 @@ class TopTooltipBuilderTest {
     void nestedLayoutsExposeTheActualChildAndPreserveNativeHitAndMode() {
         var root = new ProbeInfoRecorder();
         var hit = new IProbeHitData() {
-            public net.minecraft.util.math.BlockPos getPos() {
-                return net.minecraft.util.math.BlockPos.ORIGIN;
+            public BlockPos getPos() {
+                return ORIGIN;
             }
 
-            public net.minecraft.util.EnumFacing getSideHit() {
-                return net.minecraft.util.EnumFacing.UP;
+            public EnumFacing getSideHit() {
+                return UP;
             }
 
-            public net.minecraft.util.math.Vec3d getHitVec() {
-                return new net.minecraft.util.math.Vec3d(0.2, 1, 0.7);
+            public Vec3d getHitVec() {
+                return new Vec3d(0.2, 1, 0.7);
             }
 
             public ItemStack getPickBlock() {
@@ -63,7 +79,7 @@ class TopTooltipBuilderTest {
         assertEquals(ProbeMode.EXTENDED, nativeContext.mode());
         var rowNode = root.calls.getFirst().child();
         assertSame(rowNode.info, nativeContext.info());
-        assertEquals(java.util.List.of("text", "text", "vertical"), CollectionLoops.mapImmutable(rowNode.calls, ProbeInfoRecorder.Call::method));
+        assertEquals(List.of("text", "text", "vertical"), CollectionLoops.mapImmutable(rowNode.calls, ProbeInfoRecorder.Call::method));
         assertSame(rowNode.calls.get(2).child().info, column.extension(TopBlockContext.class).orElseThrow().info());
         var style = (ILayoutStyle) root.calls.getFirst().arguments().getFirst();
         assertEquals(3, style.getSpacing());
@@ -128,7 +144,7 @@ class TopTooltipBuilderTest {
         assertEquals(24, ((IEntityStyle) root.calls.getLast().arguments().get(1)).getWidth());
         var texture = new ResourceLocation("addon", "textures/progress.png");
         builder.icon(texture, 4, 5, 6, 7, new IconStyle().width(8).height(9).textureWidth(256).textureHeight(128));
-        assertEquals(java.util.List.of(texture, 4, 5, 6, 7), root.calls.getLast().arguments().subList(0, 5));
+        assertEquals(List.of(texture, 4, 5, 6, 7), root.calls.getLast().arguments().subList(0, 5));
         var icon = (IIconStyle) root.calls.getLast().arguments().get(5);
         assertEquals(8, icon.getWidth());
         assertEquals(9, icon.getHeight());

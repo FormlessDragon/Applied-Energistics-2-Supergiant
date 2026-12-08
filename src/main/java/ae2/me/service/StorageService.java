@@ -58,22 +58,23 @@ public class StorageService implements IStorageService, IGridServiceProvider {
     private final SetMultimap<AEKey, StackWatcher<IStorageWatcherNode>> interests = HashMultimap.create();
     private final InterestManager<StackWatcher<IStorageWatcherNode>> interestManager = new InterestManager<>(this.interests);
     private final NetworkStorage storage;
-
+    private final Reference2ObjectMap<IGridNode, StackWatcher<IStorageWatcherNode>> watchers =
+        new Reference2ObjectOpenHashMap<>();
+    private final ObjectArrayList<StackWatcher<IStorageWatcherNode>> watcherDispatch = new ObjectArrayList<>();
+    private KeyCounter cachedAvailableStacks = KeyCounter.saturating();
+    private KeyCounter cachedAvailableScratch = KeyCounter.saturating();
+    private boolean cachedStacksNeedUpdate = true;
+    private boolean cacheInitialized;
+    private boolean processingMonitorCallback;
+    private boolean rebuildingCache;
     public StorageService(IGrid grid) {
         this.grid = grid;
         this.storage = new NetworkStorage(this::getCachedInventory, this::invalidateCache, this::recordIngredientFlow);
     }
 
-    private KeyCounter cachedAvailableStacks = KeyCounter.saturating();
-    private KeyCounter cachedAvailableScratch = KeyCounter.saturating();
-    private final Reference2ObjectMap<IGridNode, StackWatcher<IStorageWatcherNode>> watchers =
-        new Reference2ObjectOpenHashMap<>();
-
-    private boolean cachedStacksNeedUpdate = true;
-    private boolean cacheInitialized;
-    private final ObjectArrayList<StackWatcher<IStorageWatcherNode>> watcherDispatch = new ObjectArrayList<>();
-    private boolean processingMonitorCallback;
-    private boolean rebuildingCache;
+    private static long sanitizeAmount(long amount) {
+        return Math.max(0, amount);
+    }
 
     @Override
     public void onServerEndTick() {
@@ -81,10 +82,6 @@ public class StorageService implements IStorageService, IGridServiceProvider {
         if (cacheIsObserved && this.cachedStacksNeedUpdate) {
             updateCachedStacks();
         }
-    }
-
-    private static long sanitizeAmount(long amount) {
-        return Math.max(0, amount);
     }
 
     private void updateCachedStacks() {

@@ -16,8 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
-import java.lang.management.ManagementFactory;
 import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,27 +29,25 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Opt-in real snapshot regression and warmed worker timing; no file or verification work inside the timer. */
+/**
+ * Opt-in real snapshot regression and warmed worker timing; no file or verification work inside the timer.
+ */
 @EnabledIfEnvironmentVariable(named = "AE2_SNAPSHOT_INPUT", matches = ".+")
 @Timeout(value = 10, unit = TimeUnit.MINUTES)
 class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
     private static final GarbageCollectorMXBean[] COLLECTORS = ManagementFactory.getGarbageCollectorMXBeans()
-        .toArray(GarbageCollectorMXBean[]::new);
-
-    private record Timing(long activeNanos, long cpuNanos, long loadedClasses, long gcCount, long gcMillis) { }
-
-    private record Run(CraftingPlan plan, CraftingCalculation calculation, long activeNanos, long cpuNanos,
-                       long loadedClasses, long gcCount, long gcMillis) {
-        Timing timing() { return new Timing(activeNanos, cpuNanos, loadedClasses, gcCount, gcMillis); }
-    }
-
-    private record Fixture(CraftingTestNetwork network, Cache<Object, Object> memo) { }
+                                                                                .toArray(GarbageCollectorMXBean[]::new);
 
     private static AEKey2LongMap amountsOf(KeyCounter counter) {
         var result = new AEKey2LongMap.OpenHashMap(counter.size());
-        counter.forEach((key, amount) -> { if (amount != 0) result.put(key, amount); });
+        counter.forEach((key, amount) -> {
+            if (amount != 0) result.put(key, amount);
+        });
         return result;
     }
 
@@ -65,7 +63,9 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
     private static void appendMaterials(StringBuilder text, String name, KeyCounter counter) {
         text.append(name).append('\n');
         var rows = new ObjectArrayList<String>(counter.size());
-        counter.forEach((key, amount) -> { if (amount != 0) rows.add(key + ":" + amount + "\n"); });
+        counter.forEach((key, amount) -> {
+            if (amount != 0) rows.add(key + ":" + amount + "\n");
+        });
         rows.sort(String::compareTo);
         Object[] elements = rows.elements();
         for (int i = 0, size = rows.size(); i < size; i++) text.append((String) elements[i]);
@@ -75,14 +75,14 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
         var text = new StringBuilder();
         Object[] elements = patterns.elements();
         for (int i = 0, size = patterns.size(); i < size; i++) {
-            long times = plan.patternTimes().getLong((IPatternDetails) elements[i]);
+            long times = plan.patternTimes().getLong(elements[i]);
             if (times != 0) text.append('p').append(i).append(':').append(times).append('\n');
         }
         appendMaterials(text, "usedItems", plan.usedItems());
         appendMaterials(text, "missingItems", plan.missingItems());
         appendMaterials(text, "emittedItems", plan.emittedItems());
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-            .digest(text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                                                     .digest(text.toString().getBytes(UTF_8)));
     }
 
     private static Fixture freshFixture(CraftingTestNetwork original, ObjectArrayList<IPatternDetails> patterns,
@@ -109,7 +109,7 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
     }
 
     private static Run calculate(Fixture fixture, AEKey root, long amount, ExecutorService worker,
-                                  ThreadMXBean cpu) throws Exception {
+                                 ThreadMXBean cpu) throws Exception {
         // Constructor snapshots inventory on the driving thread, just as the service does, before worker calculation.
         var calculation = fixture.network().calculation(root, amount, CraftingPerformanceListener.NOOP, fixture.memo());
         var paused = CraftingCalculation.class.getDeclaredField("workerPausedNanos");
@@ -135,7 +135,8 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
         Object[] elements = runs.elements();
         for (int i = 0; i < count; i++) {
             var run = (Timing) elements[i];
-            wall[i] = run.activeNanos(); cpu[i] = run.cpuNanos();
+            wall[i] = run.activeNanos();
+            cpu[i] = run.cpuNanos();
             var row = new JsonObject();
             row.addProperty("activeMillis", wall[i] / 1e6);
             row.addProperty("threadCpuMillis", cpu[i] / 1e6);
@@ -144,7 +145,8 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
             row.addProperty("gcMillis", run.gcMillis());
             rows.add(row);
         }
-        Arrays.sort(wall); Arrays.sort(cpu);
+        Arrays.sort(wall);
+        Arrays.sort(cpu);
         var result = new JsonObject();
         result.addProperty("warmups", warmups);
         result.addProperty("sampleCount", count);
@@ -162,13 +164,14 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
     void warmedSnapshotRemainsExactWithAndWithoutPlannerCaches() throws Exception {
         memo(10_000);
         byte[] bytes = Files.readAllBytes(Path.of(System.getenv("AE2_SNAPSHOT_INPUT")));
-        var dataset = new JsonParser().parse(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+        var dataset = new JsonParser().parse(new String(bytes, UTF_8)).getAsJsonObject();
         var fixtureReader = new CraftingSnapshotDatasetTest();
         var original = fixtureReader.loadFixture(dataset);
         var patterns = fixtureReader.patternsByIndex();
         var rows = dataset.getAsJsonArray("patterns");
         var priorities = new int[patterns.size()];
-        for (int i = 0, size = priorities.length; i < size; i++) priorities[i] = rows.get(i).getAsJsonObject().get("priority").getAsInt();
+        for (int i = 0, size = priorities.length; i < size; i++)
+            priorities[i] = rows.get(i).getAsJsonObject().get("priority").getAsInt();
         var root = fixtureReader.keyFor(dataset.getAsJsonObject("root"));
         long amount = dataset.getAsJsonObject("root").get("count").getAsLong();
         var cpu = ManagementFactory.getThreadMXBean();
@@ -254,7 +257,22 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
         var certificatePath = Path.of(System.getenv().getOrDefault("AE2_SNAPSHOT_WARMED_CERTIFICATE",
             "build/tmp/crafting-tds-final/certificates.json"));
         Files.createDirectories(certificatePath.toAbsolutePath().getParent());
-        try (var writer = Files.newBufferedWriter(certificatePath)) { gson.toJson(certificates, writer); }
+        try (var writer = Files.newBufferedWriter(certificatePath)) {
+            gson.toJson(certificates, writer);
+        }
         System.out.println("TDS warmed report: " + output.toAbsolutePath());
+    }
+
+    private record Timing(long activeNanos, long cpuNanos, long loadedClasses, long gcCount, long gcMillis) {
+    }
+
+    private record Run(CraftingPlan plan, CraftingCalculation calculation, long activeNanos, long cpuNanos,
+                       long loadedClasses, long gcCount, long gcMillis) {
+        Timing timing() {
+            return new Timing(activeNanos, cpuNanos, loadedClasses, gcCount, gcMillis);
+        }
+    }
+
+    private record Fixture(CraftingTestNetwork network, Cache<Object, Object> memo) {
     }
 }

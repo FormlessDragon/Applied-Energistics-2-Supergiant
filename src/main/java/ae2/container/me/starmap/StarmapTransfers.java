@@ -23,7 +23,9 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
-/** Server-thread transactions for physical copies held by the network, providers and the player. */
+/**
+ * Server-thread transactions for physical copies held by the network, providers and the player.
+ */
 final class StarmapTransfers {
     private final AEBaseContainer menu;
     private final PlayerInternalInventory backpack;
@@ -33,13 +35,57 @@ final class StarmapTransfers {
         this.backpack = new PlayerInternalInventory(menu.getPlayerInventory());
     }
 
-    record Result(int changed, int skipped, String reason, List<String> retained) {
-        static Result failed(String reason) {
-            return new Result(0, 0, reason, ObjectLists.emptyList());
-        }
+    private static AEItemKey blankKey() {
+        return AEItemKey.of(AEItems.BLANK_PATTERN.stack());
+    }
 
-        static Result delivered(int count) {
-            return new Result(count, 0, "", ObjectLists.emptyList());
+    private static ItemStack withCount(ItemStack input, int count) {
+        ItemStack stack = input.copy();
+        stack.setCount(count);
+        return stack;
+    }
+
+    @SuppressWarnings("SameParameterValue")
+    static int extractSlot(InternalInventory inv, int slot, AEItemKey key, InternalInventory backpack) {
+        return extractSlot(inv, slot, key, backpack, false);
+    }
+
+    private static int extractSlot(InternalInventory inv, int slot, AEItemKey key, InternalInventory backpack, boolean clear) {
+        var original = inv.getStackInSlot(slot).copy();
+        if (!key.matches(original)) return 0;
+        var offered = inv.extractItem(slot, original.getCount(), true);
+        if (!key.matches(offered)) return 0;
+        int capacity = offered.getCount() - backpack.simulateAdd(clear ? AEItems.BLANK_PATTERN.stack(offered.getCount()) : offered).getCount();
+        if (capacity <= 0) return 0;
+
+        ItemStack extracted;
+        try {
+            extracted = inv.extractItem(slot, capacity, false);
+        } catch (RuntimeException e) {
+            AELog.warn(e, "Starmap extraction failed in slot %d", slot);
+            restoreSlot(inv, slot, original);
+            return 0;
+        }
+        if (!key.matches(extracted)) {
+            restoreSlot(inv, slot, original);
+            return 0;
+        }
+        int total = extracted.getCount();
+        var excess = backpack.addItems(clear ? AEItems.BLANK_PATTERN.stack(total) : extracted);
+        if (!excess.isEmpty()) {
+            inv.setItemDirect(slot, key.toStack(inv.getStackInSlot(slot).getCount() + excess.getCount()));
+        }
+        return total - excess.getCount();
+    }
+
+    private static void restoreSlot(InternalInventory inventory, int slot, ItemStack original) {
+        if (ItemStack.areItemStacksEqual(original, inventory.getStackInSlot(slot))) return;
+        try {
+            inventory.setItemDirect(slot, original);
+        } catch (RuntimeException e) {
+            // Inventory notifications may throw after the restored stack is already in the slot.
+            if (!ItemStack.areItemStacksEqual(original, inventory.getStackInSlot(slot))) throw e;
+            AELog.warn(e, "Starmap rollback notification failed in slot %d", slot);
         }
     }
 
@@ -48,7 +94,8 @@ final class StarmapTransfers {
     }
 
     @Nullable PatternContainer automaticTarget(IGrid grid, ItemStack encoded, IPatternDetails details) {
-        if (details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(details.getDefinition())) return null;
+        if (details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(details.getDefinition()))
+            return null;
         var available = StarmapTargets.available(grid, menu.getPlayer(), encoded, details);
         return available.hasNext() ? available.next() : null;
     }
@@ -151,16 +198,6 @@ final class StarmapTransfers {
         }
     }
 
-    private static AEItemKey blankKey() {
-        return AEItemKey.of(AEItems.BLANK_PATTERN.stack());
-    }
-
-    private static ItemStack withCount(ItemStack input, int count) {
-        ItemStack stack = input.copy();
-        stack.setCount(count);
-        return stack;
-    }
-
     Result extract(IGrid grid, AEItemKey original) {
         return extract(grid, original, grid.getService(StarmapGrid.class).sources(original), false);
     }
@@ -175,7 +212,7 @@ final class StarmapTransfers {
             var target = source.target();
             if (target != null && source.writable() && target.getGrid() == grid) {
                 var inv = target.getTerminalPatternInventory();
-                for (var slots = source.slots().iterator(); slots.hasNext();) {
+                for (var slots = source.slots().iterator(); slots.hasNext(); ) {
                     int slot = slots.nextInt();
                     if (target.isReadOnly() || target.getGrid() != grid || slot >= inv.size()) break;
                     moved += extractSlot(inv, slot, original, backpack, clear);
@@ -190,39 +227,6 @@ final class StarmapTransfers {
         }
         if (delivered > 0 && !clear) syncPlayer();
         return new Result(delivered, skipped, "", retained);
-    }
-
-    @SuppressWarnings("SameParameterValue")
-    static int extractSlot(InternalInventory inv, int slot, AEItemKey key, InternalInventory backpack) {
-        return extractSlot(inv, slot, key, backpack, false);
-    }
-
-    private static int extractSlot(InternalInventory inv, int slot, AEItemKey key, InternalInventory backpack, boolean clear) {
-        var original = inv.getStackInSlot(slot).copy();
-        if (!key.matches(original)) return 0;
-        var offered = inv.extractItem(slot, original.getCount(), true);
-        if (!key.matches(offered)) return 0;
-        int capacity = offered.getCount() - backpack.simulateAdd(clear ? AEItems.BLANK_PATTERN.stack(offered.getCount()) : offered).getCount();
-        if (capacity <= 0) return 0;
-
-        ItemStack extracted;
-        try {
-            extracted = inv.extractItem(slot, capacity, false);
-        } catch (RuntimeException e) {
-            AELog.warn(e, "Starmap extraction failed in slot %d", slot);
-            restoreSlot(inv, slot, original);
-            return 0;
-        }
-        if (!key.matches(extracted)) {
-            restoreSlot(inv, slot, original);
-            return 0;
-        }
-        int total = extracted.getCount();
-        var excess = backpack.addItems(clear ? AEItems.BLANK_PATTERN.stack(total) : extracted);
-        if (!excess.isEmpty()) {
-            inv.setItemDirect(slot, key.toStack(inv.getStackInSlot(slot).getCount() + excess.getCount()));
-        }
-        return total - excess.getCount();
     }
 
     Result replace(IGrid grid, AEItemKey original, ItemStack encoded, IPatternDetails details) {
@@ -246,7 +250,7 @@ final class StarmapTransfers {
             if (target.getGrid() != grid) return Result.failed("stale");
             if (!encoder.accepts(target, details)) return Result.failed("incompatible");
             var inventory = target.getTerminalPatternInventory();
-            for (var slots = source.slots().iterator(); slots.hasNext();) {
+            for (var slots = source.slots().iterator(); slots.hasNext(); ) {
                 int slot = slots.nextInt();
                 var previous = inventory.getStackInSlot(slot);
                 if (!original.matches(previous)) return Result.failed("stale");
@@ -271,6 +275,21 @@ final class StarmapTransfers {
         return new Result(delivered, skipped, "", ObjectLists.emptyList());
     }
 
+    void syncPlayer() {
+        menu.getPlayerInventory().markDirty();
+        if (menu.getPlayer() instanceof EntityPlayerMP player) menu.syncInventoryActionState(player);
+    }
+
+    record Result(int changed, int skipped, String reason, List<String> retained) {
+        static Result failed(String reason) {
+            return new Result(0, 0, reason, ObjectLists.emptyList());
+        }
+
+        static Result delivered(int count) {
+            return new Result(count, 0, "", ObjectLists.emptyList());
+        }
+    }
+
     private record Replacement(PatternContainer provider, InternalInventory inventory, int slot, ItemStack original,
                                ItemStack updated) {
         boolean apply(IGrid grid) {
@@ -291,21 +310,5 @@ final class StarmapTransfers {
         void restore() {
             restoreSlot(inventory, slot, original);
         }
-    }
-
-    private static void restoreSlot(InternalInventory inventory, int slot, ItemStack original) {
-        if (ItemStack.areItemStacksEqual(original, inventory.getStackInSlot(slot))) return;
-        try {
-            inventory.setItemDirect(slot, original);
-        } catch (RuntimeException e) {
-            // Inventory notifications may throw after the restored stack is already in the slot.
-            if (!ItemStack.areItemStacksEqual(original, inventory.getStackInSlot(slot))) throw e;
-            AELog.warn(e, "Starmap rollback notification failed in slot %d", slot);
-        }
-    }
-
-    void syncPlayer() {
-        menu.getPlayerInventory().markDirty();
-        if (menu.getPlayer() instanceof EntityPlayerMP player) menu.syncInventoryActionState(player);
     }
 }

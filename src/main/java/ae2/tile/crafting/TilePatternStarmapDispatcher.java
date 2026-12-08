@@ -47,10 +47,14 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
                                                           .registerSetting(Settings.SORT_BY, SortOrder.NAME)
                                                           .registerSetting(Settings.SORT_DIRECTION, SortDir.ASCENDING)
                                                           .registerSetting(Settings.VIEW_MODE, ViewItems.ALL).build();
+    private final Object2ObjectOpenHashMap<AEItemKey, NBTTagCompound> draftRows = new Object2ObjectOpenHashMap<>();
     private UUID identity = UUID.randomUUID();
     private long draftVersion = ThreadLocalRandom.current().nextLong();
-    private final Object2ObjectOpenHashMap<AEItemKey, NBTTagCompound> draftRows = new Object2ObjectOpenHashMap<>();
     private int nextDraftId;
+
+    public TilePatternStarmapDispatcher() {
+        getMainNode().setFlags(GridFlags.REQUIRE_CHANNEL).setIdlePowerUsage(0);
+    }
 
     public @Nullable NBTTagCompound draftRow(AEItemKey key) {
         var row = draftRows.get(key);
@@ -62,10 +66,6 @@ public final class TilePatternStarmapDispatcher extends AENetworkedTile implemen
             draftRows.put(key, row);
         }
         return row;
-    }
-
-    public TilePatternStarmapDispatcher() {
-        getMainNode().setFlags(GridFlags.REQUIRE_CHANNEL).setIdlePowerUsage(0);
     }
 
     @Override

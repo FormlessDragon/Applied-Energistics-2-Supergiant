@@ -29,6 +29,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class InterfaceBlock extends AEBaseTileBlock<TileInterface> {
 
@@ -58,7 +59,7 @@ public class InterfaceBlock extends AEBaseTileBlock<TileInterface> {
 
     @SuppressWarnings("deprecation")
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         super.neighborChanged(state, world, pos, blockIn, fromPos);
         if (world.isRemote) {
             return;

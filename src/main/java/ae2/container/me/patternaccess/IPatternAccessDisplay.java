@@ -56,7 +56,7 @@ public interface IPatternAccessDisplay {
      * Implementations must validate the new name and provider permissions before mutating the provider.
      *
      * @param inventoryId provider inventory id selected by the client
-     * @param name requested provider display name
+     * @param name        requested provider display name
      */
     void renamePatternProvider(long inventoryId, String name);
 
@@ -67,7 +67,7 @@ public interface IPatternAccessDisplay {
      * providers.
      *
      * @param inventoryIds provider inventory ids that identify the group
-     * @param name requested group display name
+     * @param name         requested group display name
      */
     void renamePatternGroup(long[] inventoryIds, String name);
 }

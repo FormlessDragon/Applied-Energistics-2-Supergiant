@@ -30,6 +30,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
+import org.jetbrains.annotations.NotNull;
 
 public class CrystalResonanceGeneratorBlock extends AEBaseTileBlock<TileCrystalResonanceGenerator> {
     private static final AxisAlignedBB DOWN_AABB = createAabb(EnumFacing.DOWN);
@@ -106,7 +107,7 @@ public class CrystalResonanceGeneratorBlock extends AEBaseTileBlock<TileCrystalR
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         int facingIndex = meta & 7;
         if (facingIndex > 5) {
             facingIndex = 0;
@@ -115,7 +116,7 @@ public class CrystalResonanceGeneratorBlock extends AEBaseTileBlock<TileCrystalR
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return switch (this.getOrientation(state).getSide(RelativeSide.FRONT)) {
             case DOWN -> DOWN_AABB;
             case NORTH -> NORTH_AABB;

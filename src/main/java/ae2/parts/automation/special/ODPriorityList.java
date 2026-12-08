@@ -48,6 +48,7 @@ final class ODPriorityList implements IPartitionList {
     public Iterable<AEKey> getItems() {
         return List.of();
     }
+
     private boolean evaluate(AEKey input) {
         boolean hasWhite = !this.whiteExpression.isEmpty();
         boolean hasBlack = !this.blackExpression.isEmpty();

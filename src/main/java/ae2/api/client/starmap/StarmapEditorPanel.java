@@ -20,26 +20,11 @@ import java.util.List;
  */
 @SideOnly(Side.CLIENT)
 public interface StarmapEditorPanel {
-    /**
-     * The current local editing session. Read this context during a callback so a subsequent network update or
-     * a change to the active node is reflected in the next render and input event.
-     */
-    interface Context {
-        StarmapPatternForm form();
-
-        boolean readOnly();
-
-        /** Replaces the working form for this type. The host ignores changes in a read-only session. */
-        void setForm(StarmapPatternForm form);
-
-        int width();
-
-        int height();
-    }
-
     void draw(Context context, int mouseX, int mouseY, float partialTicks);
 
-    /** Return true to consume the event. */
+    /**
+     * Return true to consume the event.
+     */
     default boolean mouseClicked(Context context, int x, int y, int button) {
         return false;
     }
@@ -57,12 +42,16 @@ public interface StarmapEditorPanel {
         return false;
     }
 
-    /** Return true while a text input has focus so ingredient lookup shortcuts do not intercept typing. */
+    /**
+     * Return true while a text input has focus so ingredient lookup shortcuts do not intercept typing.
+     */
     default boolean typing(Context context) {
         return false;
     }
 
-    /** Release any focused text field when the host moves focus away or replaces this panel. */
+    /**
+     * Release any focused text field when the host moves focus away or replaces this panel.
+     */
     default void blurText(Context context) {
     }
 
@@ -70,23 +59,50 @@ public interface StarmapEditorPanel {
         return false;
     }
 
-    /** Localized tooltip lines for the host's standard game tooltip renderer. */
+    /**
+     * Localized tooltip lines for the host's standard game tooltip renderer.
+     */
     default List<String> tooltip(Context context, int x, int y) {
         return ObjectLists.emptyList();
     }
 
-    /** Ingredient under the cursor for recipe and usage lookup. */
+    /**
+     * Ingredient under the cursor for recipe and usage lookup.
+     */
     default @Nullable GenericStack ingredientAt(Context context, int x, int y) {
         return null;
     }
 
-    /** Local slot rectangles that can accept the given virtual ingredient. */
+    /**
+     * Local slot rectangles that can accept the given virtual ingredient.
+     */
     default List<Rectangle> ghostAreas(Context context, GenericStack ingredient) {
         return ObjectLists.emptyList();
     }
 
-    /** Update the virtual slot's working form. Return true if the ingredient was accepted. */
+    /**
+     * Update the virtual slot's working form. Return true if the ingredient was accepted.
+     */
     default boolean placeGhost(Context context, int x, int y, GenericStack ingredient) {
         return false;
+    }
+
+    /**
+     * The current local editing session. Read this context during a callback so a subsequent network update or
+     * a change to the active node is reflected in the next render and input event.
+     */
+    interface Context {
+        StarmapPatternForm form();
+
+        boolean readOnly();
+
+        /**
+         * Replaces the working form for this type. The host ignores changes in a read-only session.
+         */
+        void setForm(StarmapPatternForm form);
+
+        int width();
+
+        int height();
     }
 }

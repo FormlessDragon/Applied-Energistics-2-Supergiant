@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
+import java.util.Objects;
 import java.util.OptionalLong;
 
 public class GuiNumberEntryButtonSettings extends AEBaseGui<AEBaseContainer> {
@@ -47,7 +48,7 @@ public class GuiNumberEntryButtonSettings extends AEBaseGui<AEBaseContainer> {
         this.decimalFormat = new DecimalFormat("#.######", new DecimalFormatSymbols());
         this.decimalFormat.setParseBigDecimal(true);
         this.decimalFormat.setNegativePrefix("-");
-        this.previewField = new AETextField(getStyle(), Minecraft.getMinecraft().fontRenderer, 0, 0, 0, 12);
+        this.previewField = new AETextField(Objects.requireNonNull(getStyle(), "Number entry settings require a GUI style"), Minecraft.getMinecraft().fontRenderer, 0, 0, 0, 12);
         this.previewField.setEnableBackgroundDrawing(false);
         this.previewField.setMaxStringLength(64);
         this.previewField.setEnabled(false);

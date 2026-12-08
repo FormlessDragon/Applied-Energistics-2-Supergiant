@@ -50,6 +50,7 @@ import net.minecraft.util.text.Style;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextFormatting;
 import org.jetbrains.annotations.NotNull;
+
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
@@ -124,13 +125,12 @@ public class GuiAdvancedMemoryCard extends AEBaseGui<ContainerAdvancedMemoryCard
     private final TypeSelector typeSelector = new TypeSelector();
     private final List<ResourceLocation> manageableTunnelTypes;
     private final Map<ResourceLocation, ItemStack> typeStacks;
-
+    private final Set<ResourceLocation> selectedTunnelTypes = new ObjectLinkedOpenHashSet<>();
     private int selectedEntryId = -1;
     private AdvancedMemoryCardP2PIdentity selectedIdentity;
     private boolean initialFocusApplied;
     private int rows = DEFAULT_ROWS;
     private AdvancedMemoryCardAction.Mode mode = AdvancedMemoryCardAction.Mode.BIND_OUTPUT;
-    private final Set<ResourceLocation> selectedTunnelTypes = new ObjectLinkedOpenHashSet<>();
     private AdvancedMemoryCardStatusFilter statusFilter = AdvancedMemoryCardStatusFilter.ANY;
     private AdvancedMemoryCardP2PSnapshot cachedFilteredSnapshot;
     private AdvancedMemoryCardStatusFilter cachedStatusFilter = AdvancedMemoryCardStatusFilter.ANY;
@@ -955,6 +955,20 @@ public class GuiAdvancedMemoryCard extends AEBaseGui<ContainerAdvancedMemoryCard
             this.activeRenameField);
     }
 
+    private AdvancedMemoryCardP2PEntry hoveredEntryById(int entryId) {
+        for (var entry : this.container.getSnapshot().entries()) {
+            if (entry.entryId() == entryId) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    private enum SelectorMode {
+        FILTER,
+        ENTRY_TYPE_CHANGE
+    }
+
     @FunctionalInterface
     private interface ToolbarAction {
         void handle(boolean backwards, int mouseX, int mouseY);
@@ -968,7 +982,7 @@ public class GuiAdvancedMemoryCard extends AEBaseGui<ContainerAdvancedMemoryCard
         }
 
         @Override
-        public boolean mousePressed(Minecraft minecraft, int mouseX, int mouseY) {
+        public boolean mousePressed(@NotNull Minecraft minecraft, int mouseX, int mouseY) {
             boolean pressed = super.mousePressed(minecraft, mouseX, mouseY);
             if (pressed && Minecraft.getMinecraft().currentScreen instanceof AEBaseGui<?> gui
                 && gui.isHandlingRightClick()) {
@@ -998,20 +1012,6 @@ public class GuiAdvancedMemoryCard extends AEBaseGui<ContainerAdvancedMemoryCard
         protected Icon getIcon() {
             return modeIcon();
         }
-    }
-
-    private AdvancedMemoryCardP2PEntry hoveredEntryById(int entryId) {
-        for (var entry : this.container.getSnapshot().entries()) {
-            if (entry.entryId() == entryId) {
-                return entry;
-            }
-        }
-        return null;
-    }
-
-    private enum SelectorMode {
-        FILTER,
-        ENTRY_TYPE_CHANGE
     }
 
     private class TypeSelector {
@@ -1224,7 +1224,7 @@ public class GuiAdvancedMemoryCard extends AEBaseGui<ContainerAdvancedMemoryCard
         }
 
         @Override
-        public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+        public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
             super.drawButton(minecraft, mouseX, mouseY, partialTicks);
 
             ResourceLocation p2pType = this.p2pTypeSupplier.get();
@@ -1238,7 +1238,7 @@ public class GuiAdvancedMemoryCard extends AEBaseGui<ContainerAdvancedMemoryCard
         }
 
         @Override
-        public boolean mousePressed(Minecraft minecraft, int mouseX, int mouseY) {
+        public boolean mousePressed(@NotNull Minecraft minecraft, int mouseX, int mouseY) {
             boolean pressed = super.mousePressed(minecraft, mouseX, mouseY);
             if (pressed) {
                 var screen = Minecraft.getMinecraft().currentScreen;

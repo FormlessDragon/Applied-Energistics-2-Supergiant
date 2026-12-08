@@ -27,6 +27,7 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -42,8 +43,8 @@ public class AEBaseBlockItem extends ItemBlock {
 
     @Override
     @SideOnly(Side.CLIENT)
-    public final void addInformation(ItemStack itemStack, @Nullable World worldIn,
-                                     List<String> toolTip, ITooltipFlag advancedTooltips) {
+    public final void addInformation(@NotNull ItemStack itemStack, @Nullable World worldIn,
+                                     @NotNull List<String> toolTip, @NotNull ITooltipFlag advancedTooltips) {
         this.addCheckedInformation(itemStack, worldIn, toolTip, advancedTooltips);
     }
 
@@ -54,19 +55,19 @@ public class AEBaseBlockItem extends ItemBlock {
     }
 
     @Override
-    public boolean isBookEnchantable(ItemStack itemstack1, ItemStack itemstack2) {
+    public boolean isBookEnchantable(@NotNull ItemStack itemstack1, @NotNull ItemStack itemstack2) {
         return false;
     }
 
     @Override
-    public void getSubItems(CreativeTabs tab, NonNullList<ItemStack> items) {
+    public void getSubItems(@NotNull CreativeTabs tab, @NotNull NonNullList<ItemStack> items) {
         if (this.isInCreativeTab(tab)) {
             this.blockType.getSubBlocks(tab, items);
         }
     }
 
     @Override
-    public String getTranslationKey(ItemStack is) {
+    public @NotNull String getTranslationKey(@NotNull ItemStack is) {
         return this.blockType.getTranslationKey();
     }
 

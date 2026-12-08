@@ -23,6 +23,7 @@ import net.minecraftforge.fluids.capability.IFluidTankProperties;
 import net.minecraftforge.items.IItemHandler;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.util.Set;
 
 /**
@@ -41,17 +42,17 @@ public abstract class ExternalStorageFacade implements MEStorage {
         this.externalMonitor = handler instanceof ExternalStorageMonitor monitor ? monitor : null;
     }
 
-    final boolean hasSameView(ExternalStorageFacade other) {
-        return getClass() == other.getClass() && this.handlerIdentity == other.handlerIdentity
-            && this.extractableOnly == other.extractableOnly;
-    }
-
     public static ExternalStorageFacade of(IFluidHandler handler) {
         return new FluidHandlerFacade(handler);
     }
 
     public static ExternalStorageFacade of(IItemHandler handler) {
         return new ItemHandlerFacade(handler);
+    }
+
+    final boolean hasSameView(ExternalStorageFacade other) {
+        return getClass() == other.getClass() && this.handlerIdentity == other.handlerIdentity
+            && this.extractableOnly == other.extractableOnly;
     }
 
     public void setChangeListener(@Nullable Runnable listener) {
@@ -121,11 +122,6 @@ public abstract class ExternalStorageFacade implements MEStorage {
             this.handler = handler;
         }
 
-        @Override
-        boolean acceptsMonitorKey(AEKey what) {
-            return what != null;
-        }
-
         /**
          * Extracts as much as possible from a single slot of an item handler, ignoring the usual max stack size
          * restriction.
@@ -187,6 +183,11 @@ public abstract class ExternalStorageFacade implements MEStorage {
             } else {
                 return extracted;
             }
+        }
+
+        @Override
+        boolean acceptsMonitorKey(AEKey what) {
+            return what != null;
         }
 
         @Override

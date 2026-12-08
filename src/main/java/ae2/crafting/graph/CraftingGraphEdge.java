@@ -21,13 +21,6 @@ public final class CraftingGraphEdge {
     private long reserveDemand;
     private CraftingGraphNode owner;
 
-    void attachTo(CraftingGraphNode node) {
-        owner = node;
-        if (cycleCut || seedRequired != 0 || seedAllocated != 0 || seedMissing != 0 || reserveDemand != 0) owner.markEdgePlanning();
-    }
-
-    private void changedPlanning() { if (owner != null) owner.markEdgePlanning(); }
-
     public CraftingGraphEdge(AEKey inputKey, long amountPerCraft,
                              @Nullable CraftingGraphNode producer, boolean pseudoLane) {
         this.inputKey = inputKey;
@@ -35,6 +28,16 @@ public final class CraftingGraphEdge {
         this.nativeAmountPerCraft = amountPerCraft;
         this.producer = producer;
         this.pseudoLane = pseudoLane;
+    }
+
+    void attachTo(CraftingGraphNode node) {
+        owner = node;
+        if (cycleCut || seedRequired != 0 || seedAllocated != 0 || seedMissing != 0 || reserveDemand != 0)
+            owner.markEdgePlanning();
+    }
+
+    private void changedPlanning() {
+        if (owner != null) owner.markEdgePlanning();
     }
 
     public AEKey inputKey() {
@@ -46,12 +49,16 @@ public final class CraftingGraphEdge {
     }
 
     public void setReturnedPerCraft(long amount) {
-        this.returnedPerCraft = Math.min(nativeAmountPerCraft, Math.max(0, amount));
+        this.returnedPerCraft = Math.clamp(amount, 0, nativeAmountPerCraft);
     }
 
-    public void setNativeAmountPerCraft(long amount) { this.nativeAmountPerCraft = amount; }
+    public void setNativeAmountPerCraft(long amount) {
+        this.nativeAmountPerCraft = amount;
+    }
 
-    public void setExtractionUnit(long amount) { this.extractionUnit = amount; }
+    public void setExtractionUnit(long amount) {
+        this.extractionUnit = amount;
+    }
 
     public long reusedForCrafts(long crafts) {
         if (crafts <= 1 || returnedPerCraft == 0) return 0;

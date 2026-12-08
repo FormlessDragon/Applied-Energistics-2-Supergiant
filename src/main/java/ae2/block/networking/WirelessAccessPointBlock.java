@@ -37,6 +37,7 @@ import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Locale;
 
@@ -68,7 +69,7 @@ public class WirelessAccessPointBlock extends AEBaseTileBlock<TileWirelessAccess
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(STATE);
     }
 
@@ -108,7 +109,7 @@ public class WirelessAccessPointBlock extends AEBaseTileBlock<TileWirelessAccess
 
     @Override
     @SuppressWarnings("deprecation")
-    public IBlockState getActualState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getActualState(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         TileWirelessAccessPoint tile = this.getTileEntity(world, pos);
         if (tile == null) {
             return super.getActualState(state, world, pos).withProperty(STATE, State.OFF);
@@ -130,12 +131,12 @@ public class WirelessAccessPointBlock extends AEBaseTileBlock<TileWirelessAccess
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return super.getStateFromMeta(meta).withProperty(STATE, State.OFF);
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return switch (this.getOrientationStrategy().getFacing(state)) {
             case DOWN -> DOWN_AABB;
             case EAST -> EAST_AABB;
@@ -147,11 +148,11 @@ public class WirelessAccessPointBlock extends AEBaseTileBlock<TileWirelessAccess
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT;
     }
 
@@ -167,7 +168,7 @@ public class WirelessAccessPointBlock extends AEBaseTileBlock<TileWirelessAccess
 
     @Override
     @SuppressWarnings("deprecation")
-    public BlockFaceShape getBlockFaceShape(IBlockAccess worldIn, IBlockState state, BlockPos pos, EnumFacing face) {
+    public @NotNull BlockFaceShape getBlockFaceShape(@NotNull IBlockAccess worldIn, @NotNull IBlockState state, @NotNull BlockPos pos, @NotNull EnumFacing face) {
         return BlockFaceShape.UNDEFINED;
     }
 
@@ -177,7 +178,7 @@ public class WirelessAccessPointBlock extends AEBaseTileBlock<TileWirelessAccess
         HAS_CHANNEL;
 
         @Override
-        public String getName() {
+        public @NotNull String getName() {
             return this.name().toLowerCase(Locale.ROOT);
         }
     }

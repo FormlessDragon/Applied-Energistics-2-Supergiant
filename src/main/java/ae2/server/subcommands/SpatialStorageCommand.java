@@ -25,6 +25,7 @@ import net.minecraft.util.text.ITextComponent;
 import net.minecraft.world.Teleporter;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
+import org.jetbrains.annotations.NotNull;
 
 import java.time.Instant;
 import java.util.Collections;
@@ -310,13 +311,13 @@ public class SpatialStorageCommand implements ISubCommand {
         }
 
         @Override
-        public boolean placeInExistingPortal(Entity entity, float rotationYaw) {
+        public boolean placeInExistingPortal(@NotNull Entity entity, float rotationYaw) {
             this.placeInPortal(entity, rotationYaw);
             return true;
         }
 
         @Override
-        public boolean makePortal(Entity entity) {
+        public boolean makePortal(@NotNull Entity entity) {
             return true;
         }
 

@@ -41,7 +41,7 @@ public final class BeamFormerRenderer {
         float[][] cache = new float[colors.length][];
         for (int i = 0; i < colors.length; i++) {
             GlowColor color = colors[i];
-            cache[i] = new float[] { color.red(), color.green(), color.blue() };
+            cache[i] = new float[]{color.red(), color.green(), color.blue()};
         }
         return cache;
     }

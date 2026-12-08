@@ -27,6 +27,7 @@ import net.minecraft.item.Item;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -128,7 +129,7 @@ public class ContainerAdvancedMemoryCard extends AEBaseContainer {
     }
 
     @Override
-    public void addListener(IContainerListener listener) {
+    public void addListener(@NotNull IContainerListener listener) {
         super.addListener(listener);
         if (isServerSide() && listener instanceof EntityPlayerMP) {
             sendSnapshot();
@@ -376,7 +377,7 @@ public class ContainerAdvancedMemoryCard extends AEBaseContainer {
             !node.meetsChannelRequirements(),
             tunnel.getFrequency() == 0,
             node.getLevel().provider.getDimension(),
-            tunnel.getHost().getLocation().getPos(),
+            tunnel.getHost().getLocation().pos(),
             tunnel.getSide());
     }
 
@@ -406,8 +407,8 @@ public class ContainerAdvancedMemoryCard extends AEBaseContainer {
         return registryName != null
             && registryName.equals(entry.tunnelType())
             && tunnel.getSide() == entry.side()
-            && host.getLocation().getPos().equals(entry.pos())
-            && host.getLocation().getLevel().provider.getDimension() == entry.dimension();
+            && host.getLocation().pos().equals(entry.pos())
+            && host.getLocation().level().provider.getDimension() == entry.dimension();
     }
 
     private boolean isSameTunnelType(P2PTunnelPart<?> source, P2PTunnelPart<?> target) {

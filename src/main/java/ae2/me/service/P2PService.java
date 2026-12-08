@@ -18,8 +18,6 @@
 
 package ae2.me.service;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.networking.GridFlags;
 import ae2.api.networking.GridHelper;
 import ae2.api.networking.IGrid;
@@ -32,9 +30,12 @@ import ae2.api.networking.ticking.ITickManager;
 import ae2.core.AELog;
 import ae2.parts.p2p.MEP2PTunnelPart;
 import ae2.parts.p2p.P2PTunnelPart;
+import ae2.util.CollectionLoops;
+
 import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.Multimap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanMap;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.shorts.Short2ByteLinkedOpenHashMap;
@@ -45,8 +46,8 @@ import net.minecraft.nbt.NBTTagCompound;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
-import java.util.Random;
 import java.util.List;
+import java.util.Random;
 
 public class P2PService implements IGridService, IGridServiceProvider {
     static {
@@ -68,8 +69,8 @@ public class P2PService implements IGridService, IGridServiceProvider {
     private final Short2ByteLinkedOpenHashMap pendingUpdates = new Short2ByteLinkedOpenHashMap();
     private final ShortArrayList frequencyDispatch = new ShortArrayList();
     private final ObjectArrayList<P2PTunnelPart<?>> tunnelDispatch = new ObjectArrayList<>();
-    private boolean dispatching;
     private final Random frequencyGenerator;
+    private boolean dispatching;
 
     public P2PService(IGrid g) {
         this.myGrid = g;
@@ -171,7 +172,8 @@ public class P2PService implements IGridService, IGridServiceProvider {
     private void dispatchTunnels(short frequency, Collection<P2PTunnelPart<?>> members) {
         this.tunnelDispatch.addAll(members);
         try {
-            for (int i = 0; i < this.tunnelDispatch.size(); i++) {
+            int size = this.tunnelDispatch.size();
+            for (int i = 0; i < size; i++) {
                 var tunnel = this.tunnelDispatch.get(i);
                 if (tunnel.getFrequency() == frequency && members.contains(tunnel)) {
                     try {
@@ -231,7 +233,7 @@ public class P2PService implements IGridService, IGridServiceProvider {
 
     public <T extends P2PTunnelPart<T>> List<T> getOutputs(short freq, Class<T> c) {
         if (!this.inputs.containsKey(freq)) {
-            return it.unimi.dsi.fastutil.objects.ObjectLists.emptyList();
+            return ObjectLists.emptyList();
         }
         // Check that a matching input exists for the requested type
         Reference2BooleanMap<Class<?>> matches = this.inputMatchCache.computeIfAbsent(freq, ignored -> new Reference2BooleanOpenHashMap<>());
@@ -244,7 +246,7 @@ public class P2PService implements IGridService, IGridServiceProvider {
             return false;
         });
         if (!hasMatchingInput) {
-            return it.unimi.dsi.fastutil.objects.ObjectLists.emptyList();
+            return ObjectLists.emptyList();
         }
 
         return CollectionLoops.filterMap(this.outputs.get(freq), c::isInstance, c::cast);

@@ -33,6 +33,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class SpatialAnchorBlock extends AEBaseTileBlock<TileSpatialAnchor> {
 
@@ -47,7 +48,7 @@ public class SpatialAnchorBlock extends AEBaseTileBlock<TileSpatialAnchor> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(POWERED);
     }
 
@@ -57,7 +58,7 @@ public class SpatialAnchorBlock extends AEBaseTileBlock<TileSpatialAnchor> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return super.getStateFromMeta(meta).withProperty(POWERED, Boolean.FALSE);
     }
 

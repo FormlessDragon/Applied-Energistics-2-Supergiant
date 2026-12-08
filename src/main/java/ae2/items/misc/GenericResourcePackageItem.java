@@ -23,6 +23,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.Objects;
@@ -98,6 +99,20 @@ public class GenericResourcePackageItem extends AEBaseItem implements GenericSta
     }
 
     @Nullable
+    private static NBTTagCompound getResourceStackTag(ItemStack stack) {
+        if (!isPackage(stack)) {
+            return null;
+        }
+
+        NBTTagCompound tag = stack.getTagCompound();
+        if (tag == null || !tag.hasKey(RESOURCE_STACK, 10)) {
+            return null;
+        }
+
+        return tag.getCompoundTag(RESOURCE_STACK);
+    }
+
+    @Nullable
     @Override
     public AEKey unwrapWhat(ItemStack stack) {
         NBTTagCompound resourceTag = getResourceStackTag(stack);
@@ -121,27 +136,13 @@ public class GenericResourcePackageItem extends AEBaseItem implements GenericSta
         return unwrap(stack);
     }
 
-    @Nullable
-    private static NBTTagCompound getResourceStackTag(ItemStack stack) {
-        if (!isPackage(stack)) {
-            return null;
-        }
-
-        NBTTagCompound tag = stack.getTagCompound();
-        if (tag == null || !tag.hasKey(RESOURCE_STACK, 10)) {
-            return null;
-        }
-
-        return tag.getCompoundTag(RESOURCE_STACK);
-    }
-
     @Override
-    public boolean hasCustomEntity(ItemStack stack) {
+    public boolean hasCustomEntity(@NotNull ItemStack stack) {
         return true;
     }
 
     @Override
-    public Entity createEntity(World world, Entity location, ItemStack itemstack) {
+    public Entity createEntity(@NotNull World world, Entity location, @NotNull ItemStack itemstack) {
         EntityGenericResourcePackage entity = new EntityGenericResourcePackage(
             world, location.posX, location.posY, location.posZ, itemstack);
         entity.motionX = location.motionX;
@@ -153,7 +154,7 @@ public class GenericResourcePackageItem extends AEBaseItem implements GenericSta
 
     @SideOnly(Side.CLIENT)
     @Override
-    public String getItemStackDisplayName(ItemStack stack) {
+    public @NotNull String getItemStackDisplayName(@NotNull ItemStack stack) {
         GenericStack resource = unwrap(stack);
         if (resource == null) {
             return super.getItemStackDisplayName(stack);

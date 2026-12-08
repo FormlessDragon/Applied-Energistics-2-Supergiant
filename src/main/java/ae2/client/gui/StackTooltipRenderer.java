@@ -1,7 +1,5 @@
 package ae2.client.gui;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.client.AEKeyRendering;
 import ae2.api.stacks.AmountFormat;
 import ae2.api.stacks.GenericStack;
@@ -13,6 +11,7 @@ import ae2.integration.Integrations;
 import ae2.integration.modules.uie.UieTooltipCompat;
 import ae2.items.misc.GenericResourcePackageItem;
 import ae2.items.storage.StorageCellTooltipComponent;
+import ae2.util.CollectionLoops;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.renderer.GlStateManager;
@@ -163,45 +162,6 @@ public class StackTooltipRenderer {
         return GuiText.StorageCellTooltipUpgrades.getLocal();
     }
 
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public void appendTooltipRows(ItemTooltipEvent event) {
-        var stack = event.getItemStack();
-
-        var unwrapped = GenericStack.unwrapItemStack(stack);
-        if (unwrapped != null && !(stack.getItem() instanceof GenericResourcePackageItem)) {
-            event.getToolTip().clear();
-            for (var line : AEKeyRendering.getTooltip(unwrapped.what())) {
-                event.getToolTip().add(line.getFormattedText());
-            }
-            return;
-        }
-
-        if (stack.isEmpty() || !(stack.getItem() instanceof IStackTooltipDataProvider provider)) {
-            Integrations.hei().appendIngredientActionTooltip(event);
-            return;
-        }
-
-        var data = provider.getTooltipImage(stack).orElse(null);
-        if (data == null || data.getRowCount() == 0) {
-            Integrations.hei().appendIngredientActionTooltip(event);
-            return;
-        }
-
-        var font = Minecraft.getMinecraft().fontRenderer;
-        String spacer = createReservedLine(font, getWidth(data, font));
-        int lineCount = getReservedLineCount(data);
-        for (int i = 0; i < lineCount; i++) {
-            event.getToolTip().add(spacer);
-        }
-        Integrations.hei().appendIngredientActionTooltip(event);
-    }
-
-    @SubscribeEvent
-    public void drawTooltipImage(RenderTooltipEvent.PostText event) {
-        TooltipImageLayout layout = TooltipImageLayout.vanilla(event.getX(), event.getY(), event.getWidth(), event.getLines());
-        if (layout != null) drawTooltipImage(Minecraft.getMinecraft(), event.getFontRenderer(), event.getStack(), layout);
-    }
-
     private static void setBlend(boolean enabled) {
         if (enabled) {
             GlStateManager.enableBlend();
@@ -242,6 +202,46 @@ public class StackTooltipRenderer {
         }
     }
 
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void appendTooltipRows(ItemTooltipEvent event) {
+        var stack = event.getItemStack();
+
+        var unwrapped = GenericStack.unwrapItemStack(stack);
+        if (unwrapped != null && !(stack.getItem() instanceof GenericResourcePackageItem)) {
+            event.getToolTip().clear();
+            for (var line : AEKeyRendering.getTooltip(unwrapped.what())) {
+                event.getToolTip().add(line.getFormattedText());
+            }
+            return;
+        }
+
+        if (stack.isEmpty() || !(stack.getItem() instanceof IStackTooltipDataProvider provider)) {
+            Integrations.hei().appendIngredientActionTooltip(event);
+            return;
+        }
+
+        var data = provider.getTooltipImage(stack).orElse(null);
+        if (data == null || data.getRowCount() == 0) {
+            Integrations.hei().appendIngredientActionTooltip(event);
+            return;
+        }
+
+        var font = Minecraft.getMinecraft().fontRenderer;
+        String spacer = createReservedLine(font, getWidth(data, font));
+        int lineCount = getReservedLineCount(data);
+        for (int i = 0; i < lineCount; i++) {
+            event.getToolTip().add(spacer);
+        }
+        Integrations.hei().appendIngredientActionTooltip(event);
+    }
+
+    @SubscribeEvent
+    public void drawTooltipImage(RenderTooltipEvent.PostText event) {
+        TooltipImageLayout layout = TooltipImageLayout.vanilla(event.getX(), event.getY(), event.getWidth(), event.getLines());
+        if (layout != null)
+            drawTooltipImage(Minecraft.getMinecraft(), event.getFontRenderer(), event.getStack(), layout);
+    }
+
     public void drawTooltipImage(Minecraft minecraft, FontRenderer font, ItemStack stack, int tooltipX, int tooltipY,
                                  int tooltipHeight, List<String> tooltipLines) {
         TooltipImageLayout layout = TooltipImageLayout.vanilla(tooltipX, tooltipY,
@@ -267,13 +267,17 @@ public class StackTooltipRenderer {
         drawTooltipComponent(minecraft, font, data, layout);
     }
 
-    /** Shared native drawing path for Forge tooltips and UIE's positioned visual block. */
+    /**
+     * Shared native drawing path for Forge tooltips and UIE's positioned visual block.
+     */
     public void drawTooltipComponent(Minecraft minecraft, FontRenderer font, StorageCellTooltipComponent data,
                                      TooltipImageLayout layout) {
         drawTooltipComponent(minecraft, font, data, layout, true);
     }
 
-    /** A wrapped upgrade row only includes the label before its first upgrade. */
+    /**
+     * A wrapped upgrade row only includes the label before its first upgrade.
+     */
     public void drawTooltipComponent(Minecraft minecraft, FontRenderer font, StorageCellTooltipComponent data,
                                      TooltipImageLayout layout, boolean showUpgradesLabel) {
         TooltipGlState previousGlState = TooltipGlState.capture();
@@ -295,7 +299,7 @@ public class StackTooltipRenderer {
             if (!data.upgrades().isEmpty()) {
                 int y = data.content().isEmpty() ? layout.y()
                     : layout.y() + layout.contentHeight(data.content().size(),
-                        data.hasMoreContent() ? getEllipsisWidth(font) : 0);
+                    data.hasMoreContent() ? getEllipsisWidth(font) : 0);
                 int rowWidth = (showUpgradesLabel ? font.getStringWidth(getUpgradesLabel()) + UPGRADES_LABEL_GAP : 0)
                     + data.upgrades().size() * SLOT_STEP;
                 float scale = Math.min(1.0F, layout.width() / (float) Math.max(1, rowWidth));

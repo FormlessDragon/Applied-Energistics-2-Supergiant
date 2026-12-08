@@ -7,7 +7,9 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 
 import java.awt.Rectangle;
 
-/** The post-layout area, including the navigation and search/footer margin, at the user's JEI column count. */
+/**
+ * The post-layout area, including the navigation and search/footer margin, at the user's JEI column count.
+ */
 @Mixin(value = {IngredientListOverlay.class, BookmarkOverlay.class}, remap = false)
 public interface AccessorOverlayArea {
     @Accessor("displayArea")

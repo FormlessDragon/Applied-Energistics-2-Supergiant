@@ -5,6 +5,7 @@ import ae2.api.config.Settings;
 import ae2.api.config.YesNo;
 import ae2.api.util.IConfigManager;
 import ae2.api.util.IConfigManagerListener;
+
 import net.minecraft.nbt.NBTTagCompound;
 import org.junit.jupiter.api.Test;
 
@@ -36,10 +37,9 @@ class ConfigManagerBatchTest {
                 assertEquals(2, settings.size());
             }
         };
-        IConfigManager manager = new ConfigManager(listener);
-        var concrete = (ConfigManager) manager;
-        concrete.registerSetting(Settings.CRAFT_ONLY, YesNo.YES);
-        concrete.registerSetting(Settings.CRAFT_VIA_REDSTONE, YesNo.YES);
+        var manager = new ConfigManager(listener);
+        manager.registerSetting(Settings.CRAFT_ONLY, YesNo.YES);
+        manager.registerSetting(Settings.CRAFT_VIA_REDSTONE, YesNo.YES);
         var data = new NBTTagCompound();
         data.setString(Settings.CRAFT_ONLY.getName(), YesNo.NO.name());
         data.setString(Settings.CRAFT_VIA_REDSTONE.getName(), YesNo.NO.name());

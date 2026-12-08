@@ -38,6 +38,15 @@ public class TickTracker implements Comparable<TickTracker> {
     // A tracker belongs to at most one scheduling heap; -1 also covers a currently executing tracker.
     private int heapIndex = -1;
 
+    public TickTracker(TickingRequest req, IGridNode node, IGridTickable gt, long currentTick) {
+        this.request = req;
+        this.gt = gt;
+        this.node = node;
+        this.setCurrentRate(req.initialTickRate());
+        this.setLastTick(currentTick);
+        this.statistics = new LongSummaryStatistics();
+    }
+
     /**
      * Returns the scheduling heap's slot, or -1 when this tracker is not queued.
      */
@@ -50,15 +59,6 @@ public class TickTracker implements Comparable<TickTracker> {
      */
     public final void setHeapIndex(int heapIndex) {
         this.heapIndex = heapIndex;
-    }
-
-    public TickTracker(TickingRequest req, IGridNode node, IGridTickable gt, long currentTick) {
-        this.request = req;
-        this.gt = gt;
-        this.node = node;
-        this.setCurrentRate(req.initialTickRate());
-        this.setLastTick(currentTick);
-        this.statistics = new LongSummaryStatistics();
     }
 
     @Override

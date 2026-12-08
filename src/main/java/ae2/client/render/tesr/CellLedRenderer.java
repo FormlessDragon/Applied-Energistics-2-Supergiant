@@ -147,12 +147,12 @@ public final class CellLedRenderer {
         return easeInOutCubic(factor);
     }
 
+    private static float easeInOutCubic(float x) {
+        return x < 0.5f ? 4 * x * x * x : 1 - (float) Math.pow(-2 * x + 2, 3) / 2;
+    }
+
     @FunctionalInterface
     public interface SlotOriginProvider {
         void getSlotOrigin(int slot, Vector3f slotOrigin);
-    }
-
-    private static float easeInOutCubic(float x) {
-        return x < 0.5f ? 4 * x * x * x : 1 - (float) Math.pow(-2 * x + 2, 3) / 2;
     }
 }

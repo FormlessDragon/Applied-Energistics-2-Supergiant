@@ -14,6 +14,7 @@ import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
 public abstract class ContainerProviderSelection extends ContainerMEStorage implements IProviderSelectionEndpoint {
+    static final int MAX_PROVIDER_MAPPING_ACTION_PAYLOAD_LENGTH = 16384;
     private static final String ACTION_UPLOAD_PROCESSING_PATTERN_TO_PROVIDER = "uploadProcessingPatternToProvider";
     private static final String ACTION_BIND_PROVIDER_MAPPING = "bindProviderMapping";
     private static final String ACTION_BIND_AND_UPLOAD_PROVIDER_MAPPING = "bindAndUploadProviderMapping";
@@ -21,13 +22,13 @@ public abstract class ContainerProviderSelection extends ContainerMEStorage impl
     private static final String ACTION_REQUEST_PROVIDER_DIRECTORY_PAGE = "requestProviderDirectoryPage";
     private static final String ACTION_REQUEST_PROVIDER_MAPPING_PAGE = "requestProviderMappingPage";
     private static final String ACTION_REBUILD_MAPPINGS_FROM_ACTIVE_PROVIDERS = "rebuildMappingsFromActiveProviders";
-    static final int MAX_PROVIDER_MAPPING_ACTION_PAYLOAD_LENGTH = 16384;
     // Fixed JSON syntax, field names and the longest decimal forms in a valid focused request.
     private static final int MAX_PROVIDER_DIRECTORY_PAGE_REQUEST_FIXED_JSON_LENGTH = 158;
     private static final int MAX_PROVIDER_DIRECTORY_PAGE_REQUEST_PAYLOAD_LENGTH =
         MAX_PROVIDER_DIRECTORY_PAGE_REQUEST_FIXED_JSON_LENGTH
             + ProviderPageLimits.MAX_QUERY_UTF16_LENGTH * 6;
     private static final int MAX_PROVIDER_MAPPING_PAGE_REQUEST_PAYLOAD_LENGTH = 128;
+    protected ProviderSelectionSession providerSelectionSession;
     @GuiSync(86)
     private long providerDirectoryRevision;
     @GuiSync(85)
@@ -36,8 +37,6 @@ public abstract class ContainerProviderSelection extends ContainerMEStorage impl
     private String providerSelectionOverlaySearchText = "";
     @GuiSync(83)
     private String providerSelectionOverlayMappingText = "";
-
-    protected ProviderSelectionSession providerSelectionSession;
 
     protected ContainerProviderSelection(GuiIds.GuiKey guiKey, InventoryPlayer inventory, ITerminalHost host, boolean bindInventory) {
         super(guiKey, inventory, host, bindInventory);
@@ -48,66 +47,8 @@ public abstract class ContainerProviderSelection extends ContainerMEStorage impl
     }
 
     protected abstract IGrid getProviderSelectionGrid();
+
     protected abstract IGrid requireProviderSelectionGrid();
-
-    protected abstract class ProviderHost implements ProviderSelectionSession.Host {
-        @Override
-        public boolean isLinkConnected() {
-            return ContainerProviderSelection.this.getHost().getLinkStatus().connected();
-        }
-
-        @Override
-        public IGrid getProviderSelectionGrid() {
-            return ContainerProviderSelection.this.getProviderSelectionGrid();
-        }
-
-        @Override
-        public IGrid requireProviderSelectionGrid() {
-            return ContainerProviderSelection.this.requireProviderSelectionGrid();
-        }
-
-        @Override
-        public PatternProviderMappingData getProviderMappingData() {
-            return ContainerProviderSelection.this.getPatternProviderMappingData();
-        }
-
-        @Override
-        public EntityPlayer getPlayer() {
-            return ContainerProviderSelection.this.getPlayer();
-        }
-
-        @Override
-        public World getWorld() {
-            return ContainerProviderSelection.this.getPlayer().world;
-        }
-
-        @Override
-        public int getWindowId() {
-            return ContainerProviderSelection.this.windowId;
-        }
-
-        @Override
-        public void sendProviderDirectoryPage(ProviderDirectoryPage page) {
-            ContainerProviderSelection.this.sendProviderDirectoryPage(page);
-        }
-
-        @Override
-        public void sendProviderMappingPage(ProviderMappingPage page) {
-            ContainerProviderSelection.this.sendProviderMappingPage(page);
-        }
-
-        @Override
-        public void syncProviderDirectoryRevision(long revision) {
-            ContainerProviderSelection.this.providerDirectoryRevision = revision;
-        }
-
-        @Override
-        public void syncProviderSelectionOverlay(ProviderSelectionSession.ProviderSelectionOverlayOpenRequest request) {
-            ContainerProviderSelection.this.providerSelectionOverlayRequestNonce = request.nonce();
-            ContainerProviderSelection.this.providerSelectionOverlaySearchText = request.searchText();
-            ContainerProviderSelection.this.providerSelectionOverlayMappingText = request.mappingText();
-        }
-    }
 
     protected PatternProviderMappingData getPatternProviderMappingData() {
         return PatternProviderMappingData.get(getPlayer().world);
@@ -279,6 +220,65 @@ public abstract class ContainerProviderSelection extends ContainerMEStorage impl
     @Override
     public String getProviderSelectionOverlayMappingText() {
         return this.providerSelectionOverlayMappingText;
+    }
+
+    protected abstract class ProviderHost implements ProviderSelectionSession.Host {
+        @Override
+        public boolean isLinkConnected() {
+            return ContainerProviderSelection.this.getHost().getLinkStatus().connected();
+        }
+
+        @Override
+        public IGrid getProviderSelectionGrid() {
+            return ContainerProviderSelection.this.getProviderSelectionGrid();
+        }
+
+        @Override
+        public IGrid requireProviderSelectionGrid() {
+            return ContainerProviderSelection.this.requireProviderSelectionGrid();
+        }
+
+        @Override
+        public PatternProviderMappingData getProviderMappingData() {
+            return ContainerProviderSelection.this.getPatternProviderMappingData();
+        }
+
+        @Override
+        public EntityPlayer getPlayer() {
+            return ContainerProviderSelection.this.getPlayer();
+        }
+
+        @Override
+        public World getWorld() {
+            return ContainerProviderSelection.this.getPlayer().world;
+        }
+
+        @Override
+        public int getWindowId() {
+            return ContainerProviderSelection.this.windowId;
+        }
+
+        @Override
+        public void sendProviderDirectoryPage(ProviderDirectoryPage page) {
+            ContainerProviderSelection.this.sendProviderDirectoryPage(page);
+        }
+
+        @Override
+        public void sendProviderMappingPage(ProviderMappingPage page) {
+            ContainerProviderSelection.this.sendProviderMappingPage(page);
+        }
+
+        @Override
+        public void syncProviderDirectoryRevision(long revision) {
+            ContainerProviderSelection.this.providerDirectoryRevision = revision;
+        }
+
+        @Override
+        public void syncProviderSelectionOverlay(ProviderSelectionSession.ProviderSelectionOverlayOpenRequest request) {
+            ContainerProviderSelection.this.providerSelectionOverlayRequestNonce = request.nonce();
+            ContainerProviderSelection.this.providerSelectionOverlaySearchText = request.searchText();
+            ContainerProviderSelection.this.providerSelectionOverlayMappingText = request.mappingText();
+        }
     }
 
 }

@@ -35,8 +35,6 @@ import java.util.List;
 import java.util.Set;
 
 public class InterfacePart extends AEBasePart implements InterfaceLogicHost {
-    private static final String CELL_TERMINAL_SUBNET_ID_TAG = "cellTerminalSubnetId";
-
     public static final ResourceLocation MODEL_BASE = AppEng.makeId("part/interface_base");
     @PartModels
     public static final PartModel MODELS_OFF = new PartModel(MODEL_BASE, AppEng.makeId("part/interface_off"));
@@ -45,6 +43,7 @@ public class InterfacePart extends AEBasePart implements InterfaceLogicHost {
     @PartModels
     public static final PartModel MODELS_HAS_CHANNEL = new PartModel(MODEL_BASE,
         AppEng.makeId("part/interface_has_channel"));
+    private static final String CELL_TERMINAL_SUBNET_ID_TAG = "cellTerminalSubnetId";
     private static final IGridNodeListener<InterfacePart> NODE_LISTENER = new NodeListener<>() {
         @Override
         public void onGridChanged(InterfacePart nodeOwner, IGridNode node) {

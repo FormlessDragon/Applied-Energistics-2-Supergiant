@@ -44,64 +44,125 @@ import java.util.function.Predicate;
 import java.util.function.ToLongFunction;
 
 public final class StarmapChart {
+    static final int INACTIVE = 3;
     private static final int BULK_ROWS = 32;
     private static final int ASYNC_MIN_ROWS = 64;
     private static final int LIVE = 0;
     private static final int DRAFT = 1;
     private static final int MATERIAL = 2;
-    static final int INACTIVE = 3;
     private static final int PRODUCT = 4;
     private static final double MIN_ZOOM = .045;
     private static final double MAX_ZOOM = 6;
     private static final long FOCUS_DURATION = 230_000_000L;
-
-    private ReferenceLinkedOpenHashSet<Node> nodes = new ReferenceLinkedOpenHashSet<>();
-    private ReferenceLinkedOpenHashSet<Node> symbols = new ReferenceLinkedOpenHashSet<>();
+    private static final ExecutorService LAYOUT_WORKER = Executors.newSingleThreadExecutor(
+        Thread.ofPlatform().daemon().name("AE2 starmap layout").factory());
     private final ReferenceLinkedOpenHashSet<Node> onScreen = new ReferenceLinkedOpenHashSet<>();
-    private long edgePass, projectionVersion;
     private final ObjectArrayList<Node> viewportNodes = new ObjectArrayList<>();
     private final StarmapEdge clippedEdge = new StarmapEdge();
+    private final Reference2ObjectOpenHashMap<NBTTagCompound, Prepared> decoded = new Reference2ObjectOpenHashMap<>();
+    private final int[] counts = new int[3];
+    private final ObjectArrayList<Node> matches = new ObjectArrayList<>();
+    private final AEKeySearch inputMatcher = new AEKeySearch(), outputMatcher = new AEKeySearch();
+    private final Predicate<AEKey> testInput = inputMatcher::matches, testOutput = outputMatcher::matches;
+    private final IntLinkedOpenHashSet selection = new IntLinkedOpenHashSet();
+    private final Object2BooleanOpenHashMap<AEKey> inputHits = new Object2BooleanOpenHashMap<>(), outputHits = new Object2BooleanOpenHashMap<>();
+    private final ObjectLinkedOpenHashSet<AEKey> contextInputs = new ObjectLinkedOpenHashSet<>();
+    private final ObjectArrayList<Node> compactNodes = new ObjectArrayList<>();
+    private final ObjectArrayList<Edge> filteredEdges = new ObjectArrayList<>();
+    private final Object2ObjectOpenHashMap<AEItemKey, UUID> knownReferences = new Object2ObjectOpenHashMap<>();
+    private final Reference2ObjectOpenHashMap<NBTTagCompound, Prepared> prefetched = new Reference2ObjectOpenHashMap<>();
+    private ReferenceLinkedOpenHashSet<Node> nodes = new ReferenceLinkedOpenHashSet<>();
+    private ReferenceLinkedOpenHashSet<Node> symbols = new ReferenceLinkedOpenHashSet<>();
+    private long edgePass, projectionVersion;
     private StarmapLayout layout = new StarmapLayout();
     private Object2ObjectOpenHashMap<AEKey, Links> links = new Object2ObjectOpenHashMap<>();
     private Reference2ObjectOpenHashMap<NBTTagCompound, Node> rowNodes = new Reference2ObjectOpenHashMap<>();
-    private final Reference2ObjectOpenHashMap<NBTTagCompound, Prepared> decoded = new Reference2ObjectOpenHashMap<>();
     private List<NBTTagCompound> loading;
     private int decodeIndex;
     private Iterator<NBTTagCompound> sequentialRows;
     private int newlyDecoded;
     private List<NBTTagCompound> building;
     private CompletableFuture<StarmapChart> future;
-    private static final ExecutorService LAYOUT_WORKER = Executors.newSingleThreadExecutor(
-        Thread.ofPlatform().daemon().name("AE2 starmap layout").factory());
     private Object2ObjectOpenHashMap<NodeId, Node> byId = new Object2ObjectOpenHashMap<>();
     private Object2ObjectOpenHashMap<NodeId, ReferenceLinkedOpenHashSet<Node>> duplicates = new Object2ObjectOpenHashMap<>();
-    private final int[] counts = new int[3];
     private int width;
     private int height;
     private int filter;
-    private final ObjectArrayList<Node> matches = new ObjectArrayList<>();
     private NodeId currentMatch;
     private String inputSearch = "";
     private String outputSearch = "";
     private String providerSearch = "";
-    private final AEKeySearch inputMatcher = new AEKeySearch(), outputMatcher = new AEKeySearch();
-    private final Predicate<AEKey> testInput = inputMatcher::matches, testOutput = outputMatcher::matches;
-    private final IntLinkedOpenHashSet selection = new IntLinkedOpenHashSet();
-    private final Object2BooleanOpenHashMap<AEKey> inputHits = new Object2BooleanOpenHashMap<>(), outputHits = new Object2BooleanOpenHashMap<>();
-    private final ObjectLinkedOpenHashSet<AEKey> contextInputs = new ObjectLinkedOpenHashSet<>();
     private boolean compactNeedsRefresh;
     private boolean resultsOnly;
     private double fullPanX, fullPanY, fullZoom;
-    private final ObjectArrayList<Node> compactNodes = new ObjectArrayList<>();
-    private final ObjectArrayList<Edge> filteredEdges = new ObjectArrayList<>();
     private double panX;
     private double panY;
     private double zoom = 1;
     private boolean positioned;
     private boolean rowsReady;
     private boolean searchReady = true;
-    void deferSearch() { searchReady = false; }
-    boolean searchReady() { return searchReady; }
+    private long patternSignature;
+    @Nullable
+    private NBTTagCompound pendingView;
+    private boolean projectionDirty = true;
+    private MapPoint workspace;
+    private boolean centeringWorkspace;
+    private Node focus;
+    private double startX;
+    private double startY;
+    private double startZoom, targetZoom;
+    private long focusStart;
+    private RowDecoder rowDecoder;
+    private List<NBTTagCompound> preloading;
+    private int preloadIndex;
+    private double requestedZoom = Double.NaN;
+    private double zoomAnchorX, zoomAnchorY;
+    private long zoomFrame;
+
+    private static void dependency(Node source, Node row, int delta) {
+        var target = row.group.symbol;
+        if (source == target) return;
+        var inputs = row.draft() ? row.group.draftInputs : row.group.liveInputs;
+        if (inputs.addTo(source, delta) + delta == 0) inputs.removeInt(source);
+        if (source.adjacent.addTo(target, delta) + delta == 0) source.adjacent.removeInt(target);
+        if (target.adjacent.addTo(source, delta) + delta == 0) target.adjacent.removeInt(source);
+    }
+
+    private static String displayNames(Iterable<AEKey> keys) {
+        var names = new StringJoiner(", ");
+        for (var key : keys) names.add(key.getDisplayName().getUnformattedText());
+        return names.toString();
+    }
+
+    private static boolean anyMatch(Predicate<AEKey> test, Object2BooleanOpenHashMap<AEKey> hits, Iterable<AEKey> keys) {
+        for (var key : keys) if (hits.computeIfAbsent(key, test)) return true;
+        return false;
+    }
+
+    private static double chartScale(double zoom) {
+        return zoom <= 1 ? Math.pow(zoom, .66) : 1 + .70 * Math.log(zoom);
+    }
+
+    // Existing camera saves express pan in units of the item scale.
+    private static double markerScale(double zoom) {
+        return zoom <= 1 ? chartScale(zoom) : 1 + .60 * Math.log(zoom);
+    }
+
+    static boolean intersectsViewport(float left, float top, float right, float bottom, int width, int height) {
+        return right > 0 && left < width && bottom > 0 && top < height;
+    }
+
+    static float ambientOpacity(double distanceSquared, double reach) {
+        return (float) (.30 + .42 / (1 + distanceSquared / (reach * reach)));
+    }
+
+    void deferSearch() {
+        searchReady = false;
+    }
+
+    boolean searchReady() {
+        return searchReady;
+    }
 
     int acceptSearch(List<NBTTagCompound> updates, int offset, long deadline) {
         while (offset < updates.size() && System.nanoTime() < deadline) {
@@ -128,140 +189,10 @@ public final class StarmapChart {
         projectionDirty = true;
         stepMatch(1);
     }
-    private long patternSignature;
-    @Nullable private NBTTagCompound pendingView;
-    private boolean projectionDirty = true;
-    record MapPoint(double x, double y) {}
-    private MapPoint workspace;
-    private boolean centeringWorkspace;
-    private Node focus;
-    private double startX;
-    private double startY;
-    private double startZoom, targetZoom;
-    private long focusStart;
 
-    public record NodeId(Object key, int kind, int occurrence) {}
-    private static final class Links {
-        final ReferenceLinkedOpenHashSet<Node> producers = new ReferenceLinkedOpenHashSet<>();
-        final ReferenceLinkedOpenHashSet<Node> consumers = new ReferenceLinkedOpenHashSet<>();
-        final Node symbol;
-        final ReferenceLinkedOpenHashSet<Node> rows = new ReferenceLinkedOpenHashSet<>();
-        final Object2IntOpenHashMap<NodeId> choiceNumbers = new Object2IntOpenHashMap<>();
-        final ObjectArrayList<Node> choices = new ObjectArrayList<>();
-        final Reference2IntLinkedOpenHashMap<Node> liveInputs = new Reference2IntLinkedOpenHashMap<>();
-        final Reference2IntLinkedOpenHashMap<Node> draftInputs = new Reference2IntLinkedOpenHashMap<>();
-        int draftConsumers;
-        Node material, face, preferred;
-
-        Links(AEKey item) {
-            symbol = new Node(new NodeId(item, PRODUCT, 0), item, 0);
-            symbol.group = this;
-            symbol.layoutName = item.toTagGeneric().toString();
-        }
-
-        void refresh() {
-            choices.clear();
-            choiceNumbers.clear();
-            face = null;
-            symbol.matched = false;
-            for (var row : rows) {
-                if (!row.visible) continue;
-                if (!row.material() && !row.inactive()) {
-                    var key = row.id.occurrence == 0 ? row.id : new NodeId(row.id.key, row.id.kind, 0);
-                    int number = choiceNumbers.putIfAbsent(key, choices.size() + 1);
-                    row.choiceIndex = number == 0 ? choices.size() : number - 1;
-                    if (number == 0) choices.add(row);
-                }
-                if (face == null || priority(row) > priority(face)) face = row;
-                symbol.matched |= row.matched;
-            }
-            symbol.visible = face != null;
-        }
-
-        private int priority(Node row) {
-            if (row.inactive()) return 0;
-            if (row.material()) return 1;
-            return 2 + (row.draft() ? 0 : 1) + (row.matched ? 2 : 0) + (row == preferred ? 4 : 0);
-        }
+    Node current(Node node) {
+        return byId.get(node.id);
     }
-
-    private record Edge(Node producer, Node consumer) {}
-    private record Prepared(Object definition, GenericStack output, boolean draft, ObjectLinkedOpenHashSet<AEKey> inputs,
-                            ObjectLinkedOpenHashSet<AEKey> searchInputs, ObjectLinkedOpenHashSet<AEKey> searchOutputs,
-                            ObjectArrayList<String> providers, NBTTagCompound order) {}
-
-    public static final class Node {
-        final NodeId id;
-        final Reference2IntLinkedOpenHashMap<Node> adjacent;
-        double x, y, clearance;
-        private Links group;
-        private final AEKey item;
-        private AEItemKey fullDefinition;
-        private ObjectLinkedOpenHashSet<AEKey> inputs;
-        String layoutName;
-        private final long amount;
-        private String ingredients;
-        private String products;
-        private ObjectArrayList<String> providers;
-
-        private ObjectLinkedOpenHashSet<AEKey> searchInputs;
-        private ObjectLinkedOpenHashSet<AEKey> searchOutputs;
-        private double compactX, compactY, compactClearance;
-        int rowId, layoutId;
-        private double screenX, screenY;
-        private float radius, detail, markerScale, starRadius;
-        float outerRadius;
-        private int choiceIndex;
-        private long edgePass, projectionVersion;
-        private boolean visible, lit, matched;
-        private long labelAmount = Long.MIN_VALUE;
-        private String label = "";
-
-        private Node(NodeId id, AEKey item, long amount) {
-            this.id = id;
-            this.item = item;
-            this.amount = amount;
-            this.adjacent = id.kind == PRODUCT ? new Reference2IntLinkedOpenHashMap<>() : null;
-        }
-
-        boolean usesInput(Node source) {
-            return group != null && (group.liveInputs.containsKey(source) || group.draftInputs.containsKey(source));
-        }
-
-        String ingredients() {
-            if (ingredients == null) ingredients = displayNames(inputs);
-            return ingredients;
-        }
-
-        String products() {
-            if (products == null) products = displayNames(searchOutputs);
-            return products;
-        }
-
-        public @Nullable AEItemKey definition() {
-            return material() || id.kind == PRODUCT ? null : id.key() instanceof AEItemKey itemKey ? itemKey : fullDefinition;
-        }
-
-        public AEKey item() { return item; }
-        public boolean draft() { return id.kind() == DRAFT; }
-        public boolean inactive() { return id.kind() == INACTIVE; }
-        public boolean material() { return id.kind() == MATERIAL; }
-        public boolean visible() { return visible; }
-        Node geometry() { return group.symbol; }
-        int variantCount() { return group.choices.size(); }
-        boolean canSwitchVariant() { return visible && !inactive() && !material() && variantCount() > 1; }
-        int variantIndex() { return choiceIndex; }
-        Node variantAt(int index) {
-            return group.choices.get(index);
-        }
-        public long amount() { return amount; }
-        public double screenX() { return group.symbol.screenX; }
-        public double screenY() { return group.symbol.screenY; }
-    }
-
-    private final Object2ObjectOpenHashMap<AEItemKey, UUID> knownReferences = new Object2ObjectOpenHashMap<>();
-
-    Node current(Node node) { return byId.get(node.id); }
 
     void bind(UUID ref, AEItemKey definition) {
         knownReferences.put(definition, ref);
@@ -296,55 +227,10 @@ public final class StarmapChart {
         return byId.get(new NodeId(item, MATERIAL, 0));
     }
 
-    private RowDecoder rowDecoder;
-
     private Prepared decode(NBTTagCompound row) {
         if (rowDecoder == null) rowDecoder = new RowDecoder();
         return rowDecoder.decode(row);
     }
-
-    private static final class RowDecoder {
-        private final Object2ObjectOpenHashMap<NBTTagCompound, AEKey> ingredientKeys = new Object2ObjectOpenHashMap<>();
-        private final Object2ObjectOpenHashMap<NBTTagCompound, GenericStack> primaryOutputs = new Object2ObjectOpenHashMap<>();
-        private final Object2ObjectOpenHashMap<NBTTagList, ObjectLinkedOpenHashSet<AEKey>> keyLists = new Object2ObjectOpenHashMap<>();
-        private final Object2ObjectOpenHashMap<NBTTagList, ObjectArrayList<String>> providerNames = new Object2ObjectOpenHashMap<>();
-
-        private Prepared decode(NBTTagCompound row) {
-            var order = row.getCompoundTag("definition");
-            Object definition = order.hasUniqueId("ref") ? order.getUniqueId("ref") : AEItemKey.fromTag(order);
-            var output = primaryOutputs.computeIfAbsent(row.getCompoundTag("output"), GenericStack::readTag);
-            if (definition == null || output == null) return null;
-            var inputTag = row.getTagList("inputs", Constants.NBT.TAG_COMPOUND);
-            var inputs = keyLists.computeIfAbsent(inputTag, this::readKeys);
-            var outputs = keyLists.computeIfAbsent(row.getTagList("outputs", Constants.NBT.TAG_COMPOUND), this::readKeys);
-            if (outputs.isEmpty()) outputs = ObjectLinkedOpenHashSet.of(output.what());
-            var searchable = row.getTagList("searchInputs", Constants.NBT.TAG_COMPOUND);
-            var searchInputs = !row.hasKey("searchInputs") || searchable.equals(inputTag) ? inputs
-                : keyLists.computeIfAbsent(searchable, this::readKeys);
-            return new Prepared(definition, output, row.getBoolean("draft"), inputs,
-                searchInputs, outputs, providerNames.computeIfAbsent(row.getTagList("providers", Constants.NBT.TAG_STRING), this::readProviderNames),
-                order);
-        }
-
-        private ObjectArrayList<String> readProviderNames(NBTTagList names) {
-            var result = new ObjectArrayList<String>(names.tagCount());
-            for (int i = 0; i < names.tagCount(); i++) result.add(names.getStringTagAt(i).toLowerCase(Locale.ROOT));
-            return result;
-        }
-
-        private ObjectLinkedOpenHashSet<AEKey> readKeys(NBTTagList list) {
-            var result = new ObjectLinkedOpenHashSet<AEKey>();
-            for (int i = 0; i < list.tagCount(); i++) {
-                var key = ingredientKeys.computeIfAbsent(list.getCompoundTagAt(i), AEKey::fromTagGeneric);
-                if (key != null) result.add(key);
-            }
-            return result;
-        }
-    }
-
-    private List<NBTTagCompound> preloading;
-    private int preloadIndex;
-    private final Reference2ObjectOpenHashMap<NBTTagCompound, Prepared> prefetched = new Reference2ObjectOpenHashMap<>();
 
     void preload(List<NBTTagCompound> incoming, long deadline) {
         if (preloading != incoming) {
@@ -494,8 +380,10 @@ public final class StarmapChart {
         return work >= threshold;
     }
 
-    /** The displayed graph remains interactive while a large batch is applied to a private working copy.
-     * Camera, search, hover and Minecraft rendering state belong exclusively to the display thread. */
+    /**
+     * The displayed graph remains interactive while a large batch is applied to a private working copy.
+     * Camera, search, hover and Minecraft rendering state belong exclusively to the display thread.
+     */
     private void copyTopologyTo(StarmapChart copy) {
         var copies = new Reference2ObjectOpenHashMap<Node, Node>(nodes.size());
         for (var node : nodes) {
@@ -514,17 +402,17 @@ public final class StarmapChart {
             copy.nodes.add(other);
             copy.byId.put(other.id, other);
         }
-        for (var it = Object2ObjectMaps.fastIterator(duplicates); it.hasNext();) {
+        for (var it = Object2ObjectMaps.fastIterator(duplicates); it.hasNext(); ) {
             var entry = it.next();
             var copied = new ReferenceLinkedOpenHashSet<Node>();
             for (var node : entry.getValue()) copied.add(copies.get(node));
             copy.duplicates.put(entry.getKey(), copied);
         }
-        for (var it = Reference2ObjectMaps.fastIterator(rowNodes); it.hasNext();) {
+        for (var it = Reference2ObjectMaps.fastIterator(rowNodes); it.hasNext(); ) {
             var entry = it.next();
             copy.rowNodes.put(entry.getKey(), copies.get(entry.getValue()));
         }
-        for (var it = Object2ObjectMaps.fastIterator(links); it.hasNext();) {
+        for (var it = Object2ObjectMaps.fastIterator(links); it.hasNext(); ) {
             var entry = it.next();
             var original = entry.getValue();
             var other = copy.group(entry.getKey());
@@ -612,7 +500,8 @@ public final class StarmapChart {
             node.inputs = data.inputs;
             node.searchInputs = data.searchInputs;
             node.searchOutputs = data.searchOutputs;
-            if (index > 0) duplicates.computeIfAbsent(new NodeId(data.definition, kind, 0), ignored -> new ReferenceLinkedOpenHashSet<>()).add(node);
+            if (index > 0)
+                duplicates.computeIfAbsent(new NodeId(data.definition, kind, 0), ignored -> new ReferenceLinkedOpenHashSet<>()).add(node);
             byId.put(id, node);
             rowNodes.put(row, node);
             added.add(node);
@@ -731,21 +620,6 @@ public final class StarmapChart {
         return links.computeIfAbsent(key, Links::new);
     }
 
-    private static void dependency(Node source, Node row, int delta) {
-        var target = row.group.symbol;
-        if (source == target) return;
-        var inputs = row.draft() ? row.group.draftInputs : row.group.liveInputs;
-        if (inputs.addTo(source, delta) + delta == 0) inputs.removeInt(source);
-        if (source.adjacent.addTo(target, delta) + delta == 0) source.adjacent.removeInt(target);
-        if (target.adjacent.addTo(source, delta) + delta == 0) target.adjacent.removeInt(source);
-    }
-
-    private static String displayNames(Iterable<AEKey> keys) {
-        var names = new StringJoiner(", ");
-        for (var key : keys) names.add(key.getDisplayName().getUnformattedText());
-        return names.toString();
-    }
-
     public void setViewport(int width, int height) {
         if (this.width == width && this.height == height) return;
         this.width = width;
@@ -782,8 +656,13 @@ public final class StarmapChart {
         applyFilter();
     }
 
-    public int filter() { return filter; }
-    public int count(int view) { return counts[Math.clamp(view, 0, 2)]; }
+    public int filter() {
+        return filter;
+    }
+
+    public int count(int view) {
+        return counts[Math.clamp(view, 0, 2)];
+    }
 
     public void setSearch(String inputs, String outputs) {
         setSearch(inputs, outputs, "");
@@ -864,14 +743,17 @@ public final class StarmapChart {
         validateSelection();
     }
 
-    private static boolean anyMatch(Predicate<AEKey> test, Object2BooleanOpenHashMap<AEKey> hits, Iterable<AEKey> keys) {
-        for (var key : keys) if (hits.computeIfAbsent(key, test)) return true;
-        return false;
+    boolean resultsOnly() {
+        return resultsOnly;
     }
 
-    boolean resultsOnly() { return resultsOnly; }
-    boolean searching() { return !inputSearch.isEmpty() || !outputSearch.isEmpty() || !providerSearch.isEmpty(); }
-    private boolean compact() { return searchReady && resultsOnly && searching(); }
+    boolean searching() {
+        return !inputSearch.isEmpty() || !outputSearch.isEmpty() || !providerSearch.isEmpty();
+    }
+
+    private boolean compact() {
+        return searchReady && resultsOnly && searching();
+    }
 
     void toggleSearchMode() {
         boolean wasCompact = compact();
@@ -937,10 +819,13 @@ public final class StarmapChart {
             for (var edge : filteredEdges) {
                 var a = copies.get(edge.producer);
                 var b = copies.get(edge.consumer);
-                if (a != b) { a.adjacent.addTo(b, 1); b.adjacent.addTo(a, 1); }
+                if (a != b) {
+                    a.adjacent.addTo(b, 1);
+                    b.adjacent.addTo(a, 1);
+                }
             }
             new StarmapLayout().arrange(copies.values());
-            for (var it = Reference2ObjectMaps.fastIterator(copies); it.hasNext();) {
+            for (var it = Reference2ObjectMaps.fastIterator(copies); it.hasNext(); ) {
                 var entry = it.next();
                 entry.getKey().compactX = entry.getValue().x;
                 entry.getKey().compactY = entry.getValue().y;
@@ -986,7 +871,8 @@ public final class StarmapChart {
     }
 
     private boolean hasSelection(Links group) {
-        if (!selection.isEmpty()) for (var row : group.rows) if (row.visible && !row.material() && !row.inactive() && selection.contains(row.rowId)) return true;
+        if (!selection.isEmpty()) for (var row : group.rows)
+            if (row.visible && !row.material() && !row.inactive() && selection.contains(row.rowId)) return true;
         return false;
     }
 
@@ -1014,9 +900,17 @@ public final class StarmapChart {
         pendingView = null;
     }
 
-    void clearSelection() { selection.clear(); }
-    int selectionSize() { return selection.size(); }
-    int[] selectedIds() { return selection.toIntArray(); }
+    void clearSelection() {
+        selection.clear();
+    }
+
+    int selectionSize() {
+        return selection.size();
+    }
+
+    int[] selectedIds() {
+        return selection.toIntArray();
+    }
 
     boolean selectionMatches(int[] ids) {
         if (selection.size() != ids.length) return false;
@@ -1043,10 +937,21 @@ public final class StarmapChart {
         return !matches.isEmpty();
     }
 
-    int matchCount() { return matches.size(); }
-    Node matchAt(int index) { return matches.get(index); }
-    int currentMatchIndex() { return matches.indexOf(byId.get(currentMatch)); }
-    boolean isCurrentMatch(Node node) { return node.id.equals(currentMatch); }
+    int matchCount() {
+        return matches.size();
+    }
+
+    Node matchAt(int index) {
+        return matches.get(index);
+    }
+
+    int currentMatchIndex() {
+        return matches.indexOf(byId.get(currentMatch));
+    }
+
+    boolean isCurrentMatch(Node node) {
+        return node.id.equals(currentMatch);
+    }
 
     @Nullable Node stepMatch(int direction) {
         if (matches.isEmpty()) return null;
@@ -1124,15 +1029,6 @@ public final class StarmapChart {
         updateProjection();
     }
 
-    private static double chartScale(double zoom) {
-        return zoom <= 1 ? Math.pow(zoom, .66) : 1 + .70 * Math.log(zoom);
-    }
-
-    // Existing camera saves express pan in units of the item scale.
-    private static double markerScale(double zoom) {
-        return zoom <= 1 ? chartScale(zoom) : 1 + .60 * Math.log(zoom);
-    }
-
     private double lens(double radius) {
         double r = radius / Math.max(1, Math.min(width * .42, height * .52));
         return .82 + .47 / (1 + r * r);
@@ -1150,9 +1046,6 @@ public final class StarmapChart {
         return (lo + hi) / (2 * distance);
     }
 
-    private double requestedZoom = Double.NaN;
-    private double zoomAnchorX, zoomAnchorY;
-    private long zoomFrame;
     public void queueZoom(double x, double y, int delta) {
         if (delta == 0) return;
         long now = System.nanoTime();
@@ -1165,6 +1058,7 @@ public final class StarmapChart {
         zoomAnchorY = y;
         zoomFrame = now;
     }
+
     void animateZoom(long now) {
         if (Double.isNaN(requestedZoom)) return;
         double t = 1 - Math.exp(-(now - zoomFrame) / 65_000_000d);
@@ -1176,6 +1070,7 @@ public final class StarmapChart {
         }
         applyZoom(zoomAnchorX, zoomAnchorY, next);
     }
+
     private void applyZoom(double x, double y, double next) {
         focus = null;
         centeringWorkspace = false;
@@ -1187,6 +1082,7 @@ public final class StarmapChart {
         projectionDirty = true;
         updateProjection();
     }
+
     public void zoom(double x, double y, int wheelDelta) {
         if (wheelDelta == 0) return;
         applyZoom(x, y, Math.clamp(zoom * (wheelDelta > 0 ? 1.20 : 1 / 1.20), MIN_ZOOM, MAX_ZOOM));
@@ -1278,7 +1174,6 @@ public final class StarmapChart {
         project(candidates);
     }
 
-
     private void project(Iterable<Node> changed) {
         double stride = chartScale(zoom);
         double itemScale = markerScale(zoom);
@@ -1362,18 +1257,16 @@ public final class StarmapChart {
         return intersectsViewport(x - halfSize, y - halfSize, x + halfSize, y + halfSize, width, height);
     }
 
-    static boolean intersectsViewport(float left, float top, float right, float bottom, int width, int height) {
-        return right > 0 && left < width && bottom > 0 && top < height;
-    }
-
     private void drawEdges(@Nullable Node active) {
         boolean dense = (compact() ? compactNodes.size() : symbols.size()) > 96;
         if (compact()) {
             for (var edge : filteredEdges) {
-                if (edge.producer != active && edge.consumer != active) drawEdge(edge.producer, edge.consumer, false, dense);
+                if (edge.producer != active && edge.consumer != active)
+                    drawEdge(edge.producer, edge.consumer, false, dense);
             }
             if (active != null) for (var edge : filteredEdges) {
-                if (edge.producer == active || edge.consumer == active) drawEdge(edge.producer, edge.consumer, true, dense);
+                if (edge.producer == active || edge.consumer == active)
+                    drawEdge(edge.producer, edge.consumer, true, dense);
             }
             return;
         }
@@ -1382,7 +1275,8 @@ public final class StarmapChart {
             if (!node.visible || node == active) continue;
             node.edgePass = pass;
             for (var neighbor : node.adjacent.keySet()) {
-                if (neighbor != active && neighbor.edgePass != pass && edgeVisible(node, neighbor)) drawEdge(node, neighbor, false, dense);
+                if (neighbor != active && neighbor.edgePass != pass && edgeVisible(node, neighbor))
+                    drawEdge(node, neighbor, false, dense);
             }
         }
         if (active == null || !active.visible) return;
@@ -1418,10 +1312,6 @@ public final class StarmapChart {
         }
     }
 
-    static float ambientOpacity(double distanceSquared, double reach) {
-        return (float) (.30 + .42 / (1 + distanceSquared / (reach * reach)));
-    }
-
     private void drawMarkers() {
         if (workspace != null) {
             double scale = chartScale(zoom);
@@ -1452,7 +1342,8 @@ public final class StarmapChart {
                 StarmapSprites.searchMatch(x, y, searchDiameter, match != null && n.group == match.group);
             }
             float opacity = searching() && !compact() && !n.lit ? .4f : 1;
-            if (n.detail < 1 && intersectsViewport(x, y, n.starRadius)) StarmapSprites.star(x, y, 2 * n.starRadius, n.group.face.id.kind, (1 - n.detail) * opacity, n.lit);
+            if (n.detail < 1 && intersectsViewport(x, y, n.starRadius))
+                StarmapSprites.star(x, y, 2 * n.starRadius, n.group.face.id.kind, (1 - n.detail) * opacity, n.lit);
             if (n.group.choices.size() > 1) {
                 StarmapSprites.node(x, y, 2 * n.outerRadius, n.group.face.id.kind, opacity, true);
             }
@@ -1501,5 +1392,207 @@ public final class StarmapChart {
         GlStateManager.scale(textScale, textScale, 1);
         mc.fontRenderer.drawString(n.label, -labelWidth, 0, alpha << 24 | 0xffffff, true);
         GlStateManager.popMatrix();
+    }
+
+    record MapPoint(double x, double y) {
+    }
+
+    public record NodeId(Object key, int kind, int occurrence) {
+    }
+
+    private static final class Links {
+        final ReferenceLinkedOpenHashSet<Node> producers = new ReferenceLinkedOpenHashSet<>();
+        final ReferenceLinkedOpenHashSet<Node> consumers = new ReferenceLinkedOpenHashSet<>();
+        final Node symbol;
+        final ReferenceLinkedOpenHashSet<Node> rows = new ReferenceLinkedOpenHashSet<>();
+        final Object2IntOpenHashMap<NodeId> choiceNumbers = new Object2IntOpenHashMap<>();
+        final ObjectArrayList<Node> choices = new ObjectArrayList<>();
+        final Reference2IntLinkedOpenHashMap<Node> liveInputs = new Reference2IntLinkedOpenHashMap<>();
+        final Reference2IntLinkedOpenHashMap<Node> draftInputs = new Reference2IntLinkedOpenHashMap<>();
+        int draftConsumers;
+        Node material, face, preferred;
+
+        Links(AEKey item) {
+            symbol = new Node(new NodeId(item, PRODUCT, 0), item, 0);
+            symbol.group = this;
+            symbol.layoutName = item.toTagGeneric().toString();
+        }
+
+        void refresh() {
+            choices.clear();
+            choiceNumbers.clear();
+            face = null;
+            symbol.matched = false;
+            for (var row : rows) {
+                if (!row.visible) continue;
+                if (!row.material() && !row.inactive()) {
+                    var key = row.id.occurrence == 0 ? row.id : new NodeId(row.id.key, row.id.kind, 0);
+                    int number = choiceNumbers.putIfAbsent(key, choices.size() + 1);
+                    row.choiceIndex = number == 0 ? choices.size() : number - 1;
+                    if (number == 0) choices.add(row);
+                }
+                if (face == null || priority(row) > priority(face)) face = row;
+                symbol.matched |= row.matched;
+            }
+            symbol.visible = face != null;
+        }
+
+        private int priority(Node row) {
+            if (row.inactive()) return 0;
+            if (row.material()) return 1;
+            return 2 + (row.draft() ? 0 : 1) + (row.matched ? 2 : 0) + (row == preferred ? 4 : 0);
+        }
+    }
+
+    private record Edge(Node producer, Node consumer) {
+    }
+
+    private record Prepared(Object definition, GenericStack output, boolean draft,
+                            ObjectLinkedOpenHashSet<AEKey> inputs,
+                            ObjectLinkedOpenHashSet<AEKey> searchInputs, ObjectLinkedOpenHashSet<AEKey> searchOutputs,
+                            ObjectArrayList<String> providers, NBTTagCompound order) {
+    }
+
+    public static final class Node {
+        final NodeId id;
+        final Reference2IntLinkedOpenHashMap<Node> adjacent;
+        private final AEKey item;
+        private final long amount;
+        double x, y, clearance;
+        String layoutName;
+        int rowId, layoutId;
+        float outerRadius;
+        private Links group;
+        private AEItemKey fullDefinition;
+        private ObjectLinkedOpenHashSet<AEKey> inputs;
+        private String ingredients;
+        private String products;
+        private ObjectArrayList<String> providers;
+        private ObjectLinkedOpenHashSet<AEKey> searchInputs;
+        private ObjectLinkedOpenHashSet<AEKey> searchOutputs;
+        private double compactX, compactY, compactClearance;
+        private double screenX, screenY;
+        private float radius, detail, markerScale, starRadius;
+        private int choiceIndex;
+        private long edgePass, projectionVersion;
+        private boolean visible, lit, matched;
+        private long labelAmount = Long.MIN_VALUE;
+        private String label = "";
+
+        private Node(NodeId id, AEKey item, long amount) {
+            this.id = id;
+            this.item = item;
+            this.amount = amount;
+            this.adjacent = id.kind == PRODUCT ? new Reference2IntLinkedOpenHashMap<>() : null;
+        }
+
+        boolean usesInput(Node source) {
+            return group != null && (group.liveInputs.containsKey(source) || group.draftInputs.containsKey(source));
+        }
+
+        String ingredients() {
+            if (ingredients == null) ingredients = displayNames(inputs);
+            return ingredients;
+        }
+
+        String products() {
+            if (products == null) products = displayNames(searchOutputs);
+            return products;
+        }
+
+        public @Nullable AEItemKey definition() {
+            return material() || id.kind == PRODUCT ? null : id.key() instanceof AEItemKey itemKey ? itemKey : fullDefinition;
+        }
+
+        public AEKey item() {
+            return item;
+        }
+
+        public boolean draft() {
+            return id.kind() == DRAFT;
+        }
+
+        public boolean inactive() {
+            return id.kind() == INACTIVE;
+        }
+
+        public boolean material() {
+            return id.kind() == MATERIAL;
+        }
+
+        public boolean visible() {
+            return visible;
+        }
+
+        Node geometry() {
+            return group.symbol;
+        }
+
+        int variantCount() {
+            return group.choices.size();
+        }
+
+        boolean canSwitchVariant() {
+            return visible && !inactive() && !material() && variantCount() > 1;
+        }
+
+        int variantIndex() {
+            return choiceIndex;
+        }
+
+        Node variantAt(int index) {
+            return group.choices.get(index);
+        }
+
+        public long amount() {
+            return amount;
+        }
+
+        public double screenX() {
+            return group.symbol.screenX;
+        }
+
+        public double screenY() {
+            return group.symbol.screenY;
+        }
+    }
+
+    private static final class RowDecoder {
+        private final Object2ObjectOpenHashMap<NBTTagCompound, AEKey> ingredientKeys = new Object2ObjectOpenHashMap<>();
+        private final Object2ObjectOpenHashMap<NBTTagCompound, GenericStack> primaryOutputs = new Object2ObjectOpenHashMap<>();
+        private final Object2ObjectOpenHashMap<NBTTagList, ObjectLinkedOpenHashSet<AEKey>> keyLists = new Object2ObjectOpenHashMap<>();
+        private final Object2ObjectOpenHashMap<NBTTagList, ObjectArrayList<String>> providerNames = new Object2ObjectOpenHashMap<>();
+
+        private Prepared decode(NBTTagCompound row) {
+            var order = row.getCompoundTag("definition");
+            Object definition = order.hasUniqueId("ref") ? order.getUniqueId("ref") : AEItemKey.fromTag(order);
+            var output = primaryOutputs.computeIfAbsent(row.getCompoundTag("output"), GenericStack::readTag);
+            if (definition == null || output == null) return null;
+            var inputTag = row.getTagList("inputs", Constants.NBT.TAG_COMPOUND);
+            var inputs = keyLists.computeIfAbsent(inputTag, this::readKeys);
+            var outputs = keyLists.computeIfAbsent(row.getTagList("outputs", Constants.NBT.TAG_COMPOUND), this::readKeys);
+            if (outputs.isEmpty()) outputs = ObjectLinkedOpenHashSet.of(output.what());
+            var searchable = row.getTagList("searchInputs", Constants.NBT.TAG_COMPOUND);
+            var searchInputs = !row.hasKey("searchInputs") || searchable.equals(inputTag) ? inputs
+                : keyLists.computeIfAbsent(searchable, this::readKeys);
+            return new Prepared(definition, output, row.getBoolean("draft"), inputs,
+                searchInputs, outputs, providerNames.computeIfAbsent(row.getTagList("providers", Constants.NBT.TAG_STRING), this::readProviderNames),
+                order);
+        }
+
+        private ObjectArrayList<String> readProviderNames(NBTTagList names) {
+            var result = new ObjectArrayList<String>(names.tagCount());
+            for (int i = 0; i < names.tagCount(); i++) result.add(names.getStringTagAt(i).toLowerCase(Locale.ROOT));
+            return result;
+        }
+
+        private ObjectLinkedOpenHashSet<AEKey> readKeys(NBTTagList list) {
+            var result = new ObjectLinkedOpenHashSet<AEKey>();
+            for (int i = 0; i < list.tagCount(); i++) {
+                var key = ingredientKeys.computeIfAbsent(list.getCompoundTagAt(i), AEKey::fromTagGeneric);
+                if (key != null) result.add(key);
+            }
+            return result;
+        }
     }
 }

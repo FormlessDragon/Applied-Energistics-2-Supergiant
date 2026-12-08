@@ -51,6 +51,11 @@ class CraftingCalculationBehaviorTest {
         }
     }
 
+    private static void assertRuns(ICraftingPlan plan) {
+        assertNull(replay(plan), () -> "plan does not run: crafts " + plan.patternTimes() + ", used "
+            + names(plan.usedItems()) + ", missing " + names(plan.missingItems()));
+    }
+
     @Test
     void substitutedIntermediateIsCraftedInsteadOfReportedMissing() {
         checkSubstitutedIntermediate(3);
@@ -89,11 +94,6 @@ class CraftingCalculationBehaviorTest {
                 assertRuns(plan);
             }
         }
-    }
-
-    private static void assertRuns(ICraftingPlan plan) {
-        assertNull(replay(plan), () -> "plan does not run: crafts " + plan.patternTimes() + ", used "
-            + names(plan.usedItems()) + ", missing " + names(plan.missingItems()));
     }
 
     @Test

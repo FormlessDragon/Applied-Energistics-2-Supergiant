@@ -1,6 +1,5 @@
 package ae2.crafting.graph;
 
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.stacks.AEKey;
@@ -9,6 +8,7 @@ import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingTreeNode;
 import ae2.crafting.execution.CraftingSupplierLocation;
 import com.google.common.math.LongMath;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import org.jetbrains.annotations.Nullable;
@@ -46,7 +46,7 @@ public record LocalDisplayFragment(AEKey output, long amount, long missing, List
                 if (processTimes <= 0) continue;
                 var processNodes = process.getNodes();
                 var inputs = new ObjectArrayList<LocalDisplayFragment>(processNodes.size());
-                for (var entryIterator = Object2LongMaps.fastIterator(processNodes); entryIterator.hasNext();) {
+                for (var entryIterator = Object2LongMaps.fastIterator(processNodes); entryIterator.hasNext(); ) {
                     var entry = entryIterator.next();
                     var child = entry.getKey();
                     if (boundaryKeys.contains(child.getWhat())) {
@@ -80,6 +80,14 @@ public record LocalDisplayFragment(AEKey output, long amount, long missing, List
             context.remainingMissing);
     }
 
+    private static long allocateMissing(CraftingTreeNode node, long amount,
+                                        AEKey2LongMap remainingMissing) {
+        long remaining = remainingMissing.getLong(node.getWhat());
+        long allocated = Math.clamp(amount, 0, remaining);
+        remainingMissing.addTo(node.getWhat(), -allocated);
+        return allocated;
+    }
+
     public static final class CaptureContext {
         private final AEKey2LongMap remainingMissing = new AEKey2LongMap.OpenHashMap();
 
@@ -101,13 +109,5 @@ public record LocalDisplayFragment(AEKey output, long amount, long missing, List
             machines = Collections.unmodifiableList(machines);
             inputs = Collections.unmodifiableList(inputs);
         }
-    }
-
-    private static long allocateMissing(CraftingTreeNode node, long amount,
-                                        AEKey2LongMap remainingMissing) {
-        long remaining = remainingMissing.getLong(node.getWhat());
-        long allocated = Math.clamp(amount, 0, remaining);
-        remainingMissing.addTo(node.getWhat(), -allocated);
-        return allocated;
     }
 }

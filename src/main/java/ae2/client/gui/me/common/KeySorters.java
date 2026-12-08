@@ -41,10 +41,10 @@ final class KeySorters {
         AEKey::getModId,
         String::compareToIgnoreCase).thenComparing(NAME_ASC);
     public static final Comparator<AEKey> MOD_DESC = MOD_ASC.reversed();
-    private static final Comparator<AEKey> FALLBACK_ASC = KeySorters::compareByFallback;
-    private static final Comparator<AEKey> FALLBACK_DESC = FALLBACK_ASC.reversed();
     public static final Comparator<AEKey> INVTWEAKS_ASC = invTweaksComparator(SortDir.ASCENDING);
     public static final Comparator<AEKey> INVTWEAKS_DESC = invTweaksComparator(SortDir.DESCENDING);
+    private static final Comparator<AEKey> FALLBACK_ASC = KeySorters::compareByFallback;
+    private static final Comparator<AEKey> FALLBACK_DESC = FALLBACK_ASC.reversed();
 
     private KeySorters() {
     }

@@ -120,7 +120,9 @@ public interface IGrid {
      */
     int size();
 
-    /** Monotonically increasing revision for changes that can affect active machine queries. */
+    /**
+     * Monotonically increasing revision for changes that can affect active machine queries.
+     */
     default long getActiveMachineSetRevision() {
         return -1;
     }

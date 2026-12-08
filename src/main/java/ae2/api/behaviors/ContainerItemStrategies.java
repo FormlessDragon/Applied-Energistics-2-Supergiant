@@ -6,7 +6,6 @@ import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
 import ae2.api.stacks.GenericStack;
 import ae2.util.CowMap;
-import com.google.common.base.Function;
 import com.google.common.base.Preconditions;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
@@ -17,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Manages {@link ContainerItemStrategy} registrations for {@linkplain AEKeyType key types}.
@@ -90,6 +90,7 @@ public class ContainerItemStrategies {
         return new EmptyingAction(description, contents.what(), contents.amount());
     }
 
+    @Nullable
     public static ContainerItemContext findCarriedContextForKey(@Nullable AEKey key, EntityPlayer player,
                                                                 Container container) {
         return findCarriedContext(key == null ? null : key.getType(), player, container);

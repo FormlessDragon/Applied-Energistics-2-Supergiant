@@ -5,13 +5,14 @@ import ae2.client.gui.widgets.AETextField;
 import mezz.jei.api.gui.IGhostIngredientHandler.Target;
 import net.minecraft.client.gui.GuiTextField;
 import org.jetbrains.annotations.NotNull;
+
 import org.lwjgl.input.Mouse;
 
 import java.awt.Rectangle;
 
 public record TextFieldTarget<T>(AEBaseGui<?> gui, GuiTextField field) implements Target<T> {
     @Override
-    public Rectangle getArea() {
+    public @NotNull Rectangle getArea() {
         if (this.field instanceof AETextField aeTextField) {
             return aeTextField.getTooltipArea();
         }

@@ -4,17 +4,31 @@ import ae2.api.integrations.theoneprobe.TopBlockContext;
 import ae2.api.integrations.theoneprobe.TopIntegration;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import mcjty.theoneprobe.api.IElement;
+import mcjty.theoneprobe.api.IElementFactory;
+import mcjty.theoneprobe.api.IEntityDisplayOverride;
+import mcjty.theoneprobe.api.IOverlayRenderer;
+import mcjty.theoneprobe.api.IOverlayStyle;
+import mcjty.theoneprobe.api.IProbeHitData;
+import mcjty.theoneprobe.api.IProbeInfo;
+import mcjty.theoneprobe.api.IProbeInfoProvider;
+import mcjty.theoneprobe.api.ITheOneProbe;
+import mcjty.theoneprobe.api.ProbeMode;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.init.Blocks;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.world.World;
+import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 
-import mcjty.theoneprobe.api.*;
-import net.minecraft.init.Blocks;
-import net.minecraft.init.Bootstrap;
-import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class TopIntegrationTest {
     private static final List<String> registrations = new ArrayList<>();
@@ -113,8 +127,8 @@ public class TopIntegrationTest {
                 }
 
                 public void addProbeInfo(ProbeMode mode, IProbeInfo info,
-                                         net.minecraft.entity.player.EntityPlayer player, net.minecraft.world.World world,
-                                         net.minecraft.block.state.IBlockState state, IProbeHitData hit) {
+                                         EntityPlayer player, World world,
+                                         IBlockState state, IProbeHitData hit) {
                     if (state.getBlock() == Blocks.STONE) {
                         var builder = new TopTooltipBuilder(new TopBlockContext(mode, info, player, world, state, hit));
                         var row = builder.horizontal();

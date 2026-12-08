@@ -38,7 +38,7 @@ public final class GuiOpener {
 
     public static void openPartGui(EntityPlayer player, GuiIds.GuiKey key, AEBasePart part,
                                    boolean returnedFromSubScreen) {
-        BlockPos pos = part.getHost().getLocation().getPos();
+        BlockPos pos = part.getHost().getLocation().pos();
         int side = encodePartSide(Objects.requireNonNull(part.getSide(), "Part GUI requires a sided part"));
         player.openGui(AppEngBase.instance(), GuiIds.getGuiId(key, returnedFromSubScreen), player.world, pos.getX(),
             (side << 8) | (pos.getY() & 255), pos.getZ());
@@ -50,7 +50,7 @@ public final class GuiOpener {
 
     public static void openPartGui(EntityPlayer player, GuiIds.GuiKey key, IPartHost host, @Nullable EnumFacing side,
                                    boolean returnedFromSubScreen) {
-        BlockPos pos = host.getLocation().getPos();
+        BlockPos pos = host.getLocation().pos();
         player.openGui(AppEngBase.instance(), GuiIds.getGuiId(key, returnedFromSubScreen), player.world, pos.getX(),
             (encodePartSide(side) << 8) | (pos.getY() & 255), pos.getZ());
     }

@@ -27,12 +27,34 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Objects;
 
-/** Imports the definition directly. Creating a physical pattern is a separate dispatcher operation. */
+/**
+ * Imports the definition directly. Creating a physical pattern is a separate dispatcher operation.
+ */
 final class StarmapRecipeTransferHandler implements IRecipeTransferHandler<ContainerStarmap> {
     private final IRecipeTransferHandlerHelper errors;
 
     StarmapRecipeTransferHandler(IRecipeTransferHandlerHelper errors) {
         this.errors = errors;
+    }
+
+    private static List<GenericStack> selected(List<List<GenericStack>> slots, boolean craftingGrid) {
+        var result = new ObjectArrayList<GenericStack>(slots.size());
+        for (var alternatives : slots) {
+            // GenericIngredientHelper places the currently displayed alternative first.
+            if (alternatives.isEmpty()) {
+                if (craftingGrid) result.add(null);
+            } else {
+                var stack = alternatives.getFirst();
+                result.add(craftingGrid ? new GenericStack(stack.what(), 1) : stack);
+            }
+        }
+        return result;
+    }
+
+    private static void send(ContainerStarmap container, StarmapPatternForm form) {
+        var tag = new NBTTagCompound();
+        tag.setTag("form", form.save());
+        container.sendCommand("import", tag);
     }
 
     @Override
@@ -92,25 +114,5 @@ final class StarmapRecipeTransferHandler implements IRecipeTransferHandler<Conta
                 selectedInputs, selectedOutputs, options));
         }
         return null;
-    }
-
-    private static List<GenericStack> selected(List<List<GenericStack>> slots, boolean craftingGrid) {
-        var result = new ObjectArrayList<GenericStack>(slots.size());
-        for (var alternatives : slots) {
-            // GenericIngredientHelper places the currently displayed alternative first.
-            if (alternatives.isEmpty()) {
-                if (craftingGrid) result.add(null);
-            } else {
-                var stack = alternatives.getFirst();
-                result.add(craftingGrid ? new GenericStack(stack.what(), 1) : stack);
-            }
-        }
-        return result;
-    }
-
-    private static void send(ContainerStarmap container, StarmapPatternForm form) {
-        var tag = new NBTTagCompound();
-        tag.setTag("form", form.save());
-        container.sendCommand("import", tag);
     }
 }

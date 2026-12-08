@@ -48,6 +48,8 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.property.ExtendedBlockState;
 import net.minecraftforge.common.property.IExtendedBlockState;
 import net.minecraftforge.common.property.IUnlistedProperty;
+import org.jetbrains.annotations.NotNull;
+
 
 import java.util.EnumSet;
 import java.util.Objects;
@@ -96,8 +98,19 @@ public abstract class AbstractCraftingUnitBlock<T extends AEBaseTile & ICrafting
                                             .withProperty(POWERED, Boolean.FALSE));
     }
 
+    private static void giveOrDrop(EntityPlayer player, ItemStack stack) {
+        if (stack.isEmpty()) {
+            return;
+        }
+
+        ItemStack returnedStack = stack.copy();
+        if (!player.inventory.addItemStackToInventory(returnedStack)) {
+            player.dropItem(returnedStack, false);
+        }
+    }
+
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         ObjectList<IProperty<?>> properties = new ObjectArrayList<>(getOrientationStrategy().getProperties());
         properties.add(POWERED);
         properties.add(FORMED);
@@ -110,7 +123,7 @@ public abstract class AbstractCraftingUnitBlock<T extends AEBaseTile & ICrafting
 
     @Override
     @SuppressWarnings("deprecation")
-    public IBlockState getActualState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getActualState(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         state = super.getActualState(state, world, pos);
 
         T tile = this.getTileEntity(world, pos);
@@ -124,7 +137,7 @@ public abstract class AbstractCraftingUnitBlock<T extends AEBaseTile & ICrafting
     }
 
     @Override
-    public IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public @NotNull IBlockState getExtendedState(IBlockState state, IBlockAccess world, BlockPos pos) {
         state = super.getExtendedState(state, world, pos);
         if (!(state instanceof IExtendedBlockState)) {
             return state;
@@ -166,7 +179,7 @@ public abstract class AbstractCraftingUnitBlock<T extends AEBaseTile & ICrafting
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return this.getDefaultState()
                    .withProperty(POWERED, (meta & 1) == 1)
                    .withProperty(FORMED, (meta & 2) == 2);
@@ -178,17 +191,17 @@ public abstract class AbstractCraftingUnitBlock<T extends AEBaseTile & ICrafting
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT;
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         super.neighborChanged(state, world, pos, blockIn, fromPos);
         T tile = this.getTileEntity(world, pos);
         if (tile != null) {
@@ -233,17 +246,6 @@ public abstract class AbstractCraftingUnitBlock<T extends AEBaseTile & ICrafting
         }
 
         return false;
-    }
-
-    private static void giveOrDrop(EntityPlayer player, ItemStack stack) {
-        if (stack.isEmpty()) {
-            return;
-        }
-
-        ItemStack returnedStack = stack.copy();
-        if (!player.inventory.addItemStackToInventory(returnedStack)) {
-            player.dropItem(returnedStack, false);
-        }
     }
 
     private boolean upgrade(World world, BlockPos pos, IBlockState state, EntityPlayer player, EnumFacing side,

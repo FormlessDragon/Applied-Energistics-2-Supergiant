@@ -1,6 +1,8 @@
 package ae2.client.gui.starmap;
 
-/** Visible part of the four-pixel-wide link strip, in virtual screen coordinates. */
+/**
+ * Visible part of the four-pixel-wide link strip, in virtual screen coordinates.
+ */
 final class StarmapEdge {
     private static final double HALF_WIDTH = 2;
     float x1, y1, x2, y2, nx, ny, u1, u2;

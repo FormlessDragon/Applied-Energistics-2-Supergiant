@@ -41,9 +41,9 @@ public record ProviderDirectoryPageRequest(Long nonce, String query, Integer pag
      * deserialization.
      *
      * @param providerEntryId transient provider id from the last directory page
-     * @param dimension  provider dimension id
-     * @param position   packed provider block position
-     * @param side       provider side ordinal, or {@code -1} when no side applies
+     * @param dimension       provider dimension id
+     * @param position        packed provider block position
+     * @param side            provider side ordinal, or {@code -1} when no side applies
      */
     public record Focus(Long providerEntryId, Integer dimension, Long position, Integer side) {
         public Focus {

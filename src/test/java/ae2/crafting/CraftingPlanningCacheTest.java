@@ -1,12 +1,10 @@
 package ae2.crafting;
 
-import ae2.util.IterationTestData;
-
 import ae2.api.crafting.IPatternDetails;
+import ae2.util.IterationTestData;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-
 
 import static ae2.crafting.CraftingTestNetwork.crafts;
 import static ae2.crafting.CraftingTestNetwork.of;
@@ -158,7 +156,7 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
             var plan = net.plan("result", amount);
             complete(net, plan, "result", amount);
             assertEquals(amount, crafts(plan, root));
-            assertEquals((2 * amount + 2) / 3, crafts(plan, wire), "requested result=" + amount);
+            assertEquals((2L * amount + 2) / 3, crafts(plan, wire), "requested result=" + amount);
             materials(plan.usedItems(), "ore", (2 * amount + 2) / 3);
         }));
     }

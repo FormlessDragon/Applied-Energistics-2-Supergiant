@@ -1,10 +1,9 @@
 package ae2.api.stacks;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.config.FuzzyMode;
 import ae2.crafting.inv.NetworkCraftingSimulationState;
+import ae2.util.CollectionLoops;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,6 +29,20 @@ class CraftingInventoryCopyTest {
     @BeforeAll
     static void bootstrap() {
         Bootstrap.register();
+    }
+
+    private static KeyCounter counter(KeyCounter.OverflowPolicy policy) {
+        return switch (policy) {
+            case WRAP -> new KeyCounter();
+            case SATURATE -> KeyCounter.saturating();
+            case REJECT -> KeyCounter.checked();
+        };
+    }
+
+    private static Map<AEKey, Long> fuzzyAmounts(KeyCounter counter, AEKey probe, FuzzyMode fuzzy) {
+        var result = new HashMap<AEKey, Long>();
+        for (var entry : counter.findFuzzy(probe, fuzzy)) result.put(entry.getKey(), entry.getLongValue());
+        return result;
     }
 
     @ParameterizedTest
@@ -220,21 +233,8 @@ class CraftingInventoryCopyTest {
             assertEquals(expected, amounts(copy));
             assertEquals(CollectionLoops.count(expected.values(), amount -> amount > 0),
                 snapshot.getSnapshotEntryCount());
-            for (var key : keys) assertEquals(Math.max(0, expected.getOrDefault(key, 0L)), snapshot.getAvailableAmount(key));
+            for (var key : keys)
+                assertEquals(Math.max(0, expected.getOrDefault(key, 0L)), snapshot.getAvailableAmount(key));
         }
-    }
-
-    private static KeyCounter counter(KeyCounter.OverflowPolicy policy) {
-        return switch (policy) {
-            case WRAP -> new KeyCounter();
-            case SATURATE -> KeyCounter.saturating();
-            case REJECT -> KeyCounter.checked();
-        };
-    }
-
-    private static Map<AEKey, Long> fuzzyAmounts(KeyCounter counter, AEKey probe, FuzzyMode fuzzy) {
-        var result = new HashMap<AEKey, Long>();
-        for (var entry : counter.findFuzzy(probe, fuzzy)) result.put(entry.getKey(), entry.getLongValue());
-        return result;
     }
 }

@@ -85,6 +85,20 @@ public class GuiOutputSides extends AEBaseGui<ContainerOutputSides> {
         return "side_" + side.name().toLowerCase(Locale.ROOT);
     }
 
+    @Nullable
+    private static RayTraceResult getTargetHit(World level, BlockPos pos, EnumFacing targetSide) {
+        EnumFacing providerToTarget = targetSide.getOpposite();
+        Vec3d from = new Vec3d(
+            pos.getX() + 0.5D - providerToTarget.getXOffset() * 0.499D,
+            pos.getY() + 0.5D - providerToTarget.getYOffset() * 0.499D,
+            pos.getZ() + 0.5D - providerToTarget.getZOffset() * 0.499D);
+        Vec3d to = from.add(
+            providerToTarget.getXOffset(),
+            providerToTarget.getYOffset(),
+            providerToTarget.getZOffset());
+        return level.rayTraceBlocks(from, to, true);
+    }
+
     @Override
     protected void updateBeforeRender() {
         super.updateBeforeRender();
@@ -147,20 +161,6 @@ public class GuiOutputSides extends AEBaseGui<ContainerOutputSides> {
         stack = new ItemStack(item, 1, i);
         neighbor.put(side, stack);
         return stack;
-    }
-
-    @Nullable
-    private static RayTraceResult getTargetHit(World level, BlockPos pos, EnumFacing targetSide) {
-        EnumFacing providerToTarget = targetSide.getOpposite();
-        Vec3d from = new Vec3d(
-            pos.getX() + 0.5D - providerToTarget.getXOffset() * 0.499D,
-            pos.getY() + 0.5D - providerToTarget.getYOffset() * 0.499D,
-            pos.getZ() + 0.5D - providerToTarget.getZOffset() * 0.499D);
-        Vec3d to = from.add(
-            providerToTarget.getXOffset(),
-            providerToTarget.getYOffset(),
-            providerToTarget.getZOffset());
-        return level.rayTraceBlocks(from, to, true);
     }
 
     @Override

@@ -20,6 +20,8 @@ import net.minecraftforge.common.model.TRSRTransformation;
 import org.apache.commons.lang3.tuple.Pair;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
+
 import javax.vecmath.Matrix4f;
 import javax.vecmath.Vector4f;
 import java.util.Collections;
@@ -29,8 +31,8 @@ import java.util.List;
 public class MeteoriteCompassBakedModel implements IBakedModel {
     private static final ItemOverrideList OVERRIDES = new ItemOverrideList(Collections.emptyList()) {
         @Override
-        public IBakedModel handleItemState(IBakedModel originalModel, ItemStack stack, World world,
-                                           EntityLivingBase entity) {
+        public @NotNull IBakedModel handleItemState(@NotNull IBakedModel originalModel, @NotNull ItemStack stack, World world,
+                                                    EntityLivingBase entity) {
             if (!(originalModel instanceof MeteoriteCompassBakedModel model)) {
                 return originalModel;
             }
@@ -84,8 +86,16 @@ public class MeteoriteCompassBakedModel implements IBakedModel {
         return Math.atan2(-up, side) - Math.PI / 2.0D;
     }
 
+    @Nullable
+    private static BlockPos getPlayerPos() {
+        if (Minecraft.getMinecraft().player == null) {
+            return null;
+        }
+        return Minecraft.getMinecraft().player.getPosition();
+    }
+
     @Override
-    public List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
+    public @NotNull List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
         List<BakedQuad> baseQuads = this.base.getQuads(state, side, rand);
         ObjectArrayList<BakedQuad> quads = new ObjectArrayList<>(baseQuads);
         if (side == null && state == null) {
@@ -119,25 +129,17 @@ public class MeteoriteCompassBakedModel implements IBakedModel {
     }
 
     @Override
-    public TextureAtlasSprite getParticleTexture() {
+    public @NotNull TextureAtlasSprite getParticleTexture() {
         return this.base.getParticleTexture();
     }
 
     @Override
-    public ItemCameraTransforms getItemCameraTransforms() {
+    public @NotNull ItemCameraTransforms getItemCameraTransforms() {
         return this.base.getItemCameraTransforms();
     }
 
-    @Nullable
-    private static BlockPos getPlayerPos() {
-        if (Minecraft.getMinecraft().player == null) {
-            return null;
-        }
-        return Minecraft.getMinecraft().player.getPosition();
-    }
-
     @Override
-    public Pair<? extends IBakedModel, Matrix4f> handlePerspective(ItemCameraTransforms.TransformType cameraTransformType) {
+    public @NotNull Pair<? extends IBakedModel, Matrix4f> handlePerspective(ItemCameraTransforms.@NotNull TransformType cameraTransformType) {
         Pair<? extends IBakedModel, Matrix4f> pair = this.base.handlePerspective(cameraTransformType);
         Matrix4f matrix = pair != null ? pair.getValue() : TRSRTransformation.identity().getMatrix();
         float adjustedRotation = this.rotation + getDisplayRotationOffset(matrix);
@@ -148,7 +150,7 @@ public class MeteoriteCompassBakedModel implements IBakedModel {
     }
 
     @Override
-    public ItemOverrideList getOverrides() {
+    public @NotNull ItemOverrideList getOverrides() {
         return OVERRIDES;
     }
 

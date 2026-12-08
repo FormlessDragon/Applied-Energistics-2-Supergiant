@@ -4,7 +4,9 @@ package ae2.api.storage;
  * Provides {@link IStorageProvider} with a convenient way to control the storage they provide to the network.
  */
 public interface IStorageMounts {
-    /** Default priority used when a provider does not request explicit storage ordering. */
+    /**
+     * Default priority used when a provider does not request explicit storage ordering.
+     */
     int DEFAULT_PRIORITY = 0;
 
     /**

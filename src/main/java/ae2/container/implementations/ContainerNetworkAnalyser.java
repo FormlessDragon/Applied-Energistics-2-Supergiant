@@ -8,17 +8,20 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
 
 public class ContainerNetworkAnalyser extends AEBaseContainer {
+    private final ItemGuiHost<?> host;
+
     public ContainerNetworkAnalyser(InventoryPlayer playerInventory, ItemGuiHost<?> host) {
         super(playerInventory, host);
+        this.host = host;
     }
 
     public NetworkAnalyserConfig getConfig() {
-        ItemStack stack = getItemGuiHost().getItemStack();
+        ItemStack stack = this.host.getItemStack();
         return NetworkAnalyserItem.getConfig(stack);
     }
 
     public void saveConfig(NetworkAnalyserConfig config) {
-        ItemStack stack = getItemGuiHost().getItemStack();
+        ItemStack stack = this.host.getItemStack();
         if (stack.getItem() instanceof NetworkAnalyserItem) {
             NetworkAnalyserItem.setConfig(stack, config);
         }

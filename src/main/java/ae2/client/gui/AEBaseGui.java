@@ -129,6 +129,8 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     private final Map<String, TextOverride> textOverrides = new Object2ObjectOpenHashMap<>();
     private final Set<SlotSemantic> hiddenSlots = new ObjectOpenHashSet<>();
     private final List<SavedSlotInfo> savedSlotInfos = new ObjectArrayList<>();
+    private final Rectangle rectangle = new Rectangle(guiLeft, guiTop, xSize, ySize);
+    private final Rectangle rectangle2 = new Rectangle(0, 0, xSize, ySize);
     private List<Rectangle> cachedExclusionZones = new ObjectArrayList<>();
     private Rectangle[] arrayExclusionZones = EmptyArrays.EMPTY_RECTANGLE_ARRAY;
     private boolean disableShiftClick;
@@ -147,12 +149,12 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     private int modalSelectionPopupMouseY;
     @Nullable
     private GridSelectionPopup<?> activeSelectionPopup;
-    private final Rectangle rectangle = new Rectangle(guiLeft, guiTop, xSize, ySize);
-    private final Rectangle rectangle2 = new Rectangle(0, 0, xSize, ySize);
     private int cachedGuiLeft;
     private int cachedGuiTop;
     private int cachedXSize;
     private int cachedYSize;
+    private long cachedWidgetLayoutVersion = -1;
+    private boolean exclusionZonesDirty = true;
 
     protected AEBaseGui(T container, InventoryPlayer playerInventory) {
         this(container, playerInventory, null);
@@ -239,10 +241,44 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         return a.inventory == b.inventory;
     }
 
+    private static List<String> formatTooltipLines(List<ITextComponent> tooltip) {
+        List<String> lines = new ObjectArrayList<>(tooltip.size());
+        for (ITextComponent component : tooltip) {
+            lines.add(component.getFormattedText());
+        }
+        return lines;
+    }
+
+    private static ItemStack getKeyTooltipStack(AEKey what) {
+        return what instanceof AEItemKey itemKey ? itemKey.getReadOnlyStack() : ItemStack.EMPTY;
+    }
+
+    protected static void restoreStateForVanillaItemRender() {
+        GlStateManager.colorMask(true, true, true, true);
+        GlStateManager.enableTexture2D();
+        GlStateManager.enableDepth();
+        GlStateManager.enableLighting();
+        GlStateManager.depthMask(true);
+        GlStateManager.depthFunc(GL11.GL_LEQUAL);
+        RenderHelper.enableGUIStandardItemLighting();
+    }
+
+    /**
+     * Mouse and slot coordinates are relative to the same GUI surface.
+     */
+    public static boolean isMouseOverSlot(Slot slot, int x, int y) {
+        int width = 16;
+        int height = 16;
+        if (slot instanceof ResizableSlot resizableSlot) {
+            width = resizableSlot.getWidth();
+            height = resizableSlot.getHeight();
+        }
+        return x >= slot.xPos && x < slot.xPos + width && y >= slot.yPos && y < slot.yPos + height;
+    }
+
     private GuiStyle requireStyle() {
         return Objects.requireNonNull(style, "GUI style has not been initialized");
     }
-    private long cachedWidgetLayoutVersion = -1;
 
     protected final <B extends GuiButton> B addToLeftToolbar(B button) {
         this.verticalToolbar.add(button);
@@ -381,7 +417,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         }
         renderDebugGuiOverlays();
     }
-    private boolean exclusionZonesDirty = true;
 
     @Override
     public void initGui() {
@@ -583,14 +618,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         return this.hoveredSlot != null && !stack.isEmpty() && ItemStack.areItemStacksEqual(this.hoveredSlot.getStack(), stack);
     }
 
-    private static List<String> formatTooltipLines(List<ITextComponent> tooltip) {
-        List<String> lines = new ObjectArrayList<>(tooltip.size());
-        for (ITextComponent component : tooltip) {
-            lines.add(component.getFormattedText());
-        }
-        return lines;
-    }
-
     private List<ITextComponent> getGenericStackTooltip(GenericStack stack) {
         List<ITextComponent> tooltip = new ObjectArrayList<>(AEKeyRendering.getTooltip(stack.what()));
         if (stack.amount() > 1 || Tooltips.shouldShowAmountTooltip(stack.what(), stack.amount())) {
@@ -655,10 +682,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         }
 
         return stack;
-    }
-
-    private static ItemStack getKeyTooltipStack(AEKey what) {
-        return what instanceof AEItemKey itemKey ? itemKey.getReadOnlyStack() : ItemStack.EMPTY;
     }
 
     protected final void drawTooltipLines(ItemStack tooltipStack, int mouseX, int mouseY, List<String> tooltip) {
@@ -911,16 +934,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         }
 
         renderHoveredSlotOverlayIfNeeded(slot);
-    }
-
-    protected static void restoreStateForVanillaItemRender() {
-        GlStateManager.colorMask(true, true, true, true);
-        GlStateManager.enableTexture2D();
-        GlStateManager.enableDepth();
-        GlStateManager.enableLighting();
-        GlStateManager.depthMask(true);
-        GlStateManager.depthFunc(GL11.GL_LEQUAL);
-        RenderHelper.enableGUIStandardItemLighting();
     }
 
     @Override
@@ -1476,17 +1489,6 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     protected boolean isHovering(Slot slot, int mouseX, int mouseY) {
         return isMouseOverSlot(slot, mouseX - guiLeft, mouseY - guiTop);
-    }
-
-    /** Mouse and slot coordinates are relative to the same GUI surface. */
-    public static boolean isMouseOverSlot(Slot slot, int x, int y) {
-        int width = 16;
-        int height = 16;
-        if (slot instanceof ResizableSlot resizableSlot) {
-            width = resizableSlot.getWidth();
-            height = resizableSlot.getHeight();
-        }
-        return x >= slot.xPos && x < slot.xPos + width && y >= slot.yPos && y < slot.yPos + height;
     }
 
     @Override

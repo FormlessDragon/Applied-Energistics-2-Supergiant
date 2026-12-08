@@ -49,6 +49,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.player.PlayerDestroyItemEvent;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
 import java.util.List;
@@ -121,9 +122,18 @@ public class FacadeItem extends AEBaseItem implements IFacadeItem {
         return null;
     }
 
+    @Nullable
+    private static ResourceLocation parseResourceLocation(String id) {
+        try {
+            return new ResourceLocation(id);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         ItemStack stack = player.getHeldItem(hand);
         if (stack.getItem() != this) {
             return EnumActionResult.PASS;
@@ -150,7 +160,7 @@ public class FacadeItem extends AEBaseItem implements IFacadeItem {
     }
 
     @Override
-    public String getItemStackDisplayName(ItemStack stack) {
+    public @NotNull String getItemStackDisplayName(@NotNull ItemStack stack) {
         try {
             ItemStack textureItem = this.getTextureItem(stack);
             if (!textureItem.isEmpty()) {
@@ -160,15 +170,6 @@ public class FacadeItem extends AEBaseItem implements IFacadeItem {
         }
 
         return super.getItemStackDisplayName(stack);
-    }
-
-    @Nullable
-    private static ResourceLocation parseResourceLocation(String id) {
-        try {
-            return new ResourceLocation(id);
-        } catch (RuntimeException ignored) {
-            return null;
-        }
     }
 
     public List<ItemStack> getFacades() {

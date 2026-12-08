@@ -29,40 +29,21 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Reports a selected part from the IPartHost
  *
+ * @param part   selected part.
+ * @param facade facade part.
+ * @param side   side the part is mounted too, or null for cables.
  */
-public class SelectedPart {
-
-    /**
-     * selected part.
-     */
-    public final IPart part;
-
-    /**
-     * facade part.
-     */
-    public final IFacadePart facade;
-
-    /**
-     * side the part is mounted too, or null for cables.
-     */
-    @Nullable
-    public final EnumFacing side;
+public record SelectedPart(IPart part, IFacadePart facade, @Nullable EnumFacing side) {
 
     public SelectedPart() {
-        this.part = null;
-        this.facade = null;
-        this.side = null;
+        this(null, null, null);
     }
 
     public SelectedPart(IPart part, @Nullable EnumFacing side) {
-        this.part = part;
-        this.facade = null;
-        this.side = side;
+        this(part, null, side);
     }
 
     public SelectedPart(IFacadePart facade, @Nullable EnumFacing side) {
-        this.part = null;
-        this.facade = facade;
-        this.side = side;
+        this(null, facade, side);
     }
 }

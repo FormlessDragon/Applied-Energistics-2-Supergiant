@@ -87,6 +87,14 @@ public class CraftingTreeNode {
         this.canEmit = cc.canEmitFor(what);
     }
 
+    private static long divideCeil(long dividend, long divisor) {
+        long quotient = dividend / divisor;
+        if (dividend % divisor == 0) {
+            return quotient;
+        }
+        return quotient + 1;
+    }
+
     private AEKey findCraftedStack(ICraftingService cc, AEKey wat) {
         if (cc.canEmitFor(wat)) {
             return wat; // if we can emit for something, use that.
@@ -150,14 +158,6 @@ public class CraftingTreeNode {
     @SuppressWarnings("unused")
     boolean notRecursive(IPatternDetails details) {
         return true;
-    }
-
-    private static long divideCeil(long dividend, long divisor) {
-        long quotient = dividend / divisor;
-        if (dividend % divisor == 0) {
-            return quotient;
-        }
-        return quotient + 1;
     }
 
     /**

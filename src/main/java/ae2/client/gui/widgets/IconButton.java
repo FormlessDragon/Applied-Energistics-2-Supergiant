@@ -59,6 +59,11 @@ public abstract class IconButton extends GuiButton implements ITooltip {
         this.packedFGColour = 0;
     }
 
+    private static boolean isImmediateRightClickDispatch() {
+        var currentScreen = Minecraft.getMinecraft().currentScreen;
+        return currentScreen instanceof AEBaseGui<?> baseGui && baseGui.isHandlingRightClick();
+    }
+
     public void setVisibility(boolean vis) {
         this.visible = vis;
         this.enabled = vis;
@@ -206,17 +211,17 @@ public abstract class IconButton extends GuiButton implements ITooltip {
         return this.halfSize;
     }
 
-    public void setFittedIconSize(int size) {
-        this.fitIconToBounds = true;
-        this.width = size;
-        this.height = size;
-    }
-
     public void setHalfSize(boolean halfSize) {
         this.fitIconToBounds = false;
         this.halfSize = halfSize;
         this.width = halfSize ? 8 : 16;
         this.height = halfSize ? 8 : 16;
+    }
+
+    public void setFittedIconSize(int size) {
+        this.fitIconToBounds = true;
+        this.width = size;
+        this.height = size;
     }
 
     @SuppressWarnings("unused")
@@ -251,11 +256,6 @@ public abstract class IconButton extends GuiButton implements ITooltip {
             this.focused = false;
         }
         this.focusedByMousePress = false;
-    }
-
-    private static boolean isImmediateRightClickDispatch() {
-        var currentScreen = Minecraft.getMinecraft().currentScreen;
-        return currentScreen instanceof AEBaseGui<?> baseGui && baseGui.isHandlingRightClick();
     }
 
     @SuppressWarnings("unused")

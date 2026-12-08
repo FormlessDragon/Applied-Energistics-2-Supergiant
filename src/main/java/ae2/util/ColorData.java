@@ -16,16 +16,20 @@ public record ColorData(float alpha, float red, float green, float blue) {
             (argb & 0xFF) / 255.0f);
     }
 
+    public static ColorData read(ByteBuf buf) {
+        return new ColorData(buf.readInt());
+    }
+
+    public static ColorData fromTag(NBTTagCompound tag, ColorData fallback) {
+        return tag.hasKey("argb") ? new ColorData(tag.getInteger("argb")) : fallback;
+    }
+
     public int toARGB() {
         int a = Math.clamp(Math.round(alpha * 255.0f), 0, 255);
         int r = Math.clamp(Math.round(red * 255.0f), 0, 255);
         int g = Math.clamp(Math.round(green * 255.0f), 0, 255);
         int b = Math.clamp(Math.round(blue * 255.0f), 0, 255);
         return a << 24 | r << 16 | g << 8 | b;
-    }
-
-    public static ColorData read(ByteBuf buf) {
-        return new ColorData(buf.readInt());
     }
 
     public void write(ByteBuf buf) {
@@ -36,9 +40,5 @@ public record ColorData(float alpha, float red, float green, float blue) {
         NBTTagCompound tag = new NBTTagCompound();
         tag.setInteger("argb", toARGB());
         return tag;
-    }
-
-    public static ColorData fromTag(NBTTagCompound tag, ColorData fallback) {
-        return tag.hasKey("argb") ? new ColorData(tag.getInteger("argb")) : fallback;
     }
 }

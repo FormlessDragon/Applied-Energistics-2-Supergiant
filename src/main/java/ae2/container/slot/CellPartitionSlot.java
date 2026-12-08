@@ -8,7 +8,9 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.Style;
 import net.minecraft.util.text.TextFormatting;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
 
 import java.util.List;
 
@@ -27,7 +29,7 @@ public class CellPartitionSlot extends FakeSlot implements IOptionalSlot {
     }
 
     @Override
-    public ItemStack getStack() {
+    public @NotNull ItemStack getStack() {
         if (!this.isSlotEnabled()) {
             this.clearStack();
         }
@@ -40,7 +42,7 @@ public class CellPartitionSlot extends FakeSlot implements IOptionalSlot {
     }
 
     @Override
-    public void putStack(ItemStack stack) {
+    public void putStack(@NotNull ItemStack stack) {
         if (canFitInsideCell(stack)) {
             super.putStack(stack);
         }

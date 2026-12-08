@@ -13,7 +13,7 @@ public class ContainerPriorityTuner extends AEBaseContainer {
     private final PriorityTunerGuiHost host;
 
     @GuiSync(1)
-    private PriorityTunerItem.Mode mode = PriorityTunerItem.Mode.OUTPUT;
+    private PriorityTunerItem.Mode mode;
     @GuiSync(2)
     private int priority;
 

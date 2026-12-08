@@ -38,11 +38,15 @@ public interface IPatternDetails {
      * Opts into reuse of exact execution proofs. Inputs, outputs, validity and remainder keys must be
      * immutable for this pattern instance and independent of world state or callback history.
      */
-    default boolean supportsStaticExecution() { return false; }
+    default boolean supportsStaticExecution() {
+        return false;
+    }
 
     AEItemKey getDefinition();
 
-    /** Whether the encoded definition may be copied. Existing implementations opt out by default. */
+    /**
+     * Whether the encoded definition may be copied. Existing implementations opt out by default.
+     */
     default boolean canCopy() {
         return false;
     }
@@ -56,7 +60,9 @@ public interface IPatternDetails {
         return null;
     }
 
-    /** Returns the encoded copy to deliver. Override to customize copying, or return null to cancel it. */
+    /**
+     * Returns the encoded copy to deliver. Override to customize copying, or return null to cancel it.
+     */
     @Nullable
     default AEItemKey copy() {
         return getDefinition();

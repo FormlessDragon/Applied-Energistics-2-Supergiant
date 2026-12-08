@@ -105,6 +105,7 @@ public class TileInscriber extends AENetworkedPoweredTile
     private long clientStart;
     @Nullable
     private InscriberRecipe cachedTask;
+
     public TileInscriber() {
         this.setInternalMaxPower(1600);
         this.setPowerSides(getGridConnectableSides(getOrientation()));
@@ -701,8 +702,6 @@ public class TileInscriber extends AENetworkedPoweredTile
             return (inv != TileInscriber.this.sideItemHandler || slot != 1) && !TileInscriber.this.smash;
         }
     }
-
-
 
 
 }

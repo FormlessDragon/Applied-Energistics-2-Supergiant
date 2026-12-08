@@ -8,7 +8,7 @@ import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.common.model.IModelState;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
+
 
 import java.util.Collection;
 import java.util.Collections;
@@ -18,11 +18,11 @@ public class WrappedGenericStackModel implements BasicUnbakedModel {
     private static final ResourceLocation PARTICLE = AppEng.makeId("block/white");
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         return Collections.singleton(PARTICLE);
     }
 
-    @Nullable
+    @NotNull
     @Override
     public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
                             @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {

@@ -27,6 +27,7 @@ import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.DamageSource;
 import net.minecraft.util.math.AxisAlignedBB;
+import org.jetbrains.annotations.NotNull;
 
 public class ChargedStaffItem extends AEBasePoweredItem {
 
@@ -43,7 +44,7 @@ public class ChargedStaffItem extends AEBasePoweredItem {
     }
 
     @Override
-    public boolean hitEntity(ItemStack item, EntityLivingBase target, EntityLivingBase hitter) {
+    public boolean hitEntity(@NotNull ItemStack item, @NotNull EntityLivingBase target, @NotNull EntityLivingBase hitter) {
         if (this.getAECurrentPower(item) > 300) {
             this.extractAEPower(item, 300, Actionable.MODULATE);
             if (!target.world.isRemote) {

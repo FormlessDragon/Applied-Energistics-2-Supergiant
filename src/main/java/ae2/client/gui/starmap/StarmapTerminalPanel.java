@@ -50,9 +50,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-/** Embedded ME terminal. Layout, drawing, and hit tests use native terminal pixels inside the starmap canvas. */
+/**
+ * Embedded ME terminal. Layout, drawing, and hit tests use native terminal pixels inside the starmap canvas.
+ */
 public final class StarmapTerminalPanel implements ISortSource {
     private static final float SCALE = StarmapViewport.PANEL_SCALE;
+    private static String rememberedSearch = "";
     private final ObjectArrayList<RepoSlot> slots = new ObjectArrayList<>();
     private final Minecraft mc = Minecraft.getMinecraft();
     private final GuiStarmap screen;
@@ -61,7 +64,6 @@ public final class StarmapTerminalPanel implements ISortSource {
     private final @NotNull TerminalStyle terminal = Objects.requireNonNull(style.getTerminalStyle(), "Missing starmap terminal style");
     private final Scrollbar scrollbar = new Scrollbar(Scrollbar.BIG);
     private final Repo repo;
-    private static String rememberedSearch = "";
     private final TerminalGridInteraction interaction;
     private final AETextField search;
     private final StarmapTerminalToolbar toolbar;
@@ -102,7 +104,10 @@ public final class StarmapTerminalPanel implements ISortSource {
     }
 
     public void layout(int width, int height, float progress) {
-        if (height != viewportHeight) { viewportHeight = height; refresh(); }
+        if (height != viewportHeight) {
+            viewportHeight = height;
+            refresh();
+        }
         int start = -(int) Math.ceil(bodyWidth * (double) SCALE);
         x = Math.round(start + (width * .07f - start) * progress);
         y = Math.round(height * .43f - body().height * SCALE / 2f);
@@ -152,9 +157,13 @@ public final class StarmapTerminalPanel implements ISortSource {
         GlStateManager.popMatrix();
     }
 
-    public boolean closePopup() { return toolbar.closePopup(); }
+    public boolean closePopup() {
+        return toolbar.closePopup();
+    }
 
-    public boolean typing() { return visible && search.isFocused(); }
+    public boolean typing() {
+        return visible && search.isFocused();
+    }
 
     public void tick() {
         if (!visible) return;
@@ -178,7 +187,7 @@ public final class StarmapTerminalPanel implements ISortSource {
     }
 
     private void refresh() {
-        int available = (int)(StarmapViewport.from(mc).height() * .40 / SCALE);
+        int available = (int) (StarmapViewport.from(mc).height() * .40 / SCALE);
         int minimumRows = Math.max(3, terminal.getMinimumRows(toolbar.minimumHeight()));
         int possibleRows = Math.max(minimumRows, terminal.getPossibleRows(available));
         rows = Math.max(minimumRows, AEConfig.instance().getTerminalStyle().getRows(possibleRows));
@@ -212,9 +221,13 @@ public final class StarmapTerminalPanel implements ISortSource {
         repo.updateView();
     }
 
-    private Rectangle body() { return new Rectangle(0, 0, bodyWidth, terminal.getScreenHeight(rows)); }
+    private Rectangle body() {
+        return new Rectangle(0, 0, bodyWidth, terminal.getScreenHeight(rows));
+    }
 
-    private Point local(int mx, int my) { return new Point(StarmapViewport.panelCoordinate(mx - x), StarmapViewport.panelCoordinate(my - y)); }
+    private Point local(int mx, int my) {
+        return new Point(StarmapViewport.panelCoordinate(mx - x), StarmapViewport.panelCoordinate(my - y));
+    }
 
     public Rectangle bounds() {
         if (!visible) return new Rectangle();
@@ -246,7 +259,8 @@ public final class StarmapTerminalPanel implements ISortSource {
                 GlStateManager.enableDepth();
                 TerminalGridRenderer.drawSlot(mc, slots.get(i), getSortDisplay() == ViewItems.CRAFTABLE);
             }
-            if (repo.hasPinnedRow()) TerminalGridRenderer.drawPinDecorations(repo, slots, TerminalGridRenderer::renderRainbowBorder);
+            if (repo.hasPinnedRow())
+                TerminalGridRenderer.drawPinDecorations(repo, slots, TerminalGridRenderer::renderRainbowBorder);
         } else if (container.getLinkStatus().statusDescription() != null) {
             var reason = Objects.requireNonNull(container.getLinkStatus().statusDescription()).getFormattedText();
             mc.fontRenderer.drawStringWithShadow(reason, (bodyWidth - mc.fontRenderer.getStringWidth(reason)) / 2f,
@@ -468,11 +482,28 @@ public final class StarmapTerminalPanel implements ISortSource {
         return lines;
     }
 
-    @Override public SortOrder getSortBy() { return container.getConfigManager().getSetting(Settings.SORT_BY); }
-    @Override public SortDir getSortDir() { return container.getConfigManager().getSetting(Settings.SORT_DIRECTION); }
-    @Override public ViewItems getSortDisplay() { return container.getConfigManager().getSetting(Settings.VIEW_MODE); }
-    @Override public PinDisplayMode getPinDisplayMode() { return AEConfig.instance().getPinDisplayMode(); }
-    @Override public Set<AEKeyType> getSortKeyTypes() {
+    @Override
+    public SortOrder getSortBy() {
+        return container.getConfigManager().getSetting(Settings.SORT_BY);
+    }
+
+    @Override
+    public SortDir getSortDir() {
+        return container.getConfigManager().getSetting(Settings.SORT_DIRECTION);
+    }
+
+    @Override
+    public ViewItems getSortDisplay() {
+        return container.getConfigManager().getSetting(Settings.VIEW_MODE);
+    }
+
+    @Override
+    public PinDisplayMode getPinDisplayMode() {
+        return AEConfig.instance().getPinDisplayMode();
+    }
+
+    @Override
+    public Set<AEKeyType> getSortKeyTypes() {
         return keyTypes;
     }
 }

@@ -99,7 +99,7 @@ public abstract class SynchronizedField {
      * @throws IllegalArgumentException if the type already has a registration
      */
     public static synchronized void register(Class<?> fieldType,
-                                              BiFunction<Object, VarHandle, ? extends SynchronizedField> factory) {
+                                             BiFunction<Object, VarHandle, ? extends SynchronizedField> factory) {
         Objects.requireNonNull(fieldType, "fieldType");
         Objects.requireNonNull(factory, "factory");
         Factory previous = FACTORIES.putIfAbsent(fieldType, factory::apply);
@@ -123,7 +123,7 @@ public abstract class SynchronizedField {
         }
 
         return Objects.requireNonNull(factory.create(source, varHandle),
-                "synchronized field factory returned null");
+            "synchronized field factory returned null");
     }
 
     private static VarHandle createVarHandle(Field field) {
@@ -153,7 +153,28 @@ public abstract class SynchronizedField {
         return null;
     }
 
-    /** Returns the current field value through the field's VarHandle. */
+    private static void writeString(ByteBuf data, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_STRING_BYTES) {
+            throw new IllegalArgumentException("Synchronized string is too long: " + bytes.length);
+        }
+        data.writeInt(bytes.length);
+        data.writeBytes(bytes);
+    }
+
+    private static String readString(ByteBuf data) {
+        int length = data.readInt();
+        if (length < 0 || length > MAX_STRING_BYTES || length > data.readableBytes()) {
+            throw new IllegalArgumentException("Invalid synchronized string length: " + length);
+        }
+        byte[] bytes = new byte[length];
+        data.readBytes(bytes);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Returns the current field value through the field's VarHandle.
+     */
     protected final Object get() {
         try {
             return this.varHandle.get(this.source);
@@ -162,7 +183,9 @@ public abstract class SynchronizedField {
         }
     }
 
-    /** Sets the field value through the field's VarHandle. */
+    /**
+     * Sets the field value through the field's VarHandle.
+     */
     protected final void set(Object value) {
         try {
             this.varHandle.set(this.source, value);
@@ -185,7 +208,9 @@ public abstract class SynchronizedField {
         this.clientVersion = get();
     }
 
-    /** Writes the current value using this field's wire representation. */
+    /**
+     * Writes the current value using this field's wire representation.
+     */
     protected abstract void writeValue(ByteBuf data);
 
     /**
@@ -193,23 +218,14 @@ public abstract class SynchronizedField {
      */
     protected abstract void readValue(ByteBuf data);
 
-    private static void writeString(ByteBuf data, String value) {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_STRING_BYTES) {
-            throw new IllegalArgumentException("Synchronized string is too long: " + bytes.length);
-        }
-        data.writeInt(bytes.length);
-        data.writeBytes(bytes);
-    }
+    @FunctionalInterface
+    public interface Factory extends BiFunction<Object, VarHandle, SynchronizedField> {
+        SynchronizedField create(Object source, VarHandle varHandle);
 
-    private static String readString(ByteBuf data) {
-        int length = data.readInt();
-        if (length < 0 || length > MAX_STRING_BYTES || length > data.readableBytes()) {
-            throw new IllegalArgumentException("Invalid synchronized string length: " + length);
+        @Override
+        default SynchronizedField apply(Object source, VarHandle varHandle) {
+            return create(source, varHandle);
         }
-        byte[] bytes = new byte[length];
-        data.readBytes(bytes);
-        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     private static final class StringField extends SynchronizedField {
@@ -560,7 +576,7 @@ public abstract class SynchronizedField {
 
     private static final class CustomField extends SynchronizedField {
         private static final Map<Class<?>, Constructor<? extends PacketWritable>> CONSTRUCTORS =
-                new Object2ObjectLinkedOpenHashMap<>();
+            new Object2ObjectLinkedOpenHashMap<>();
 
         private final Class<?> fieldType;
 
@@ -603,16 +619,6 @@ public abstract class SynchronizedField {
             } catch (InstantiationException | IllegalAccessException | InvocationTargetException e) {
                 throw new RuntimeException("Failed to deserialize " + this.fieldType, e);
             }
-        }
-    }
-
-    @FunctionalInterface
-    public interface Factory extends BiFunction<Object, VarHandle, SynchronizedField> {
-        SynchronizedField create(Object source, VarHandle varHandle);
-
-        @Override
-        default SynchronizedField apply(Object source, VarHandle varHandle) {
-            return create(source, varHandle);
         }
     }
 }

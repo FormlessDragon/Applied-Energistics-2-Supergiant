@@ -27,6 +27,7 @@ import net.minecraft.creativetab.CreativeTabs;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.NonNullList;
+import org.jetbrains.annotations.NotNull;
 
 public final class MainCreativeTab extends CreativeTabs {
 
@@ -62,7 +63,7 @@ public final class MainCreativeTab extends CreativeTabs {
     }
 
     @Override
-    public ItemStack createIcon() {
+    public @NotNull ItemStack createIcon() {
         return AEBlocks.CONTROLLER.stack(1);
     }
 }

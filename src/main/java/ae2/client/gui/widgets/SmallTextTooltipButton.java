@@ -8,6 +8,7 @@ import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
 import org.jetbrains.annotations.NotNull;
 
+
 import java.awt.Rectangle;
 import java.util.List;
 import java.util.Objects;
@@ -54,7 +55,7 @@ public class SmallTextTooltipButton extends AE2Button implements ITooltip {
     }
 
     @Override
-    public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+    public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
         if (this.backgroundStyle == BackgroundStyle.AE2_BUTTON) {
             try {
                 super.drawButton(minecraft, mouseX, mouseY, partialTicks);

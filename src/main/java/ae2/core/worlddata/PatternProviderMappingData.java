@@ -3,6 +3,7 @@ package ae2.core.worlddata;
 import ae2.core.AEConfig;
 import ae2.core.AELog;
 import ae2.integration.Integrations;
+
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.nbt.NBTTagCompound;
@@ -12,7 +13,7 @@ import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.storage.MapStorage;
 import net.minecraftforge.common.util.Constants.NBT;
-import org.jspecify.annotations.NonNull;
+import org.jetbrains.annotations.NotNull;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -123,6 +124,49 @@ public class PatternProviderMappingData extends AESavedData {
         return result;
     }
 
+    private static void addMapping(Map<ProviderReference, Set<String>> recipeTypesByProvider,
+                                   Map<String, Set<ProviderReference>> providersByRecipeType,
+                                   String recipeType, ProviderReference reference) {
+        boolean providerAdded = providersByRecipeType.computeIfAbsent(recipeType, ignored -> new ObjectLinkedOpenHashSet<>())
+                                                     .add(reference);
+        boolean recipeTypeAdded = recipeTypesByProvider.computeIfAbsent(reference, ignored -> new ObjectLinkedOpenHashSet<>())
+                                                       .add(recipeType);
+        if (providerAdded != recipeTypeAdded) {
+            throw inconsistentIndexes(recipeType, reference);
+        }
+    }
+
+    public static boolean isMappingEnabled() {
+        return AEConfig.instance().getPatternProviderMappingLimit() > 0
+            && Integrations.hei().isEnabled();
+    }
+
+    public static int getMappingLimit() {
+        return AEConfig.instance().getPatternProviderMappingLimit();
+    }
+
+    private static boolean shouldLogInvalidUidWarning(long now) {
+        return shouldLogWarning(LAST_INVALID_UID_WARNING, now);
+    }
+
+    private static boolean shouldLogWarning(VarHandle lastWarning, long now) {
+        while (true) {
+            long previous = (long) lastWarning.getVolatile();
+            long elapsed = now - previous;
+            if (previous != Long.MIN_VALUE && elapsed >= 0 && elapsed < INVALID_UID_WARNING_INTERVAL_NANOS) {
+                return false;
+            }
+            if (lastWarning.compareAndSet(previous, now)) {
+                return true;
+            }
+        }
+    }
+
+    private static IllegalStateException inconsistentIndexes(String recipeType, ProviderReference reference) {
+        return new IllegalStateException(
+            "Pattern provider mapping indexes disagree for recipe type " + recipeType + " and provider " + reference);
+    }
+
     public BindResult bind(String recipeType, ProviderReference reference) {
         Objects.requireNonNull(reference, "reference");
         recipeType = normalizeRecipeTypeUid(recipeType);
@@ -146,18 +190,6 @@ public class PatternProviderMappingData extends AESavedData {
         addMapping(this.recipeTypesByProvider, this.providersByRecipeType, recipeType, reference);
         recordChange();
         return BindResult.ADDED;
-    }
-
-    private static void addMapping(Map<ProviderReference, Set<String>> recipeTypesByProvider,
-                                   Map<String, Set<ProviderReference>> providersByRecipeType,
-                                   String recipeType, ProviderReference reference) {
-        boolean providerAdded = providersByRecipeType.computeIfAbsent(recipeType, ignored -> new ObjectLinkedOpenHashSet<>())
-            .add(reference);
-        boolean recipeTypeAdded = recipeTypesByProvider.computeIfAbsent(reference, ignored -> new ObjectLinkedOpenHashSet<>())
-            .add(recipeType);
-        if (providerAdded != recipeTypeAdded) {
-            throw inconsistentIndexes(recipeType, reference);
-        }
     }
 
     public boolean unbind(ProviderReference reference, String recipeType) {
@@ -279,15 +311,6 @@ public class PatternProviderMappingData extends AESavedData {
         return this.revision;
     }
 
-    public static boolean isMappingEnabled() {
-        return AEConfig.instance().getPatternProviderMappingLimit() > 0
-            && Integrations.hei().isEnabled();
-    }
-
-    public static int getMappingLimit() {
-        return AEConfig.instance().getPatternProviderMappingLimit();
-    }
-
     private boolean containsMapping(String recipeType, ProviderReference reference) {
         Set<ProviderReference> providers = this.providersByRecipeType.get(recipeType);
         Set<String> recipeTypes = this.recipeTypesByProvider.get(reference);
@@ -364,7 +387,7 @@ public class PatternProviderMappingData extends AESavedData {
     }
 
     @Override
-    public void readFromNBT(@NonNull NBTTagCompound nbt) {
+    public void readFromNBT(@NotNull NBTTagCompound nbt) {
         Objects.requireNonNull(nbt, "nbt");
         Map<ProviderReference, Set<String>> loadedRecipeTypesByProvider = new Object2ObjectLinkedOpenHashMap<>();
         Map<String, Set<ProviderReference>> loadedProvidersByRecipeType = new Object2ObjectLinkedOpenHashMap<>();
@@ -421,7 +444,7 @@ public class PatternProviderMappingData extends AESavedData {
     }
 
     @Override
-    public @NonNull NBTTagCompound writeToNBT(@NonNull NBTTagCompound compound) {
+    public @NotNull NBTTagCompound writeToNBT(@NotNull NBTTagCompound compound) {
         Map<String, Set<ProviderReference>> mappings = sanitizeIndexesForWrite();
         NBTTagList mappingTags = new NBTTagList();
         for (Map.Entry<String, Set<ProviderReference>> entry : mappings.entrySet()) {
@@ -509,28 +532,6 @@ public class PatternProviderMappingData extends AESavedData {
         return validMappings;
     }
 
-    private static boolean shouldLogInvalidUidWarning(long now) {
-        return shouldLogWarning(LAST_INVALID_UID_WARNING, now);
-    }
-
-    private static boolean shouldLogWarning(VarHandle lastWarning, long now) {
-        while (true) {
-            long previous = (long) lastWarning.getVolatile();
-            long elapsed = now - previous;
-            if (previous != Long.MIN_VALUE && elapsed >= 0 && elapsed < INVALID_UID_WARNING_INTERVAL_NANOS) {
-                return false;
-            }
-            if (lastWarning.compareAndSet(previous, now)) {
-                return true;
-            }
-        }
-    }
-
-    private static IllegalStateException inconsistentIndexes(String recipeType, ProviderReference reference) {
-        return new IllegalStateException(
-            "Pattern provider mapping indexes disagree for recipe type " + recipeType + " and provider " + reference);
-    }
-
     public enum BindResult {
         DISABLED,
         ADDED,
@@ -539,16 +540,16 @@ public class PatternProviderMappingData extends AESavedData {
     }
 
     public record ProviderReference(int dimension, long pos, int side) {
+        private static ProviderReference read(NBTTagCompound tag) {
+            return new ProviderReference(tag.getInteger(TAG_DIMENSION), tag.getLong(TAG_POSITION),
+                tag.getInteger(TAG_SIDE));
+        }
+
         private NBTTagCompound write(NBTTagCompound tag) {
             tag.setInteger(TAG_DIMENSION, this.dimension);
             tag.setLong(TAG_POSITION, this.pos);
             tag.setInteger(TAG_SIDE, this.side);
             return tag;
-        }
-
-        private static ProviderReference read(NBTTagCompound tag) {
-            return new ProviderReference(tag.getInteger(TAG_DIMENSION), tag.getLong(TAG_POSITION),
-                tag.getInteger(TAG_SIDE));
         }
     }
 }

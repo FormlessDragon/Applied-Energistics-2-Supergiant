@@ -32,7 +32,13 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 
 import static java.util.Objects.requireNonNull;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StarmapGridTest {
     private static Field sideDelegate;
@@ -57,6 +63,15 @@ class StarmapGridTest {
     @AfterAll
     static void restoreForgeSide() throws IllegalAccessException {
         sideDelegate.set(FMLCommonHandler.instance(), previousSide);
+    }
+
+    private static <T> T proxy(Class<T> type, InvocationHandler handler) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler));
+    }
+
+    private static TestPattern pattern(Item encodedItem) {
+        return new TestPattern(AEItemKey.of(new ItemStack(encodedItem)),
+            ObjectArrayList.of(new GenericStack(AEItemKey.of(Items.APPLE), 4), new GenericStack(AEItemKey.of(Items.COAL), 2)));
     }
 
     @Test
@@ -218,15 +233,6 @@ class StarmapGridTest {
             assertEquals(1, pages.get(i).tagCount());
             assertEquals(rows.get(i), pages.get(i).getCompoundTagAt(0));
         }
-    }
-
-    private static <T> T proxy(Class<T> type, InvocationHandler handler) {
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler));
-    }
-
-    private static TestPattern pattern(Item encodedItem) {
-        return new TestPattern(AEItemKey.of(new ItemStack(encodedItem)),
-            ObjectArrayList.of(new GenericStack(AEItemKey.of(Items.APPLE), 4), new GenericStack(AEItemKey.of(Items.COAL), 2)));
     }
 
     private record TestPattern(AEItemKey definition, List<GenericStack> outputs) implements IPatternDetails {

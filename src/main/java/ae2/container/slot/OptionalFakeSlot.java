@@ -3,6 +3,7 @@ package ae2.container.slot;
 import ae2.api.inventories.InternalInventory;
 import ae2.client.Point;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 public class OptionalFakeSlot extends FakeSlot implements IOptionalSlot {
     private final int groupNum;
@@ -17,7 +18,7 @@ public class OptionalFakeSlot extends FakeSlot implements IOptionalSlot {
     }
 
     @Override
-    public ItemStack getStack() {
+    public @NotNull ItemStack getStack() {
         if (!this.isSlotEnabled()) {
             this.clearStack();
         }

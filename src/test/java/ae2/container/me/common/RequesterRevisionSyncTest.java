@@ -1,7 +1,5 @@
 package ae2.container.me.common;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
 import ae2.api.stacks.AEKey;
@@ -15,6 +13,7 @@ import ae2.tile.crafting.TileRequester;
 import ae2.tile.crafting.requester.Request;
 import ae2.tile.crafting.requester.RequestList;
 import ae2.tile.crafting.requester.RequestStatus;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.nbt.NBTBase;

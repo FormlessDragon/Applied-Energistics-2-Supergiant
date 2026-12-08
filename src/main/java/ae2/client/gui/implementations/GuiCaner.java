@@ -13,11 +13,9 @@ import net.minecraft.util.text.ITextComponent;
 import java.util.List;
 
 public class GuiCaner extends AEBaseGui<ContainerCaner> {
-    private final DynamicIconButton modeButton;
-
     public GuiCaner(ContainerCaner container, InventoryPlayer playerInventory, ITextComponent title, GuiStyle style) {
         super(container, playerInventory, style);
-        this.modeButton = addToLeftToolbar(new DynamicIconButton(
+        addToLeftToolbar(new DynamicIconButton(
             () -> container.getMode() == CanerMode.FILL ? Icon.ARROW_RIGHT : Icon.ARROW_LEFT,
             GuiText.canerMode(container.getMode()).text(),
             () -> List.of(GuiText.canerMode(container.getMode()).text()),

@@ -2,8 +2,8 @@ package ae2.crafting;
 
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.CalculationStrategy;
-import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEFluidKey;
+import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.container.implementations.ContainerCraftConfirm;
 import ae2.core.localization.PlayerMessages;
@@ -11,22 +11,28 @@ import net.minecraft.init.Items;
 import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraftforge.fluids.FluidRegistry;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigInteger;
 import java.util.concurrent.ExecutionException;
 
-import static ae2.crafting.CraftingRemainderFixtures.*;
-import static ae2.crafting.CraftingTestNetwork.*;
-import static org.junit.jupiter.api.Assertions.*;
+import static ae2.crafting.CraftingRemainderFixtures.Slot;
+import static ae2.crafting.CraftingRemainderFixtures.at;
+import static ae2.crafting.CraftingRemainderFixtures.exact;
+import static ae2.crafting.CraftingRemainderFixtures.item;
+import static ae2.crafting.CraftingTestNetwork.key;
+import static ae2.crafting.CraftingTestNetwork.of;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingAmountOverflowTest extends CraftingRecipeTestSupport {
     private static final long HALF_UP = Long.MAX_VALUE / 2 + 1;
     private static final BigInteger ABOVE_MAX = BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE);
 
     private CraftingAmountOverflow overflow(CraftingTestNetwork net, AEKey target, long count, AEKey material,
-                                           BigInteger expected) {
+                                            BigInteger expected) {
         var before = amounts(net.stock);
         var failure = assertThrows(CraftingAmountOverflow.class, () -> net.plan(target, count));
         assertEquals(PlayerMessages.CraftingAmountOverflow, failure.getMessageKey());

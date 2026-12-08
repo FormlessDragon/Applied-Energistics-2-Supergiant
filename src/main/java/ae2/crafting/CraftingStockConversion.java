@@ -3,9 +3,10 @@ package ae2.crafting;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
-import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.KeyCounter;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
+
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.jetbrains.annotations.Nullable;
@@ -14,11 +15,11 @@ import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Collections;
 
 /**
  * A bounded fallback for exact, non-growing stock conversions. Reserving a downstream input too early can prevent
@@ -35,11 +36,11 @@ final class CraftingStockConversion {
     private static final int MAX_TRANSITIONS = 100_000;
 
     private final CraftingPlan original;
-    private boolean allowPartial;
-    private boolean fullyModeled = true;
     private final CraftingCalculation calculation;
     private final Map<AEKey, Integer> indices = new LinkedHashMap<>();
     private final List<Recipe> recipes = new ArrayList<>();
+    private boolean allowPartial;
+    private boolean fullyModeled = true;
     private List<AEKey> keys;
     private long[] initial;
     private long[] reserves;
@@ -77,6 +78,12 @@ final class CraftingStockConversion {
         return search.search();
     }
 
+    private static BigInteger total(KeyCounter counter) {
+        var total = BigInteger.ZERO;
+        for (var entry : counter) total = total.add(BigInteger.valueOf(entry.getLongValue()));
+        return total;
+    }
+
     private boolean prepare() throws InterruptedException {
         var pending = new ArrayDeque<AEKey>();
         var visited = new ObjectOpenHashSet<AEKey>();
@@ -98,7 +105,10 @@ final class CraftingStockConversion {
                     // An unused alternative cannot invalidate a witness made entirely of supported recipes.
                     continue;
                 }
-                if (recipe == null) { this.fullyModeled = false; continue; }
+                if (recipe == null) {
+                    this.fullyModeled = false;
+                    continue;
+                }
                 if (this.recipes.size() == MAX_PATTERNS) return false;
                 for (var input : recipe.inputs.keySet()) {
                     pending.add(input);
@@ -129,8 +139,10 @@ final class CraftingStockConversion {
         if (pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)) return null;
         var structure = this.calculation.patternStructure(pattern);
         if (structure != null) {
-            if (!structure.nonGrowing || structure.inputs.isEmpty() || structure.produced.isEmpty() || structure.consumes(target)) return null;
-            var keys = new ObjectOpenHashSet<AEKey>(); keys.add(target);
+            if (!structure.nonGrowing || structure.inputs.isEmpty() || structure.produced.isEmpty() || structure.consumes(target))
+                return null;
+            var keys = new ObjectOpenHashSet<AEKey>();
+            keys.add(target);
             structure.inputs.forEach((key, amount) -> keys.add(key));
             structure.produced.forEach((key, amount) -> keys.add(key));
             return keys.size() > MAX_KEYS ? null : new Recipe(pattern, structure.inputs, structure.produced);
@@ -152,10 +164,7 @@ final class CraftingStockConversion {
             if (keys.add(stack.what()) && keys.size() > MAX_KEYS) return null;
             inputs.add(stack.what(), KeyAmounts.multiply(stack.what(), stack.amount(), input.getMultiplier()));
         }
-        var outputStacks = ae2.util.CollectionLoops.copy(pattern.getOutputs());
-        Object[] outputElements = outputStacks.elements();
-        for (int i = 0, size = outputStacks.size(); i < size; i++) {
-            var output = (ae2.api.stacks.GenericStack) outputElements[i];
+        for (var output : pattern.getOutputs()) {
             if (output.amount() <= 0) return null;
             if (keys.add(output.what()) && keys.size() > MAX_KEYS) return null;
             outputs.add(output.what(), output.amount());
@@ -164,14 +173,8 @@ final class CraftingStockConversion {
         return new Recipe(pattern, inputs, outputs);
     }
 
-    private int index(AEKey key) {
-        return this.indices.computeIfAbsent(key, ignored -> this.indices.size());
-    }
-
-    private static BigInteger total(KeyCounter counter) {
-        var total = BigInteger.ZERO;
-        for (var entry : counter) total = total.add(BigInteger.valueOf(entry.getLongValue()));
-        return total;
+    private void index(AEKey key) {
+        this.indices.computeIfAbsent(key, ignored -> this.indices.size());
     }
 
     private @Nullable CraftingPlan search() throws InterruptedException {
@@ -227,7 +230,8 @@ final class CraftingStockConversion {
         var counts = end.crafts;
         try {
             var times = new Object2LongLinkedOpenHashMap<IPatternDetails>();
-            for (int i = 0; i < counts.length; i++) if (counts[i] > 0) times.put(this.recipes.get(i).pattern, counts[i]);
+            for (int i = 0; i < counts.length; i++)
+                if (counts[i] > 0) times.put(this.recipes.get(i).pattern, counts[i]);
             var missing = KeyCounter.checked();
             long shortfall = this.original.finalOutput().amount() - end.inventory[0];
             if (shortfall > 0) missing.add(this.original.finalOutput().what(), shortfall);
@@ -277,7 +281,9 @@ final class CraftingStockConversion {
         }
 
         @Override
-        public int hashCode() { return this.hash; }
+        public int hashCode() {
+            return this.hash;
+        }
 
         @Override
         public boolean equals(Object other) {
@@ -322,7 +328,7 @@ final class CraftingStockConversion {
             return maximum;
         }
 
-        @Nullable long[] run(long[] inventory, long times) {
+        long @Nullable [] run(long[] inventory, long times) {
             var result = inventory.clone();
             try {
                 for (int i = 0; i < this.keys.length; i++) {

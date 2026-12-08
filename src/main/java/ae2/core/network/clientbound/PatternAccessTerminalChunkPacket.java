@@ -66,100 +66,11 @@ public class PatternAccessTerminalChunkPacket extends ClientboundPacket {
         return nextTransferId++;
     }
 
-    @Override
-    protected void read(ByteBuf buf) {
-        PacketBuffer data = new PacketBuffer(buf);
-        try {
-            this.windowId = data.readVarInt();
-            this.inventoryId = data.readVarLong();
-            this.transferId = data.readInt();
-            this.chunkIndex = data.readVarInt();
-            this.totalChunks = data.readVarInt();
-            this.compressed = data.readBoolean();
-            this.uncompressedLength = data.readVarInt();
-            this.totalWireBytes = data.readVarInt();
-            int payloadLength = data.readVarInt();
-            validateHeader(payloadLength);
-            this.payload = new byte[payloadLength];
-            data.readBytes(this.payload);
-            if (buf.isReadable()) {
-                throw new IllegalArgumentException("Trailing bytes in Pattern Access Terminal chunk");
-            }
-        } catch (RuntimeException e) {
-            this.malformed = true;
-            buf.skipBytes(buf.readableBytes());
-            AELog.warn(e, "Ignoring malformed Pattern Access Terminal sync chunk");
-        }
-    }
-
-    @Override
-    protected void write(ByteBuf buf) {
-        validateHeader(this.payload.length);
-        PacketBuffer data = new PacketBuffer(buf);
-        data.writeVarInt(this.windowId);
-        data.writeVarLong(this.inventoryId);
-        data.writeInt(this.transferId);
-        data.writeVarInt(this.chunkIndex);
-        data.writeVarInt(this.totalChunks);
-        data.writeBoolean(this.compressed);
-        data.writeVarInt(this.uncompressedLength);
-        data.writeVarInt(this.totalWireBytes);
-        data.writeVarInt(this.payload.length);
-        data.writeBytes(this.payload);
-    }
-
-    private void validateHeader(int payloadLength) {
-        if (this.windowId < 0) {
-            throw new IllegalArgumentException("Invalid Pattern Access Terminal window id: " + this.windowId);
-        }
-        if (this.uncompressedLength <= 0 || this.uncompressedLength > PatternAccessTerminalPacket.MAX_RAW_PAYLOAD_BYTES) {
-            throw new IllegalArgumentException("Invalid Pattern Access Terminal raw payload length: "
-                + this.uncompressedLength);
-        }
-        if (this.totalWireBytes <= 0 || this.totalWireBytes > PatternAccessTerminalPacket.MAX_RAW_PAYLOAD_BYTES) {
-            throw new IllegalArgumentException("Invalid Pattern Access Terminal total wire bytes: "
-                + this.totalWireBytes);
-        }
-        int expectedChunks = (this.totalWireBytes + MAX_CHUNK_PAYLOAD_BYTES - 1) / MAX_CHUNK_PAYLOAD_BYTES;
-        if (this.totalChunks != expectedChunks || this.totalChunks <= 1 || this.totalChunks > MAX_CHUNK_COUNT) {
-            throw new IllegalArgumentException("Invalid Pattern Access Terminal chunk count: " + this.totalChunks);
-        }
-        if (this.chunkIndex < 0 || this.chunkIndex >= this.totalChunks) {
-            throw new IllegalArgumentException("Invalid Pattern Access Terminal chunk index: " + this.chunkIndex);
-        }
-        int expectedPayloadLength = this.chunkIndex == this.totalChunks - 1
-            ? this.totalWireBytes - this.chunkIndex * MAX_CHUNK_PAYLOAD_BYTES
-            : MAX_CHUNK_PAYLOAD_BYTES;
-        if (payloadLength != expectedPayloadLength) {
-            throw new IllegalArgumentException("Invalid Pattern Access Terminal chunk payload length: " + payloadLength);
-        }
-        if (!this.compressed && this.totalWireBytes != this.uncompressedLength) {
-            throw new IllegalArgumentException("Uncompressed Pattern Access Terminal chunk has inconsistent lengths");
-        }
-    }
-
-    @Override
-    @SideOnly(Side.CLIENT)
-    public void handleClient(Minecraft minecraft) {
-        long now = System.nanoTime();
-        if (minecraft.player == null || !(minecraft.currentScreen instanceof IPatternProviderDisplay)
-            || !(minecraft.player.openContainer instanceof IPatternAccess)) {
-            clearPendingTransfers();
-            return;
-        }
-
-        int currentWindowId = minecraft.player.openContainer.windowId;
-        PatternAccessTerminalPacket decoded = acceptChunk(this, currentWindowId, now);
-        if (decoded != null) {
-            PatternAccessTerminalPacket.applyToDisplay(minecraft, decoded);
-        }
-    }
-
     /**
      * Records one fragment and returns a decoded provider update only when the complete transfer has been received.
      */
     static PatternAccessTerminalPacket acceptChunk(PatternAccessTerminalChunkPacket packet, int currentWindowId,
-                                                    long now) {
+                                                   long now) {
         cleanupPendingTransfers(currentWindowId, now);
         ChunkKey key = new ChunkKey(packet.windowId, packet.inventoryId, packet.transferId);
         if (packet.malformed || packet.windowId != currentWindowId) {
@@ -242,7 +153,7 @@ public class PatternAccessTerminalChunkPacket extends ClientboundPacket {
     private static void makePendingCapacity(int requiredWireBytes) {
         while (!PENDING_TRANSFERS.isEmpty()
             && (PENDING_TRANSFERS.size() >= MAX_PENDING_TRANSFERS
-                || pendingWireBytes + requiredWireBytes > MAX_PENDING_WIRE_BYTES)) {
+            || pendingWireBytes + requiredWireBytes > MAX_PENDING_WIRE_BYTES)) {
             ChunkKey eldest = PENDING_TRANSFERS.firstKey();
             AELog.warn("Discarding LRU Pattern Access Terminal sync chunk transfer: inventory=%s, transfer=%s",
                 eldest.inventoryId, eldest.transferId);
@@ -254,6 +165,95 @@ public class PatternAccessTerminalChunkPacket extends ClientboundPacket {
         PendingTransfer removed = PENDING_TRANSFERS.remove(key);
         if (removed != null) {
             pendingWireBytes -= removed.totalWireBytes;
+        }
+    }
+
+    @Override
+    protected void read(ByteBuf buf) {
+        PacketBuffer data = new PacketBuffer(buf);
+        try {
+            this.windowId = data.readVarInt();
+            this.inventoryId = data.readVarLong();
+            this.transferId = data.readInt();
+            this.chunkIndex = data.readVarInt();
+            this.totalChunks = data.readVarInt();
+            this.compressed = data.readBoolean();
+            this.uncompressedLength = data.readVarInt();
+            this.totalWireBytes = data.readVarInt();
+            int payloadLength = data.readVarInt();
+            validateHeader(payloadLength);
+            this.payload = new byte[payloadLength];
+            data.readBytes(this.payload);
+            if (buf.isReadable()) {
+                throw new IllegalArgumentException("Trailing bytes in Pattern Access Terminal chunk");
+            }
+        } catch (RuntimeException e) {
+            this.malformed = true;
+            buf.skipBytes(buf.readableBytes());
+            AELog.warn(e, "Ignoring malformed Pattern Access Terminal sync chunk");
+        }
+    }
+
+    @Override
+    protected void write(ByteBuf buf) {
+        validateHeader(this.payload.length);
+        PacketBuffer data = new PacketBuffer(buf);
+        data.writeVarInt(this.windowId);
+        data.writeVarLong(this.inventoryId);
+        data.writeInt(this.transferId);
+        data.writeVarInt(this.chunkIndex);
+        data.writeVarInt(this.totalChunks);
+        data.writeBoolean(this.compressed);
+        data.writeVarInt(this.uncompressedLength);
+        data.writeVarInt(this.totalWireBytes);
+        data.writeVarInt(this.payload.length);
+        data.writeBytes(this.payload);
+    }
+
+    private void validateHeader(int payloadLength) {
+        if (this.windowId < 0) {
+            throw new IllegalArgumentException("Invalid Pattern Access Terminal window id: " + this.windowId);
+        }
+        if (this.uncompressedLength <= 0 || this.uncompressedLength > PatternAccessTerminalPacket.MAX_RAW_PAYLOAD_BYTES) {
+            throw new IllegalArgumentException("Invalid Pattern Access Terminal raw payload length: "
+                + this.uncompressedLength);
+        }
+        if (this.totalWireBytes <= 0 || this.totalWireBytes > PatternAccessTerminalPacket.MAX_RAW_PAYLOAD_BYTES) {
+            throw new IllegalArgumentException("Invalid Pattern Access Terminal total wire bytes: "
+                + this.totalWireBytes);
+        }
+        int expectedChunks = (this.totalWireBytes + MAX_CHUNK_PAYLOAD_BYTES - 1) / MAX_CHUNK_PAYLOAD_BYTES;
+        if (this.totalChunks != expectedChunks || this.totalChunks == 1 || this.totalChunks > MAX_CHUNK_COUNT) {
+            throw new IllegalArgumentException("Invalid Pattern Access Terminal chunk count: " + this.totalChunks);
+        }
+        if (this.chunkIndex < 0 || this.chunkIndex >= this.totalChunks) {
+            throw new IllegalArgumentException("Invalid Pattern Access Terminal chunk index: " + this.chunkIndex);
+        }
+        int expectedPayloadLength = this.chunkIndex == this.totalChunks - 1
+            ? this.totalWireBytes - this.chunkIndex * MAX_CHUNK_PAYLOAD_BYTES
+            : MAX_CHUNK_PAYLOAD_BYTES;
+        if (payloadLength != expectedPayloadLength) {
+            throw new IllegalArgumentException("Invalid Pattern Access Terminal chunk payload length: " + payloadLength);
+        }
+        if (!this.compressed && this.totalWireBytes != this.uncompressedLength) {
+            throw new IllegalArgumentException("Uncompressed Pattern Access Terminal chunk has inconsistent lengths");
+        }
+    }
+
+    @Override
+    @SideOnly(Side.CLIENT)
+    public void handleClient(Minecraft minecraft) {
+        long now = System.nanoTime();
+        if (minecraft.player == null || !(minecraft.currentScreen instanceof IPatternProviderDisplay)
+            || !(minecraft.player.openContainer instanceof IPatternAccess)) {
+            clearPendingTransfers();
+            return;
+        }
+
+        int currentWindowId = minecraft.player.openContainer.windowId;
+        PatternAccessTerminalPacket decoded = acceptChunk(this, currentWindowId, now);
+        if (decoded != null) {
+            PatternAccessTerminalPacket.applyToDisplay(minecraft, decoded);
         }
     }
 

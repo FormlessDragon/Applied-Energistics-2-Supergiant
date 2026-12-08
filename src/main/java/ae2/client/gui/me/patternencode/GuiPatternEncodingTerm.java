@@ -8,11 +8,11 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AmountFormat;
 import ae2.api.stacks.GenericStack;
 import ae2.client.Point;
-import ae2.client.gui.me.patternaccess.ProviderSelectionOverlay;
 import ae2.client.gui.me.common.GuiMEStorage;
 import ae2.client.gui.me.items.GuiPatternImportPrioritySettings;
 import ae2.client.gui.me.items.GuiPatternItemRenamer;
 import ae2.client.gui.me.items.GuiSetProcessingPatternAmount;
+import ae2.client.gui.me.patternaccess.ProviderSelectionOverlay;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.widgets.ActionButton;
 import ae2.client.gui.widgets.PatternModifierPanelWidget;
@@ -88,6 +88,14 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
             return container.getGuiTitle();
         }
         return new TextComponentString("");
+    }
+
+    private static boolean isAltDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LMENU) || Keyboard.isKeyDown(Keyboard.KEY_RMENU);
+    }
+
+    private static boolean isShiftDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
     }
 
     @Override
@@ -212,14 +220,6 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
         super.mouseClicked(mouseX, mouseY, mouseButton);
     }
 
-    private static boolean isAltDown() {
-        return Keyboard.isKeyDown(Keyboard.KEY_LMENU) || Keyboard.isKeyDown(Keyboard.KEY_RMENU);
-    }
-
-    private static boolean isShiftDown() {
-        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
-    }
-
     @Override
     protected EmptyingAction getEmptyingAction(@Nullable Slot slot, ItemStack carried) {
         if (this.container.isProcessingPatternSlot(slot)) {
@@ -262,6 +262,20 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
         super.renderHoveredToolTip(mouseX, mouseY);
     }
 
+    @Override
+    public ProviderSelectionOverlay<?> getProviderSelectionOverlay() {
+        return this.providerSelectionOverlay;
+    }
+
+    @Override
+    public Collection<? extends GuiTextField> getTextFields() {
+        Collection<GuiTextField> textFields = new ArrayList<>(super.getTextFields());
+        if (providerSelectionOverlay.isVisible()) {
+            textFields.addAll(providerSelectionOverlay.getTextFields());
+        }
+        return textFields;
+    }
+
     private final class EncodingTerminalPanelHost implements PatternModifierPanelWidget.PanelHost {
         @Override
         public boolean isPatternModifierPanelAvailable() {
@@ -289,19 +303,5 @@ public class GuiPatternEncodingTerm extends GuiMEStorage<ContainerPatternEncodin
         public void modifyPatternModifierPanelAmounts(int factor, boolean divide) {
             container.getPatternModifierPanel().modifyAmounts(factor, divide);
         }
-    }
-
-    @Override
-    public ProviderSelectionOverlay<?> getProviderSelectionOverlay() {
-        return this.providerSelectionOverlay;
-    }
-
-    @Override
-    public Collection<? extends GuiTextField> getTextFields() {
-        Collection<GuiTextField> textFields = new ArrayList<>(super.getTextFields());
-        if(providerSelectionOverlay.isVisible()) {
-            textFields.addAll(providerSelectionOverlay.getTextFields());
-        }
-        return textFields;
     }
 }

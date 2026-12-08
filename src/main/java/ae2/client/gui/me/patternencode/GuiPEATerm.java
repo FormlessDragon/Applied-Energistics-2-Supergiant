@@ -1,7 +1,5 @@
 package ae2.client.gui.me.patternencode;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.behaviors.ContainerItemStrategies;
 import ae2.api.behaviors.EmptyingAction;
 import ae2.api.config.ActionItems;
@@ -40,6 +38,7 @@ import ae2.helpers.WirelessTerminalGuiHost;
 import ae2.integration.Integrations;
 import ae2.parts.encoding.EncodingMode;
 import ae2.text.TextComponentItemStack;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.entity.player.InventoryPlayer;
@@ -98,6 +97,14 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
         this.setSlotsHidden(SlotSemantics.VIEW_CELL, true);
     }
 
+    private static boolean isAltDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LMENU) || Keyboard.isKeyDown(Keyboard.KEY_RMENU);
+    }
+
+    private static boolean isShiftDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
+    }
+
     private void addMode(EncodingMode mode, EncodingModePanel panel, int index) {
         TabButton tabButton = new TabButton(panel.getIcon(), panel.getTabTooltip(), () -> this.container.setMode(mode));
         tabButton.setStyle(TabButton.Style.HORIZONTAL);
@@ -109,14 +116,6 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
 
     private void openImportPrioritySettings() {
         switchToScreen(new GuiPatternImportPrioritySettings<>(this));
-    }
-
-    private static boolean isAltDown() {
-        return Keyboard.isKeyDown(Keyboard.KEY_LMENU) || Keyboard.isKeyDown(Keyboard.KEY_RMENU);
-    }
-
-    private static boolean isShiftDown() {
-        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
     }
 
     @Override
@@ -175,7 +174,7 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
             return;
         }
 
-        if(CollectionLoops.anyMatch(this.providerSelectionOverlay.getTextFields(), tf -> tf.isMouseOver(mouseX, mouseY))) {
+        if (CollectionLoops.anyMatch(this.providerSelectionOverlay.getTextFields(), tf -> tf.isMouseOver(mouseX, mouseY))) {
             renderTextFieldInsertionTooltip(mouseX, mouseY);
         }
 
@@ -330,7 +329,7 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
     @Override
     public Collection<? extends GuiTextField> getTextFields() {
         Collection<GuiTextField> textFields = new ArrayList<>(super.getTextFields());
-        if(providerSelectionOverlay.isVisible()) {
+        if (providerSelectionOverlay.isVisible()) {
             textFields.addAll(providerSelectionOverlay.getTextFields());
         }
         return textFields;

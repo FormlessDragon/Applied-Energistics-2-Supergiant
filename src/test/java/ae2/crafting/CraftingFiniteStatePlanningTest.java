@@ -1,10 +1,8 @@
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
-import ae2.util.IterationTestData;
-
 import ae2.api.networking.crafting.CalculationStrategy;
+import ae2.util.CollectionLoops;
+import ae2.util.IterationTestData;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -42,122 +40,10 @@ class CraftingFiniteStatePlanningTest extends CraftingPlanningTestSupport {
         return IterationTestData.cachedSeeds(8);
     }
 
-    @ParameterizedTest(name = "split/join: memo={0}, seed={1}")
-    @MethodSource("splitCases")
-    void splitOutputsAndPriorityChangesAgreeWithReachability(int cache, int seed) throws Exception {
-        memo(cache);
-        var network = generated(seed, true);
-        var f = network.fixture;
-        var oracle = search(network);
-        verifyWitness(network, oracle);
-        var before = amounts(f.net.stock);
-        var original = f.net.plan(f.key("result"), Math.max(1, oracle.maximum));
-        var originalTree = tree(original);
-        var savedTree = CraftingTreeAudit.wireData(originalTree);
-        assertAll(oracle.describe() + "\n" + f.describe(), IterationTestData.map(new int[]{1, -1}, direction -> (Executable) () -> {
-            int priority = 0;
-            for (var pattern : f.patterns.values()) f.net.priority(pattern, direction * ++priority);
-            var exact = f.net.plan(f.key("result"), Math.max(1, oracle.maximum));
-            var impossible = f.net.plan(f.key("result"), oracle.maximum + 1);
-            var less = f.net.plan(f.key("result"), oracle.maximum + 1, CalculationStrategy.CRAFT_LESS);
-            assertAll("priority direction=" + direction,
-                () -> {
-                    if (oracle.maximum > 0) {
-                        complete(f.net, exact, f.key("result"), oracle.maximum);
-                        complete(f.net, less, f.key("result"), oracle.maximum);
-                    } else {
-                        assertTrue(exact.simulation());
-                        assertTrue(less.simulation());
-                    }
-                },
-                () -> assertTrue(impossible.simulation(), "cannot exceed the exhaustive maximum"),
-                () -> assertEquals(before, amounts(f.net.stock)),
-                () -> assertEquals(savedTree, CraftingTreeAudit.wireData(originalTree)),
-                () -> {
-                    for (var plan : List.of(exact, impossible, less)) {
-                        withinStock(f.net, plan);
-                        balanced(plan);
-                        assertNull(CraftingTestNetwork.replay(plan));
-                        CraftingTreeAudit.audit(f, plan, tree(plan));
-                    }
-                });
-        }));
-    }
-
-    @ParameterizedTest(name = "finite inventory: memo={0}, seed={1}")
-    @MethodSource("cases")
-    void finiteCyclicNetworksAgreeWithExhaustiveReachability(int cache, int seed) {
-        memo(cache);
-        var network = generated(seed);
-        var oracle = search(network);
-        var f = network.fixture;
-        var before = amounts(f.net.stock);
-        String context = oracle.describe() + "\n" + f.describe();
-        verifyWitness(network, oracle);
-        assertAll(context, IterationTestData.map(new int[]{Math.max(1, oracle.maximum), oracle.maximum + 1, Math.max(1, oracle.maximum)}, request -> (Executable) () -> {
-                var plan = f.net.plan(f.key("result"), request);
-                String actual = "request=" + request + ", missing=" + f.named(plan.missingItems())
-                    + ", crafts=" + plan.patternTimes();
-                assertAll(actual,
-                    () -> assertEquals(request > oracle.maximum, plan.simulation()),
-                    () -> {
-                        if (request <= oracle.maximum) complete(f.net, plan, f.key("result"), request);
-                        else assertFalse(plan.missingItems().isEmpty());
-                    },
-                    () -> assertEquals(before, amounts(f.net.stock)),
-                    () -> withinStock(f.net, plan),
-                    () -> balanced(plan),
-                    () -> assertNull(CraftingTestNetwork.replay(plan)),
-                    () -> CraftingTreeAudit.audit(f, plan, tree(plan)));
-            }));
-    }
-
-    @ParameterizedTest(name = "maximum output: memo={0}, seed={1}")
-    @MethodSource("cases")
-    void craftLessFindsTheExhaustivelyProvenMaximum(int cache, int seed) {
-        memo(cache);
-        var network = generated(seed);
-        var oracle = search(network);
-        var f = network.fixture;
-        verifyWitness(network, oracle);
-        int request = oracle.maximum + 1;
-        var before = amounts(f.net.stock);
-        var plan = f.net.plan(f.key("result"), request, CalculationStrategy.CRAFT_LESS);
-        String context = oracle.describe() + ", actual=" + plan.finalOutput().amount()
-            + ", missing=" + f.named(plan.missingItems()) + "\n" + f.describe();
-        assertAll(context,
-            () -> {
-                if (oracle.maximum > 0) complete(f.net, plan, f.key("result"), oracle.maximum);
-                else {
-                    assertEquals(request, plan.finalOutput().amount());
-                    assertTrue(plan.simulation());
-                    assertFalse(plan.missingItems().isEmpty());
-                }
-            },
-            () -> {
-                assertEquals(before, amounts(f.net.stock));
-                withinStock(f.net, plan);
-                balanced(plan);
-                assertNull(CraftingTestNetwork.replay(plan), context);
-                CraftingTreeAudit.audit(f, plan, tree(plan));
-            });
-    }
-
     private static void verifyWitness(Network network, Oracle oracle) {
         var f = network.fixture;
         new Scenario(f, "result", oracle.maximum,
             CollectionLoops.mapImmutable(oracle.witness, name -> new Step(f.patterns.get(name), 1))).verifyWitness();
-    }
-
-    @ParameterizedTest
-    @CsvSource({"2,1", "2,13", "18,1", "18,13"})
-    void differentCountsForTheSameInventoryProduceExecutableCpuTasks(int seed, int budget) {
-        var network = generated(seed);
-        var oracle = search(network);
-        var f = network.fixture;
-        var plan = f.net.plan(f.key("result"), oracle.maximum);
-        complete(f.net, plan, f.key("result"), oracle.maximum);
-        CraftingFiniteResourceRegressionTest.assertExecutes(f, plan, budget);
     }
 
     private static Network generated(int seed) {
@@ -260,6 +146,118 @@ class CraftingFiniteStatePlanningTest extends CraftingPlanningTestSupport {
         }
         Collections.reverse(witness);
         return new Oracle(best.get(target), List.copyOf(witness), seen.size());
+    }
+
+    @ParameterizedTest(name = "split/join: memo={0}, seed={1}")
+    @MethodSource("splitCases")
+    void splitOutputsAndPriorityChangesAgreeWithReachability(int cache, int seed) throws Exception {
+        memo(cache);
+        var network = generated(seed, true);
+        var f = network.fixture;
+        var oracle = search(network);
+        verifyWitness(network, oracle);
+        var before = amounts(f.net.stock);
+        var original = f.net.plan(f.key("result"), Math.max(1, oracle.maximum));
+        var originalTree = tree(original);
+        var savedTree = CraftingTreeAudit.wireData(originalTree);
+        assertAll(oracle.describe() + "\n" + f.describe(), IterationTestData.map(new int[]{1, -1}, direction -> (Executable) () -> {
+            int priority = 0;
+            for (var pattern : f.patterns.values()) f.net.priority(pattern, direction * ++priority);
+            var exact = f.net.plan(f.key("result"), Math.max(1, oracle.maximum));
+            var impossible = f.net.plan(f.key("result"), oracle.maximum + 1);
+            var less = f.net.plan(f.key("result"), oracle.maximum + 1, CalculationStrategy.CRAFT_LESS);
+            assertAll("priority direction=" + direction,
+                () -> {
+                    if (oracle.maximum > 0) {
+                        complete(f.net, exact, f.key("result"), oracle.maximum);
+                        complete(f.net, less, f.key("result"), oracle.maximum);
+                    } else {
+                        assertTrue(exact.simulation());
+                        assertTrue(less.simulation());
+                    }
+                },
+                () -> assertTrue(impossible.simulation(), "cannot exceed the exhaustive maximum"),
+                () -> assertEquals(before, amounts(f.net.stock)),
+                () -> assertEquals(savedTree, CraftingTreeAudit.wireData(originalTree)),
+                () -> {
+                    for (var plan : List.of(exact, impossible, less)) {
+                        withinStock(f.net, plan);
+                        balanced(plan);
+                        assertNull(CraftingTestNetwork.replay(plan));
+                        CraftingTreeAudit.audit(f, plan, tree(plan));
+                    }
+                });
+        }));
+    }
+
+    @ParameterizedTest(name = "finite inventory: memo={0}, seed={1}")
+    @MethodSource("cases")
+    void finiteCyclicNetworksAgreeWithExhaustiveReachability(int cache, int seed) {
+        memo(cache);
+        var network = generated(seed);
+        var oracle = search(network);
+        var f = network.fixture;
+        var before = amounts(f.net.stock);
+        String context = oracle.describe() + "\n" + f.describe();
+        verifyWitness(network, oracle);
+        assertAll(context, IterationTestData.map(new int[]{Math.max(1, oracle.maximum), oracle.maximum + 1, Math.max(1, oracle.maximum)}, request -> (Executable) () -> {
+            var plan = f.net.plan(f.key("result"), request);
+            String actual = "request=" + request + ", missing=" + f.named(plan.missingItems())
+                + ", crafts=" + plan.patternTimes();
+            assertAll(actual,
+                () -> assertEquals(request > oracle.maximum, plan.simulation()),
+                () -> {
+                    if (request <= oracle.maximum) complete(f.net, plan, f.key("result"), request);
+                    else assertFalse(plan.missingItems().isEmpty());
+                },
+                () -> assertEquals(before, amounts(f.net.stock)),
+                () -> withinStock(f.net, plan),
+                () -> balanced(plan),
+                () -> assertNull(CraftingTestNetwork.replay(plan)),
+                () -> CraftingTreeAudit.audit(f, plan, tree(plan)));
+        }));
+    }
+
+    @ParameterizedTest(name = "maximum output: memo={0}, seed={1}")
+    @MethodSource("cases")
+    void craftLessFindsTheExhaustivelyProvenMaximum(int cache, int seed) {
+        memo(cache);
+        var network = generated(seed);
+        var oracle = search(network);
+        var f = network.fixture;
+        verifyWitness(network, oracle);
+        int request = oracle.maximum + 1;
+        var before = amounts(f.net.stock);
+        var plan = f.net.plan(f.key("result"), request, CalculationStrategy.CRAFT_LESS);
+        String context = oracle.describe() + ", actual=" + plan.finalOutput().amount()
+            + ", missing=" + f.named(plan.missingItems()) + "\n" + f.describe();
+        assertAll(context,
+            () -> {
+                if (oracle.maximum > 0) complete(f.net, plan, f.key("result"), oracle.maximum);
+                else {
+                    assertEquals(request, plan.finalOutput().amount());
+                    assertTrue(plan.simulation());
+                    assertFalse(plan.missingItems().isEmpty());
+                }
+            },
+            () -> {
+                assertEquals(before, amounts(f.net.stock));
+                withinStock(f.net, plan);
+                balanced(plan);
+                assertNull(CraftingTestNetwork.replay(plan), context);
+                CraftingTreeAudit.audit(f, plan, tree(plan));
+            });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2,1", "2,13", "18,1", "18,13"})
+    void differentCountsForTheSameInventoryProduceExecutableCpuTasks(int seed, int budget) {
+        var network = generated(seed);
+        var oracle = search(network);
+        var f = network.fixture;
+        var plan = f.net.plan(f.key("result"), oracle.maximum);
+        complete(f.net, plan, f.key("result"), oracle.maximum);
+        CraftingFiniteResourceRegressionTest.assertExecutes(f, plan, budget);
     }
 
     private record Recipe(String name, int[] inputs, int[] outputs) {

@@ -14,6 +14,7 @@ import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 @SuppressWarnings("deprecation")
 public class CrystalFixerBlock extends AEBaseTileBlock<TileCrystalFixer> {
@@ -28,7 +29,7 @@ public class CrystalFixerBlock extends AEBaseTileBlock<TileCrystalFixer> {
     }
 
     @Override
-    public int getLightOpacity(IBlockState state, IBlockAccess world, BlockPos pos) {
+    public int getLightOpacity(@NotNull IBlockState state, @NotNull IBlockAccess world, @NotNull BlockPos pos) {
         return 2;
     }
 
@@ -38,7 +39,7 @@ public class CrystalFixerBlock extends AEBaseTileBlock<TileCrystalFixer> {
     }
 
     @Override
-    public EnumBlockRenderType getRenderType(IBlockState state) {
+    public @NotNull EnumBlockRenderType getRenderType(@NotNull IBlockState state) {
         return EnumBlockRenderType.MODEL;
     }
 
@@ -63,7 +64,7 @@ public class CrystalFixerBlock extends AEBaseTileBlock<TileCrystalFixer> {
     }
 
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         super.neighborChanged(state, world, pos, blockIn, fromPos);
         TileCrystalFixer tile = getTileEntity(world, pos);
         if (tile != null) {

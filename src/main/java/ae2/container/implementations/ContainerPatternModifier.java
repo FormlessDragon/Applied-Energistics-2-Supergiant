@@ -129,8 +129,36 @@ public class ContainerPatternModifier extends AEBaseContainer {
         };
     }
 
+    private static void validatePage(int page) {
+        if (page < MIN_PAGE || page > MAX_PAGE) {
+            throw new IllegalArgumentException("Pattern Modifier page must be in range 0..3: " + page);
+        }
+    }
+
+    private static int nextPageIndex(int page) {
+        return page == MAX_PAGE ? MIN_PAGE : page + 1;
+    }
+
+    private static void applyToSlots(int count, SlotConsumer consumer) {
+        for (int i = 0; i < count; i++) consumer.accept(i);
+    }
+
     public int getPage() {
         return this.page;
+    }
+
+    public void setPage(int page) {
+        validatePage(page);
+        if (isClientSide()) {
+            this.page = page;
+            updateVisibleSlots();
+            sendClientAction(ACTION_SET_PAGE, page);
+            return;
+        }
+
+        this.page = page;
+        updateVisibleSlots();
+        detectAndSendChanges();
     }
 
     public boolean isProviderInventoryMode() {
@@ -182,16 +210,6 @@ public class ContainerPatternModifier extends AEBaseContainer {
         this.providerPageCount = getCurrentProviderPageCount();
         updateVisibleSlots();
         detectAndSendChanges();
-    }
-
-    private static void validatePage(int page) {
-        if (page < MIN_PAGE || page > MAX_PAGE) {
-            throw new IllegalArgumentException("Pattern Modifier page must be in range 0..3: " + page);
-        }
-    }
-
-    private static int nextPageIndex(int page) {
-        return page == MAX_PAGE ? MIN_PAGE : page + 1;
     }
 
     public void clearPatterns() {
@@ -294,20 +312,6 @@ public class ContainerPatternModifier extends AEBaseContainer {
         updateVisibleSlots();
     }
 
-    public void setPage(int page) {
-        validatePage(page);
-        if (isClientSide()) {
-            this.page = page;
-            updateVisibleSlots();
-            sendClientAction(ACTION_SET_PAGE, page);
-            return;
-        }
-
-        this.page = page;
-        updateVisibleSlots();
-        detectAndSendChanges();
-    }
-
     public void updateVisibleSlots() {
         if (isServerSide()) {
             this.providerPage = clampProviderPage(this.providerPage);
@@ -380,10 +384,6 @@ public class ContainerPatternModifier extends AEBaseContainer {
                 });
             } else applyToSlots(patternProvider.getLogic().getActivePatternSlots(), consumer);
         } else applyToSlots(PatternModifierItem.PATTERN_SLOTS, consumer);
-    }
-
-    private static void applyToSlots(int count, SlotConsumer consumer) {
-        for (int i = 0; i < count; i++) consumer.accept(i);
     }
 
     private ItemStack getPatternStackForOperation(int slot) {

@@ -20,6 +20,7 @@ import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -58,7 +59,7 @@ public class PortableVoidCellItem extends VoidCellItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(World world, @NotNull EntityPlayer player, @NotNull EnumHand hand) {
         if (!world.isRemote) {
             GuiOpener.openItemGui(player, GuiIds.GuiKey.PORTABLE_VOID_CELL, GuiHostLocators.forHand(player, hand));
         }

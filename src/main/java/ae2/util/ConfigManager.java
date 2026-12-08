@@ -39,11 +39,11 @@ public final class ConfigManager implements IConfigManager {
 
     private final Map<Setting<?>, Enum<?>> settings = new Reference2ObjectOpenHashMap<>();
     private final ReferenceOpenHashSet<Setting<?>> changedSettings = new ReferenceOpenHashSet<>();
+    @Nullable
+    private final IConfigManagerListener listener;
     private boolean loading;
     private boolean notifying;
     private boolean changedWhileLoading;
-    @Nullable
-    private final IConfigManagerListener listener;
 
     public ConfigManager(@Nullable IConfigManagerListener listener) {
         this.listener = listener;
@@ -51,6 +51,10 @@ public final class ConfigManager implements IConfigManager {
 
     public ConfigManager(Runnable changeListener) {
         this.listener = (ignoredManager, ignoredSetting) -> changeListener.run();
+    }
+
+    private static void warnFailedSettingLoad(Setting<?> setting, String value, IllegalArgumentException e) {
+        LOG.warn("Failed to load setting {} from Value '{}': {}", setting, value, e.getMessage());
     }
 
     @Override
@@ -90,10 +94,6 @@ public final class ConfigManager implements IConfigManager {
         for (var entry : this.settings.entrySet()) {
             destination.setString(entry.getKey().getName(), entry.getValue().name());
         }
-    }
-
-    private static void warnFailedSettingLoad(Setting<?> setting, String value, IllegalArgumentException e) {
-        LOG.warn("Failed to load setting {} from Value '{}': {}", setting, value, e.getMessage());
     }
 
     @Override

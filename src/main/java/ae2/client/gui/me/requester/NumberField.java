@@ -229,7 +229,7 @@ public class NumberField extends ConfirmableTextField {
                 .setStyle(new Style().setColor(TextFormatting.AQUA))
                 .appendSibling(
                     GuiText.RequesterSubmit.text()
-                        .setStyle(new Style().setColor(TextFormatting.GRAY))
+                                           .setStyle(new Style().setColor(TextFormatting.GRAY))
                 )
         );
     }

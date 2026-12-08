@@ -30,6 +30,9 @@ import java.util.List;
  */
 public final class PendingRecipeTransferVisuals {
     private static final float GHOST_ALPHA = 0.45F;
+    private static final int[] SPINNER_X = {5, 2, -2, -5, -2, 2};
+    private static final int[] SPINNER_Y = {0, 4, 4, 0, -4, -4};
+    private static final int[] SPINNER_ALPHA = {255, 222, 189, 156, 123, 90};
 
     private PendingRecipeTransferVisuals() {
     }
@@ -110,18 +113,18 @@ public final class PendingRecipeTransferVisuals {
                 int offset = vertex * stride;
                 int normal = data[offset + 6];
                 buffer.pos(
-                        Float.intBitsToFloat(data[offset]),
-                        Float.intBitsToFloat(data[offset + 1]),
-                        Float.intBitsToFloat(data[offset + 2]))
-                    .color(red, green, blue, GHOST_ALPHA)
-                    .tex(
-                        Float.intBitsToFloat(data[offset + 4]),
-                        Float.intBitsToFloat(data[offset + 5]))
-                    .normal(
-                        (byte) (normal & 0xFF) / 127.0F,
-                        (byte) (normal >> 8 & 0xFF) / 127.0F,
-                        (byte) (normal >> 16 & 0xFF) / 127.0F)
-                    .endVertex();
+                          Float.intBitsToFloat(data[offset]),
+                          Float.intBitsToFloat(data[offset + 1]),
+                          Float.intBitsToFloat(data[offset + 2]))
+                      .color(red, green, blue, GHOST_ALPHA)
+                      .tex(
+                          Float.intBitsToFloat(data[offset + 4]),
+                          Float.intBitsToFloat(data[offset + 5]))
+                      .normal(
+                          (byte) (normal & 0xFF) / 127.0F,
+                          (byte) (normal >> 8 & 0xFF) / 127.0F,
+                          (byte) (normal >> 16 & 0xFF) / 127.0F)
+                      .endVertex();
             }
         }
     }
@@ -143,8 +146,4 @@ public final class PendingRecipeTransferVisuals {
 
         GlStateManager.popMatrix();
     }
-
-    private static final int[] SPINNER_X = { 5, 2, -2, -5, -2, 2 };
-    private static final int[] SPINNER_Y = { 0, 4, 4, 0, -4, -4 };
-    private static final int[] SPINNER_ALPHA = { 255, 222, 189, 156, 123, 90 };
 }

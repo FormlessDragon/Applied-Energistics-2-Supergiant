@@ -36,27 +36,14 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
      */
     private long baubleTerminals;
 
-    public NetworkAmountQueryPacket() {}
+    public NetworkAmountQueryPacket() {
+    }
 
     public NetworkAmountQueryPacket(AEKey what, long inventoryTerminals, long baubleTerminals, boolean useNBT) {
         this.key = what;
         this.inventoryTerminals = inventoryTerminals;
         this.baubleTerminals = baubleTerminals;
         this.useNBT = useNBT;
-    }
-
-    @Override
-    protected void read(ByteBuf buf) {
-        PacketBuffer packetBuffer = new PacketBuffer(buf);
-        this.key = AEKey.readKey(packetBuffer);
-        this.inventoryTerminals = packetBuffer.readLong();
-        this.baubleTerminals = packetBuffer.readLong();
-        this.useNBT = packetBuffer.readBoolean();
-    }
-
-    @Override
-    protected void write(ByteBuf buf) {
-        writeBody(new PacketBuffer(buf), this.key, this.inventoryTerminals, this.baubleTerminals, this.useNBT);
     }
 
     public static boolean fitsInPacket(AEKey what, boolean useNBT) {
@@ -78,36 +65,6 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
         buffer.writeLong(inventoryTerminals);
         buffer.writeLong(baubleTerminals);
         buffer.writeBoolean(useNBT);
-    }
-
-    @Override
-    public void handleServer(EntityPlayerMP player) {
-        if (this.key == null) {
-            return;
-        }
-
-        WirelessTerminalApi.TerminalContext context = findUsableTerminal(player, this.inventoryTerminals, false);
-        if (context == null) {
-            context = findUsableTerminal(player, this.baubleTerminals, true);
-        }
-        if (context == null) {
-            InitNetwork.sendToClient(player,
-                new NetworkAmountResultPacket(this.key, NetworkAmountResultPacket.NO_ANSWER));
-            return;
-        }
-
-        IStorageService service = context.host().getGridStorageService();
-        if (service == null) {
-            InitNetwork.sendToClient(player,
-                new NetworkAmountResultPacket(this.key, NetworkAmountResultPacket.NO_ANSWER));
-            return;
-        }
-
-        KeyCounter inv = service.getCachedInventory();
-        long amount = this.useNBT ? inv.get(this.key) : sumIgnoringNbt(inv, this.key);
-        boolean craftable = this.key instanceof AEItemKey
-            && context.node().grid().getCraftingService().isCraftable(this.key);
-        InitNetwork.sendToClient(player, new NetworkAmountResultPacket(this.key, amount, craftable));
     }
 
     /**
@@ -138,5 +95,49 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
             total[0] = total[0] > Long.MAX_VALUE - stored ? Long.MAX_VALUE : total[0] + stored;
         });
         return total[0];
+    }
+
+    @Override
+    protected void read(ByteBuf buf) {
+        PacketBuffer packetBuffer = new PacketBuffer(buf);
+        this.key = AEKey.readKey(packetBuffer);
+        this.inventoryTerminals = packetBuffer.readLong();
+        this.baubleTerminals = packetBuffer.readLong();
+        this.useNBT = packetBuffer.readBoolean();
+    }
+
+    @Override
+    protected void write(ByteBuf buf) {
+        writeBody(new PacketBuffer(buf), this.key, this.inventoryTerminals, this.baubleTerminals, this.useNBT);
+    }
+
+    @Override
+    public void handleServer(EntityPlayerMP player) {
+        if (this.key == null) {
+            return;
+        }
+
+        WirelessTerminalApi.TerminalContext context = findUsableTerminal(player, this.inventoryTerminals, false);
+        if (context == null) {
+            context = findUsableTerminal(player, this.baubleTerminals, true);
+        }
+        if (context == null) {
+            InitNetwork.sendToClient(player,
+                new NetworkAmountResultPacket(this.key, NetworkAmountResultPacket.NO_ANSWER));
+            return;
+        }
+
+        IStorageService service = context.host().getGridStorageService();
+        if (service == null) {
+            InitNetwork.sendToClient(player,
+                new NetworkAmountResultPacket(this.key, NetworkAmountResultPacket.NO_ANSWER));
+            return;
+        }
+
+        KeyCounter inv = service.getCachedInventory();
+        long amount = this.useNBT ? inv.get(this.key) : sumIgnoringNbt(inv, this.key);
+        boolean craftable = this.key instanceof AEItemKey
+            && context.node().grid().getCraftingService().isCraftable(this.key);
+        InitNetwork.sendToClient(player, new NetworkAmountResultPacket(this.key, amount, craftable));
     }
 }

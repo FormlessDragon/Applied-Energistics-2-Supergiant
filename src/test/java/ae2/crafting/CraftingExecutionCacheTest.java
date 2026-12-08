@@ -13,19 +13,32 @@ import java.util.List;
 
 import static ae2.crafting.CraftingTestNetwork.key;
 import static ae2.crafting.CraftingTestNetwork.of;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingExecutionCacheTest extends CraftingPlanningTestSupport {
     private int interval;
-    @BeforeEach void uninterrupted() {
+
+    @BeforeEach
+    void uninterrupted() {
         interval = AEConfig.CRAFTING.craftingCalculationPausingInterval;
         AEConfig.CRAFTING.craftingCalculationPausingInterval = Integer.MAX_VALUE;
     }
-    @AfterEach void restore() { AEConfig.CRAFTING.craftingCalculationPausingInterval = interval; }
+
+    @AfterEach
+    void restore() {
+        AEConfig.CRAFTING.craftingCalculationPausingInterval = interval;
+    }
 
     private CraftingPlan plan(CraftingCalculation calculation, IPatternDetails pattern, long crafts, long seed, boolean missing) {
-        var supplied = KeyCounter.checked(); supplied.add(key("seed"), seed);
-        var counts = new Object2LongOpenHashMap<IPatternDetails>(); counts.put(pattern, crafts);
+        var supplied = KeyCounter.checked();
+        supplied.add(key("seed"), seed);
+        var counts = new Object2LongOpenHashMap<IPatternDetails>();
+        counts.put(pattern, crafts);
         return new CraftingPlan(new GenericStack(key("result"), 2), 0, missing, false,
             missing ? KeyCounter.checked() : supplied, KeyCounter.checked(), missing ? supplied : KeyCounter.checked(),
             0, counts, null, List.of(), null, new CraftingAttemptMetrics(), calculation);
@@ -40,7 +53,8 @@ class CraftingExecutionCacheTest extends CraftingPlanningTestSupport {
         var original = plan(calculation, pattern, 2, 1, false);
         original.recordDispatchOrder(List.of(new CraftingDispatchOrder.Batch(
             List.of(new CraftingDispatchOrder.Step(pattern, 1)), 2, true)));
-        var cache = new CraftingExecutionCache(); cache.remember(original, calculation);
+        var cache = new CraftingExecutionCache();
+        cache.remember(original, calculation);
         var next = plan(calculation, pattern, 2, 2, false);
         assertTrue(cache.apply(next, calculation));
         assertEquals(original.dispatchOrder(), next.dispatchOrder());
@@ -67,9 +81,11 @@ class CraftingExecutionCacheTest extends CraftingPlanningTestSupport {
         var original = plan(calculation, pattern, 2, 1, false);
         original.recordDispatchOrder(List.of(new CraftingDispatchOrder.Batch(
             List.of(new CraftingDispatchOrder.Step(pattern, 1)), 2, true)));
-        var cache = new CraftingExecutionCache(); cache.remember(original, calculation);
+        var cache = new CraftingExecutionCache();
+        cache.remember(original, calculation);
         assertFalse(cache.apply(plan(calculation, pattern, 2, 1, false), calculation));
-        pattern.staticExecution = true; cache.remember(original, calculation);
+        pattern.staticExecution = true;
+        cache.remember(original, calculation);
         var replacement = net.pattern("grow-copy", of("seed", 1), of("seed", 2, "result", 1));
         replacement.staticExecution = true;
         assertFalse(cache.apply(plan(calculation, replacement, 2, 1, false), calculation));

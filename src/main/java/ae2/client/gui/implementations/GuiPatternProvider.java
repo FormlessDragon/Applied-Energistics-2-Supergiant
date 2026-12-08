@@ -37,8 +37,6 @@ import net.minecraftforge.common.MinecraftForge;
 import java.util.List;
 
 public class GuiPatternProvider extends AEBaseGui<ContainerPatternProvider> {
-    private int lastRepositionedPage = Integer.MIN_VALUE;
-
     private final SettingToggleButton<BlockingMode> blockingModeButton;
     private final SettingToggleButton<LockCraftingMode> lockCraftingModeButton;
     private final SettingToggleButton<PatternProviderInsertionMode> insertionModeButton;
@@ -49,6 +47,7 @@ public class GuiPatternProvider extends AEBaseGui<ContainerPatternProvider> {
     private final PageNavigationButton previousPageButton;
     private final PageNavigationButton nextPageButton;
     private final PatternModifierPanelWidget patternModifierPanel;
+    private int lastRepositionedPage = Integer.MIN_VALUE;
 
     public GuiPatternProvider(ContainerPatternProvider container, InventoryPlayer playerInventory, ITextComponent unusedTitle,
                               GuiStyle style) {

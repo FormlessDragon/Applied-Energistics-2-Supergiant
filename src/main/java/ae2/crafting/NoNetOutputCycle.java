@@ -25,13 +25,6 @@ import java.util.function.Function;
 public record NoNetOutputCycle(List<AEKey> items, List<IPatternDetails> patterns, List<Location> locations) {
     private static final int MAX_LISTED = 8;
 
-    /**
-     * @param machine  the name of a machine holding the pattern, if any holds it
-     * @param location where that machine is
-     */
-    public record Location(@Nullable ITextComponent machine, @Nullable CraftingSupplierLocation location) {
-    }
-
     public static NoNetOutputCycle of(List<AEKey> items, List<IPatternDetails> patterns) {
         return new NoNetOutputCycle(items, patterns, List.of());
     }
@@ -89,5 +82,12 @@ public record NoNetOutputCycle(List<AEKey> items, List<IPatternDetails> patterns
             lines.add(new TextComponentString("  …"));
         }
         return lines;
+    }
+
+    /**
+     * @param machine  the name of a machine holding the pattern, if any holds it
+     * @param location where that machine is
+     */
+    public record Location(@Nullable ITextComponent machine, @Nullable CraftingSupplierLocation location) {
     }
 }

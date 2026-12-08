@@ -6,13 +6,15 @@ import ae2.client.gui.style.Blitter;
 import ae2.client.gui.widgets.AE2Button;
 import net.minecraft.client.Minecraft;
 
-/** Editor widgets are drawn in the same 16-pixel item coordinates as the pattern encoding terminal. */
+/**
+ * Editor widgets are drawn in the same 16-pixel item coordinates as the pattern encoding terminal.
+ */
 final class StarmapPanelPaint {
     private static final Blitter CRAFTING = Blitter.texture("guis/pattern_modes.png").src(0, 0, 124, 66);
     private static final Blitter PROCESSING = Blitter.texture("guis/pattern_modes.png").src(0, 70, 124, 66);
     private static final int HANDLE_HEIGHT = 15;
     private static final Blitter HANDLE = Blitter.texture("guis/sprites/small_scroller.png", 7, HANDLE_HEIGHT)
-        .src(0, 0, 7, HANDLE_HEIGHT);
+                                                 .src(0, 0, 7, HANDLE_HEIGHT);
     private static final Blitter DISABLED_HANDLE = Blitter.texture("guis/sprites/small_scroller_disabled.png",
         7, HANDLE_HEIGHT).src(0, 0, 7, HANDLE_HEIGHT);
 

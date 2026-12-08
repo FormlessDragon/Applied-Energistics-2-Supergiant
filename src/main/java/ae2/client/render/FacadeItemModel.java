@@ -40,18 +40,18 @@ public class FacadeItemModel implements IModel {
     private static final ResourceLocation MODEL_BASE = AppEng.makeId("item/facade_base");
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return Collections.singletonList(MODEL_BASE);
     }
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         return Collections.emptyList();
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         IBakedModel bakedBaseModel = getBaseModel(state, format, bakedTextureGetter);
         FacadeBuilder facadeBuilder = new FacadeBuilder(null);
         return new FacadeDispatcherBakedModel(bakedBaseModel, facadeBuilder);
@@ -67,7 +67,7 @@ public class FacadeItemModel implements IModel {
     }
 
     @Override
-    public IModelState getDefaultState() {
+    public @NotNull IModelState getDefaultState() {
         return TRSRTransformation.identity().toItemTransform();
     }
 }

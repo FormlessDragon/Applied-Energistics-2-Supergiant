@@ -39,7 +39,7 @@ public interface MEStorageMonitor extends MEStorage {
      * The monitor must retain the token and call {@link MEStorageChangeListener#isValid(Object)} before every callback.
      * A listener instance may only be registered once with a monitor.
      *
-     * @param listener           listener that receives synchronous signed changes
+     * @param listener          listener that receives synchronous signed changes
      * @param verificationToken opaque registration token used to reject stale callbacks
      * @throws IllegalStateException if the listener is already registered
      */

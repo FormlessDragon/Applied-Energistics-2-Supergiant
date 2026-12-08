@@ -36,6 +36,11 @@ public class EnergyWatcher implements IEnergyWatcher {
     private final ObjectOpenHashSet<EnergyThreshold> myInterests = new ObjectOpenHashSet<>();
     private boolean destroyed;
 
+    public EnergyWatcher(EnergyService service, IEnergyWatcherNode host) {
+        this.service = service;
+        this.watcherHost = host;
+    }
+
     /**
      * True only while this exact threshold registration belongs to the live watcher.
      */
@@ -50,11 +55,6 @@ public class EnergyWatcher implements IEnergyWatcher {
         reset();
         EnergyThreshold.releaseWatcher(this);
         this.destroyed = true;
-    }
-
-    public EnergyWatcher(EnergyService service, IEnergyWatcherNode host) {
-        this.service = service;
-        this.watcherHost = host;
     }
 
     public void post(EnergyService service) {

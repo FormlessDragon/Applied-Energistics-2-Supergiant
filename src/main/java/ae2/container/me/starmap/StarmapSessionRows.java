@@ -14,7 +14,9 @@ import net.minecraft.nbt.NBTTagCompound;
 
 import java.util.List;
 
-/** Owned by one open container. Wire IDs are scoped to the current grid connection. */
+/**
+ * Owned by one open container. Wire IDs are scoped to the current grid connection.
+ */
 public final class StarmapSessionRows {
     private static final String[] SEARCH_FIELDS = {"searchInputs", "outputs", "providers"};
     private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> active = new Int2ObjectLinkedOpenHashMap<>();
@@ -22,10 +24,12 @@ public final class StarmapSessionRows {
     private final ReferenceLinkedOpenHashSet<NBTTagCompound> visible = new ReferenceLinkedOpenHashSet<>();
     private final ReferenceLinkedOpenHashSet<NBTTagCompound> localRows = new ReferenceLinkedOpenHashSet<>();
     private List<NBTTagCompound> snapshot;
+    private Change last = new Change(ObjectLists.emptyList(), ObjectLists.emptyList());
+    private long revision;
 
     public Change removeSessionRows(boolean drafts) {
         var removed = new ObjectArrayList<NBTTagCompound>();
-        for (var it = localRows.iterator(); it.hasNext();) {
+        for (var it = localRows.iterator(); it.hasNext(); ) {
             var row = it.next();
             if (drafts || row.getBoolean("inactive")) {
                 removed.add(row);
@@ -44,41 +48,6 @@ public final class StarmapSessionRows {
         last = new Change(removed, ObjectLists.emptyList());
         return last;
     }
-    private Change last = new Change(ObjectLists.emptyList(), ObjectLists.emptyList());
-    private long revision;
-
-    public record Change(List<NBTTagCompound> removed, List<NBTTagCompound> added) {}
-
-    static final class PendingChanges {
-        private Change first;
-        private ReferenceLinkedOpenHashSet<NBTTagCompound> removed;
-        private ReferenceLinkedOpenHashSet<NBTTagCompound> added;
-
-        void add(Change change) {
-            if (first == null) {
-                first = change;
-                return;
-            }
-            if (added == null) {
-                removed = new ReferenceLinkedOpenHashSet<>(first.removed());
-                added = new ReferenceLinkedOpenHashSet<>(first.added());
-            }
-            ListIteration.forEach(change.removed(), row -> {
-                if (!added.remove(row)) removed.add(row);
-            });
-            ListIteration.forEach(change.added(), row -> {
-                if (!removed.remove(row)) added.add(row);
-            });
-        }
-
-        Change drain() {
-            var result = added == null ? first : new Change(new ObjectArrayList<>(removed), new ObjectArrayList<>(added));
-            first = null;
-            removed = null;
-            added = null;
-            return result;
-        }
-    }
 
     public List<NBTTagCompound> mergeSearch(List<NBTTagCompound> metadata) {
         var updated = new ObjectArrayList<NBTTagCompound>();
@@ -94,11 +63,25 @@ public final class StarmapSessionRows {
         return updated;
     }
 
-    public boolean contains(int id) { return active.containsKey(id); }
-    NBTTagCompound activeRow(int id) { return active.get(id); }
-    IntSet activeIds() { return active.keySet(); }
-    public long revision() { return revision; }
-    public Change lastChange() { return last; }
+    public boolean contains(int id) {
+        return active.containsKey(id);
+    }
+
+    NBTTagCompound activeRow(int id) {
+        return active.get(id);
+    }
+
+    IntSet activeIds() {
+        return active.keySet();
+    }
+
+    public long revision() {
+        return revision;
+    }
+
+    public Change lastChange() {
+        return last;
+    }
 
     public List<NBTTagCompound> rows() {
         if (snapshot == null) snapshot = ObjectLists.unmodifiable(new ObjectArrayList<>(visible));
@@ -110,10 +93,11 @@ public final class StarmapSessionRows {
         var missing = full ? new IntOpenHashSet(active.keySet()) : null;
         if (!full && blocks != null) {
             missing = new IntOpenHashSet();
-            for (int block : blocks) for (int slot = 0; slot < 128; slot++) {
-                int id = (block << 7) | slot;
-                if (active.containsKey(id)) missing.add(id);
-            }
+            for (int block : blocks)
+                for (int slot = 0; slot < 128; slot++) {
+                    int id = (block << 7) | slot;
+                    if (active.containsKey(id)) missing.add(id);
+                }
         }
         for (var row : incoming) {
             int id = row.getInteger("id");
@@ -177,7 +161,7 @@ public final class StarmapSessionRows {
             visible.add(row);
             added.add(row);
         });
-        for (var it = Object2ObjectMaps.fastIterator(displaced); it.hasNext();) {
+        for (var it = Object2ObjectMaps.fastIterator(displaced); it.hasNext(); ) {
             var entry = it.next();
             var ghosts = retired.computeIfAbsent(entry.getKey(), ignored -> new ObjectArrayList<>());
             ListIteration.forEach(entry.getValue(), old -> {
@@ -195,5 +179,39 @@ public final class StarmapSessionRows {
         last = new Change(removed, added);
         snapshot = null;
         revision++;
+    }
+
+    public record Change(List<NBTTagCompound> removed, List<NBTTagCompound> added) {
+    }
+
+    static final class PendingChanges {
+        private Change first;
+        private ReferenceLinkedOpenHashSet<NBTTagCompound> removed;
+        private ReferenceLinkedOpenHashSet<NBTTagCompound> added;
+
+        void add(Change change) {
+            if (first == null) {
+                first = change;
+                return;
+            }
+            if (added == null) {
+                removed = new ReferenceLinkedOpenHashSet<>(first.removed());
+                added = new ReferenceLinkedOpenHashSet<>(first.added());
+            }
+            ListIteration.forEach(change.removed(), row -> {
+                if (!added.remove(row)) removed.add(row);
+            });
+            ListIteration.forEach(change.added(), row -> {
+                if (!removed.remove(row)) added.add(row);
+            });
+        }
+
+        Change drain() {
+            var result = added == null ? first : new Change(new ObjectArrayList<>(removed), new ObjectArrayList<>(added));
+            first = null;
+            removed = null;
+            added = null;
+            return result;
+        }
     }
 }

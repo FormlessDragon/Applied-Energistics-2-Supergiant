@@ -1,10 +1,9 @@
 package ae2.client.gui.me.common;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.core.AEConfig;
+import ae2.util.CollectionLoops;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;

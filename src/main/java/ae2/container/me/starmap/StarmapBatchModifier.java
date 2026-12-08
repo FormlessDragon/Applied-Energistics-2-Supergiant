@@ -22,10 +22,8 @@ import java.util.List;
 import java.util.function.UnaryOperator;
 
 final class StarmapBatchModifier {
-    private record Target(AEItemKey definition, boolean draft) {}
-    private record Change(AEItemKey original, ItemStack replacement, IPatternDetails details, List<StarmapGrid.Source> sources) {}
-
-    private StarmapBatchModifier() {}
+    private StarmapBatchModifier() {
+    }
 
     static StarmapTransfers.Result apply(NBTTagCompound args, StarmapSessionRows rows, TilePatternStarmapDispatcher device,
                                          IGrid grid, StarmapGrid index, StarmapTransfers transfers, World world, InternalInventory marks) {
@@ -41,11 +39,17 @@ final class StarmapBatchModifier {
         for (int id : args.getIntArray("rows")) {
             if (!seen.add(id)) continue;
             var row = rows.activeRow(id);
-            if (row == null) { skipped++; continue; }
+            if (row == null) {
+                skipped++;
+                continue;
+            }
             var key = AEItemKey.fromTag(row.getCompoundTag("definition"));
             if (key == null) continue;
             boolean draft = row.getBoolean("draft");
-            if (draft ? !device.drafts().contains(key) : index.find(key) == null) { skipped++; continue; }
+            if (draft ? !device.drafts().contains(key) : index.find(key) == null) {
+                skipped++;
+                continue;
+            }
             targets.computeIfAbsent(new Target(key, draft), ignored ->
                 draft || clone ? ObjectLists.emptyList() : index.sources(key));
         }
@@ -53,7 +57,7 @@ final class StarmapBatchModifier {
         var added = new ObjectLinkedOpenHashSet<AEItemKey>();
         var pending = new Object2ObjectLinkedOpenHashMap<AEItemKey, Change>();
         int changed = 0;
-        for (var it = Object2ObjectMaps.fastIterator(targets); it.hasNext();) {
+        for (var it = Object2ObjectMaps.fastIterator(targets); it.hasNext(); ) {
             var entry = it.next();
             var target = entry.getKey();
             var key = target.definition;
@@ -61,16 +65,29 @@ final class StarmapBatchModifier {
             StarmapTransfers.Result result;
             if (clone) {
                 var details = PatternDetailsHelper.decodePattern(key, world);
-                if (details == null) { skipped++; continue; }
+                if (details == null) {
+                    skipped++;
+                    continue;
+                }
                 result = transfers.cloneToBackpack(grid, details);
             } else if (clear) {
-                if (!PatternDetailsHelper.isEncodedPattern(key.toStack(1))) { skipped++; continue; }
-                if (target.draft) { removed.add(key); changed++; continue; }
+                if (!PatternDetailsHelper.isEncodedPattern(key.toStack(1))) {
+                    skipped++;
+                    continue;
+                }
+                if (target.draft) {
+                    removed.add(key);
+                    changed++;
+                    continue;
+                }
                 result = transfers.extract(grid, key, sources, true);
             } else {
                 var replacement = transform.apply(key.toStack(1));
                 var next = AEItemKey.of(replacement);
-                if (next == null || key.equals(next)) { skipped += copies(sources); continue; }
+                if (next == null || key.equals(next)) {
+                    skipped += copies(sources);
+                    continue;
+                }
                 if (target.draft) {
                     removed.add(key);
                     added.add(next);
@@ -79,7 +96,10 @@ final class StarmapBatchModifier {
                     continue;
                 }
                 var details = PatternDetailsHelper.decodePattern(replacement, world);
-                if (details == null) { skipped += copies(sources); continue; }
+                if (details == null) {
+                    skipped += copies(sources);
+                    continue;
+                }
                 pending.put(key, new Change(key, replacement, details, sources));
                 continue;
             }
@@ -97,7 +117,8 @@ final class StarmapBatchModifier {
             for (int i = chain.size() - 1; i >= 0; i--) {
                 change = chain.get(i);
                 var result = transfers.replace(grid, change.original, change.replacement, change.details, change.sources);
-                if (result.changed() > 0 && result.skipped() == 0) index.patternEdited(null, change.original, change.details.getDefinition());
+                if (result.changed() > 0 && result.skipped() == 0)
+                    index.patternEdited(null, change.original, change.details.getDefinition());
                 changed += result.changed();
                 skipped += result.changed() == 0 && result.skipped() == 0 ? copies(change.sources) : result.skipped();
             }
@@ -134,5 +155,12 @@ final class StarmapBatchModifier {
             }
             default -> null;
         };
+    }
+
+    private record Target(AEItemKey definition, boolean draft) {
+    }
+
+    private record Change(AEItemKey original, ItemStack replacement, IPatternDetails details,
+                          List<StarmapGrid.Source> sources) {
     }
 }

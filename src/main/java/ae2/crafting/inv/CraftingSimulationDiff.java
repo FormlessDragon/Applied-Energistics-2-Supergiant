@@ -2,7 +2,9 @@ package ae2.crafting.inv;
 
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IPatternDetails;
+import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
+
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 
@@ -37,6 +39,12 @@ public final class CraftingSimulationDiff {
         this.bytes = bytes;
     }
 
+    private static KeyCounter copy(KeyCounter source) {
+        var result = KeyCounter.checked();
+        result.addAll(source);
+        return result;
+    }
+
     public void applyTo(CraftingSimulationState parent) {
         if (this.applied) {
             throw new IllegalStateException("Crafting simulation diff was already applied");
@@ -68,7 +76,7 @@ public final class CraftingSimulationDiff {
         return this.bytes;
     }
 
-    public long consumedAmount(ae2.api.stacks.AEKey key) {
+    public long consumedAmount(AEKey key) {
         return Math.max(0, -this.inventoryDelta.get(key));
     }
 
@@ -78,11 +86,5 @@ public final class CraftingSimulationDiff {
     public CraftingSimulationDiff copy() {
         // The constructor froze these counters and application only reads them. Only the applied flag is per-use.
         return new CraftingSimulationDiff(requiredExtract, inventoryDelta, emittedItems, pseudoItems, crafts, bytes, true);
-    }
-
-    private static KeyCounter copy(KeyCounter source) {
-        var result = KeyCounter.checked();
-        result.addAll(source);
-        return result;
     }
 }

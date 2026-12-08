@@ -16,6 +16,7 @@ import ae2.util.inv.InternalInventoryHost;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
 
@@ -83,7 +84,7 @@ public class ContainerWirelessAccessPoint extends AEBaseContainer implements Int
     }
 
     @Override
-    public void onContainerClosed(EntityPlayer player) {
+    public void onContainerClosed(@NotNull EntityPlayer player) {
         super.onContainerClosed(player);
 
         if (!player.world.isRemote) {

@@ -10,6 +10,7 @@ import net.minecraft.world.WorldServer;
 import net.minecraft.world.storage.MapStorage;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Objects;
 
@@ -92,7 +93,7 @@ public final class CellTerminalStorageNameData extends AESavedData {
     }
 
     @Override
-    public NBTTagCompound writeToNBT(NBTTagCompound compound) {
+    public @NotNull NBTTagCompound writeToNBT(@NotNull NBTTagCompound compound) {
         NBTTagList namesTag = new NBTTagList();
         for (var entry : this.displayNames.entrySet()) {
             NBTTagCompound nameTag = new NBTTagCompound();

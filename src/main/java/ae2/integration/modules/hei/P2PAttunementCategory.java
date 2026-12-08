@@ -10,6 +10,7 @@ import mezz.jei.api.ingredients.IIngredients;
 import mezz.jei.api.recipe.IRecipeCategory;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 
@@ -29,22 +30,22 @@ class P2PAttunementCategory implements IRecipeCategory<P2PAttunementRecipeWrappe
     }
 
     @Override
-    public String getUid() {
+    public @NotNull String getUid() {
         return UID;
     }
 
     @Override
-    public String getTitle() {
+    public @NotNull String getTitle() {
         return ItemModText.P2P_TUNNEL_ATTUNEMENT.getLocal();
     }
 
     @Override
-    public String getModName() {
+    public @NotNull String getModName() {
         return AppEng.MOD_NAME;
     }
 
     @Override
-    public IDrawable getBackground() {
+    public @NotNull IDrawable getBackground() {
         return this.background;
     }
 

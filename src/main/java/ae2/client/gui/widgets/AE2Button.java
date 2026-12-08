@@ -46,11 +46,6 @@ public class AE2Button extends GuiButton {
     private boolean forceHighlighted;
     private double textClipScale;
 
-    /** Physical pixels per GUI unit for buttons rendered in a full-screen virtual viewport. */
-    public void setTextClipScale(double scale) {
-        this.textClipScale = scale;
-    }
-
     public AE2Button(int x, int y, int width, int height, ITextComponent component, Runnable onPress) {
         super(0, x, y, width, height, "");
         this.message = component;
@@ -117,6 +112,64 @@ public class AE2Button extends GuiButton {
         }
     }
 
+    /**
+     * Renders the standard AE2 button background as a nine-slice, which allows custom widgets to match the
+     * appearance of regular buttons without using {@link GuiButton} itself.
+     */
+    public static void renderButtonBackground(int x, int y, int width, int height, boolean enabled,
+                                              boolean highlighted) {
+        Blitter texture;
+        if (!enabled) {
+            texture = Blitter.texture(highlighted ? BUTTON_HIGHLIGHTED : BUTTON_DISABLED, 200, 20);
+        } else if (highlighted) {
+            texture = Blitter.texture(BUTTON_HIGHLIGHTED, 200, 20);
+        } else {
+            texture = Blitter.texture(BUTTON, 200, 20);
+        }
+
+        int left = Math.min(3, width / 2);
+        int right = Math.min(3, width - left);
+        int top = Math.min(3, height / 2);
+        int bottom = Math.min(3, height - top);
+        int centerWidth = Math.max(0, width - left - right);
+        int centerHeight = Math.max(0, height - top - bottom);
+
+        if (left > 0 && top > 0) {
+            texture.copy().src(0, 0, 3, 3).dest(x, y, left, top).blit();
+        }
+        if (centerWidth > 0 && top > 0) {
+            texture.copy().src(3, 0, 194, 3).dest(x + left, y, centerWidth, top).blit();
+        }
+        if (right > 0 && top > 0) {
+            texture.copy().src(197, 0, 3, 3).dest(x + width - right, y, right, top).blit();
+        }
+        if (left > 0 && centerHeight > 0) {
+            texture.copy().src(0, 3, 3, 14).dest(x, y + top, left, centerHeight).blit();
+        }
+        if (centerWidth > 0 && centerHeight > 0) {
+            texture.copy().src(3, 3, 194, 14).dest(x + left, y + top, centerWidth, centerHeight).blit();
+        }
+        if (right > 0 && centerHeight > 0) {
+            texture.copy().src(197, 3, 3, 14).dest(x + width - right, y + top, right, centerHeight).blit();
+        }
+        if (left > 0 && bottom > 0) {
+            texture.copy().src(0, 17, 3, 3).dest(x, y + height - bottom, left, bottom).blit();
+        }
+        if (centerWidth > 0 && bottom > 0) {
+            texture.copy().src(3, 17, 194, 3).dest(x + left, y + height - bottom, centerWidth, bottom).blit();
+        }
+        if (right > 0 && bottom > 0) {
+            texture.copy().src(197, 17, 3, 3).dest(x + width - right, y + height - bottom, right, bottom).blit();
+        }
+    }
+
+    /**
+     * Physical pixels per GUI unit for buttons rendered in a full-screen virtual viewport.
+     */
+    public void setTextClipScale(double scale) {
+        this.textClipScale = scale;
+    }
+
     @Override
     public void mouseReleased(int mouseX, int mouseY) {
         super.mouseReleased(mouseX, mouseY);
@@ -181,57 +234,6 @@ public class AE2Button extends GuiButton {
 
     public void setForceHighlighted(boolean forceHighlighted) {
         this.forceHighlighted = forceHighlighted;
-    }
-
-    /**
-     * Renders the standard AE2 button background as a nine-slice, which allows custom widgets to match the
-     * appearance of regular buttons without using {@link GuiButton} itself.
-     */
-    public static void renderButtonBackground(int x, int y, int width, int height, boolean enabled,
-                                              boolean highlighted) {
-        Blitter texture;
-        if (!enabled) {
-            texture = Blitter.texture(highlighted ? BUTTON_HIGHLIGHTED : BUTTON_DISABLED, 200, 20);
-        } else if (highlighted) {
-            texture = Blitter.texture(BUTTON_HIGHLIGHTED, 200, 20);
-        } else {
-            texture = Blitter.texture(BUTTON, 200, 20);
-        }
-
-        int left = Math.min(3, width / 2);
-        int right = Math.min(3, width - left);
-        int top = Math.min(3, height / 2);
-        int bottom = Math.min(3, height - top);
-        int centerWidth = Math.max(0, width - left - right);
-        int centerHeight = Math.max(0, height - top - bottom);
-
-        if (left > 0 && top > 0) {
-            texture.copy().src(0, 0, 3, 3).dest(x, y, left, top).blit();
-        }
-        if (centerWidth > 0 && top > 0) {
-            texture.copy().src(3, 0, 194, 3).dest(x + left, y, centerWidth, top).blit();
-        }
-        if (right > 0 && top > 0) {
-            texture.copy().src(197, 0, 3, 3).dest(x + width - right, y, right, top).blit();
-        }
-        if (left > 0 && centerHeight > 0) {
-            texture.copy().src(0, 3, 3, 14).dest(x, y + top, left, centerHeight).blit();
-        }
-        if (centerWidth > 0 && centerHeight > 0) {
-            texture.copy().src(3, 3, 194, 14).dest(x + left, y + top, centerWidth, centerHeight).blit();
-        }
-        if (right > 0 && centerHeight > 0) {
-            texture.copy().src(197, 3, 3, 14).dest(x + width - right, y + top, right, centerHeight).blit();
-        }
-        if (left > 0 && bottom > 0) {
-            texture.copy().src(0, 17, 3, 3).dest(x, y + height - bottom, left, bottom).blit();
-        }
-        if (centerWidth > 0 && bottom > 0) {
-            texture.copy().src(3, 17, 194, 3).dest(x + left, y + height - bottom, centerWidth, bottom).blit();
-        }
-        if (right > 0 && bottom > 0) {
-            texture.copy().src(197, 17, 3, 3).dest(x + width - right, y + height - bottom, right, bottom).blit();
-        }
     }
 
     private int applyAlpha(int color) {

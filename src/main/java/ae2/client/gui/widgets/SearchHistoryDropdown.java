@@ -60,13 +60,6 @@ public class SearchHistoryDropdown {
         return this.enabled;
     }
 
-    /**
-     * @return Whether the mouse was over the dropdown button during the last frame.
-     */
-    public boolean isButtonHovered() {
-        return this.buttonHovered;
-    }
-
     public void setEnabled(boolean enabled) {
         if (this.enabled == enabled) {
             return;
@@ -76,6 +69,13 @@ public class SearchHistoryDropdown {
         if (!enabled) {
             onDisabled();
         }
+    }
+
+    /**
+     * @return Whether the mouse was over the dropdown button during the last frame.
+     */
+    public boolean isButtonHovered() {
+        return this.buttonHovered;
     }
 
     /**

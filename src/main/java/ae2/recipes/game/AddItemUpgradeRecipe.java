@@ -8,6 +8,7 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.world.World;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.registries.IForgeRegistryEntry;
+import org.jetbrains.annotations.NotNull;
 
 public final class AddItemUpgradeRecipe extends IForgeRegistryEntry.Impl<IRecipe> implements IRecipe {
     private static ItemStack attemptUpgrade(InventoryCrafting input) {
@@ -48,12 +49,12 @@ public final class AddItemUpgradeRecipe extends IForgeRegistryEntry.Impl<IRecipe
     }
 
     @Override
-    public boolean matches(InventoryCrafting inv, World worldIn) {
+    public boolean matches(@NotNull InventoryCrafting inv, @NotNull World worldIn) {
         return !attemptUpgrade(inv).isEmpty();
     }
 
     @Override
-    public ItemStack getCraftingResult(InventoryCrafting inv) {
+    public @NotNull ItemStack getCraftingResult(@NotNull InventoryCrafting inv) {
         return attemptUpgrade(inv);
     }
 
@@ -63,12 +64,12 @@ public final class AddItemUpgradeRecipe extends IForgeRegistryEntry.Impl<IRecipe
     }
 
     @Override
-    public ItemStack getRecipeOutput() {
+    public @NotNull ItemStack getRecipeOutput() {
         return ItemStack.EMPTY;
     }
 
     @Override
-    public NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
+    public @NotNull NonNullList<ItemStack> getRemainingItems(@NotNull InventoryCrafting inv) {
         return ForgeHooks.defaultRecipeGetRemainingItems(inv);
     }
 }

@@ -33,6 +33,12 @@ public class RepoSlot extends ClientReadOnlySlot {
     private long labelSerial, labelAmount;
     private AmountFormat labelFormat;
 
+    public RepoSlot(Repo repo, int offset, int displayX, int displayY) {
+        super(displayX, displayY);
+        this.repo = repo;
+        this.offset = offset;
+    }
+
     String formattedAmount(GridInventoryEntry entry, AmountFormat format) {
         if (labelFormat != format || labelSerial != entry.serial() || labelAmount != entry.storedAmount()) {
             labelFormat = format;
@@ -41,12 +47,6 @@ public class RepoSlot extends ClientReadOnlySlot {
             amountLabel = entry.what() == null ? "" : entry.what().formatAmount(labelAmount, format);
         }
         return amountLabel;
-    }
-
-    public RepoSlot(Repo repo, int offset, int displayX, int displayY) {
-        super(displayX, displayY);
-        this.repo = repo;
-        this.offset = offset;
     }
 
     public int getRepoViewIndex() {

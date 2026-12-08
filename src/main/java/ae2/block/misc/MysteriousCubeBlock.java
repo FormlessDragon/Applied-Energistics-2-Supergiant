@@ -17,6 +17,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -31,7 +32,7 @@ public class MysteriousCubeBlock extends AEBaseTileBlock<TileMysteriousCube> {
     }
 
     @Override
-    public void onBlockAdded(World world, BlockPos pos, IBlockState state) {
+    public void onBlockAdded(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state) {
         super.onBlockAdded(world, pos, state);
         if (world instanceof WorldServer && !world.isRemote) {
             ServerCompassService.notifyBlockChange((WorldServer) world, pos);
@@ -47,17 +48,17 @@ public class MysteriousCubeBlock extends AEBaseTileBlock<TileMysteriousCube> {
     }
 
     @Override
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 
     @Override
-    public boolean canSilkHarvest(World world, BlockPos pos, IBlockState state, EntityPlayer player) {
+    public boolean canSilkHarvest(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state, @NotNull EntityPlayer player) {
         return true;
     }
 
     @Override
-    protected ItemStack getSilkTouchDrop(IBlockState state) {
+    protected @NotNull ItemStack getSilkTouchDrop(@NotNull IBlockState state) {
         return new ItemStack(Item.getItemFromBlock(this));
     }
 
@@ -75,7 +76,7 @@ public class MysteriousCubeBlock extends AEBaseTileBlock<TileMysteriousCube> {
         lines.add(GuiText.MysteriousQuote.getLocal());
     }
 
-    public boolean canRenderInLayer(IBlockState state, BlockRenderLayer layer) {
+    public boolean canRenderInLayer(@NotNull IBlockState state, @NotNull BlockRenderLayer layer) {
         return layer == BlockRenderLayer.CUTOUT;
     }
 }

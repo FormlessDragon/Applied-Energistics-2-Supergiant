@@ -3,6 +3,7 @@ package ae2.container.slot;
 import ae2.api.inventories.InternalInventory;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 public class InaccessibleSlot extends AppEngSlot {
     private ItemStack displayStack = ItemStack.EMPTY;
@@ -16,12 +17,12 @@ public class InaccessibleSlot extends AppEngSlot {
     }
 
     @Override
-    public boolean isItemValid(ItemStack stack) {
+    public boolean isItemValid(@NotNull ItemStack stack) {
         return false;
     }
 
     @Override
-    public boolean canTakeStack(EntityPlayer player) {
+    public boolean canTakeStack(@NotNull EntityPlayer player) {
         return false;
     }
 

@@ -146,6 +146,45 @@ public class PatternAccessTerminalPacket extends ClientboundPacket {
         return result;
     }
 
+    static void writeEncoded(ByteBuf buf, boolean compressed, int uncompressedLength, byte[] payload) {
+        if (payload.length > MAX_WIRE_PAYLOAD_BYTES) {
+            throw new IllegalArgumentException("Pattern Access Terminal wire payload exceeds direct packet limit");
+        }
+        PacketBuffer data = new PacketBuffer(buf);
+        data.writeBoolean(compressed);
+        data.writeVarInt(uncompressedLength);
+        data.writeVarInt(payload.length);
+        data.writeBytes(payload);
+    }
+
+    static PatternAccessTerminalPacket decodePayload(boolean compressed, int uncompressedLength, byte[] payload) {
+        byte[] raw = TerminalPayloadCodec.decode(compressed, uncompressedLength, payload, MAX_RAW_PAYLOAD_BYTES);
+        ByteBuf buffer = Unpooled.wrappedBuffer(raw);
+        try {
+            PatternAccessTerminalPacket decoded = new PatternAccessTerminalPacket();
+            decoded.readRaw(new PacketBuffer(buffer));
+            if (buffer.isReadable()) {
+                throw new IllegalArgumentException("Trailing bytes in Pattern Access Terminal raw payload");
+            }
+            return decoded;
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @SideOnly(Side.CLIENT)
+    static void applyToDisplay(Minecraft minecraft, PatternAccessTerminalPacket packet) {
+        if (minecraft.currentScreen instanceof IPatternProviderDisplay display) {
+            if (packet.fullUpdate) {
+                display.postFullUpdate(packet.inventoryId, packet.sortBy, packet.canEditTerminalName,
+                    packet.canModifyTerminalVisibility, packet.readOnly, packet.group, packet.inventorySize,
+                    packet.slots);
+            } else {
+                display.postIncrementalUpdate(packet.inventoryId, packet.slots);
+            }
+        }
+    }
+
     @Override
     protected void read(ByteBuf buf) {
         PacketBuffer data = new PacketBuffer(buf);
@@ -183,17 +222,6 @@ public class PatternAccessTerminalPacket extends ClientboundPacket {
         writeEncoded(buf, encoded.compressed(), encoded.uncompressedLength(), encoded.payload());
     }
 
-    static void writeEncoded(ByteBuf buf, boolean compressed, int uncompressedLength, byte[] payload) {
-        if (payload.length > MAX_WIRE_PAYLOAD_BYTES) {
-            throw new IllegalArgumentException("Pattern Access Terminal wire payload exceeds direct packet limit");
-        }
-        PacketBuffer data = new PacketBuffer(buf);
-        data.writeBoolean(compressed);
-        data.writeVarInt(uncompressedLength);
-        data.writeVarInt(payload.length);
-        data.writeBytes(payload);
-    }
-
     private byte[] serializeRaw() {
         ByteBuf buffer = Unpooled.buffer(256, MAX_RAW_PAYLOAD_BYTES);
         try {
@@ -227,21 +255,6 @@ public class PatternAccessTerminalPacket extends ClientboundPacket {
         for (var entry : this.slots.int2ObjectEntrySet()) {
             packetBuffer.writeVarInt(entry.getIntKey());
             packetBuffer.writeItemStack(entry.getValue());
-        }
-    }
-
-    static PatternAccessTerminalPacket decodePayload(boolean compressed, int uncompressedLength, byte[] payload) {
-        byte[] raw = TerminalPayloadCodec.decode(compressed, uncompressedLength, payload, MAX_RAW_PAYLOAD_BYTES);
-        ByteBuf buffer = Unpooled.wrappedBuffer(raw);
-        try {
-            PatternAccessTerminalPacket decoded = new PatternAccessTerminalPacket();
-            decoded.readRaw(new PacketBuffer(buffer));
-            if (buffer.isReadable()) {
-                throw new IllegalArgumentException("Trailing bytes in Pattern Access Terminal raw payload");
-            }
-            return decoded;
-        } finally {
-            buffer.release();
         }
     }
 
@@ -314,19 +327,6 @@ public class PatternAccessTerminalPacket extends ClientboundPacket {
             int slot = entry.getIntKey();
             if (slot < 0 || (this.fullUpdate && slot >= this.inventorySize)) {
                 throw new IllegalArgumentException("Invalid Pattern Access Terminal slot index: " + slot);
-            }
-        }
-    }
-
-    @SideOnly(Side.CLIENT)
-    static void applyToDisplay(Minecraft minecraft, PatternAccessTerminalPacket packet) {
-        if (minecraft.currentScreen instanceof IPatternProviderDisplay display) {
-            if (packet.fullUpdate) {
-                display.postFullUpdate(packet.inventoryId, packet.sortBy, packet.canEditTerminalName,
-                    packet.canModifyTerminalVisibility, packet.readOnly, packet.group, packet.inventorySize,
-                    packet.slots);
-            } else {
-                display.postIncrementalUpdate(packet.inventoryId, packet.slots);
             }
         }
     }

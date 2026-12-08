@@ -30,6 +30,7 @@ import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.client.ForgeHooksClient;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
@@ -38,11 +39,8 @@ import java.util.Map.Entry;
 import java.util.Set;
 
 public class FacadeBuilder {
-    private static final BlockRenderLayer[] BLOCK_RENDER_LAYERS = BlockRenderLayer.values();
-
     public static final double THICK_THICKNESS = 2D / 16D;
     public static final double THIN_THICKNESS = 1D / 16D;
-
     public static final AxisAlignedBB[] THICK_FACADE_BOXES = new AxisAlignedBB[]{
         new AxisAlignedBB(0.0, 0.0, 0.0, 1.0, THICK_THICKNESS, 1.0),
         new AxisAlignedBB(0.0, 1.0 - THICK_THICKNESS, 0.0, 1.0, 1.0, 1.0),
@@ -50,7 +48,6 @@ public class FacadeBuilder {
         new AxisAlignedBB(0.0, 0.0, 1.0 - THICK_THICKNESS, 1.0, 1.0, 1.0),
         new AxisAlignedBB(0.0, 0.0, 0.0, THICK_THICKNESS, 1.0, 1.0),
         new AxisAlignedBB(1.0 - THICK_THICKNESS, 0.0, 0.0, 1.0, 1.0, 1.0)};
-
     public static final AxisAlignedBB[] THIN_FACADE_BOXES = new AxisAlignedBB[]{
         new AxisAlignedBB(0.0, 0.0, 0.0, 1.0, THIN_THICKNESS, 1.0),
         new AxisAlignedBB(0.0, 1.0 - THIN_THICKNESS, 0.0, 1.0, 1.0, 1.0),
@@ -58,7 +55,7 @@ public class FacadeBuilder {
         new AxisAlignedBB(0.0, 0.0, 1.0 - THIN_THICKNESS, 1.0, 1.0, 1.0),
         new AxisAlignedBB(0.0, 0.0, 0.0, THIN_THICKNESS, 1.0, 1.0),
         new AxisAlignedBB(1.0 - THIN_THICKNESS, 0.0, 0.0, 1.0, 1.0, 1.0)};
-
+    private static final BlockRenderLayer[] BLOCK_RENDER_LAYERS = BlockRenderLayer.values();
     private final Map<EnumFacing, List<BakedQuad>> cableAnchorStilts;
 
     public FacadeBuilder(@Nullable IBakedModel cableAnchorStiltModel) {

@@ -32,7 +32,8 @@ public record StarmapPatternForm(ResourceLocation type, List<GenericStack> input
         Object[] slots = result.elements();
         for (int i = 0; i < size; i++) {
             var slot = (GenericStack) slots[i];
-            if (slot != null && slot.amount() <= 0) throw new IllegalArgumentException("Invalid starmap encoding slots");
+            if (slot != null && slot.amount() <= 0)
+                throw new IllegalArgumentException("Invalid starmap encoding slots");
         }
         return ObjectLists.unmodifiable(result);
     }

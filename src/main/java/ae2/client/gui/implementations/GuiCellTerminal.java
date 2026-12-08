@@ -116,6 +116,7 @@ import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraftforge.fml.common.Optional;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.opengl.GL11;
 
@@ -271,11 +272,6 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     private final Scrollbar scrollbar;
     private final List<Object> lineData = new ObjectArrayList<>();
     /**
-     * Precomputed tree metadata per line-data row, rebuilt only when lineData is rebuilt. Avoids the per-frame
-     * backward scans over the whole terminal in treeLineInfo/headerConnectorInfo.
-     */
-    private CellTerminalRowList.TreeLineInfo[] lineTreeInfo = new CellTerminalRowList.TreeLineInfo[0];
-    /**
      * Tab icons are constant while the GUI is open; caching avoids allocating a new ItemStack for every tab every
      * frame.
      */
@@ -288,6 +284,11 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     private final Map<String, AETextField> busTextPartitionFields = new Object2ObjectOpenHashMap<>();
     private final Map<String, List<GenericStack>> contentPageCache = new Object2ObjectOpenHashMap<>();
     private final CellTerminalRowList rowList;
+    /**
+     * Precomputed tree metadata per line-data row, rebuilt only when lineData is rebuilt. Avoids the per-frame
+     * backward scans over the whole terminal in treeLineInfo/headerConnectorInfo.
+     */
+    private CellTerminalRowList.TreeLineInfo[] lineTreeInfo = new CellTerminalRowList.TreeLineInfo[0];
     private int visibleRows = MIN_ROWS;
     @Nullable
     private CellTerminalSearchOverlay searchOverlay;
@@ -3094,7 +3095,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     private void drawTabFrame(int tabX, int tabY, boolean current, boolean hovered, boolean disabled) {
         Icon background = disabled ? Icon.CELL_TERMINAL_TAB_DISABLED
             : current ? Icon.CELL_TERMINAL_TAB_SELECTED
-              : hovered ? Icon.CELL_TERMINAL_TAB_HOVER : Icon.CELL_TERMINAL_TAB;
+            : hovered ? Icon.CELL_TERMINAL_TAB_HOVER : Icon.CELL_TERMINAL_TAB;
         background.getBlitter().dest(tabX, tabY).blit();
     }
 
@@ -3199,7 +3200,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     }
 
     @Override
-    public List<String> getItemToolTip(ItemStack stack) {
+    public @NotNull List<String> getItemToolTip(@NotNull ItemStack stack) {
         List<String> lines = new ObjectArrayList<>(super.getItemToolTip(stack));
         if (isSupportedUpgradeInsertStack(stack)) {
             lines.add("");
@@ -4015,7 +4016,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
         }
 
         @Override
-        public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+        public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
             super.drawButton(minecraft, mouseX, mouseY, partialTicks);
             if (!this.visible) {
                 return;

@@ -84,6 +84,14 @@ public class RequesterSyncPacket extends ClientboundPacket {
         return new RequesterSyncPacket(false, requesterId, null, 0, 0, rows);
     }
 
+    private static Int2ObjectMap<NBTTagCompound> copyRows(Int2ObjectMap<NBTTagCompound> rows) {
+        var copy = new Int2ObjectOpenHashMap<NBTTagCompound>(rows.size());
+        for (var entry : rows.int2ObjectEntrySet()) {
+            copy.put(entry.getIntKey(), entry.getValue().copy());
+        }
+        return copy;
+    }
+
     public boolean isRemoval() {
         return this.removeRequester;
     }
@@ -98,14 +106,6 @@ public class RequesterSyncPacket extends ClientboundPacket {
         this.windowId = windowId;
         this.sourceGeneration = sourceGeneration;
         return this;
-    }
-
-    private static Int2ObjectMap<NBTTagCompound> copyRows(Int2ObjectMap<NBTTagCompound> rows) {
-        var copy = new Int2ObjectOpenHashMap<NBTTagCompound>(rows.size());
-        for (var entry : rows.int2ObjectEntrySet()) {
-            copy.put(entry.getIntKey(), entry.getValue().copy());
-        }
-        return copy;
     }
 
     public boolean isFullUpdate() {

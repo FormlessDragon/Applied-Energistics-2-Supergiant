@@ -74,6 +74,28 @@ final class PatternAccessDisplaySupport {
         this.logName = logName;
     }
 
+    private static void appendOutputs(IPatternDetails pattern, StringBuilder text) {
+        for (GenericStack output : pattern.getOutputs()) {
+            appendStackName(text, output);
+        }
+    }
+
+    private static void appendInputs(IPatternDetails pattern, StringBuilder text) {
+        for (IPatternDetails.IInput input : pattern.getInputs()) {
+            for (GenericStack possibleInput : input.possibleInputs()) {
+                appendStackName(text, possibleInput);
+            }
+        }
+    }
+
+    private static void appendStackName(StringBuilder text, @Nullable GenericStack stack) {
+        if (stack == null || stack.what() == null) {
+            return;
+        }
+        text.append(stack.what().getDisplayName().getFormattedText().toLowerCase(Locale.ROOT));
+        text.append('\n');
+    }
+
     /**
      * Clears all provider data received from the server.
      */
@@ -297,28 +319,6 @@ final class PatternAccessDisplaySupport {
         }
 
         return new PatternSearchData(inputs.toString(), outputs.toString());
-    }
-
-    private static void appendOutputs(IPatternDetails pattern, StringBuilder text) {
-        for (GenericStack output : pattern.getOutputs()) {
-            appendStackName(text, output);
-        }
-    }
-
-    private static void appendInputs(IPatternDetails pattern, StringBuilder text) {
-        for (IPatternDetails.IInput input : pattern.getInputs()) {
-            for (GenericStack possibleInput : input.possibleInputs()) {
-                appendStackName(text, possibleInput);
-            }
-        }
-    }
-
-    private static void appendStackName(StringBuilder text, @Nullable GenericStack stack) {
-        if (stack == null || stack.what() == null) {
-            return;
-        }
-        text.append(stack.what().getDisplayName().getFormattedText().toLowerCase(Locale.ROOT));
-        text.append('\n');
     }
 
     public interface Row {

@@ -36,9 +36,6 @@ public final class CraftingPlanDisplay {
         }
     }
 
-    @SuppressWarnings("unused")
-    private volatile @Nullable CompletableFuture<LiteCraftTreeNode> tree;
-
     private final GenericStack output;
     private final Object2LongMap<IPatternDetails> patternTimes;
     private final KeyCounter usedItems;
@@ -50,32 +47,8 @@ public final class CraftingPlanDisplay {
     private final @Nullable CraftingCalculation calculation;
     private final Map<IPatternDetails, KeyCounter> inputAllocations;
     private final Map<IPatternDetails, KeyCounter> remainderAllocations;
-
-    private static @Nullable LocalDisplayFragment hydrateMachineInfo(@Nullable LocalDisplayFragment fragment,
-                                                                     CraftingCalculation calculation) {
-        if (fragment == null) {
-            return null;
-        }
-        var processes = new ObjectArrayList<LocalDisplayFragment.Process>(fragment.processes().size());
-        for (int processIndex = 0, processIndexLimit = fragment.processes().size(); processIndex < processIndexLimit; processIndex++) {
-            var process = fragment.processes().get(processIndex);
-            var machines = process.machines();
-            var locations = process.locations();
-            if (process.pattern() != null && machines.isEmpty()) {
-                var info = calculation.getMachineInfo(process.pattern());
-                machines = info.groups();
-                locations = info.locations();
-            }
-            var inputs = new ObjectArrayList<LocalDisplayFragment>(process.inputs().size());
-            for (int inputIndex = 0, inputIndexLimit = process.inputs().size(); inputIndex < inputIndexLimit; inputIndex++) {
-                var input = process.inputs().get(inputIndex);
-                inputs.add(hydrateMachineInfo(input, calculation));
-            }
-            processes.add(new LocalDisplayFragment.Process(process.times(), process.pattern(), machines, locations,
-                inputs));
-        }
-        return new LocalDisplayFragment(fragment.output(), fragment.amount(), fragment.missing(), processes);
-    }
+    @SuppressWarnings("unused")
+    private volatile @Nullable CompletableFuture<LiteCraftTreeNode> tree;
 
     public CraftingPlanDisplay(GenericStack output, Object2LongMap<IPatternDetails> patternTimes,
                                KeyCounter usedItems, KeyCounter missingItems,
@@ -105,6 +78,32 @@ public final class CraftingPlanDisplay {
         this.calculation = calculation;
         this.inputAllocations = inputAllocations;
         this.remainderAllocations = remainderAllocations;
+    }
+
+    private static @Nullable LocalDisplayFragment hydrateMachineInfo(@Nullable LocalDisplayFragment fragment,
+                                                                     CraftingCalculation calculation) {
+        if (fragment == null) {
+            return null;
+        }
+        var processes = new ObjectArrayList<LocalDisplayFragment.Process>(fragment.processes().size());
+        for (int processIndex = 0, processIndexLimit = fragment.processes().size(); processIndex < processIndexLimit; processIndex++) {
+            var process = fragment.processes().get(processIndex);
+            var machines = process.machines();
+            var locations = process.locations();
+            if (process.pattern() != null && machines.isEmpty()) {
+                var info = calculation.getMachineInfo(process.pattern());
+                machines = info.groups();
+                locations = info.locations();
+            }
+            var inputs = new ObjectArrayList<LocalDisplayFragment>(process.inputs().size());
+            for (int inputIndex = 0, inputIndexLimit = process.inputs().size(); inputIndex < inputIndexLimit; inputIndex++) {
+                var input = process.inputs().get(inputIndex);
+                inputs.add(hydrateMachineInfo(input, calculation));
+            }
+            processes.add(new LocalDisplayFragment.Process(process.times(), process.pattern(), machines, locations,
+                inputs));
+        }
+        return new LocalDisplayFragment(fragment.output(), fragment.amount(), fragment.missing(), processes);
     }
 
     public CompletableFuture<LiteCraftTreeNode> requestTree() {

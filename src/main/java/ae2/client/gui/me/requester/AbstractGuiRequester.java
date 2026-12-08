@@ -20,6 +20,7 @@ import ae2.core.network.serverbound.RequesterSlotUpdatePacket;
 import ae2.helpers.InventoryAction;
 import ae2.tile.crafting.requester.Request;
 import ae2.tile.crafting.requester.RequestList;
+
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.gui.GuiTextField;
@@ -34,7 +35,6 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jspecify.annotations.NonNull;
 import org.lwjgl.input.Keyboard;
 
 import java.awt.Rectangle;
@@ -68,11 +68,10 @@ public abstract class AbstractGuiRequester<C extends AbstractContainerRequester>
     protected final ArrayList<Object> lines = new ArrayList<>();
     private final ResourceLocation texture;
     private final ObjectArrayList<RequestRowWidget> requestWidgets = new ObjectArrayList<>();
-
-    private boolean listRefreshPending;
-    private long acceptedSyncGeneration;
     protected boolean refreshList;
     protected int rowAmount = MIN_ROW_COUNT;
+    private boolean listRefreshPending;
+    private long acceptedSyncGeneration;
 
     protected AbstractGuiRequester(C container, InventoryPlayer playerInventory, @Nullable ITextComponent title,
                                    GuiStyle style, ResourceLocation texture) {
@@ -247,7 +246,7 @@ public abstract class AbstractGuiRequester<C extends AbstractContainerRequester>
     }
 
     @Override
-    protected void drawSlot(@NonNull Slot slot) {
+    protected void drawSlot(@NotNull Slot slot) {
         if (!(slot instanceof RequestSlot appEngSlot)) {
             super.drawSlot(slot);
             return;
@@ -400,7 +399,7 @@ public abstract class AbstractGuiRequester<C extends AbstractContainerRequester>
     protected abstract Collection<?> getByName(String name);
 
     protected abstract ClientRequester getById(long requesterId, @Nullable ITextComponent name, long sortValue,
-                                                  int requestCount);
+                                               int requestCount);
 
     protected abstract @Nullable ClientRequester findById(long requesterId);
 

@@ -14,6 +14,7 @@ import net.minecraft.client.util.ITooltipFlag;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.List;
@@ -25,6 +26,22 @@ final class CellViewIngredientRenderer implements IIngredientRenderer<ItemStack>
 
     CellViewIngredientRenderer(@Nullable GenericStack stack) {
         this.stack = stack;
+    }
+
+    static List<String> buildTooltip(GenericStack stack) {
+        List<ITextComponent> keyTooltip = AEKeyRendering.getTooltip(stack.what());
+        var result = new ObjectArrayList<String>(keyTooltip.size() + 2);
+        for (int i = 0; i < keyTooltip.size(); i++) {
+            result.add(keyTooltip.get(i).getFormattedText());
+        }
+        result.add(GuiText.CellViewAmount.getLocal(
+            stack.what().formatAmount(stack.amount(), AmountFormat.FULL)));
+
+        String modName = Platform.getModName(stack.what().getModId());
+        if (!modName.isEmpty() && !result.contains(modName)) {
+            result.add(GuiText.CellViewMod.getLocal(modName));
+        }
+        return result;
     }
 
     @Override
@@ -51,23 +68,7 @@ final class CellViewIngredientRenderer implements IIngredientRenderer<ItemStack>
     }
 
     @Override
-    public List<String> getTooltip(Minecraft minecraft, ItemStack ingredient, ITooltipFlag tooltipFlag) {
+    public @NotNull List<String> getTooltip(Minecraft minecraft, ItemStack ingredient, ITooltipFlag tooltipFlag) {
         return new ObjectArrayList<>();
-    }
-
-    static List<String> buildTooltip(GenericStack stack) {
-        List<ITextComponent> keyTooltip = AEKeyRendering.getTooltip(stack.what());
-        var result = new ObjectArrayList<String>(keyTooltip.size() + 2);
-        for (int i = 0; i < keyTooltip.size(); i++) {
-            result.add(keyTooltip.get(i).getFormattedText());
-        }
-        result.add(GuiText.CellViewAmount.getLocal(
-            stack.what().formatAmount(stack.amount(), AmountFormat.FULL)));
-
-        String modName = Platform.getModName(stack.what().getModId());
-        if (!modName.isEmpty() && !result.contains(modName)) {
-            result.add(GuiText.CellViewMod.getLocal(modName));
-        }
-        return result;
     }
 }

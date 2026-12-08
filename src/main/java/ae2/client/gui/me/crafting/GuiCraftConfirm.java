@@ -172,21 +172,6 @@ public class GuiCraftConfirm extends AEBaseGui<ContainerCraftConfirm> implements
         return entry.inventoryUsageAmount();
     }
 
-    private ITextComponent getNextCpuButtonLabel() {
-        if (this.container.hasNoCPU()) {
-            return GuiText.NoCraftingCPUs.text();
-        }
-
-        ITextComponent cpuName;
-        if (this.container.cpuName == null) {
-            cpuName = GuiText.Automatic.text();
-        } else {
-            cpuName = this.container.cpuName;
-        }
-
-        return GuiText.SelectedCraftingCPU.text(cpuName);
-    }
-
     private static double getUsedResourcePercent(CraftingPlanSummaryEntry entry) {
         long used = getUsedResourceCount(entry);
         if (entry.inventoryAmount() <= 0) {
@@ -203,6 +188,21 @@ public class GuiCraftConfirm extends AEBaseGui<ContainerCraftConfirm> implements
             return 1;
         }
         return 2;
+    }
+
+    private ITextComponent getNextCpuButtonLabel() {
+        if (this.container.hasNoCPU()) {
+            return GuiText.NoCraftingCPUs.text();
+        }
+
+        ITextComponent cpuName;
+        if (this.container.cpuName == null) {
+            cpuName = GuiText.Automatic.text();
+        } else {
+            cpuName = this.container.cpuName;
+        }
+
+        return GuiText.SelectedCraftingCPU.text(cpuName);
     }
 
     @Override

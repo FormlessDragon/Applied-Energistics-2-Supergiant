@@ -35,21 +35,6 @@ public final class IC2PowerSinkAdapter extends BasicSink implements IC2PowerSink
         this.powerSink = powerSink;
     }
 
-    @Override
-    public void invalidate() {
-        super.invalidate();
-    }
-
-    @Override
-    public void onChunkUnload() {
-        unregister(this);
-    }
-
-    @Override
-    public void onLoad() {
-        register(this);
-    }
-
     private static void register(IC2PowerSinkAdapter sink) {
         synchronized (ACTIVE_SINKS) {
             World world = sink.tileEntity.getWorld();
@@ -95,6 +80,32 @@ public final class IC2PowerSinkAdapter extends BasicSink implements IC2PowerSink
         sink.unregisterFromEnergyNet();
     }
 
+    static double maximumFiniteEuDemandRequest() {
+        return PowerUnit.AE.convertTo(PowerUnit.EU, Double.MAX_VALUE);
+    }
+
+    static double sanitizeDemand(double demand) {
+        if (!Double.isFinite(demand) || demand <= 0) {
+            return 0;
+        }
+        return Math.min(demand, maximumFiniteEuDemandRequest());
+    }
+
+    @Override
+    public void invalidate() {
+        super.invalidate();
+    }
+
+    @Override
+    public void onChunkUnload() {
+        unregister(this);
+    }
+
+    @Override
+    public void onLoad() {
+        register(this);
+    }
+
     private void registerWithEnergyNet() {
         super.onLoad();
     }
@@ -117,17 +128,6 @@ public final class IC2PowerSinkAdapter extends BasicSink implements IC2PowerSink
             this.invalidDemandReported = false;
         }
         return validDemand;
-    }
-
-    static double maximumFiniteEuDemandRequest() {
-        return PowerUnit.AE.convertTo(PowerUnit.EU, Double.MAX_VALUE);
-    }
-
-    static double sanitizeDemand(double demand) {
-        if (!Double.isFinite(demand) || demand <= 0) {
-            return 0;
-        }
-        return Math.min(demand, maximumFiniteEuDemandRequest());
     }
 
     @Override

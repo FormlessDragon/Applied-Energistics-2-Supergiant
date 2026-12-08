@@ -33,6 +33,7 @@ import net.minecraft.block.state.IBlockState;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3i;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Random;
 
@@ -54,7 +55,7 @@ public class GrowthAcceleratorBlock extends AEBaseTileBlock<TileGrowthAccelerato
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(POWERED);
     }
 
@@ -64,7 +65,7 @@ public class GrowthAcceleratorBlock extends AEBaseTileBlock<TileGrowthAccelerato
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return super.getStateFromMeta(meta).withProperty(POWERED, (meta & 8) == 8);
     }
 
@@ -74,7 +75,7 @@ public class GrowthAcceleratorBlock extends AEBaseTileBlock<TileGrowthAccelerato
     }
 
     @Override
-    public void randomDisplayTick(IBlockState state, World world, BlockPos pos, Random random) {
+    public void randomDisplayTick(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Random random) {
         if (!AEConfig.instance().isEnableEffects() || !AppEngBase.runtime().shouldAddParticles(random)) {
             return;
         }

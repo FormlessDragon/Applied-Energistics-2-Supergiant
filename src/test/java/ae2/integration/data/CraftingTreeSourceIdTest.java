@@ -39,7 +39,8 @@ class CraftingTreeSourceIdTest {
             assertEquals(1, decodedProc.inputs().getFirst().missing());
             assertSame(decodedProc, decodedProc.inputs().getFirst().parent());
             assertEquals(0, buffer.readableBytes());
-            if (sourceId >= 0) assertEquals(sourceId, LiteCraftTreeNode.feedbackSourceId(LiteCraftTreeNode.sourceFeedback(sourceId)));
+            if (sourceId >= 0)
+                assertEquals(sourceId, LiteCraftTreeNode.feedbackSourceId(LiteCraftTreeNode.sourceFeedback(sourceId)));
         } finally {
             buffer.release();
         }

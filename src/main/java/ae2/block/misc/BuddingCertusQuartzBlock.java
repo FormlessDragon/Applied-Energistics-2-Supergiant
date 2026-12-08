@@ -17,6 +17,7 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Random;
 
@@ -38,7 +39,7 @@ public class BuddingCertusQuartzBlock extends AEBaseBlock {
     }
 
     @Override
-    public void updateTick(World world, BlockPos pos, IBlockState state, Random rand) {
+    public void updateTick(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state, Random rand) {
         if (rand.nextInt(GROWTH_CHANCE) != 0) {
             return;
         }
@@ -85,24 +86,24 @@ public class BuddingCertusQuartzBlock extends AEBaseBlock {
     }
 
     @Override
-    public boolean canSilkHarvest(World world, BlockPos pos, IBlockState state,
-                                  EntityPlayer player) {
+    public boolean canSilkHarvest(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state,
+                                  @NotNull EntityPlayer player) {
         return this != AEBlocks.FLAWLESS_BUDDING_QUARTZ.block();
     }
 
     @Override
-    protected ItemStack getSilkTouchDrop(IBlockState state) {
+    protected @NotNull ItemStack getSilkTouchDrop(@NotNull IBlockState state) {
         return new ItemStack(Item.getItemFromBlock(this));
     }
 
     @Override
-    public void getDrops(NonNullList<ItemStack> drops, IBlockAccess world, BlockPos pos, IBlockState state, int fortune) {
+    public void getDrops(NonNullList<ItemStack> drops, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull IBlockState state, int fortune) {
         drops.add(new ItemStack(Item.getItemFromBlock(getDroppedBlock())));
     }
 
     @SuppressWarnings("deprecation")
     @Override
-    public EnumPushReaction getPushReaction(IBlockState state) {
+    public @NotNull EnumPushReaction getPushReaction(@NotNull IBlockState state) {
         return EnumPushReaction.DESTROY;
     }
 

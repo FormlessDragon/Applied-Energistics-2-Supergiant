@@ -66,6 +66,20 @@ public class TileCharger extends AENetworkedPoweredTile implements IGridTickable
         this.getMainNode().setIdlePowerUsage(0).addService(IGridTickable.class, this);
     }
 
+    public static boolean canInsert(ItemStack stack) {
+        return stack.getItem() instanceof IAEItemPowerStorage
+            || ChargeableItems.isChargeable(stack)
+            || ChargerRecipes.allowInsert(stack);
+    }
+
+    public static boolean canExtract(ItemStack stack) {
+        if (stack.getItem() instanceof IAEItemPowerStorage powerStorage) {
+            return powerStorage.getAECurrentPower(stack) >= powerStorage.getAEMaxPower(stack);
+        }
+        IChargeableItemAdapter adapter = ChargeableItems.get(stack);
+        return adapter != null ? adapter.isFullyCharged(stack) : ChargerRecipes.allowExtract(stack);
+    }
+
     @Override
     public ItemStack getItemFromTile() {
         return AEBlocks.CHARGER.stack();
@@ -211,20 +225,6 @@ public class TileCharger extends AENetworkedPoweredTile implements IGridTickable
         if (changed || this.working != wasWorking) {
             this.markForUpdate();
         }
-    }
-
-    public static boolean canInsert(ItemStack stack) {
-        return stack.getItem() instanceof IAEItemPowerStorage
-            || ChargeableItems.isChargeable(stack)
-            || ChargerRecipes.allowInsert(stack);
-    }
-
-    public static boolean canExtract(ItemStack stack) {
-        if (stack.getItem() instanceof IAEItemPowerStorage powerStorage) {
-            return powerStorage.getAECurrentPower(stack) >= powerStorage.getAEMaxPower(stack);
-        }
-        IChargeableItemAdapter adapter = ChargeableItems.get(stack);
-        return adapter != null ? adapter.isFullyCharged(stack) : ChargerRecipes.allowExtract(stack);
     }
 
     public ItemStack getClientDisplayItem() {

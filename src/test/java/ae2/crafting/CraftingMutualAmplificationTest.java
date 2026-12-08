@@ -1,14 +1,15 @@
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
-import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.client.gui.me.crafting.CraftingTreeCycleView;
+import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.integration.data.CraftingTreeStackRegistry;
 import ae2.integration.data.LiteCraftTreeNode;
+import ae2.util.CollectionLoops;
+
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.init.Blocks;
@@ -29,37 +30,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingMutualAmplificationTest extends CraftingPlanningTestSupport {
-    @ParameterizedTest
-    @CsvSource({"0,64", "1,3"})
-    void fourStoneVariantsGrowFromTheirSharedSeeds(int targetIndex, long stock) throws Exception {
-        var net = new CraftingTestNetwork();
-        var stones = CollectionLoops.mapImmutable(List.of(0, 1, 3, 2), meta -> AEItemKey.of(new ItemStack(Blocks.STONE, 1, meta)));
-        var target = stones.get(targetIndex);
-        for (var output : stones) {
-            var inputs = new ArrayList<GenericStack>();
-            for (var input : stones) {
-                if (!input.equals(output)) inputs.add(new GenericStack(input, 1));
-            }
-            var encoded = new ItemStack(Items.PAPER);
-            AEProcessingPattern.encode(encoded, inputs, List.of(new GenericStack(output, 6)));
-            net.addPattern(new AEProcessingPattern(AEItemKey.of(encoded)), 0);
-            if (!output.equals(target)) net.store(output, stock);
-        }
-
-        var originalStock = amounts(net.stock);
-        // Reuse the same network, including its cached graph, when increasing the request size.
-        for (long amount : new long[]{1000, 1_000_000_000L, 100_000_000_000L, 1_000_000_000_000L}) {
-            var plan = net.plan(target, amount);
-            complete(net, plan, target, amount);
-            assertEquals(0, plan.usedItems().get(target));
-            assertEquals(originalStock, amounts(net.stock));
-            assertEquals(amounts(plan.missingItems()), amounts(shownMissing(tree(plan))));
-            assertCycleView(plan, tree(plan));
-            if (amount == 1000) assertNull(CraftingTestNetwork.replay(plan));
-            assertBalance(plan, stones, target, amount);
-        }
-    }
-
     private static void assertCycleView(ICraftingPlan plan, LiteCraftTreeNode root) {
         var registry = new CraftingTreeStackRegistry();
         var buffer = Unpooled.buffer();
@@ -72,7 +42,7 @@ class CraftingMutualAmplificationTest extends CraftingPlanningTestSupport {
             assertEquals(1, contracted.cycles().size());
             var region = contracted.cycles().values().iterator().next();
             assertEquals(4, region.crafts(), "every mutually dependent recipe belongs to the same cycle");
-            var external = new HashMap<ae2.api.stacks.AEKey, Long>();
+            var external = new HashMap<AEKey, Long>();
             for (var process : contracted.root().inputs()) {
                 for (var input : process.inputs()) {
                     assertTrue(input.inputs().isEmpty());
@@ -84,13 +54,14 @@ class CraftingMutualAmplificationTest extends CraftingPlanningTestSupport {
             var ring = CraftingTreeCycleView.ring(region, new ReferenceOpenHashSet<>(), contracted.entries());
             assertEquals(region.feedbacks(), ring.feedback().size(), "all shared and ancestral sources must resolve");
             assertTrue(CollectionLoops.allMatch(ring.feedback().values(), process -> process.sourceId() >= 0));
-            var shownStock = new HashMap<ae2.api.stacks.AEKey, Long>();
-            CraftingTreeAudit.walk(ring.root(), ignored -> {}, process -> {
+            var shownStock = new HashMap<AEKey, Long>();
+            CraftingTreeAudit.walk(ring.root(), ignored -> {
+            }, process -> {
                 assertEquals(process.inputs().size(), CollectionLoops.distinct(CollectionLoops.map(process.inputs(), n -> n.output().what())).size(),
                     "stored seeds and circulating inputs of the same material must share one icon per recipe");
                 var original = CollectionLoops.findFirst(region.procs(), p -> p.sourceId() == process.sourceId()).orElseThrow();
-                var expected = new HashMap<ae2.api.stacks.AEKey, Long>();
-                var shown = new HashMap<ae2.api.stacks.AEKey, Long>();
+                var expected = new HashMap<AEKey, Long>();
+                var shown = new HashMap<AEKey, Long>();
                 original.inputs().forEach(n -> expected.merge(n.output().what(), n.output().amount(), Math::addExact));
                 process.inputs().forEach(n -> shown.merge(n.output().what(), n.output().amount(), Math::addExact));
                 assertEquals(expected, shown, "merging must preserve the full input amount");
@@ -124,5 +95,36 @@ class CraftingMutualAmplificationTest extends CraftingPlanningTestSupport {
         });
         assertTrue(balance.get(target).compareTo(BigInteger.valueOf(amount)) >= 0, balance::toString);
         assertTrue(CollectionLoops.allMatch(balance.values(), value -> value.signum() >= 0), balance::toString);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,64", "1,3"})
+    void fourStoneVariantsGrowFromTheirSharedSeeds(int targetIndex, long stock) throws Exception {
+        var net = new CraftingTestNetwork();
+        var stones = CollectionLoops.mapImmutable(List.of(0, 1, 3, 2), meta -> AEItemKey.of(new ItemStack(Blocks.STONE, 1, meta)));
+        var target = stones.get(targetIndex);
+        for (var output : stones) {
+            var inputs = new ArrayList<GenericStack>();
+            for (var input : stones) {
+                if (!input.equals(output)) inputs.add(new GenericStack(input, 1));
+            }
+            var encoded = new ItemStack(Items.PAPER);
+            AEProcessingPattern.encode(encoded, inputs, List.of(new GenericStack(output, 6)));
+            net.addPattern(new AEProcessingPattern(AEItemKey.of(encoded)), 0);
+            if (!output.equals(target)) net.store(output, stock);
+        }
+
+        var originalStock = amounts(net.stock);
+        // Reuse the same network, including its cached graph, when increasing the request size.
+        for (long amount : new long[]{1000, 1_000_000_000L, 100_000_000_000L, 1_000_000_000_000L}) {
+            var plan = net.plan(target, amount);
+            complete(net, plan, target, amount);
+            assertEquals(0, plan.usedItems().get(target));
+            assertEquals(originalStock, amounts(net.stock));
+            assertEquals(amounts(plan.missingItems()), amounts(shownMissing(tree(plan))));
+            assertCycleView(plan, tree(plan));
+            if (amount == 1000) assertNull(CraftingTestNetwork.replay(plan));
+            assertBalance(plan, stones, target, amount);
+        }
     }
 }

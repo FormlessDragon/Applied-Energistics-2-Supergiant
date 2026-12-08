@@ -38,8 +38,6 @@ import java.util.Map;
 import java.util.Objects;
 
 public class GuiStyle {
-    private static final PaletteColor[] PALETTE_COLORS = PaletteColor.values();
-
     public static final Gson GSON = new GsonBuilder()
         .disableHtmlEscaping()
         .registerTypeHierarchyAdapter(ITextComponent.class, new TextComponentSerializer())
@@ -47,7 +45,7 @@ public class GuiStyle {
         .registerTypeAdapter(Rectangle.class, Rectangle2dDeserializer.INSTANCE)
         .registerTypeAdapter(Color.class, ColorDeserializer.INSTANCE)
         .create();
-
+    private static final PaletteColor[] PALETTE_COLORS = PaletteColor.values();
     private final Map<String, SlotPosition> slots = new Object2ObjectOpenHashMap<>();
 
     private final Map<String, Text> text = new Object2ObjectOpenHashMap<>();

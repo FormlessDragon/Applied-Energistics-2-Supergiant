@@ -82,7 +82,9 @@ final class StarmapPatternPicker {
         }
     }
 
-    boolean isOpen() { return grid != null; }
+    boolean isOpen() {
+        return grid != null;
+    }
 
     void close() {
         grid = null;
@@ -91,7 +93,9 @@ final class StarmapPatternPicker {
         choices.clear();
     }
 
-    Rectangle bounds() { return new Rectangle(bounds); }
+    Rectangle bounds() {
+        return new Rectangle(bounds);
+    }
 
     void draw(int x, int y) {
         if (!isOpen()) return;
@@ -116,14 +120,19 @@ final class StarmapPatternPicker {
     void click(int x, int y, int button) {
         x /= 2;
         y /= 2;
-        if (!bounds.contains(x, y)) { close(); return; }
+        if (!bounds.contains(x, y)) {
+            close();
+            return;
+        }
         if (button != 0) return;
         if (choices.size() > PAGE_SIZE && previous.contains(x, y)) turn(-1);
         else if (choices.size() > PAGE_SIZE && next.contains(x, y)) turn(1);
         else grid.mousePressed(x, y);
     }
 
-    void scroll(int delta) { turn(-Integer.signum(delta)); }
+    void scroll(int delta) {
+        turn(-Integer.signum(delta));
+    }
 
     private void turn(int direction) {
         int nextPage = Math.clamp(page + direction, 0, (choices.size() - 1) / PAGE_SIZE);

@@ -60,24 +60,6 @@ public class P2PModels {
         this.modelsHasChannel = new PartModel(MODEL_STATUS_HAS_CHANNEL, MODEL_FREQUENCY, frontModel);
     }
 
-    public IPartModel getModel(boolean hasPower, boolean hasChannel) {
-        if (hasPower && hasChannel) {
-            return this.modelsHasChannel;
-        } else if (hasPower) {
-            return this.modelsOn;
-        } else {
-            return this.modelsOff;
-        }
-    }
-
-    public List<IPartModel> getModels() {
-        ObjectList<IPartModel> result = new ObjectArrayList<>();
-        result.add(this.modelsOff);
-        result.add(this.modelsOn);
-        result.add(this.modelsHasChannel);
-        return result;
-    }
-
     public static Optional<IconTextures> findIconTextures(Class<?> partClass) {
         for (Class<?> current = partClass; current != null; current = current.getSuperclass()) {
             for (Field field : current.getDeclaredFields()) {
@@ -102,6 +84,24 @@ public class P2PModels {
     private static ResourceLocation defaultTypeTexture(ResourceLocation frontModel) {
         return new ResourceLocation(frontModel.getNamespace(),
             frontModel.getPath().replace("part/p2p/", "part/"));
+    }
+
+    public IPartModel getModel(boolean hasPower, boolean hasChannel) {
+        if (hasPower && hasChannel) {
+            return this.modelsHasChannel;
+        } else if (hasPower) {
+            return this.modelsOn;
+        } else {
+            return this.modelsOff;
+        }
+    }
+
+    public List<IPartModel> getModels() {
+        ObjectList<IPartModel> result = new ObjectArrayList<>();
+        result.add(this.modelsOff);
+        result.add(this.modelsOn);
+        result.add(this.modelsHasChannel);
+        return result;
     }
 
     public ResourceLocation getFrontModel() {

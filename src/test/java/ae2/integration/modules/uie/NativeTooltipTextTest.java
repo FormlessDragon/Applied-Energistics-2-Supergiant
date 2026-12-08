@@ -3,20 +3,20 @@ package ae2.integration.modules.uie;
 import ae2.api.stacks.AEFluidKey;
 import ae2.api.stacks.GenericStack;
 import ae2.items.storage.StorageCellTooltipComponent;
+import neofontrender.api.text.StructuredTextApi;
+import neofontrender.api.text.route.TextRenderRouteApi;
+import neofontrender.api.text.route.TextRenderRouteRequest;
+import neofontrender.text.SourceMap;
+import neofontrender.text.StructuredText;
 import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.init.Bootstrap;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.client.resources.Locale;
+import net.minecraft.init.Bootstrap;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.fluids.FluidRegistry;
-import neofontrender.api.text.StructuredTextApi;
-import neofontrender.api.text.route.TextRenderRouteRequest;
-import neofontrender.api.text.route.TextRenderRouteApi;
-import neofontrender.text.SourceMap;
-import neofontrender.text.StructuredText;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
 
@@ -24,7 +24,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeTooltipTextTest {
     private static FontRenderer font;

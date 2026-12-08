@@ -51,6 +51,15 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
     String CELL_RESTRICTION_AMOUNT_TAG = "amount";
     String CELL_RESTRICTION_TYPES_TAG = "types";
 
+    static long getAllocatedBytesForRestriction(long amount, int types, int amountPerByte, int bytesPerType) {
+        long typeBytes = (long) types * bytesPerType;
+        long amountBytes = amount / amountPerByte + (amount % amountPerByte == 0 ? 0 : 1);
+        if (Long.MAX_VALUE - typeBytes < amountBytes) {
+            return Long.MAX_VALUE;
+        }
+        return typeBytes + amountBytes;
+    }
+
     /**
      * Basic cell items are limited to a single {@link AEKeyType}.
      */
@@ -81,15 +90,6 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
      * @return number of types
      */
     int getTotalTypes(ItemStack cellItem);
-
-    static long getAllocatedBytesForRestriction(long amount, int types, int amountPerByte, int bytesPerType) {
-        long typeBytes = (long) types * bytesPerType;
-        long amountBytes = amount / amountPerByte + (amount % amountPerByte == 0 ? 0 : 1);
-        if (Long.MAX_VALUE - typeBytes < amountBytes) {
-            return Long.MAX_VALUE;
-        }
-        return typeBytes + amountBytes;
-    }
 
     @SuppressWarnings("unused")
     default Optional<CellRestriction> getCellRestriction(ItemStack cellItem) {
@@ -253,9 +253,6 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
      */
     double getIdleDrain();
 
-    record CellRestriction(long amount, int types) {
-    }
-
     /**
      * Convenient helper to append useful tooltip information.
      */
@@ -273,5 +270,8 @@ public interface IBasicCellItem extends ICellWorkbenchItem, IStackTooltipDataPro
     default Optional<StorageCellTooltipComponent> getStackTooltipData(ItemStack is) {
         Preconditions.checkArgument(is.getItem() == this);
         return BasicCellHandler.INSTANCE.getTooltipData(is);
+    }
+
+    record CellRestriction(long amount, int types) {
     }
 }

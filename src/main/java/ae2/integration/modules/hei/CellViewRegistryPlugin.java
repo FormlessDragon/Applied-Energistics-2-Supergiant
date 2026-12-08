@@ -8,6 +8,7 @@ import mezz.jei.api.recipe.IRecipeWrapper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.Collections;
@@ -18,7 +19,7 @@ final class CellViewRegistryPlugin implements IRecipeRegistryPlugin {
     private final SuccessfulSnapshotCache cache = new SuccessfulSnapshotCache();
 
     @Override
-    public <V> List<String> getRecipeCategoryUids(IFocus<V> focus) {
+    public <V> @NotNull List<String> getRecipeCategoryUids(IFocus<V> focus) {
         if (focus.getValue() instanceof ItemStack stack && StorageCells.isCellHandled(stack)) {
             return Collections.singletonList(CellViewRecipeCategory.UID);
         }
@@ -27,8 +28,8 @@ final class CellViewRegistryPlugin implements IRecipeRegistryPlugin {
 
     @SuppressWarnings("unchecked")
     @Override
-    public <T extends IRecipeWrapper, V> List<T> getRecipeWrappers(IRecipeCategory<T> recipeCategory,
-                                                                   IFocus<V> focus) {
+    public <T extends IRecipeWrapper, V> @NotNull List<T> getRecipeWrappers(IRecipeCategory<T> recipeCategory,
+                                                                            IFocus<V> focus) {
         if (!CellViewRecipeCategory.UID.equals(recipeCategory.getUid())
             || !(focus.getValue() instanceof ItemStack stack)
             || !StorageCells.isCellHandled(stack)) {
@@ -47,7 +48,7 @@ final class CellViewRegistryPlugin implements IRecipeRegistryPlugin {
 
     @SuppressWarnings("unchecked")
     @Override
-    public <T extends IRecipeWrapper> List<T> getRecipeWrappers(IRecipeCategory<T> recipeCategory) {
+    public <T extends IRecipeWrapper> @NotNull List<T> getRecipeWrappers(IRecipeCategory<T> recipeCategory) {
         if (CellViewRecipeCategory.UID.equals(recipeCategory.getUid())) {
             return Collections.singletonList((T) CellViewRecipe.placeholder());
         }
@@ -66,8 +67,8 @@ final class CellViewRegistryPlugin implements IRecipeRegistryPlugin {
             return this.focus != null
                 && candidateLanguageCode.equals(this.languageCode)
                 && ItemStack.areItemStacksEqual(this.focus, candidate)
-                    ? this.pages
-                    : null;
+                ? this.pages
+                : null;
         }
 
         void storeIfSuccessful(ItemStack candidate, String candidateLanguageCode,

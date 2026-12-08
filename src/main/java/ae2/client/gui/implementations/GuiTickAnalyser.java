@@ -21,11 +21,10 @@ public class GuiTickAnalyser extends AEBaseGui<ContainerTickAnalyser> {
     private static final String STYLE_PATH = "/screens/tick_analyser.json";
     private static final ColorData RED = new ColorData(1.0F, 0.0F, 0.0F);
     private static final ColorData GREEN = new ColorData(0.0F, 1.0F, 0.0F);
-
-    private int duration = 60;
     private final boolean[] enabled = new boolean[4];
     private final ColorArea[] dots = new ColorArea[4];
     private final AETextField durationInput;
+    private int duration = 60;
 
     public GuiTickAnalyser(ContainerTickAnalyser container, InventoryPlayer playerInventory) {
         super(container, playerInventory, GuiStyleManager.loadStyleDoc(STYLE_PATH));
@@ -85,7 +84,7 @@ public class GuiTickAnalyser extends AEBaseGui<ContainerTickAnalyser> {
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
-        if(this.durationInput.isMouseOver(mouseX, mouseY) && mouseButton == 1) {
+        if (this.durationInput.isMouseOver(mouseX, mouseY) && mouseButton == 1) {
             this.durationInput.setText("");
             this.duration = 1;
         }
@@ -99,7 +98,7 @@ public class GuiTickAnalyser extends AEBaseGui<ContainerTickAnalyser> {
     }
 
     private void syncDuration() {
-        if(this.durationInput.getText().isEmpty()) {
+        if (this.durationInput.getText().isEmpty()) {
             this.duration = 1;
             return;
         }

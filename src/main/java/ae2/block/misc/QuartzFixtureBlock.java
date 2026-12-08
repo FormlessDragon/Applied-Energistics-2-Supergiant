@@ -25,6 +25,7 @@ import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
 import java.util.Comparator;
@@ -90,7 +91,7 @@ public class QuartzFixtureBlock extends AEBaseBlock {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return this.createBlockState(ODD);
     }
 
@@ -100,7 +101,7 @@ public class QuartzFixtureBlock extends AEBaseBlock {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         int facingIndex = meta & 7;
         if (facingIndex > 5) {
             facingIndex = 0;
@@ -111,8 +112,8 @@ public class QuartzFixtureBlock extends AEBaseBlock {
     }
 
     @Override
-    public IBlockState getStateForPlacement(World world, BlockPos pos, EnumFacing facing, float hitX, float hitY,
-                                            float hitZ, int meta, EntityLivingBase placer, EnumHand hand) {
+    public @NotNull IBlockState getStateForPlacement(World world, BlockPos pos, EnumFacing facing, float hitX, float hitY,
+                                                     float hitZ, int meta, EntityLivingBase placer, EnumHand hand) {
         IBlockState state = this.getDefaultState().withProperty(ODD, ((pos.getX() + pos.getY() + pos.getZ()) & 1) != 0);
 
         for (EnumFacing lookDirection : getNearestLookingDirections(placer)) {
@@ -133,7 +134,7 @@ public class QuartzFixtureBlock extends AEBaseBlock {
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
         return switch (state.getValue(BlockDirectional.FACING)) {
             case DOWN -> DOWN_AABB;
             case NORTH -> NORTH_AABB;
@@ -145,7 +146,7 @@ public class QuartzFixtureBlock extends AEBaseBlock {
     }
 
     @Override
-    public boolean canPlaceBlockAt(World world, BlockPos pos) {
+    public boolean canPlaceBlockAt(@NotNull World world, @NotNull BlockPos pos) {
         for (EnumFacing facing : EnumFacing.VALUES) {
             if (this.canBlockStay(world, pos, this.getDefaultState().withProperty(BlockDirectional.FACING, facing))) {
                 return true;
@@ -155,7 +156,7 @@ public class QuartzFixtureBlock extends AEBaseBlock {
     }
 
     @Override
-    public boolean canPlaceBlockOnSide(World world, BlockPos pos, EnumFacing side) {
+    public boolean canPlaceBlockOnSide(@NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side) {
         return this.canBlockStay(world, pos, this.getDefaultState().withProperty(BlockDirectional.FACING, side));
     }
 
@@ -167,7 +168,7 @@ public class QuartzFixtureBlock extends AEBaseBlock {
     }
 
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         if (!this.canBlockStay(world, pos, state) && !world.isRemote) {
             this.dropBlockAsItem(world, pos, state, 0);
             world.setBlockToAir(pos);
@@ -176,7 +177,7 @@ public class QuartzFixtureBlock extends AEBaseBlock {
 
     @Override
     @SideOnly(Side.CLIENT)
-    public void randomDisplayTick(IBlockState state, World world, BlockPos pos, Random random) {
+    public void randomDisplayTick(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Random random) {
         if (!AEConfig.instance().isEnableEffects()) {
             return;
         }

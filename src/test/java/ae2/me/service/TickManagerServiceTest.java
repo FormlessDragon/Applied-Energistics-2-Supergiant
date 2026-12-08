@@ -203,101 +203,101 @@ class TickManagerServiceTest {
     private record TestNode(IGridTickable tickable) implements IGridNode {
 
         @Override
-            public <T extends IGridNodeService> T getService(Class<T> serviceClass) {
-                return serviceClass == IGridTickable.class ? serviceClass.cast(this.tickable) : null;
-            }
-
-            @Override
-            public Object getOwner() {
-                return this;
-            }
-
-            @Override
-            public void beginVisit(IGridVisitor visitor) {
-            }
-
-            @Override
-            public IGrid grid() {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public WorldServer getLevel() {
-                return null;
-            }
-
-            @Override
-            public Set<EnumFacing> getConnectedSides() {
-                return Set.of();
-            }
-
-            @Override
-            public Map<EnumFacing, IGridConnection> getInWorldConnections() {
-                return Map.of();
-            }
-
-            @Override
-            public List<IGridConnection> getConnections() {
-                return List.of();
-            }
-
-            @Override
-            public boolean hasGridBooted() {
-                return true;
-            }
-
-            @Override
-            public boolean isPowered() {
-                return true;
-            }
-
-            @Override
-            public boolean meetsChannelRequirements() {
-                return true;
-            }
-
-            @Override
-            public boolean hasFlag(GridFlags flag) {
-                return false;
-            }
-
-            @Override
-            public int getOwningPlayerId() {
-                return -1;
-            }
-
-            @Override
-            public UUID getOwningPlayerProfileId() {
-                return null;
-            }
-
-            @Override
-            public double getIdlePowerUsage() {
-                return 0;
-            }
-
-            @Override
-            public AEItemKey getVisualRepresentation() {
-                return null;
-            }
-
-            @Override
-            public AEColor getGridColor() {
-                return AEColor.TRANSPARENT;
-            }
-
-            @Override
-            public void fillCrashReportCategory(CrashReportCategory category) {
-            }
-
-            @Override
-            public int getMaxChannels() {
-                return 0;
-            }
-
-            @Override
-            public int getUsedChannels() {
-                return 0;
-            }
+        public <T extends IGridNodeService> T getService(Class<T> serviceClass) {
+            return serviceClass == IGridTickable.class ? serviceClass.cast(this.tickable) : null;
         }
+
+        @Override
+        public Object getOwner() {
+            return this;
+        }
+
+        @Override
+        public void beginVisit(IGridVisitor visitor) {
+        }
+
+        @Override
+        public IGrid grid() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public WorldServer getLevel() {
+            return null;
+        }
+
+        @Override
+        public Set<EnumFacing> getConnectedSides() {
+            return Set.of();
+        }
+
+        @Override
+        public Map<EnumFacing, IGridConnection> getInWorldConnections() {
+            return Map.of();
+        }
+
+        @Override
+        public List<IGridConnection> getConnections() {
+            return List.of();
+        }
+
+        @Override
+        public boolean hasGridBooted() {
+            return true;
+        }
+
+        @Override
+        public boolean isPowered() {
+            return true;
+        }
+
+        @Override
+        public boolean meetsChannelRequirements() {
+            return true;
+        }
+
+        @Override
+        public boolean hasFlag(GridFlags flag) {
+            return false;
+        }
+
+        @Override
+        public int getOwningPlayerId() {
+            return -1;
+        }
+
+        @Override
+        public UUID getOwningPlayerProfileId() {
+            return null;
+        }
+
+        @Override
+        public double getIdlePowerUsage() {
+            return 0;
+        }
+
+        @Override
+        public AEItemKey getVisualRepresentation() {
+            return null;
+        }
+
+        @Override
+        public AEColor getGridColor() {
+            return AEColor.TRANSPARENT;
+        }
+
+        @Override
+        public void fillCrashReportCategory(CrashReportCategory category) {
+        }
+
+        @Override
+        public int getMaxChannels() {
+            return 0;
+        }
+
+        @Override
+        public int getUsedChannels() {
+            return 0;
+        }
+    }
 }

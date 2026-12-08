@@ -1,13 +1,9 @@
 package ae2.container.guisync;
 
 import ae2.util.CollectionLoops;
-
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-
-import java.util.List;
-
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,6 +12,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.invoke.VarHandle;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,29 +23,6 @@ class SynchronizedFieldTest {
     @BeforeAll
     static void registerCustomField() {
         SynchronizedField.register(CustomValue.class, CustomValueField::new);
-    }
-
-    @Test
-    void synchronizesPrivatePrimitiveAndRegisteredCustomFields() {
-        var server = new Host();
-        server.number = 42;
-        server.custom = new CustomValue(1234);
-        var client = new Host();
-
-        var serverSync = new DataSynchronization(server);
-        var clientSync = new DataSynchronization(client);
-        ByteBuf data = Unpooled.buffer();
-        try {
-            serverSync.writeFull(data);
-            clientSync.readUpdate(data);
-        } finally {
-            data.release();
-        }
-
-        assertEquals(42, client.number);
-        assertEquals(new CustomValue(1234), client.custom);
-        assertFalse(serverSync.hasChanges());
-        assertFalse(clientSync.hasChanges());
     }
 
     private static List<Arguments> numericFields() {
@@ -73,6 +47,29 @@ class SynchronizedFieldTest {
 
     private static List<String> boxedFields() {
         return ObjectArrayList.of("boxedNumber", "boxedLargeNumber", "boxedFraction", "boxedEnabled");
+    }
+
+    @Test
+    void synchronizesPrivatePrimitiveAndRegisteredCustomFields() {
+        var server = new Host();
+        server.number = 42;
+        server.custom = new CustomValue(1234);
+        var client = new Host();
+
+        var serverSync = new DataSynchronization(server);
+        var clientSync = new DataSynchronization(client);
+        ByteBuf data = Unpooled.buffer();
+        try {
+            serverSync.writeFull(data);
+            clientSync.readUpdate(data);
+        } finally {
+            data.release();
+        }
+
+        assertEquals(42, client.number);
+        assertEquals(new CustomValue(1234), client.custom);
+        assertFalse(serverSync.hasChanges());
+        assertFalse(clientSync.hasChanges());
     }
 
     @ParameterizedTest

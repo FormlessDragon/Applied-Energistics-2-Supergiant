@@ -141,22 +141,6 @@ public class NetworkStatus {
         return status;
     }
 
-    public NetworkStatus withGroupedMachines(List<MachineGroup> groups) {
-        NetworkStatus copy = new NetworkStatus();
-        copy.averagePowerInjection = this.averagePowerInjection;
-        copy.averagePowerUsage = this.averagePowerUsage;
-        copy.storedPower = this.storedPower;
-        copy.maxStoredPower = this.maxStoredPower;
-        copy.infiniteAveragePowerInjection = this.infiniteAveragePowerInjection;
-        copy.infiniteAveragePowerUsage = this.infiniteAveragePowerUsage;
-        copy.infiniteStoredPower = this.infiniteStoredPower;
-        copy.infiniteMaxStoredPower = this.infiniteMaxStoredPower;
-        copy.channelPower = this.channelPower;
-        copy.channelsUsed = this.channelsUsed;
-        copy.groupedMachines = List.copyOf(groups);
-        return copy;
-    }
-
     @Nullable
     private static MachineGroupKey getKey(IGridNode machine) {
         var visualRepresentation = machine.getVisualRepresentation();
@@ -192,6 +176,22 @@ public class NetworkStatus {
         status.groupedMachines = Collections.unmodifiableList(machines);
 
         return status;
+    }
+
+    public NetworkStatus withGroupedMachines(List<MachineGroup> groups) {
+        NetworkStatus copy = new NetworkStatus();
+        copy.averagePowerInjection = this.averagePowerInjection;
+        copy.averagePowerUsage = this.averagePowerUsage;
+        copy.storedPower = this.storedPower;
+        copy.maxStoredPower = this.maxStoredPower;
+        copy.infiniteAveragePowerInjection = this.infiniteAveragePowerInjection;
+        copy.infiniteAveragePowerUsage = this.infiniteAveragePowerUsage;
+        copy.infiniteStoredPower = this.infiniteStoredPower;
+        copy.infiniteMaxStoredPower = this.infiniteMaxStoredPower;
+        copy.channelPower = this.channelPower;
+        copy.channelsUsed = this.channelsUsed;
+        copy.groupedMachines = List.copyOf(groups);
+        return copy;
     }
 
     public void write(PacketBuffer data) {

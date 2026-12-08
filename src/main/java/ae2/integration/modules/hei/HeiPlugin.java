@@ -47,9 +47,9 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.oredict.OreDictionary;
 
+import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.Collection;
 import java.util.List;
-import javax.annotation.ParametersAreNonnullByDefault;
 
 @JEIPlugin
 @ParametersAreNonnullByDefault
@@ -150,7 +150,7 @@ public class HeiPlugin implements IModPlugin {
 
     private static void registerP2PAttunementRecipes(IModRegistry registry) {
         List<P2PAttunementRecipeWrapper> recipes = new ObjectArrayList<>();
-        List<ItemStack> allStacks = new ObjectArrayList<>(registry.getIngredientRegistry().getAllIngredients(VanillaTypes.ITEM));
+        var allStacks = registry.getIngredientRegistry().getAllIngredients(VanillaTypes.ITEM);
 
         for (var entry : P2PTunnelAttunementInternal.getApiTunnels()) {
             P2PAttunementRecipeWrapper recipe = P2PAttunementRecipeWrapper.forApi(entry, allStacks);
@@ -396,8 +396,15 @@ public class HeiPlugin implements IModPlugin {
         );
         var starmap = new StarmapJei();
         GuiStarmap.installJei(new StarmapJeiBridge() {
-            @Override public void draw(GuiStarmap screen) { StarmapJei.drawBackground(screen); }
-            @Override public boolean over(GuiStarmap screen, int x, int y) { return StarmapJei.overOverlay(screen, x, y); }
+            @Override
+            public void draw(GuiStarmap screen) {
+                StarmapJei.drawBackground(screen);
+            }
+
+            @Override
+            public boolean over(GuiStarmap screen, int x, int y) {
+                return StarmapJei.overOverlay(screen, x, y);
+            }
         });
         registry.addGuiScreenHandler(GuiStarmap.class, StarmapJei::properties);
         registry.addAdvancedGuiHandlers(starmap);

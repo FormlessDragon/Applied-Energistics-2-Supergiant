@@ -1,8 +1,7 @@
 package ae2.client.gui.me.patternaccess;
 
-import ae2.util.CollectionLoops;
-
 import ae2.container.me.patternencode.ProviderDirectoryPage;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
@@ -35,6 +34,27 @@ public final class ProviderDirectoryPageCache {
         this.maximumPages = maximumPages;
     }
 
+    static ProviderSelectionOverlay.ProviderEntry convert(ProviderDirectoryPage.Entry entry) {
+        ProviderSelectionOverlay.ProviderLocation location = null;
+        if (entry.hasLocation()) {
+            EnumFacing side = entry.locationSide() < 0 ? null : EnumFacing.byIndex(entry.locationSide());
+            location = new ProviderSelectionOverlay.ProviderLocation(
+                entry.locationDimension(),
+                BlockPos.fromLong(entry.locationPos()),
+                side);
+        }
+        return new ProviderSelectionOverlay.ProviderEntry(
+            entry.providerEntryId(),
+            entry.icon(),
+            location,
+            entry.hasLocation(),
+            entry.providerName(),
+            entry.emptySlots(),
+            entry.recipeTypeCount(),
+            entry.recipeTypeUids(),
+            entry.acceptsProcessingPatterns());
+    }
+
     public DirectoryPageView put(ProviderDirectoryPage page) {
         Objects.requireNonNull(page, "page");
         DirectoryPageKey key = DirectoryPageKey.of(page);
@@ -64,27 +84,6 @@ public final class ProviderDirectoryPageCache {
             this.pages.removeFirst();
         }
         return created;
-    }
-
-    static ProviderSelectionOverlay.ProviderEntry convert(ProviderDirectoryPage.Entry entry) {
-        ProviderSelectionOverlay.ProviderLocation location = null;
-        if (entry.hasLocation()) {
-            EnumFacing side = entry.locationSide() < 0 ? null : EnumFacing.byIndex(entry.locationSide());
-            location = new ProviderSelectionOverlay.ProviderLocation(
-                entry.locationDimension(),
-                BlockPos.fromLong(entry.locationPos()),
-                side);
-        }
-        return new ProviderSelectionOverlay.ProviderEntry(
-            entry.providerEntryId(),
-            entry.icon(),
-            location,
-            entry.hasLocation(),
-            entry.providerName(),
-            entry.emptySlots(),
-            entry.recipeTypeCount(),
-            entry.recipeTypeUids(),
-            entry.acceptsProcessingPatterns());
     }
 
     public record DirectoryPageKey(int windowId, long nonce, long revision, int page) {

@@ -63,6 +63,16 @@ import org.jetbrains.annotations.Nullable;
  * API.
  */
 public class ExportBusPart extends IOBusPart implements ICraftingForceStartRequester {
+    public static final ResourceLocation MODEL_BASE = AppEng.makeId("part/export_bus_base");
+    @PartModels
+    public static final IPartModel MODELS_OFF = new PartModel(MODEL_BASE,
+        AppEng.makeId("part/export_bus_off"));
+    @PartModels
+    public static final IPartModel MODELS_ON = new PartModel(MODEL_BASE,
+        AppEng.makeId("part/export_bus_on"));
+    @PartModels
+    public static final IPartModel MODELS_HAS_CHANNEL = new PartModel(MODEL_BASE,
+        AppEng.makeId("part/export_bus_has_channel"));
     private static final StackExportStrategy NOOP_EXPORT_STRATEGY = new StackExportStrategy() {
         @Override
         public long transfer(StackTransferContext context, AEKey what, long maxAmount) {
@@ -74,21 +84,6 @@ public class ExportBusPart extends IOBusPart implements ICraftingForceStartReque
             return 0;
         }
     };
-
-    public static final ResourceLocation MODEL_BASE = AppEng.makeId("part/export_bus_base");
-
-    @PartModels
-    public static final IPartModel MODELS_OFF = new PartModel(MODEL_BASE,
-        AppEng.makeId("part/export_bus_off"));
-
-    @PartModels
-    public static final IPartModel MODELS_ON = new PartModel(MODEL_BASE,
-        AppEng.makeId("part/export_bus_on"));
-
-    @PartModels
-    public static final IPartModel MODELS_HAS_CHANNEL = new PartModel(MODEL_BASE,
-        AppEng.makeId("part/export_bus_has_channel"));
-
     private final MultiCraftingTracker craftingTracker;
     private final ObjectList<Object2LongMap.Entry<AEKey>> fuzzyExportCandidates = new ObjectArrayList<>();
     private int nextSlot = 0;

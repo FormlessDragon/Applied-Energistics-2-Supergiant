@@ -73,18 +73,7 @@ import java.util.function.Consumer;
 
 public class GuiTerminalSettings extends AEBaseGui<AEBaseContainer> {
 
-    public enum GeneralSetting {
-        PINNED_ITEMS,
-        CRAFTING_JOB_NOTIFICATIONS,
-        CLEAR_GRID_ON_CLOSE,
-        PATTERN_AUTO_FILL,
-        RECURSIVE_INGREDIENT_RESERVE,
-        PLAYER_PIN_ROWS,
-        SEARCH
-    }
-
     private static final long MAX_RECURSIVE_INGREDIENT_RESERVE = 1000;
-
     private final AEBaseGui<?> parent;
     private final Runnable beforeReturn;
     private final boolean wirelessOnly;
@@ -108,8 +97,6 @@ public class GuiTerminalSettings extends AEBaseGui<AEBaseContainer> {
     private final AETextField playerPinRowsField;
     private final List<PageEntry> pages = new ObjectArrayList<>();
     @Nullable
-    private PageEntry selectedPage;
-    @Nullable
     private final WirelessTerminalGuiHost<?> wirelessHost;
     @Nullable
     private final AECheckbox pickBlockCheckbox;
@@ -123,12 +110,13 @@ public class GuiTerminalSettings extends AEBaseGui<AEBaseContainer> {
     private final AECheckbox pickupToMECheckbox;
     @Nullable
     private final AE2Button magnetSettingsButton;
+    @Nullable
+    private PageEntry selectedPage;
     private long displayedRecursiveReserveAmount = -1;
     private boolean recursiveReserveFieldFocused;
     private boolean playerPinRowsDirty;
     private boolean closing;
     private int pendingPlayerPinRows;
-
     public GuiTerminalSettings(GuiMEStorage<? extends ContainerMEStorage> parent) {
         this(parent, parent.getContainer(),
             parent.getContainer().getHost() instanceof WirelessTerminalGuiHost<?> host ? host : null,
@@ -606,7 +594,11 @@ public class GuiTerminalSettings extends AEBaseGui<AEBaseContainer> {
             page.context.setSelected(selected);
         }
 
-        ITextComponent title = this.selectedPage.provider.title(this.selectedPage.context);
+        var selectedPage = this.selectedPage;
+        if (selectedPage == null) {
+            throw new IllegalStateException("No terminal settings page selected");
+        }
+        ITextComponent title = selectedPage.provider.title(selectedPage.context);
         setTextContent(TEXT_ID_DIALOG_TITLE, title);
 
         this.pinAutoCraftedItemsCheckbox.visible = general
@@ -656,7 +648,7 @@ public class GuiTerminalSettings extends AEBaseGui<AEBaseContainer> {
             this.pickupToMECheckbox.visible = wireless;
         }
         if (this.magnetSettingsButton != null) {
-            this.magnetSettingsButton.visible = wireless
+            this.magnetSettingsButton.visible = wireless && this.wirelessHost != null
                 && this.wirelessHost.getUpgrades().isInstalled(AEItems.MAGNET_CARD.item());
         }
     }
@@ -771,133 +763,18 @@ public class GuiTerminalSettings extends AEBaseGui<AEBaseContainer> {
         return this.style;
     }
 
-    private final class HostContext implements TerminalSettingsPageContext, TerminalSettingsPageHostContext {
-        @Nullable
-        private final PageEntry owner;
-        private final List<DynamicControl> controls = new ObjectArrayList<>();
-        private final List<DynamicLabel> labels = new ObjectArrayList<>();
+    public enum GeneralSetting {
+        PINNED_ITEMS,
+        CRAFTING_JOB_NOTIFICATIONS,
+        CLEAR_GRID_ON_CLOSE,
+        PATTERN_AUTO_FILL,
+        RECURSIVE_INGREDIENT_RESERVE,
+        PLAYER_PIN_ROWS,
+        SEARCH
+    }
 
-        private HostContext(@Nullable PageEntry owner) {
-            this.owner = owner;
-        }
-
-        @Override
-        public AEBaseGui<?> parentGui() {
-            return parent;
-        }
-
-        @Override
-        public AEBaseContainer container() {
-            return container;
-        }
-
-        @Override
-        public InventoryPlayer playerInventory() {
-            return playerInventory;
-        }
-
-        @Nullable
-        @Override
-        public WirelessTerminalGuiHost<?> wirelessHost() {
-            return wirelessHost;
-        }
-
-        @Override
-        public boolean wirelessOnly() {
-            return wirelessOnly;
-        }
-
-        @Override
-        public TerminalSettingsCheckbox addCheckbox(String id, int x, int y, int width, ITextComponent text,
-                                                    Runnable changeListener) {
-            PageEntry page = requireOwner();
-            AECheckbox checkbox = new AECheckbox(0, 0, width, AECheckbox.SIZE, requireTerminalSettingsStyle(), text);
-            checkbox.setChangeListener(changeListener);
-            widgets.add(dynamicId(page, id), checkbox, new Point(x, y));
-            CheckboxControl control = new CheckboxControl(checkbox);
-            this.controls.add(control);
-            return control;
-        }
-
-        @Override
-        public TerminalSettingsTextField addTextField(String id, int x, int y, int width, int height) {
-            PageEntry page = requireOwner();
-            AETextField field = new AETextField(requireTerminalSettingsStyle(), fontRenderer, 0, 0, width, height);
-            widgets.add(dynamicId(page, id), field, new Point(x, y));
-            TextFieldControl control = new TextFieldControl(field);
-            this.controls.add(control);
-            return control;
-        }
-
-        @Override
-        public TerminalSettingsButton addButton(String id, int x, int y, int width, int height, ITextComponent text,
-                                                Runnable action) {
-            PageEntry page = requireOwner();
-            AE2Button button = new AE2Button(text, action);
-            button.width = width;
-            button.height = height;
-            widgets.add(dynamicId(page, id), button, new Point(x, y));
-            ButtonControl control = new ButtonControl(button);
-            this.controls.add(control);
-            return control;
-        }
-
-        @Override
-        public TerminalSettingsLabel addLabel(String id, int x, int y, ITextComponent text) {
-            DynamicLabel label = new DynamicLabel(x, y, text);
-            this.labels.add(label);
-            return label;
-        }
-
-        @Override
-        public boolean isWirelessOnlySettings() {
-            return wirelessOnly;
-        }
-
-        @Override
-        public boolean hasWirelessHost() {
-            return wirelessHost != null;
-        }
-
-        @Override
-        public boolean hasGeneralTerminalSettingsPage() {
-            return hasGeneralTerminalPage();
-        }
-
-        @Override
-        public boolean hasGeneralSetting(GeneralSetting setting) {
-            return GuiTerminalSettings.this.hasGeneralSetting(setting);
-        }
-
-        private PageEntry requireOwner() {
-            if (this.owner == null) {
-                throw new IllegalStateException("Terminal settings page controls can only be created during page init");
-            }
-            return this.owner;
-        }
-
-        private void setSelected(boolean selected) {
-            for (DynamicControl control : this.controls) {
-                control.applySelected(selected);
-            }
-            for (DynamicLabel label : this.labels) {
-                label.applySelected(selected);
-            }
-        }
-
-        private void drawLabels(int offsetX, int offsetY) {
-            int color = requireTerminalSettingsStyle().getColor(PaletteColor.DEFAULT_TEXT_COLOR).toARGB() & 0xFFFFFF;
-            for (DynamicLabel label : this.labels) {
-                if (label.visible) {
-                    fontRenderer.drawString(label.text.getFormattedText(), offsetX + label.x, offsetY + label.y,
-                        color);
-                }
-            }
-        }
-
-        private String dynamicId(PageEntry page, String id) {
-            return "terminal_settings." + page.provider.id() + "." + id;
-        }
+    private interface DynamicControl {
+        void applySelected(boolean selected);
     }
 
     private static final class PageEntry {
@@ -909,10 +786,6 @@ public class GuiTerminalSettings extends AEBaseGui<AEBaseContainer> {
         private PageEntry(TerminalSettingsPageProvider provider) {
             this.provider = provider;
         }
-    }
-
-    private interface DynamicControl {
-        void applySelected(boolean selected);
     }
 
     private static final class CheckboxControl implements TerminalSettingsPageContext.TerminalSettingsCheckbox,
@@ -1088,6 +961,135 @@ public class GuiTerminalSettings extends AEBaseGui<AEBaseContainer> {
 
         private void applySelected(boolean selected) {
             this.visible = selected && this.desiredVisible;
+        }
+    }
+
+    private final class HostContext implements TerminalSettingsPageContext, TerminalSettingsPageHostContext {
+        @Nullable
+        private final PageEntry owner;
+        private final List<DynamicControl> controls = new ObjectArrayList<>();
+        private final List<DynamicLabel> labels = new ObjectArrayList<>();
+
+        private HostContext(@Nullable PageEntry owner) {
+            this.owner = owner;
+        }
+
+        @Override
+        public AEBaseGui<?> parentGui() {
+            return parent;
+        }
+
+        @Override
+        public AEBaseContainer container() {
+            return container;
+        }
+
+        @Override
+        public InventoryPlayer playerInventory() {
+            return playerInventory;
+        }
+
+        @Nullable
+        @Override
+        public WirelessTerminalGuiHost<?> wirelessHost() {
+            return wirelessHost;
+        }
+
+        @Override
+        public boolean wirelessOnly() {
+            return wirelessOnly;
+        }
+
+        @Override
+        public TerminalSettingsCheckbox addCheckbox(String id, int x, int y, int width, ITextComponent text,
+                                                    Runnable changeListener) {
+            PageEntry page = requireOwner();
+            AECheckbox checkbox = new AECheckbox(0, 0, width, AECheckbox.SIZE, requireTerminalSettingsStyle(), text);
+            checkbox.setChangeListener(changeListener);
+            widgets.add(dynamicId(page, id), checkbox, new Point(x, y));
+            CheckboxControl control = new CheckboxControl(checkbox);
+            this.controls.add(control);
+            return control;
+        }
+
+        @Override
+        public TerminalSettingsTextField addTextField(String id, int x, int y, int width, int height) {
+            PageEntry page = requireOwner();
+            AETextField field = new AETextField(requireTerminalSettingsStyle(), fontRenderer, 0, 0, width, height);
+            widgets.add(dynamicId(page, id), field, new Point(x, y));
+            TextFieldControl control = new TextFieldControl(field);
+            this.controls.add(control);
+            return control;
+        }
+
+        @Override
+        public TerminalSettingsButton addButton(String id, int x, int y, int width, int height, ITextComponent text,
+                                                Runnable action) {
+            PageEntry page = requireOwner();
+            AE2Button button = new AE2Button(text, action);
+            button.width = width;
+            button.height = height;
+            widgets.add(dynamicId(page, id), button, new Point(x, y));
+            ButtonControl control = new ButtonControl(button);
+            this.controls.add(control);
+            return control;
+        }
+
+        @Override
+        public TerminalSettingsLabel addLabel(String id, int x, int y, ITextComponent text) {
+            DynamicLabel label = new DynamicLabel(x, y, text);
+            this.labels.add(label);
+            return label;
+        }
+
+        @Override
+        public boolean isWirelessOnlySettings() {
+            return wirelessOnly;
+        }
+
+        @Override
+        public boolean hasWirelessHost() {
+            return wirelessHost != null;
+        }
+
+        @Override
+        public boolean hasGeneralTerminalSettingsPage() {
+            return hasGeneralTerminalPage();
+        }
+
+        @Override
+        public boolean hasGeneralSetting(GeneralSetting setting) {
+            return GuiTerminalSettings.this.hasGeneralSetting(setting);
+        }
+
+        private PageEntry requireOwner() {
+            if (this.owner == null) {
+                throw new IllegalStateException("Terminal settings page controls can only be created during page init");
+            }
+            return this.owner;
+        }
+
+        private void setSelected(boolean selected) {
+            for (DynamicControl control : this.controls) {
+                control.applySelected(selected);
+            }
+            for (DynamicLabel label : this.labels) {
+                label.applySelected(selected);
+            }
+        }
+
+        private void drawLabels(int offsetX, int offsetY) {
+            int color = requireTerminalSettingsStyle().getColor(PaletteColor.DEFAULT_TEXT_COLOR).toARGB() & 0xFFFFFF;
+            for (DynamicLabel label : this.labels) {
+                if (label.visible) {
+                    fontRenderer.drawString(label.text.getFormattedText(), offsetX + label.x, offsetY + label.y,
+                        color);
+                }
+            }
+        }
+
+        private String dynamicId(PageEntry page, String id) {
+            return "terminal_settings." + page.provider.id() + "." + id;
         }
     }
 }

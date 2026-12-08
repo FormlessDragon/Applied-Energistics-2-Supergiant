@@ -14,7 +14,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.List;
 
-/** Routes clicks outside the bookmark panel to its active ghost drag, like JEI's ingredient-list overlay does. */
+/**
+ * Routes clicks outside the bookmark panel to its active ghost drag, like JEI's ingredient-list overlay does.
+ */
 @Mixin(value = LeftAreaDispatcher.class, remap = false)
 public abstract class MixinLeftAreaDispatcher {
     @Shadow
@@ -23,6 +25,12 @@ public abstract class MixinLeftAreaDispatcher {
 
     @Shadow
     private int current;
+
+    @Unique
+    private static boolean ae2$handleBookmarkDrag(BookmarkOverlay bookmarkOverlay, int mouseX, int mouseY) {
+        GhostIngredientDragManager manager = ((AccessorBookmarkOverlay) bookmarkOverlay).ae2$getDragManager();
+        return ((InvokerGhostIngredientDragManager) manager).ae2$handleMouseClicked(mouseX, mouseY);
+    }
 
     @Inject(method = "handleMouseClicked", at = @At("HEAD"), cancellable = true)
     private void ae2$handleActiveBookmarkDrag(int mouseX, int mouseY, int mouseButton,
@@ -33,11 +41,5 @@ public abstract class MixinLeftAreaDispatcher {
             && ae2$handleBookmarkDrag(bookmarkOverlay, mouseX, mouseY)) {
             cir.setReturnValue(Boolean.TRUE);
         }
-    }
-
-    @Unique
-    private static boolean ae2$handleBookmarkDrag(BookmarkOverlay bookmarkOverlay, int mouseX, int mouseY) {
-        GhostIngredientDragManager manager = ((AccessorBookmarkOverlay) bookmarkOverlay).ae2$getDragManager();
-        return ((InvokerGhostIngredientDragManager) manager).ae2$handleMouseClicked(mouseX, mouseY);
     }
 }

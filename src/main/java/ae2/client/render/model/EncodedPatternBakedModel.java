@@ -12,20 +12,21 @@ import net.minecraft.client.renderer.block.model.ItemOverrideList;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
 
 public class EncodedPatternBakedModel extends DelegateBakedModel {
     private final ItemOverrideList overrides = new ItemOverrideList(Collections.emptyList()) {
         @Override
-        public IBakedModel handleItemState(IBakedModel originalModel, ItemStack stack, World world,
-                                           EntityLivingBase entity) {
+        public @NotNull IBakedModel handleItemState(@NotNull IBakedModel originalModel, @NotNull ItemStack stack, World world,
+                                                    EntityLivingBase entity) {
             if (GuiScreen.isShiftKeyDown() && stack.getItem() instanceof EncodedPatternItem<?> encodedPattern) {
                 World level = world != null ? world : Minecraft.getMinecraft().world;
                 ItemStack output = level != null ? encodedPattern.getOutput(stack, level) : ItemStack.EMPTY;
                 if (!output.isEmpty()) {
                     AEKey key = GenericStack.unwrapWhat(output);
-                    if(key != null && !(key instanceof AEItemKey)) {
+                    if (key != null && !(key instanceof AEItemKey)) {
                         return EncodedPatternBakedModel.this.getBaseModel();
                     }
                     return Minecraft.getMinecraft().getRenderItem()
@@ -44,7 +45,7 @@ public class EncodedPatternBakedModel extends DelegateBakedModel {
     }
 
     @Override
-    public ItemOverrideList getOverrides() {
+    public @NotNull ItemOverrideList getOverrides() {
         return this.overrides;
     }
 }

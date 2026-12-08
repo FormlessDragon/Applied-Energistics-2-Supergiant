@@ -1,12 +1,11 @@
 package ae2.client.gui.me.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
 import ae2.client.Point;
 import ae2.integration.data.LiteCraftTreeNode;
 import ae2.integration.data.LiteCraftTreeProc;
+import ae2.util.CollectionLoops;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import org.junit.jupiter.api.Test;
@@ -20,6 +19,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingTreeFeedbackLayoutTest {
+    private static boolean overlap(List<Point> first, List<Point> second) {
+        for (int i = 1; i < first.size(); i++) {
+            var a = first.get(i - 1);
+            var b = first.get(i);
+            for (int j = 1; j < second.size(); j++) {
+                var c = second.get(j - 1);
+                var d = second.get(j);
+                if (a.y() == b.y() && c.y() == d.y() && a.y() == c.y()
+                    && Math.max(Math.min(a.x(), b.x()), Math.min(c.x(), d.x()))
+                    < Math.min(Math.max(a.x(), b.x()), Math.max(c.x(), d.x()))) return true;
+                if (a.x() == b.x() && c.x() == d.x() && a.x() == c.x()
+                    && Math.max(Math.min(a.y(), b.y()), Math.min(c.y(), d.y()))
+                    < Math.min(Math.max(a.y(), b.y()), Math.max(c.y(), d.y()))) return true;
+            }
+        }
+        return false;
+    }
+
     @Test
     void crossingReturnsKeepStableColorsAndSeparateParallelSegments() throws Exception {
         Bootstrap.register();
@@ -32,8 +49,9 @@ class CraftingTreeFeedbackLayoutTest {
             var returns = new ArrayList<LiteCraftTreeNode>();
             var process = new LiteCraftTreeProc(returns, List.of(), Map.of(), null, 0, id);
             for (int source = 0; source < keys.size(); source++) {
-                if (source != id) returns.add(new LiteCraftTreeNode(process, new GenericStack(keys.get(source), 47_000_000),
-                    new ArrayList<>(), 0, LiteCraftTreeNode.sourceFeedback(source)));
+                if (source != id)
+                    returns.add(new LiteCraftTreeNode(process, new GenericStack(keys.get(source), 47_000_000),
+                        new ArrayList<>(), 0, LiteCraftTreeNode.sourceFeedback(source)));
             }
             children.add(new LiteCraftTreeNode(rootProcess, new GenericStack(keys.get(id), 190_000_000),
                 new ArrayList<>(List.of(process)), 0));
@@ -62,23 +80,5 @@ class CraftingTreeFeedbackLayoutTest {
                     "parallel returns must not obscure each other: " + i + ", " + j);
             }
         }
-    }
-
-    private static boolean overlap(List<Point> first, List<Point> second) {
-        for (int i = 1; i < first.size(); i++) {
-            var a = first.get(i - 1);
-            var b = first.get(i);
-            for (int j = 1; j < second.size(); j++) {
-                var c = second.get(j - 1);
-                var d = second.get(j);
-                if (a.y() == b.y() && c.y() == d.y() && a.y() == c.y()
-                    && Math.max(Math.min(a.x(), b.x()), Math.min(c.x(), d.x()))
-                    < Math.min(Math.max(a.x(), b.x()), Math.max(c.x(), d.x()))) return true;
-                if (a.x() == b.x() && c.x() == d.x() && a.x() == c.x()
-                    && Math.max(Math.min(a.y(), b.y()), Math.min(c.y(), d.y()))
-                    < Math.min(Math.max(a.y(), b.y()), Math.max(c.y(), d.y()))) return true;
-            }
-        }
-        return false;
     }
 }

@@ -310,7 +310,7 @@ public abstract class AEKey {
      */
     @SuppressWarnings("DeprecatedIsStillUsed")
     @Deprecated
-    public boolean isTagged(String tag)  {
+    public boolean isTagged(String tag) {
         return false;
     }
 

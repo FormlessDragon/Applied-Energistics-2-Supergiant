@@ -68,6 +68,11 @@ public class TabButton extends GuiButton implements ITooltip {
         this.onPress = onPress;
     }
 
+    private static boolean isImmediateRightClickDispatch() {
+        var currentScreen = Minecraft.getMinecraft().currentScreen;
+        return currentScreen instanceof AEBaseGui<?> baseGui && baseGui.isHandlingRightClick();
+    }
+
     @Override
     public void mouseReleased(int mouseX, int mouseY) {
         boolean pressed = this.enabled && this.visible
@@ -224,11 +229,6 @@ public class TabButton extends GuiButton implements ITooltip {
             this.focused = false;
         }
         this.focusedByMousePress = false;
-    }
-
-    private static boolean isImmediateRightClickDispatch() {
-        var currentScreen = Minecraft.getMinecraft().currentScreen;
-        return currentScreen instanceof AEBaseGui<?> baseGui && baseGui.isHandlingRightClick();
     }
 
     public void setHorizontalBackgrounds(Icon defaultBackground, Icon selectedBackground, Icon focusedBackground) {

@@ -9,8 +9,8 @@ import ae2.api.stacks.AEItemKey;
 import ae2.core.definitions.AEItems;
 import ae2.core.gui.locator.ItemGuiHostLocator;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
-import ae2.items.tools.PatternModifierItem;
 import ae2.items.misc.GenericResourcePackageItem;
+import ae2.items.tools.PatternModifierItem;
 import ae2.util.ConfigGuiInventory;
 import ae2.util.ConfigInventory;
 import ae2.util.inv.AppEngInternalInventory;
@@ -52,7 +52,7 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
     private final AppEngInternalInventory clonePatternInventory =
         new AppEngInternalInventory(this, 1, 1, PatternFilter.ENCODED);
     private final ConfigGuiInventory replaceInventory = ConfigInventory.configStacks(2)
-        .allowOverstacking(true).changeListener(() -> {
+                                                                       .allowOverstacking(true).changeListener(() -> {
             if (!isClientSide()) writeInventories();
         }).build().createGuiWrapper();
     @Nullable
@@ -80,7 +80,7 @@ public class PatternModifierGuiHost extends ItemGuiHost<PatternModifierItem> imp
                 hitResult.getBlockPos().getY(),
                 hitResult.getBlockPos().getZ());
             SelectedPart selectedPart = partHost.selectPartLocal(hit);
-            if (selectedPart.part instanceof PatternProviderLogicHost provider) {
+            if (selectedPart.part() instanceof PatternProviderLogicHost provider) {
                 return provider;
             }
         }

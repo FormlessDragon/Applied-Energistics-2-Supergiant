@@ -5,18 +5,21 @@ import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
-import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.KeyCounter;
 import ae2.container.ContainerConstants;
 import ae2.crafting.inv.ICraftingInventory;
+
+import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import net.minecraft.inventory.InventoryCrafting;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
@@ -48,11 +51,11 @@ public final class CraftingSeedReservations {
         Object[] activeElements = active.elements();
         int activeCount = active.size();
         var edges = new ObjectArrayList<IntArrayList>();
-        for (int i = 0, iLimit = activeCount; i < iLimit; i++) edges.add(new IntArrayList());
+        for (int i = 0; i < activeCount; i++) edges.add(new IntArrayList());
         var materials = new Object2IntOpenHashMap<AEKey>();
         materials.defaultReturnValue(-1);
         var returns = new ObjectArrayList<KeyCounter>(activeCount);
-        for (int i = 0, iLimit = activeCount; i < iLimit; i++) {
+        for (int i = 0; i < activeCount; i++) {
             var pattern = (IPatternDetails) activeElements[i];
             for (var output : pattern.getOutputs()) edges.get(material(materials, edges, output.what())).add(i);
             var returned = returnedInputs(pattern);
@@ -66,10 +69,10 @@ public final class CraftingSeedReservations {
         }
         var component = components(edges);
         this.orderedPatterns = active;
-        this.resourceComponents = java.util.Arrays.copyOf(component, activeCount);
+        this.resourceComponents = Arrays.copyOf(component, activeCount);
         int[] members = new int[edges.size()];
-        for (int i = 0, iLimit = activeCount; i < iLimit; i++) members[component[i]]++;
-        for (int i = 0, iLimit = activeCount; i < iLimit; i++) {
+        for (int i = 0; i < activeCount; i++) members[component[i]]++;
+        for (int i = 0; i < activeCount; i++) {
             var pattern = (IPatternDetails) activeElements[i];
             var claims = new KeyCounter();
             for (var input : pattern.getInputs()) {
@@ -99,7 +102,7 @@ public final class CraftingSeedReservations {
                     .claims.add(new Claim(pattern, amount)));
             }
         }
-        for (var iterator = Object2ObjectMaps.fastIterator(this.seeds); iterator.hasNext();) {
+        for (var iterator = Object2ObjectMaps.fastIterator(this.seeds); iterator.hasNext(); ) {
             var seed = iterator.next().getValue();
             seed.claims.sort(Comparator.comparingLong(Claim::amount).reversed());
             seed.claimElements = seed.claims.elements();
@@ -201,7 +204,9 @@ public final class CraftingSeedReservations {
         return component;
     }
 
-    /** Dependency-first order of the complete pattern/material graph, including secondary outputs. */
+    /**
+     * Dependency-first order of the complete pattern/material graph, including secondary outputs.
+     */
     ObjectArrayList<ObjectArrayList<IPatternDetails>> producerOrder() {
         int maximum = -1;
         for (int id : resourceComponents) maximum = Math.max(maximum, id);
@@ -210,14 +215,18 @@ public final class CraftingSeedReservations {
         for (int i = 0; i < resourceComponents.length; i++) {
             int id = resourceComponents[i];
             @SuppressWarnings("unchecked") var group = (ObjectArrayList<IPatternDetails>) groups[id];
-            if (group == null) { group = new ObjectArrayList<>(); groups[id] = group; }
+            if (group == null) {
+                group = new ObjectArrayList<>();
+                groups[id] = group;
+            }
             group.add((IPatternDetails) patterns[i]);
         }
         var result = new ObjectArrayList<ObjectArrayList<IPatternDetails>>();
-        for (var value : groups) if (value != null) {
-            @SuppressWarnings("unchecked") var group = (ObjectArrayList<IPatternDetails>) value;
-            result.add(group);
-        }
+        for (var value : groups)
+            if (value != null) {
+                @SuppressWarnings("unchecked") var group = (ObjectArrayList<IPatternDetails>) value;
+                result.add(group);
+            }
         return result;
     }
 
@@ -244,26 +253,28 @@ public final class CraftingSeedReservations {
         return this.components.getInt(pattern);
     }
 
-    long reservedOutside(it.unimi.dsi.fastutil.objects.Reference2IntMap<IPatternDetails> ids, int[] included, AEKey key) {
+    long reservedOutside(Reference2IntMap<IPatternDetails> ids, int[] included, AEKey key) {
         var seed = this.seeds.get(key);
         if (seed == null) return 0;
         for (int i = 0; i < seed.claimCount; i++) {
             var claim = (Claim) seed.claimElements[i];
-            if (java.util.Arrays.binarySearch(included, ids.getInt(claim.pattern)) < 0
+            if (Arrays.binarySearch(included, ids.getInt(claim.pattern)) < 0
                 && remaining.applyAsLong(claim.pattern) > 0) return claim.amount;
         }
         return 0;
     }
 
-    /** Offline ordered replay can stage a whole component before releasing its circulating stock to outsiders. */
+    /**
+     * Offline ordered replay can stage a whole component before releasing its circulating stock to outsiders.
+     */
     long reservedForPlanning(IPatternDetails consumer, AEKey key) {
         var seed = this.seeds.get(key);
         if (seed == null || this.components.getInt(consumer) == seed.component) return 0;
         long total = 0;
         for (int i = 0; i < seed.claimCount; i++) {
             var claim = (Claim) seed.claimElements[i];
-            total = com.google.common.math.LongMath.saturatedAdd(total,
-                com.google.common.math.LongMath.saturatedMultiply(claim.amount, Math.max(0, remaining.applyAsLong(claim.pattern))));
+            total = LongMath.saturatedAdd(total,
+                LongMath.saturatedMultiply(claim.amount, Math.max(0, remaining.applyAsLong(claim.pattern))));
         }
         return total;
     }

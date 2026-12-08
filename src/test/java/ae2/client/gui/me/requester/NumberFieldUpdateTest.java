@@ -18,6 +18,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraftforge.common.ForgeModContainer;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -271,7 +272,7 @@ class NumberFieldUpdateTest {
         }
 
         @Override
-        public void setText(String text) {
+        public void setText(@NotNull String text) {
             this.writes++;
             super.setText(text);
         }

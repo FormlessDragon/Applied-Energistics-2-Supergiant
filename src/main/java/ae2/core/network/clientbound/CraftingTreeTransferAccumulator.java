@@ -4,9 +4,6 @@ import java.io.ByteArrayOutputStream;
 
 public final class CraftingTreeTransferAccumulator {
     private static final long REQUEST_ID_RANGE = (long) Integer.MAX_VALUE + 1;
-
-    public enum Result {ACCEPTED, COMPLETE, IGNORED, ERROR}
-
     private int requestId = -1;
     private int expectedChunks;
     private int nextChunk;
@@ -14,7 +11,9 @@ public final class CraftingTreeTransferAccumulator {
     private ByteArrayOutputStream payload;
     private long lastActivityNanos;
 
-    public record Completion(Result result, byte[] payload) {
+    private static boolean isNewer(int candidate, int current) {
+        long distance = (candidate - (long) current + REQUEST_ID_RANGE) % REQUEST_ID_RANGE;
+        return distance > 0 && distance <= REQUEST_ID_RANGE / 2;
     }
 
     public Result begin(int requestId, int expectedChunks, int totalBytes) {
@@ -89,16 +88,16 @@ public final class CraftingTreeTransferAccumulator {
         return payload != null;
     }
 
-    private static boolean isNewer(int candidate, int current) {
-        long distance = (candidate - (long) current + REQUEST_ID_RANGE) % REQUEST_ID_RANGE;
-        return distance > 0 && distance <= REQUEST_ID_RANGE / 2;
-    }
-
     private void clearPayload() {
         payload = null;
         expectedChunks = 0;
         nextChunk = 0;
         totalBytes = 0;
         lastActivityNanos = 0;
+    }
+
+    public enum Result {ACCEPTED, COMPLETE, IGNORED, ERROR}
+
+    public record Completion(Result result, byte[] payload) {
     }
 }

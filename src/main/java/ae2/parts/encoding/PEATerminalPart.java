@@ -22,7 +22,7 @@ import net.minecraft.util.ResourceLocation;
 import java.util.List;
 
 public class PEATerminalPart extends AbstractTerminalPart
-        implements IPatternTerminalLogicHost, IPatternTerminalGuiHost, IPEATermContainerHost {
+    implements IPatternTerminalLogicHost, IPatternTerminalGuiHost, IPEATermContainerHost {
 
     @PartModels
     public static final ResourceLocation MODEL_OFF = AppEng.makeId("part/pattern_encoding_access_terminal_off");
@@ -39,15 +39,15 @@ public class PEATerminalPart extends AbstractTerminalPart
         super(partItem);
     }
 
+    public static void registerPatternEncodingAccessSettings(IConfigManagerBuilder builder) {
+        builder.registerSetting(Settings.PATTERN_AUTO_FILL, YesNo.NO);
+        builder.registerSetting(Settings.TERMINAL_SHOW_PATTERN_PROVIDERS, ShowPatternProviders.VISIBLE);
+    }
+
     @Override
     protected void registerSettings(IConfigManagerBuilder builder) {
         super.registerSettings(builder);
         registerPatternEncodingAccessSettings(builder);
-    }
-
-    public static void registerPatternEncodingAccessSettings(IConfigManagerBuilder builder) {
-        builder.registerSetting(Settings.PATTERN_AUTO_FILL, YesNo.NO);
-        builder.registerSetting(Settings.TERMINAL_SHOW_PATTERN_PROVIDERS, ShowPatternProviders.VISIBLE);
     }
 
     @Override

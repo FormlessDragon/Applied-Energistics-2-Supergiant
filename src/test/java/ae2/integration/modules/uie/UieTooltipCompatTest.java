@@ -4,18 +4,21 @@ import ae2.api.stacks.AEFluidKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.storage.cells.IStackTooltipDataProvider;
 import ae2.items.storage.StorageCellTooltipComponent;
+import neofontrender.api.client.tooltip.NfrTooltipApi;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.fluids.FluidRegistry;
-import neofontrender.api.client.tooltip.NfrTooltipApi;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UieTooltipCompatTest {
     private static final String RESERVED = "\u00a70\u00a7r\u00a70\u00a7r\u00a0";

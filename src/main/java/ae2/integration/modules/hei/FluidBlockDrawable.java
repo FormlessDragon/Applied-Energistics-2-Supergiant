@@ -18,6 +18,7 @@ import net.minecraft.world.WorldType;
 import net.minecraft.world.biome.Biome;
 import net.minecraftforge.fluids.Fluid;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 
 final class FluidBlockDrawable {
@@ -84,42 +85,42 @@ final class FluidBlockDrawable {
     private record FluidBlockAccess(IBlockState fluidState) implements IBlockAccess {
         @Nullable
         @Override
-        public TileEntity getTileEntity(BlockPos pos) {
+        public TileEntity getTileEntity(@NotNull BlockPos pos) {
             return null;
         }
 
         @Override
-        public int getCombinedLight(BlockPos pos, int lightValue) {
+        public int getCombinedLight(@NotNull BlockPos pos, int lightValue) {
             return 0xF000F0;
         }
 
         @Override
-        public IBlockState getBlockState(BlockPos pos) {
+        public @NotNull IBlockState getBlockState(@NotNull BlockPos pos) {
             return BlockPos.ORIGIN.equals(pos) ? fluidState : Blocks.AIR.getDefaultState();
         }
 
         @Override
-        public boolean isAirBlock(BlockPos pos) {
+        public boolean isAirBlock(@NotNull BlockPos pos) {
             return !BlockPos.ORIGIN.equals(pos);
         }
 
         @Override
-        public Biome getBiome(BlockPos pos) {
+        public @NotNull Biome getBiome(@NotNull BlockPos pos) {
             return Biomes.PLAINS;
         }
 
         @Override
-        public int getStrongPower(BlockPos pos, EnumFacing direction) {
+        public int getStrongPower(@NotNull BlockPos pos, @NotNull EnumFacing direction) {
             return 0;
         }
 
         @Override
-        public WorldType getWorldType() {
+        public @NotNull WorldType getWorldType() {
             return WorldType.DEFAULT;
         }
 
         @Override
-        public boolean isSideSolid(BlockPos pos, EnumFacing side, boolean defaultValue) {
+        public boolean isSideSolid(@NotNull BlockPos pos, @NotNull EnumFacing side, boolean defaultValue) {
             return false;
         }
     }

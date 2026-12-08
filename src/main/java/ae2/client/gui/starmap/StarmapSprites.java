@@ -10,7 +10,9 @@ import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL11;
 
-/** Resource-pack artwork for the starmap. Coordinates are in the screen's virtual canvas. */
+/**
+ * Resource-pack artwork for the starmap. Coordinates are in the screen's virtual canvas.
+ */
 public final class StarmapSprites {
     private static final String DIRECTORY = "guis/starmap/";
     private static final Blitter SKY = Blitter.texture(DIRECTORY + "sky.png", 512, 512);

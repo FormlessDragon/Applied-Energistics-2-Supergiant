@@ -41,6 +41,8 @@ import net.minecraftforge.common.property.IExtendedBlockState;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
+
 import javax.annotation.ParametersAreNonnullByDefault;
 import javax.vecmath.Vector3f;
 import javax.vecmath.Vector4f;
@@ -79,7 +81,7 @@ public class AutoRotatingModel extends DelegateBakedModel implements IResourceMa
     }
 
     @Override
-    public List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
+    public @NotNull List<BakedQuad> getQuads(@Nullable IBlockState state, @Nullable EnumFacing side, long rand) {
         if (!(state instanceof IExtendedBlockState extState)) {
             return super.getQuads(state, side, rand);
         }

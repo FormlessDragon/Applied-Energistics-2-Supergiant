@@ -14,6 +14,7 @@ import net.minecraft.util.text.TextComponentString;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
@@ -92,7 +93,7 @@ public class TextComponentItemStack implements ICustomTextComponent {
     }
 
     @Override
-    public ITextComponent setStyle(Style style) {
+    public @NotNull ITextComponent setStyle(@NotNull Style style) {
         this.style = style == null ? new Style() : style;
         for (ITextComponent sibling : this.siblings) {
             sibling.getStyle().setParentStyle(this.style);
@@ -101,44 +102,44 @@ public class TextComponentItemStack implements ICustomTextComponent {
     }
 
     @Override
-    public Style getStyle() {
+    public @NotNull Style getStyle() {
         return this.style;
     }
 
     @Override
-    public ITextComponent appendText(String text) {
+    public @NotNull ITextComponent appendText(@NotNull String text) {
         return this.appendSibling(new TextComponentString(text));
     }
 
     @Override
-    public ITextComponent appendSibling(ITextComponent component) {
+    public @NotNull ITextComponent appendSibling(ITextComponent component) {
         component.getStyle().setParentStyle(this.style);
         this.siblings.add(component);
         return this;
     }
 
     @Override
-    public String getUnformattedComponentText() {
+    public @NotNull String getUnformattedComponentText() {
         return resolve().getUnformattedComponentText();
     }
 
     @Override
-    public String getUnformattedText() {
+    public @NotNull String getUnformattedText() {
         return resolve().getUnformattedText();
     }
 
     @Override
-    public String getFormattedText() {
+    public @NotNull String getFormattedText() {
         return resolve().getFormattedText();
     }
 
     @Override
-    public List<ITextComponent> getSiblings() {
+    public @NotNull List<ITextComponent> getSiblings() {
         return this.siblings;
     }
 
     @Override
-    public ITextComponent createCopy() {
+    public @NotNull ITextComponent createCopy() {
         return new TextComponentItemStack(this.itemStack, createDecorations());
     }
 

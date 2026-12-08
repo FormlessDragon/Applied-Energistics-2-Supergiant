@@ -22,10 +22,11 @@ import ae2.client.render.BlockEntityRenderHelper;
 import ae2.tile.crafting.TileCraftingMonitor;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
+import org.jetbrains.annotations.NotNull;
 
 public class CraftingMonitorTESR extends TileEntitySpecialRenderer<TileCraftingMonitor> {
     @Override
-    public void render(TileCraftingMonitor tile, double x, double y, double z, float partialTicks, int destroyStage,
+    public void render(@NotNull TileCraftingMonitor tile, double x, double y, double z, float partialTicks, int destroyStage,
                        float alpha) {
         if (tile == null) {
             return;

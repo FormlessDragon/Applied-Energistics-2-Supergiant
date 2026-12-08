@@ -44,6 +44,11 @@ final class DefaultTerminalSettingsPages {
         return pages;
     }
 
+    @FunctionalInterface
+    private interface Visibility {
+        boolean isVisible(TerminalSettingsPageHostContext context);
+    }
+
     private record BuiltinPageProvider(ResourceLocation id, Icon icon, ITextComponent title,
                                        Visibility visibility) implements TerminalSettingsPageProvider {
         @Override
@@ -63,10 +68,5 @@ final class DefaultTerminalSettingsPages {
         public TerminalSettingsPage create(TerminalSettingsPageContext context) {
             return EMPTY_PAGE;
         }
-    }
-
-    @FunctionalInterface
-    private interface Visibility {
-        boolean isVisible(TerminalSettingsPageHostContext context);
     }
 }

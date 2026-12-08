@@ -9,10 +9,11 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 public class CableBusColor implements IBlockColor {
     @Override
-    public int colorMultiplier(IBlockState state, @Nullable IBlockAccess world, @Nullable BlockPos pos, int tintIndex) {
+    public int colorMultiplier(@NotNull IBlockState state, @Nullable IBlockAccess world, @Nullable BlockPos pos, int tintIndex) {
         AEColor color = AEColor.TRANSPARENT;
         if (world != null && pos != null) {
             TileEntity tile = world.getTileEntity(pos);

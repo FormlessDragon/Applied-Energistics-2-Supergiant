@@ -29,12 +29,12 @@ public class ContainerPEATerm extends ContainerPatternEncodingTerm implements IP
 
     private final IPEATermContainerHost host;
     private final IConfigManager clientConfigManager = IConfigManager.builder(() -> {
-        })
-        .registerSetting(Settings.PATTERN_AUTO_FILL, YesNo.NO)
-        .registerSetting(
-            Settings.TERMINAL_SHOW_PATTERN_PROVIDERS,
-            ShowPatternProviders.VISIBLE)
-        .build();
+                                                                     })
+                                                                     .registerSetting(Settings.PATTERN_AUTO_FILL, YesNo.NO)
+                                                                     .registerSetting(
+                                                                         Settings.TERMINAL_SHOW_PATTERN_PROVIDERS,
+                                                                         ShowPatternProviders.VISIBLE)
+                                                                     .build();
     private final PatternAccessSession<ContainerPEATerm> patternAccessSession;
     @GuiSync(91)
     public ShowPatternProviders showPatternProviders = ShowPatternProviders.VISIBLE;

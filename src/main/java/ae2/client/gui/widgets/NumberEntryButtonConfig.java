@@ -210,10 +210,10 @@ public final class NumberEntryButtonConfig {
             shiftAddSteps = copy(shiftAddSteps);
             ctrlMultiplyFactors = copy(ctrlMultiplyFactors);
             altMultiplyFactors = copy(altMultiplyFactors);
-            defaultOperationMode = Objects.requireNonNull(defaultOperationMode, "defaultOperationMode");
-            shiftOperationMode = Objects.requireNonNull(shiftOperationMode, "shiftOperationMode");
-            ctrlOperationMode = Objects.requireNonNull(ctrlOperationMode, "ctrlOperationMode");
-            altOperationMode = Objects.requireNonNull(altOperationMode, "altOperationMode");
+            Objects.requireNonNull(defaultOperationMode, "defaultOperationMode");
+            Objects.requireNonNull(shiftOperationMode, "shiftOperationMode");
+            Objects.requireNonNull(ctrlOperationMode, "ctrlOperationMode");
+            Objects.requireNonNull(altOperationMode, "altOperationMode");
         }
     }
 }

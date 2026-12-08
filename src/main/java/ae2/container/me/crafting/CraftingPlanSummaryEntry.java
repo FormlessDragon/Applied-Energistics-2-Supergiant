@@ -28,7 +28,7 @@ import java.util.Objects;
 public record CraftingPlanSummaryEntry(AEKey what, long missingAmount, long storedAmount,
                                        long craftAmount, long requestCount, long intermediateCraftAmount,
                                        long inventoryAmount, boolean finalOutput, boolean batchTarget)
-        implements Comparable<CraftingPlanSummaryEntry> {
+    implements Comparable<CraftingPlanSummaryEntry> {
     private static final Comparator<CraftingPlanSummaryEntry> COMPARATOR = Comparator
         .comparing(CraftingPlanSummaryEntry::missingAmount)
         .thenComparing(CraftingPlanSummaryEntry::craftAmount)

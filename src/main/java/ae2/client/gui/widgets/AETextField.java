@@ -70,11 +70,6 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
     private char repeatingChar;
     private long repeatStartMillis;
     private long lastRepeatMillis;
-
-    public void setKeyFilter(@Nullable KeyFilter keyFilter) {
-        this.keyFilter = keyFilter;
-    }
-
     /**
      * Displayed with a muted text color when the text box is unfocused and has no content.
      */
@@ -100,6 +95,10 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
         this.setEnableBackgroundDrawing(false);
         this.setTextColor(style.getColor(PaletteColor.TEXTFIELD_TEXT).toARGB());
         this.setDisabledTextColour(style.getColor(PaletteColor.TEXTFIELD_TEXT).toARGB());
+    }
+
+    public void setKeyFilter(@Nullable KeyFilter keyFilter) {
+        this.keyFilter = keyFilter;
     }
 
     public int getX() {
@@ -188,6 +187,14 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
     @Nullable
     public String getPlaceholder() {
         return this.placeholder;
+    }
+
+    public void setPlaceholder(@Nullable ITextComponent placeholder) {
+        this.placeholder = placeholder == null ? null : placeholder.getFormattedText();
+    }
+
+    public void setPlaceholder(@Nullable String placeholder) {
+        this.placeholder = placeholder;
     }
 
     public void selectAll() {
@@ -344,17 +351,6 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
         }
     }
 
-    @FunctionalInterface
-    public interface KeyFilter extends BiPredicate<Character, Integer> {
-
-        @Override
-        default boolean test(Character character, Integer integer) {
-            return test(character.charValue(), integer.intValue());
-        }
-
-        boolean test(char character, int integer);
-    }
-
     @Override
     public Rectangle getTooltipArea() {
         int left = this.x - PADDING;
@@ -383,17 +379,29 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
         return this.tooltipMessage;
     }
 
+    public void setTooltipMessage(List<ITextComponent> tooltipMessage) {
+        this.tooltipMessage = Objects.requireNonNull(tooltipMessage);
+    }
+
     public void setTerminalSearchTooltip(GuiText heading) {
         setTooltipMessage(List.of(heading.text(), GuiText.SearchTooltipModId.text(), GuiText.SearchTooltipTag.text(),
             GuiText.SearchTooltipToolTips.text(), GuiText.SearchTooltipItemId.text()));
     }
 
-    public void setTooltipMessage(List<ITextComponent> tooltipMessage) {
-        this.tooltipMessage = Objects.requireNonNull(tooltipMessage);
-    }
-
     public boolean isEnabled() {
         return this.enabled;
+    }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        this.enabled = enabled;
+        if (!enabled) {
+            this.clearKeyRepeat();
+            if (this.searchHistory != null) {
+                this.searchHistory.onDisabled();
+            }
+        }
     }
 
     Rectangle getVisualBounds() {
@@ -404,14 +412,6 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
             top,
             this.width + 2 * PADDING + this.fontPad,
             this.height + 2 * PADDING);
-    }
-
-    public void setPlaceholder(@Nullable ITextComponent placeholder) {
-        this.placeholder = placeholder == null ? null : placeholder.getFormattedText();
-    }
-
-    public void setPlaceholder(@Nullable String placeholder) {
-        this.placeholder = placeholder;
     }
 
     @Override
@@ -444,18 +444,6 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
             this.clearKeyRepeat();
             if (this.searchHistory != null) {
                 this.searchHistory.onHidden();
-            }
-        }
-    }
-
-    @Override
-    public void setEnabled(boolean enabled) {
-        super.setEnabled(enabled);
-        this.enabled = enabled;
-        if (!enabled) {
-            this.clearKeyRepeat();
-            if (this.searchHistory != null) {
-                this.searchHistory.onDisabled();
             }
         }
     }
@@ -504,5 +492,16 @@ public class AETextField extends GuiTextField implements IResizableWidget, ITool
         this.repeatingChar = 0;
         this.repeatStartMillis = 0;
         this.lastRepeatMillis = 0;
+    }
+
+    @FunctionalInterface
+    public interface KeyFilter extends BiPredicate<Character, Integer> {
+
+        @Override
+        default boolean test(Character character, Integer integer) {
+            return test(character.charValue(), integer.intValue());
+        }
+
+        boolean test(char character, int integer);
     }
 }

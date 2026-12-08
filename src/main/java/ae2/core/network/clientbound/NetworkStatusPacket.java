@@ -3,12 +3,12 @@ package ae2.core.network.clientbound;
 import ae2.container.implementations.ContainerNetworkStatus;
 import ae2.container.networking.NetworkStatus;
 import ae2.core.network.ClientboundPacket;
+
 import io.netty.buffer.ByteBuf;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
-
 
 public class NetworkStatusPacket extends ClientboundPacket {
     private int windowId = -1;
@@ -93,9 +93,9 @@ public class NetworkStatusPacket extends ClientboundPacket {
     @Override
     @SideOnly(Side.CLIENT)
     public void handleClient(Minecraft minecraft) {
-        if (minecraft.player != null && minecraft.player.openContainer instanceof ContainerNetworkStatus container
-            && container.acceptStatusPage(this.windowId, this.sourceGeneration, this.snapshotRevision,
-            this.pageIndex, this.pageCount, this.oversize, this.status, this.canExportGrid)) {
+        if (minecraft.player != null && minecraft.player.openContainer instanceof ContainerNetworkStatus container) {
+            container.acceptStatusPage(this.windowId, this.sourceGeneration, this.snapshotRevision,
+                this.pageIndex, this.pageCount, this.oversize, this.status, this.canExportGrid);
         }
     }
 }

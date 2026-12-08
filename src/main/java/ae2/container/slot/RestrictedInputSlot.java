@@ -22,6 +22,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntityFurnace;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.oredict.OreDictionary;
+import org.jetbrains.annotations.NotNull;
 
 public class RestrictedInputSlot extends AppEngSlot {
     private final PlacableItemType type;
@@ -83,7 +84,7 @@ public class RestrictedInputSlot extends AppEngSlot {
     }
 
     @Override
-    public boolean isItemValid(ItemStack stack) {
+    public boolean isItemValid(@NotNull ItemStack stack) {
         if (getContainer() != null && !getContainer().isValidForSlot(this, stack)) {
             return false;
         }
@@ -138,7 +139,7 @@ public class RestrictedInputSlot extends AppEngSlot {
     }
 
     @Override
-    public boolean canTakeStack(EntityPlayer player) {
+    public boolean canTakeStack(@NotNull EntityPlayer player) {
         return this.allowEdit && super.canTakeStack(player);
     }
 

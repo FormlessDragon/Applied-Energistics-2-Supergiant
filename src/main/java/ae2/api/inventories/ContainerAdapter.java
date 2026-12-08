@@ -28,6 +28,7 @@ import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
+import org.jetbrains.annotations.NotNull;
 
 /**
  * Adapts an {@link InternalInventory} to the {@link IInventory} interface in a read-only fashion.
@@ -50,22 +51,22 @@ class ContainerAdapter implements IInventory {
     }
 
     @Override
-    public ItemStack getStackInSlot(int slotIndex) {
+    public @NotNull ItemStack getStackInSlot(int slotIndex) {
         return inventory.getStackInSlot(slotIndex);
     }
 
     @Override
-    public ItemStack decrStackSize(int slotIndex, int count) {
+    public @NotNull ItemStack decrStackSize(int slotIndex, int count) {
         return this.inventory.extractItem(slotIndex, count, false);
     }
 
     @Override
-    public ItemStack removeStackFromSlot(int slotIndex) {
+    public @NotNull ItemStack removeStackFromSlot(int slotIndex) {
         return this.inventory.extractItem(slotIndex, this.inventory.getStackInSlot(slotIndex).getCount(), false);
     }
 
     @Override
-    public void setInventorySlotContents(int slotIndex, ItemStack stack) {
+    public void setInventorySlotContents(int slotIndex, @NotNull ItemStack stack) {
         inventory.setItemDirect(slotIndex, stack);
     }
 
@@ -86,20 +87,20 @@ class ContainerAdapter implements IInventory {
     }
 
     @Override
-    public boolean isUsableByPlayer(EntityPlayer player) {
+    public boolean isUsableByPlayer(@NotNull EntityPlayer player) {
         return true;
     }
 
     @Override
-    public void openInventory(EntityPlayer player) {
+    public void openInventory(@NotNull EntityPlayer player) {
     }
 
     @Override
-    public void closeInventory(EntityPlayer player) {
+    public void closeInventory(@NotNull EntityPlayer player) {
     }
 
     @Override
-    public boolean isItemValidForSlot(int slotIndex, ItemStack stack) {
+    public boolean isItemValidForSlot(int slotIndex, @NotNull ItemStack stack) {
         return inventory.isItemValid(slotIndex, stack);
     }
 
@@ -125,7 +126,7 @@ class ContainerAdapter implements IInventory {
     }
 
     @Override
-    public String getName() {
+    public @NotNull String getName() {
         return "internal_inventory";
     }
 
@@ -135,7 +136,7 @@ class ContainerAdapter implements IInventory {
     }
 
     @Override
-    public ITextComponent getDisplayName() {
+    public @NotNull ITextComponent getDisplayName() {
         return new TextComponentString(getName());
     }
 }

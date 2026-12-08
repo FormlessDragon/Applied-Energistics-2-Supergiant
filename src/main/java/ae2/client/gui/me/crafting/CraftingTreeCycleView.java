@@ -1,12 +1,12 @@
 package ae2.client.gui.me.crafting;
 
-import ae2.util.CollectionLoops;
 
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.integration.data.LiteCraftTreeNode;
 import ae2.integration.data.LiteCraftTreeProc;
+
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
@@ -14,8 +14,8 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -30,56 +30,6 @@ public final class CraftingTreeCycleView {
     private static final int MAX_SEARCHED = 4096;
 
     private CraftingTreeCycleView() {
-    }
-
-    /**
-     * Cycles entered through one material node, including every producer used for that material.
-     */
-    public record Region(LiteCraftTreeNode entry, Set<Integer> cycles, List<LiteCraftTreeProc> procs, Set<LiteCraftTreeNode> inner,
-                  List<LiteCraftTreeNode> outside, int feedbacks) {
-        public int crafts() {
-            return procs.size();
-        }
-
-        public boolean missing() {
-            for (var node : inner) {
-                if (node.missing() > 0) return true;
-            }
-            return false;
-        }
-    }
-
-    /**
-     * The tree with each cycle contracted.
-     *
-     * @param cycles  per node standing for a cycle, that cycle
-     * @param entries per node a cycle is entered by in the tree as received, that cycle
-     */
-    public record Contracted(LiteCraftTreeNode root, Map<LiteCraftTreeNode, Region> cycles,
-                      Map<LiteCraftTreeNode, Region> entries) {
-    }
-
-    /**
-     * @param feedback per input fed back, the craft above making it
-     * @param folds    per node the round is folded into, the node of the tree it stands for and the crafts below it
-     * @param nested   per input of the ring entering a cycle of its own, that cycle
-     * @param foldedSources producers hidden inside a fold, anchored to the node representing that fold
-     */
-    public record Ring(Region region, LiteCraftTreeNode root, Map<LiteCraftTreeNode, LiteCraftTreeProc> feedback,
-                Map<LiteCraftTreeNode, Fold> folds, Map<LiteCraftTreeNode, Region> nested,
-                Map<LiteCraftTreeNode, InputAmounts> amounts,
-                Map<LiteCraftTreeProc, LiteCraftTreeNode> foldedSources) {
-    }
-
-    /** Contributions to a displayed input; missing stock is carried by the node itself. */
-    public record InputAmounts(long stored, long crafted, long returned) {
-        private InputAmounts add(AEKey key, InputAmounts other) {
-            return new InputAmounts(KeyAmounts.add(key, stored, other.stored),
-                KeyAmounts.add(key, crafted, other.crafted), KeyAmounts.add(key, returned, other.returned));
-        }
-    }
-
-    public record Fold(LiteCraftTreeNode node, int crafts) {
     }
 
     public static Contracted contract(LiteCraftTreeNode root) {
@@ -152,8 +102,8 @@ public final class CraftingTreeCycleView {
     }
 
     private static LiteCraftTreeNode contractNode(LiteCraftTreeNode node, @Nullable LiteCraftTreeProc parent,
-                                                 Map<LiteCraftTreeNode, List<Region>> byEntry,
-                                                 Map<LiteCraftTreeNode, Region> cycles) {
+                                                  Map<LiteCraftTreeNode, List<Region>> byEntry,
+                                                  Map<LiteCraftTreeNode, Region> cycles) {
         var regions = byEntry.get(node);
         var procs = new ObjectArrayList<LiteCraftTreeProc>(node.inputs().size());
         var copy = new LiteCraftTreeNode(parent, node.output(), procs, node.missing(), node.feedback());
@@ -253,6 +203,59 @@ public final class CraftingTreeCycleView {
         return found;
     }
 
+    /**
+     * Cycles entered through one material node, including every producer used for that material.
+     */
+    public record Region(LiteCraftTreeNode entry, Set<Integer> cycles, List<LiteCraftTreeProc> procs,
+                         Set<LiteCraftTreeNode> inner,
+                         List<LiteCraftTreeNode> outside, int feedbacks) {
+        public int crafts() {
+            return procs.size();
+        }
+
+        public boolean missing() {
+            for (var node : inner) {
+                if (node.missing() > 0) return true;
+            }
+            return false;
+        }
+    }
+
+    /**
+     * The tree with each cycle contracted.
+     *
+     * @param cycles  per node standing for a cycle, that cycle
+     * @param entries per node a cycle is entered by in the tree as received, that cycle
+     */
+    public record Contracted(LiteCraftTreeNode root, Map<LiteCraftTreeNode, Region> cycles,
+                             Map<LiteCraftTreeNode, Region> entries) {
+    }
+
+    /**
+     * @param feedback      per input fed back, the craft above making it
+     * @param folds         per node the round is folded into, the node of the tree it stands for and the crafts below it
+     * @param nested        per input of the ring entering a cycle of its own, that cycle
+     * @param foldedSources producers hidden inside a fold, anchored to the node representing that fold
+     */
+    public record Ring(Region region, LiteCraftTreeNode root, Map<LiteCraftTreeNode, LiteCraftTreeProc> feedback,
+                       Map<LiteCraftTreeNode, Fold> folds, Map<LiteCraftTreeNode, Region> nested,
+                       Map<LiteCraftTreeNode, InputAmounts> amounts,
+                       Map<LiteCraftTreeProc, LiteCraftTreeNode> foldedSources) {
+    }
+
+    /**
+     * Contributions to a displayed input; missing stock is carried by the node itself.
+     */
+    public record InputAmounts(long stored, long crafted, long returned) {
+        private InputAmounts add(AEKey key, InputAmounts other) {
+            return new InputAmounts(KeyAmounts.add(key, stored, other.stored),
+                KeyAmounts.add(key, crafted, other.crafted), KeyAmounts.add(key, returned, other.returned));
+        }
+    }
+
+    public record Fold(LiteCraftTreeNode node, int crafts) {
+    }
+
     private static final class RingBuilder {
         private final Region region;
         private final Set<LiteCraftTreeNode> round;
@@ -276,6 +279,11 @@ public final class CraftingTreeCycleView {
             this.entries = entries;
         }
 
+        private static <T> void move(Map<LiteCraftTreeNode, T> map, LiteCraftTreeNode from, LiteCraftTreeNode to) {
+            var value = map.remove(from);
+            if (value != null) map.put(to, value);
+        }
+
         private LiteCraftTreeProc copy(LiteCraftTreeProc proc) {
             var inputs = new ObjectArrayList<LiteCraftTreeNode>(proc.inputs().size());
             var copy = new LiteCraftTreeProc(inputs, proc.machines(), proc.machineLocations(), null, proc.cycle(), proc.sourceId());
@@ -297,27 +305,40 @@ public final class CraftingTreeCycleView {
         // each material taken by a recipe, while retaining its production branch, return route and seed amount.
         private void mergeInputs(List<LiteCraftTreeNode> inputs, LiteCraftTreeProc parent) {
             var grouped = new LinkedHashMap<AEKey, List<LiteCraftTreeNode>>();
-            for (var input : inputs) grouped.computeIfAbsent(input.output().what(), ignored -> new ObjectArrayList<>()).add(input);
+            for (var input : inputs)
+                grouped.computeIfAbsent(input.output().what(), ignored -> new ObjectArrayList<>()).add(input);
             inputs.clear();
             for (var group : grouped.values()) {
                 var first = group.getFirst();
-                var structural = CollectionLoops.filter(group, n -> !isStock(n));
+                LiteCraftTreeNode structural = null;
+                boolean multipleStructures = false;
+                for (var node : group) {
+                    if (!isStock(node)) {
+                        if (structural != null) {
+                            multipleStructures = true;
+                            break;
+                        }
+                        structural = node;
+                    }
+                }
                 // Distinct production/return routes must retain their own identity.
-                if (group.size() == 1 || structural.size() > 1) {
+                if (group.size() == 1 || multipleStructures) {
                     inputs.addAll(group);
                     continue;
                 }
-                var source = structural.isEmpty() ? first : structural.getFirst();
+                var source = structural == null ? first : structural;
                 var key = first.output().what();
                 long total = 0, missing = 0;
+                boolean isMissing = false;
                 var contributions = new InputAmounts(0, 0, 0);
                 for (var node : group) {
                     total = KeyAmounts.add(key, total, node.output().amount());
                     missing = KeyAmounts.add(key, missing, node.missing());
+                    isMissing |= LiteCraftTreeNode.isMissing(node);
                     contributions = contributions.add(key, this.amounts.remove(node));
                 }
                 var merged = new LiteCraftTreeNode(parent, new GenericStack(key, total), source.inputs(), missing, source.feedback());
-                if (CollectionLoops.anyMatch(group, LiteCraftTreeNode::isMissing)) merged.markMissing();
+                if (isMissing) merged.markMissing();
                 move(this.feedback, source, merged);
                 move(this.sharedSources, source, merged);
                 if (this.folds.containsKey(source)) {
@@ -333,11 +354,6 @@ public final class CraftingTreeCycleView {
         private boolean isStock(LiteCraftTreeNode node) {
             var contributions = this.amounts.get(node);
             return contributions.crafted() == 0 && contributions.returned() == 0;
-        }
-
-        private static <T> void move(Map<LiteCraftTreeNode, T> map, LiteCraftTreeNode from, LiteCraftTreeNode to) {
-            var value = map.remove(from);
-            if (value != null) map.put(to, value);
         }
 
         private void linkSharedSources() {

@@ -477,6 +477,35 @@ public final class TickHandler {
         }
     }
 
+    private void readyBlockEntities(World world) {
+        long[] workSet = this.blockEntities.getQueuedChunks(world);
+        for (long packedChunkPos : workSet) {
+            BlockPos checkPos = new BlockPos((ChunkPosUtils.getX(packedChunkPos) << 4), 0, (ChunkPosUtils.getZ(packedChunkPos) << 4));
+            if (Platform.areBlockEntitiesTicking(world, checkPos)) {
+                var chunkQueue = this.blockEntities.removeChunk(world, packedChunkPos);
+                if (chunkQueue == null) {
+                    AELog.warn("Chunk %s was unloaded while we were readying block entities",
+                        new ChunkPos(ChunkPosUtils.getX(packedChunkPos), ChunkPosUtils.getZ(packedChunkPos)));
+                    continue;
+                }
+
+                for (var info : chunkQueue) {
+                    if (!info.blockEntity().isInvalid()) {
+                        try {
+                            info.callInit();
+                        } catch (Throwable t) {
+                            CrashReport crashReport = CrashReport.makeCrashReport(t, "Readying AE2 tile entity");
+                            var category = crashReport.makeCategory("Tile entity being readied");
+                            world.addWorldInfoToCrashReport(crashReport);
+                            info.blockEntity().addInfoToCrashReport(category);
+                            throw new ReportedException(crashReport);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     static final class CraftingJobRegistry<T> {
         private final Multimap<World, T> jobs = LinkedListMultimap.create();
         private final Set<World> closedWorlds = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -525,35 +554,6 @@ public final class TickHandler {
             this.jobs.clear();
             this.closedWorlds.clear();
             return jobs;
-        }
-    }
-
-    private void readyBlockEntities(World world) {
-        long[] workSet = this.blockEntities.getQueuedChunks(world);
-        for (long packedChunkPos : workSet) {
-            BlockPos checkPos = new BlockPos((ChunkPosUtils.getX(packedChunkPos) << 4), 0, (ChunkPosUtils.getZ(packedChunkPos) << 4));
-            if (Platform.areBlockEntitiesTicking(world, checkPos)) {
-                var chunkQueue = this.blockEntities.removeChunk(world, packedChunkPos);
-                if (chunkQueue == null) {
-                    AELog.warn("Chunk %s was unloaded while we were readying block entities",
-                        new ChunkPos(ChunkPosUtils.getX(packedChunkPos), ChunkPosUtils.getZ(packedChunkPos)));
-                    continue;
-                }
-
-                for (var info : chunkQueue) {
-                    if (!info.blockEntity().isInvalid()) {
-                        try {
-                            info.callInit();
-                        } catch (Throwable t) {
-                            CrashReport crashReport = CrashReport.makeCrashReport(t, "Readying AE2 tile entity");
-                            var category = crashReport.makeCategory("Tile entity being readied");
-                            world.addWorldInfoToCrashReport(crashReport);
-                            info.blockEntity().addInfoToCrashReport(category);
-                            throw new ReportedException(crashReport);
-                        }
-                    }
-                }
-            }
         }
     }
 }

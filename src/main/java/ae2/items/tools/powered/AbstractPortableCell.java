@@ -31,6 +31,7 @@ import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.common.Optional;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 @Optional.Interface(iface = "baubles.api.IBauble", modid = "baubles")
 public abstract class AbstractPortableCell extends PoweredContainerItem implements ICellWorkbenchItem, IGuiItem, IBauble {
@@ -94,8 +95,8 @@ public abstract class AbstractPortableCell extends PoweredContainerItem implemen
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos,
-                                           EnumFacing side, float hitX, float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(EntityPlayer player, @NotNull World world, @NotNull BlockPos pos,
+                                                    @NotNull EnumFacing side, float hitX, float hitY, float hitZ, @NotNull EnumHand hand) {
         ItemStack stack = player.getHeldItem(hand);
         return player.isSneaking() && this.disassembleDrive(stack, world, player)
             ? EnumActionResult.SUCCESS
@@ -103,7 +104,7 @@ public abstract class AbstractPortableCell extends PoweredContainerItem implemen
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World level, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World level, @NotNull EntityPlayer player, @NotNull EnumHand hand) {
         if (!InteractionUtil.isInAlternateUseMode(player)
             || !disassembleDrive(player.getHeldItem(hand), level, player)) {
             if (!level.isRemote) {

@@ -1,9 +1,8 @@
 package ae2.crafting;
 
-import ae2.util.IterationTestData;
-
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.core.AEConfig;
+import ae2.util.IterationTestData;
 import com.sun.management.ThreadMXBean;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Timeout;

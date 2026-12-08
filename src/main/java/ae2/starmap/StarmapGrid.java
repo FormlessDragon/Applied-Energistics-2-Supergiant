@@ -53,66 +53,26 @@ import java.util.RandomAccess;
 import java.util.function.ToIntFunction;
 
 public final class StarmapGrid implements IGridService, IGridServiceProvider {
-    public interface EditListener {
-        void patternEdited(@Nullable TilePatternStarmapDispatcher draftOwner, AEItemKey from, AEItemKey to);
-    }
-
     private final ReferenceOpenHashSet<EditListener> editListeners = new ReferenceOpenHashSet<>();
     private final IGrid grid;
     private final Reference2IntOpenHashMap<PatternContainer> attachedOwners = new Reference2IntOpenHashMap<>();
     private final ReferenceOpenHashSet<TilePatternStarmapDispatcher> devices = new ReferenceOpenHashSet<>();
     private final Reference2LongOpenHashMap<TilePatternStarmapDispatcher> reconciled = new Reference2LongOpenHashMap<>();
     private final Reference2ObjectOpenHashMap<PatternContainer, ProviderSlots> sourceInventories = new Reference2ObjectOpenHashMap<>();
-    private long version = Long.MIN_VALUE;
     private final ObjectLinkedOpenHashSet<AEKey> pendingOutputs = new ObjectLinkedOpenHashSet<>();
     private final Object2ObjectOpenHashMap<AEKey, Reference2ObjectOpenHashMap<IPatternDetails, Entry>> outputs = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEItemKey, ObjectArrayList<IPatternDetails>> byDefinition = new Object2ObjectOpenHashMap<>();
     private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> published = new Int2ObjectLinkedOpenHashMap<>();
-    private List<NBTTagCompound> rows;
-    private List<NBTTagList> pages;
     private final Reference2IntOpenHashMap<NBTTagCompound> wireSizes = new Reference2IntOpenHashMap<>();
     private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> pendingChanges = new Int2ObjectLinkedOpenHashMap<>();
     private final Long2ObjectLinkedOpenHashMap<List<NBTTagCompound>> history =
         new Long2ObjectLinkedOpenHashMap<>();
-    private int historyRows;
     private final Int2LongOpenHashMap blockVersions = new Int2LongOpenHashMap();
+    private long version = Long.MIN_VALUE;
+    private List<NBTTagCompound> rows;
+    private List<NBTTagList> pages;
+    private int historyRows;
     private int[] manifest;
-
-    public int[] manifest() {
-        if (manifest == null) {
-            manifest = new int[blockVersions.size() * 3];
-            int i = 0;
-            for (var it = blockVersions.int2LongEntrySet().fastIterator(); it.hasNext();) {
-                var entry = it.next();
-                long version = entry.getLongValue();
-                manifest[i++] = entry.getIntKey();
-                manifest[i++] = (int) (version >>> 32);
-                manifest[i++] = (int) version;
-            }
-        }
-        return manifest;
-    }
-
-    public int[] changedBlocks(int[] client) {
-        var blocks = new IntOpenHashSet(blockVersions.keySet());
-        for (int i = 0; i + 2 < client.length; i += 3) {
-            int block = client[i];
-            if (block < 0 || block > (Integer.MAX_VALUE >>> 7)) continue;
-            long version = ((long) client[i + 1] << 32) | Integer.toUnsignedLong(client[i + 2]);
-            if (blockVersions.containsKey(block) && blockVersions.get(block) == version) blocks.remove(block);
-            else blocks.add(block);
-        }
-        return blocks.toIntArray();
-    }
-
-    public void collectBlocks(int[] blocks, List<NBTTagCompound> result) {
-        for (int block : blocks) {
-            for (int slot = 0; slot < 128; slot++) {
-                var row = published.get((block << 7) | slot);
-                if (row != null) result.add(row);
-            }
-        }
-    }
     private long deltaBase = Long.MIN_VALUE, publishedVersion = Long.MIN_VALUE;
     private long publishedCrafting = Long.MIN_VALUE, namesRevision;
     private Object2ObjectOpenHashMap<AEItemKey, ObjectArrayList<IPatternDetails>> previousDefinitions;
@@ -124,21 +84,9 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     private int patternIndex;
     private Iterator<IPatternDetails> sequentialPatterns;
     private Reference2ObjectOpenHashMap<IPatternDetails, Entry> oldEntries, newEntries;
-
-    private record Entry(AEItemKey definition, int id) {}
     private long draftCheck = Long.MIN_VALUE;
-
     public StarmapGrid(IGrid grid) {
         this.grid = grid;
-    }
-
-    public void addEditListener(EditListener listener) { editListeners.add(listener); }
-    public void removeEditListener(EditListener listener) { editListeners.remove(listener); }
-
-    public void patternEdited(@Nullable TilePatternStarmapDispatcher draftOwner, AEItemKey from, AEItemKey to) {
-        if (!from.equals(to)) {
-            for (var listener : editListeners) listener.patternEdited(draftOwner, from, to);
-        }
     }
 
     public static NBTTagCompound row(IPatternDetails pattern, boolean draft) {
@@ -186,6 +134,124 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
             target instanceof AEBasePart part ? part.getTileEntity() : null;
         return tile == null ? name : name + " [" + tile.getPos().getX() + ", " + tile.getPos().getY() + ", "
             + tile.getPos().getZ() + "]";
+    }
+
+    public static NBTTagCompound removal(int id) {
+        var tag = new NBTTagCompound();
+        tag.setInteger("id", id);
+        return tag;
+    }
+
+    public static int countRows(List<NBTTagList> pages) {
+        int count = 0;
+        var iterator = pages instanceof RandomAccess ? null : pages.iterator();
+        for (int i = 0, length = pages.size(); i < length; i++) {
+            var page = iterator == null ? pages.get(i) : iterator.next();
+            count += page.tagCount();
+        }
+        return count;
+    }
+
+    /**
+     * Bound normal delivery per tick while keeping large individual definitions intact for packet fragmentation.
+     */
+    public static List<NBTTagList> batch(List<NBTTagCompound> rows) {
+        return batch(rows, StarmapGrid::wireSize);
+    }
+
+    private static List<NBTTagList> batch(List<NBTTagCompound> rows, ToIntFunction<NBTTagCompound> sizeOf) {
+        var pages = new ObjectArrayList<NBTTagList>();
+        var page = new NBTTagList();
+        int size = 0;
+        var iterator = rows instanceof RandomAccess ? null : rows.iterator();
+        for (int i = 0, length = rows.size(); i < length; i++) {
+            var row = iterator == null ? rows.get(i) : iterator.next();
+            int bytes = sizeOf.applyAsInt(row);
+            if (bytes <= 0) continue;
+            if (size > 0 && size + (long) bytes > 49152) {
+                pages.add(page);
+                page = new NBTTagList();
+                size = 0;
+            }
+            page.appendTag(row);
+            size += bytes;
+        }
+        if (size > 0) pages.add(page);
+        return pages;
+    }
+
+    private static int wireSize(NBTTagCompound row) {
+        var counter = new DataOutputStream(OutputStream.nullOutputStream());
+        try {
+            var summary = row;
+            if (row.hasUniqueId("ref")) {
+                summary = new NBTTagCompound();
+                for (var key : row.getKeySet()) if (!key.equals("definition")) summary.setTag(key, row.getTag(key));
+            }
+            CompressedStreamTools.write(summary, counter);
+            if (counter.size() > 49152 && row.hasUniqueId("ref")) {
+                var singleton = new NBTTagList();
+                singleton.appendTag(row);
+                var page = new NBTTagCompound();
+                StarmapWire.writePage(page, singleton);
+                counter = new DataOutputStream(OutputStream.nullOutputStream());
+                CompressedStreamTools.write(page, counter);
+            }
+            return counter.size() <= 8 * 1024 * 1024 - 4096 ? counter.size() : 0;
+        } catch (IOException | RuntimeException e) {
+            AELog.debug("Cannot serialize starmap pattern: %s", e.toString());
+            return 0;
+        }
+    }
+
+    public int[] manifest() {
+        if (manifest == null) {
+            manifest = new int[blockVersions.size() * 3];
+            int i = 0;
+            for (var it = blockVersions.int2LongEntrySet().fastIterator(); it.hasNext(); ) {
+                var entry = it.next();
+                long version = entry.getLongValue();
+                manifest[i++] = entry.getIntKey();
+                manifest[i++] = (int) (version >>> 32);
+                manifest[i++] = (int) version;
+            }
+        }
+        return manifest;
+    }
+
+    public int[] changedBlocks(int[] client) {
+        var blocks = new IntOpenHashSet(blockVersions.keySet());
+        for (int i = 0; i + 2 < client.length; i += 3) {
+            int block = client[i];
+            if (block < 0 || block > (Integer.MAX_VALUE >>> 7)) continue;
+            long version = ((long) client[i + 1] << 32) | Integer.toUnsignedLong(client[i + 2]);
+            if (blockVersions.containsKey(block) && blockVersions.get(block) == version) blocks.remove(block);
+            else blocks.add(block);
+        }
+        return blocks.toIntArray();
+    }
+
+    public void collectBlocks(int[] blocks, List<NBTTagCompound> result) {
+        for (int block : blocks) {
+            for (int slot = 0; slot < 128; slot++) {
+                var row = published.get((block << 7) | slot);
+                if (row != null) result.add(row);
+            }
+        }
+    }
+
+    public void addEditListener(EditListener listener) {
+        editListeners.add(listener);
+    }
+
+    public void removeEditListener(EditListener listener) {
+        editListeners.remove(listener);
+    }
+
+    public void patternEdited(@Nullable TilePatternStarmapDispatcher draftOwner, AEItemKey from, AEItemKey to) {
+        if (!from.equals(to)) {
+            for (var listener : editListeners) listener.patternEdited(draftOwner, from, to);
+        }
     }
 
     @Override
@@ -249,7 +315,9 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         version = current;
     }
 
-    /** All menus on this grid share the same encoding budget each server tick. */
+    /**
+     * All menus on this grid share the same encoding budget each server tick.
+     */
     public boolean prepare(long tick) {
         collectChanges();
         if (lastWorkTick != tick && (buildingOutput != null || !pendingOutputs.isEmpty())) {
@@ -261,8 +329,13 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         return true;
     }
 
-    public long revision() { return publishedVersion; }
-    public long namesRevision() { return namesRevision; }
+    public long revision() {
+        return publishedVersion;
+    }
+
+    public long namesRevision() {
+        return namesRevision;
+    }
 
     public void providerRenamed(ICraftingProvider provider) {
         ListIteration.forEach(provider.getAvailablePatterns(), pattern -> pendingOutputs.add(pattern.getPrimaryOutput().what()));
@@ -338,7 +411,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
                 newEntries.put(pattern, existing != null ? existing : add(pattern, names));
             } else {
                 if (oldEntries != null) {
-                    for (var it = Reference2ObjectMaps.fastIterator(oldEntries); it.hasNext();) {
+                    for (var it = Reference2ObjectMaps.fastIterator(oldEntries); it.hasNext(); ) {
                         var entry = it.next();
                         remove(entry.getKey(), entry.getValue());
                     }
@@ -358,7 +431,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     private NBTTagList providerNames(IPatternDetails pattern, Reference2ObjectOpenHashMap<PatternContainer, String> labels) {
         var names = new ObjectLinkedOpenHashSet<String>();
         if (grid.getCraftingService() instanceof CraftingService crafting) {
-            for (var it = Reference2IntMaps.fastIterator(crafting.getSourceCounts(pattern)); it.hasNext();) {
+            for (var it = Reference2IntMaps.fastIterator(crafting.getSourceCounts(pattern)); it.hasNext(); ) {
                 var source = it.next().getKey();
                 if (source instanceof PatternContainer target && target.getGrid() == grid) {
                     names.add(labels.computeIfAbsent(target, (PatternContainer provider) -> provider.getTerminalGroup().name().getFormattedText()));
@@ -403,7 +476,8 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
             AELog.warn(e, "Unable to read starmap pattern from %s", pattern.getClass().getName());
         }
         if (id == 0) omittedRows++;
-        if (definition != null) byDefinition.computeIfAbsent(definition, ignored -> new ObjectArrayList<>()).add(pattern);
+        if (definition != null)
+            byDefinition.computeIfAbsent(definition, ignored -> new ObjectArrayList<>()).add(pattern);
         return new Entry(definition, id);
     }
 
@@ -411,10 +485,10 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         if (oldEntries == null || oldEntries.isEmpty()) return null;
         if (previousDefinitions == null) {
             previousDefinitions = new Object2ObjectOpenHashMap<>();
-            for (var it = Reference2ObjectMaps.fastIterator(oldEntries); it.hasNext();) {
+            for (var it = Reference2ObjectMaps.fastIterator(oldEntries); it.hasNext(); ) {
                 var entry = it.next();
                 previousDefinitions.computeIfAbsent(entry.getValue().definition, ignored -> new ObjectArrayList<>())
-                    .add(entry.getKey());
+                                   .add(entry.getKey());
             }
         }
         var candidates = previousDefinitions.get(definition);
@@ -471,80 +545,15 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         return pages;
     }
 
-    public static NBTTagCompound removal(int id) {
-        var tag = new NBTTagCompound();
-        tag.setInteger("id", id);
-        return tag;
-    }
-
     public int omittedRows() {
         return omittedRows;
-    }
-
-    public static int countRows(List<NBTTagList> pages) {
-        int count = 0;
-        var iterator = pages instanceof RandomAccess ? null : pages.iterator();
-        for (int i = 0, length = pages.size(); i < length; i++) {
-            var page = iterator == null ? pages.get(i) : iterator.next();
-            count += page.tagCount();
-        }
-        return count;
-    }
-
-    /** Bound normal delivery per tick while keeping large individual definitions intact for packet fragmentation. */
-    public static List<NBTTagList> batch(List<NBTTagCompound> rows) {
-        return batch(rows, StarmapGrid::wireSize);
-    }
-
-    private static List<NBTTagList> batch(List<NBTTagCompound> rows, ToIntFunction<NBTTagCompound> sizeOf) {
-        var pages = new ObjectArrayList<NBTTagList>();
-        var page = new NBTTagList();
-        int size = 0;
-        var iterator = rows instanceof RandomAccess ? null : rows.iterator();
-        for (int i = 0, length = rows.size(); i < length; i++) {
-            var row = iterator == null ? rows.get(i) : iterator.next();
-            int bytes = sizeOf.applyAsInt(row);
-            if (bytes <= 0) continue;
-            if (size > 0 && size + (long) bytes > 49152) {
-                pages.add(page);
-                page = new NBTTagList();
-                size = 0;
-            }
-            page.appendTag(row);
-            size += bytes;
-        }
-        if (size > 0) pages.add(page);
-        return pages;
-    }
-
-    private static int wireSize(NBTTagCompound row) {
-        var counter = new DataOutputStream(OutputStream.nullOutputStream());
-        try {
-            var summary = row;
-            if (row.hasUniqueId("ref")) {
-                summary = new NBTTagCompound();
-                for (var key : row.getKeySet()) if (!key.equals("definition")) summary.setTag(key, row.getTag(key));
-            }
-            CompressedStreamTools.write(summary, counter);
-            if (counter.size() > 49152 && row.hasUniqueId("ref")) {
-                var singleton = new NBTTagList();
-                singleton.appendTag(row);
-                var page = new NBTTagCompound();
-                StarmapWire.writePage(page, singleton);
-                counter = new DataOutputStream(OutputStream.nullOutputStream());
-                CompressedStreamTools.write(page, counter);
-            }
-            return counter.size() <= 8 * 1024 * 1024 - 4096 ? counter.size() : 0;
-        } catch (IOException | RuntimeException e) {
-            AELog.debug("Cannot serialize starmap pattern: %s", e.toString());
-            return 0;
-        }
     }
 
     public @Nullable IPatternDetails find(AEItemKey key) {
         collectChanges();
         if (buildingOutput != null || !pendingOutputs.isEmpty()) {
-            if (grid.getCraftingService() instanceof CraftingService crafting) return crafting.findPatternDefinition(key);
+            if (grid.getCraftingService() instanceof CraftingService crafting)
+                return crafting.findPatternDefinition(key);
             advance(Long.MAX_VALUE);
         }
         var copies = byDefinition.get(key);
@@ -557,7 +566,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         var service = (CraftingService) grid.getCraftingService();
         var result = new ObjectArrayList<Source>();
         var counts = service.getSourceCounts(pattern);
-        for (var it = Reference2IntMaps.fastIterator(counts); it.hasNext();) {
+        for (var it = Reference2IntMaps.fastIterator(counts); it.hasNext(); ) {
             var entry = it.next();
             if (entry.getKey() instanceof PatternContainer target && target.getGrid() == grid) {
                 var copies = matchingSlots(target, key);
@@ -569,12 +578,6 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         result.sort(Comparator.comparing(Source::name));
         return result;
     }
-
-    private record Copies(IntList slots, int count) {
-        private static final Copies EMPTY = new Copies(IntLists.EMPTY_LIST, 0);
-    }
-
-    private record ProviderSlots(InternalInventory inventory, int size, long revision, Object2ObjectOpenHashMap<AEItemKey, Copies> definitions) {}
 
     private Copies matchingSlots(PatternContainer target, AEItemKey key) {
         var inventory = target.getTerminalPatternInventory();
@@ -613,10 +616,26 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         return grid.getService(ActivePatternProviderDirectory.class).getActiveProviders();
     }
 
+    public interface EditListener {
+        void patternEdited(@Nullable TilePatternStarmapDispatcher draftOwner, AEItemKey from, AEItemKey to);
+    }
+
+    private record Entry(AEItemKey definition, int id) {
+    }
+
+    private record Copies(IntList slots, int count) {
+        private static final Copies EMPTY = new Copies(IntLists.EMPTY_LIST, 0);
+    }
+
+    private record ProviderSlots(InternalInventory inventory, int size, long revision,
+                                 Object2ObjectOpenHashMap<AEItemKey, Copies> definitions) {
+    }
+
     public record Source(String name, @Nullable PatternContainer target, IntList slots, int count) {
         public Source {
             slots = IntLists.unmodifiable(slots);
         }
+
         public boolean writable() {
             return target != null && !target.isReadOnly() && !slots.isEmpty();
         }

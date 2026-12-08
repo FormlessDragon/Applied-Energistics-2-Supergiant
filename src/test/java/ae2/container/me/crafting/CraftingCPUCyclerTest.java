@@ -1,11 +1,10 @@
 package ae2.container.me.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.CpuSelectionMode;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingCPU;
 import ae2.api.networking.crafting.ICraftingService;
+import ae2.util.CollectionLoops;
 import com.google.common.collect.ImmutableSet;
 import org.junit.jupiter.api.Test;
 

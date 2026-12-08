@@ -70,6 +70,7 @@ public class TileCondenser extends AEBaseInvTile implements IConfigurableObject,
         this.storageSlot);
     private double storedPower;
     private long conversionBatchId;
+
     public TileCondenser() {
         this.cm.registerSetting(Settings.CONDENSER_OUTPUT, CondenserOutput.TRASH);
     }
@@ -225,25 +226,6 @@ public class TileCondenser extends AEBaseInvTile implements IConfigurableObject,
         this.markDirty();
     }
 
-    private final class OutputInventory extends AppEngInternalInventory {
-        private boolean committing;
-
-        private OutputInventory() {
-            super(TileCondenser.this, 1);
-        }
-
-        @Override
-        protected void onContentsChanged(int slot) {
-            if (!committing) {
-                super.onContentsChanged(slot);
-            }
-        }
-
-        private void publishChange() {
-            super.onContentsChanged(0);
-        }
-    }
-
     public IFluidHandler getFluidHandler() {
         return fluidHandler;
     }
@@ -273,6 +255,25 @@ public class TileCondenser extends AEBaseInvTile implements IConfigurableObject,
             return (T) this.getFluidHandler();
         }
         return super.getCapability(capability, facing);
+    }
+
+    private final class OutputInventory extends AppEngInternalInventory {
+        private boolean committing;
+
+        private OutputInventory() {
+            super(TileCondenser.this, 1);
+        }
+
+        @Override
+        protected void onContentsChanged(int slot) {
+            if (!committing) {
+                super.onContentsChanged(slot);
+            }
+        }
+
+        private void publishChange() {
+            super.onContentsChanged(0);
+        }
     }
 
     private class CondenseItemHandler extends BaseInternalInventory {
@@ -348,8 +349,6 @@ public class TileCondenser extends AEBaseInvTile implements IConfigurableObject,
             return null;
         }
     }
-
-
 
 
 }

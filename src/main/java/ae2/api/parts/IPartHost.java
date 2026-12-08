@@ -74,9 +74,9 @@ public interface IPartHost extends ICustomCableConnection {
     default SelectedPart selectPartWorld(Vec3d pos) {
         DimensionalBlockPos worldPos = getLocation();
         return selectPartLocal(pos.subtract(
-            worldPos.getPos().getX(),
-            worldPos.getPos().getY(),
-            worldPos.getPos().getZ()));
+            worldPos.pos().getX(),
+            worldPos.pos().getY(),
+            worldPos.pos().getZ()));
     }
 
     void markForSave();

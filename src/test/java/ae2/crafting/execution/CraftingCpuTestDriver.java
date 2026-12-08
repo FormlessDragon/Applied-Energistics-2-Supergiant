@@ -1,14 +1,12 @@
 package ae2.crafting.execution;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.IPatternDetailsDecoder;
 import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.networking.crafting.CraftingJobOptions;
-import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.crafting.ICraftingPlan;
+import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.energy.IEnergyService;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
@@ -20,17 +18,18 @@ import ae2.crafting.CraftingPlan;
 import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 import java.lang.reflect.Proxy;
-import java.util.List;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
-import net.minecraft.nbt.NBTTagCompound;
 
 /**
  * Drives real dispatch without a tile/world tick; the fixture alone supplies machine completion events.
@@ -81,7 +80,8 @@ public final class CraftingCpuTestDriver {
     }
 
     public void saveAndRestore() throws Exception {
-        saveAndRestore(saved -> {});
+        saveAndRestore(saved -> {
+        });
     }
 
     public void saveAndRestore(Consumer<NBTTagCompound> edit) throws Exception {
@@ -125,7 +125,8 @@ public final class CraftingCpuTestDriver {
 
     public void merge(ICraftingPlan plan) {
         for (var pattern : plan.patternTimes().keySet()) {
-            if (CollectionLoops.noneMatch(this.patterns, p -> p.getDefinition().equals(pattern.getDefinition()))) this.patterns.add(pattern);
+            if (CollectionLoops.noneMatch(this.patterns, p -> p.getDefinition().equals(pattern.getDefinition())))
+                this.patterns.add(pattern);
         }
         plan.usedItems().forEach(this::stock);
         job.merge(plan, new KeyCounter(), 0);

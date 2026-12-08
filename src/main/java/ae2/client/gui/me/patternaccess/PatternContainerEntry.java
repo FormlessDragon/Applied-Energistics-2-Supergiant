@@ -83,9 +83,6 @@ public class PatternContainerEntry implements Comparable<PatternContainerEntry> 
      */
     private final BitSet matchedSlots = new BitSet();
 
-    private record PatternDisplayCache(boolean valid, ItemStack output) {
-    }
-
     public PatternContainerEntry(long serverId, int slots, long order, boolean editableTerminalName,
                                  boolean terminalVisibilityModifiable, boolean readOnly,
                                  PatternContainerGroup group) {
@@ -192,5 +189,8 @@ public class PatternContainerEntry implements Comparable<PatternContainerEntry> 
         cached = new PatternDisplayCache(pattern != null, output);
         this.patternDisplayCache.put(stack, cached);
         return cached;
+    }
+
+    private record PatternDisplayCache(boolean valid, ItemStack output) {
     }
 }

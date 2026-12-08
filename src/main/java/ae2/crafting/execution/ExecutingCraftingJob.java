@@ -28,17 +28,17 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
-import ae2.crafting.CraftingLink;
 import ae2.crafting.CraftingDispatchOrder;
+import ae2.crafting.CraftingLink;
 import ae2.crafting.CraftingSeedReservations;
 import ae2.crafting.TemporaryProviderCarrier;
 import ae2.crafting.TemporaryPseudoCraftingProvider;
-import ae2.crafting.inv.ListCraftingInventory;
 import ae2.crafting.inv.ICraftingInventory;
+import ae2.crafting.inv.ListCraftingInventory;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import com.google.common.math.LongMath;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
@@ -46,8 +46,8 @@ import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
 
 import java.math.BigInteger;
-import java.util.List;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 public class ExecutingCraftingJob {
@@ -78,14 +78,12 @@ public class ExecutingCraftingJob {
     final Map<IPatternDetails, TaskProgress> tasks = new Object2ObjectOpenHashMap<>();
     @Nullable
     final Integer playerId;
-    // Owner-thread scheduling state only; a new or restored job starts at the beginning.
-    int schedulingCursor;
     final Map<AEItemKey, TemporaryPseudoCraftingProvider> temporaryProviders = new Object2ObjectOpenHashMap<>();
     final ElapsedTimeTracker timeTracker;
+    // Owner-thread scheduling state only; a new or restored job starts at the beginning.
+    int schedulingCursor;
     GenericStack finalOutput;
     int schedulingTaskCount;
-    private CraftingSeedReservations seedReservations;
-    private CraftingDispatchOrder dispatchOrder;
     long totalFinalOutputAmount;
     long remainingAmount;
     long pendingRequesterOutput;
@@ -95,25 +93,8 @@ public class ExecutingCraftingJob {
     boolean suspended;
     int priority;
     boolean subscribed;
-
-    CraftingSeedReservations seedReservations() {
-        if (seedReservations == null) {
-            seedReservations = new CraftingSeedReservations(tasks.keySet(), pattern -> tasks.get(pattern).value);
-        }
-        return seedReservations;
-    }
-
-    int dispatchLimit(IPatternDetails pattern, int maximum) {
-        return this.dispatchOrder == null ? maximum : this.dispatchOrder.limit(pattern, maximum);
-    }
-
-    ICraftingInventory protectInputs(IPatternDetails pattern, ICraftingInventory inventory) {
-        return this.dispatchOrder == null ? seedReservations().protect(pattern, inventory) : this.dispatchOrder.protect(pattern, inventory);
-    }
-
-    void acceptedDispatch(IPatternDetails pattern, int count) {
-        if (this.dispatchOrder != null) this.dispatchOrder.accepted(pattern, count);
-    }
+    private CraftingSeedReservations seedReservations;
+    private CraftingDispatchOrder dispatchOrder;
 
     ExecutingCraftingJob(ICraftingPlan plan, CraftingDifferenceListener postCraftingDifference, CraftingLink link,
                          @Nullable Integer playerId, KeyCounter remainingMissingItems, CraftingJobOptions options) {
@@ -222,6 +203,25 @@ public class ExecutingCraftingJob {
         this.subscribed = !data.hasKey(NBT_SUBSCRIBED, Constants.NBT.TAG_BYTE) || data.getBoolean(NBT_SUBSCRIBED);
     }
 
+    CraftingSeedReservations seedReservations() {
+        if (seedReservations == null) {
+            seedReservations = new CraftingSeedReservations(tasks.keySet(), pattern -> tasks.get(pattern).value);
+        }
+        return seedReservations;
+    }
+
+    int dispatchLimit(IPatternDetails pattern, int maximum) {
+        return this.dispatchOrder == null ? maximum : this.dispatchOrder.limit(pattern, maximum);
+    }
+
+    ICraftingInventory protectInputs(IPatternDetails pattern, ICraftingInventory inventory) {
+        return this.dispatchOrder == null ? seedReservations().protect(pattern, inventory) : this.dispatchOrder.protect(pattern, inventory);
+    }
+
+    void acceptedDispatch(IPatternDetails pattern, int count) {
+        if (this.dispatchOrder != null) this.dispatchOrder.accepted(pattern, count);
+    }
+
     void addMissingItems(KeyCounter remainingMissingItems) {
         addWaitingFor(remainingMissingItems);
     }
@@ -250,7 +250,8 @@ public class ExecutingCraftingJob {
             list.appendTag(item);
         }
         data.setTag(NBT_TASKS, list);
-        if (this.dispatchOrder != null) data.setTag(NBT_DISPATCH_ORDER, this.dispatchOrder.writeToNBT(patternIndices::getInt));
+        if (this.dispatchOrder != null)
+            data.setTag(NBT_DISPATCH_ORDER, this.dispatchOrder.writeToNBT(patternIndices::getInt));
 
         final NBTTagList temporaryPatterns = new NBTTagList();
         for (var provider : this.temporaryProviders.values()) {

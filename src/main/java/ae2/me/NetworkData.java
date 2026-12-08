@@ -26,11 +26,10 @@ public final class NetworkData {
     public static final NetworkData EMPTY = new NetworkData(EmptyArrays.EMPTY_NETWORK_DATA_ANODE_ARRAY, EmptyArrays.EMPTY_NETWORK_DATA_ALINK_ARRAY);
     private static final NodeFlag[] NODE_FLAGS = NodeFlag.values();
     private static final LinkFlag[] LINK_FLAGS = LinkFlag.values();
-
+    private final Object2IntMap<ANode> nodeMap = new Object2IntOpenHashMap<>();
     public ANode[] nodes;
     public ALink[] links;
     private boolean corrupt;
-    private final Object2IntMap<ANode> nodeMap = new Object2IntOpenHashMap<>();
     private int[] nodeCounts;
 
     public NetworkData(ANode[] nodes, ALink[] links) {

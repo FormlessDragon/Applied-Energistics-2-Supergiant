@@ -19,6 +19,7 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.Slot;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.util.Objects;
 
 public class ContainerSetStockAmount extends AEBaseContainer implements ISubGui {

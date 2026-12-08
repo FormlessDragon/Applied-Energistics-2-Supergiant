@@ -19,22 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CraftingCalculationFuzzTest {
     private static final int RUNS = 1500;
 
-    @Test
-    void everyPlanRuns() {
-        check("memo cache on");
-    }
-
-    @Test
-    void everyPlanRunsWithoutMemoCache() {
-        int previous = AEConfig.CRAFTING.memoizationCacheSize;
-        AEConfig.CRAFTING.memoizationCacheSize = 0;
-        try {
-            check("memo cache off");
-        } finally {
-            AEConfig.CRAFTING.memoizationCacheSize = previous;
-        }
-    }
-
     private static void check(String label) {
         var problems = new ArrayList<String>();
         int plans = 0;
@@ -73,9 +57,6 @@ class CraftingCalculationFuzzTest {
             System.out.println("fuzz problem (" + label + ") " + problem);
         }
         assertTrue(problems.isEmpty(), () -> String.join("\n", problems));
-    }
-
-    record Fuzz(CraftingTestNetwork net, String target, long amount) {
     }
 
     static Fuzz network(int seed) {
@@ -124,5 +105,24 @@ class CraftingCalculationFuzzTest {
         }
         if (random.nextBoolean()) net.store(prefix + "cat", 1);
         return new Fuzz(net, prefix + (items - 1), 1 + random.nextInt(30));
+    }
+
+    @Test
+    void everyPlanRuns() {
+        check("memo cache on");
+    }
+
+    @Test
+    void everyPlanRunsWithoutMemoCache() {
+        int previous = AEConfig.CRAFTING.memoizationCacheSize;
+        AEConfig.CRAFTING.memoizationCacheSize = 0;
+        try {
+            check("memo cache off");
+        } finally {
+            AEConfig.CRAFTING.memoizationCacheSize = previous;
+        }
+    }
+
+    record Fuzz(CraftingTestNetwork net, String target, long amount) {
     }
 }

@@ -24,6 +24,7 @@ import ae2.items.parts.FacadeItem;
 import net.minecraft.creativetab.CreativeTabs;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.NonNullList;
+import org.jetbrains.annotations.NotNull;
 
 public final class FacadeCreativeTab extends CreativeTabs {
 
@@ -34,13 +35,13 @@ public final class FacadeCreativeTab extends CreativeTabs {
     }
 
     @Override
-    public ItemStack createIcon() {
+    public @NotNull ItemStack createIcon() {
         FacadeItem itemFacade = AEItems.FACADE.asItem();
         return itemFacade == null ? ItemStack.EMPTY : itemFacade.getCreativeTabIcon();
     }
 
     @Override
-    public void displayAllRelevantItems(NonNullList<ItemStack> itemStacks) {
+    public void displayAllRelevantItems(@NotNull NonNullList<ItemStack> itemStacks) {
         FacadeItem itemFacade = AEItems.FACADE.asItem();
         if (itemFacade == null) {
             return;

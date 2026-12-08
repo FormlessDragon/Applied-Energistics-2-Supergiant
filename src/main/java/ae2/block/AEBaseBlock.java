@@ -53,6 +53,7 @@ import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
@@ -72,8 +73,8 @@ public abstract class AEBaseBlock extends Block implements IOrientableBlock {
 
     @SideOnly(Side.CLIENT)
     @Override
-    public final void addInformation(final ItemStack stack, final World world, final List<String> lines,
-                                     final ITooltipFlag advancedTooltips) {
+    public final void addInformation(final @NotNull ItemStack stack, final World world, final @NotNull List<String> lines,
+                                     final @NotNull ITooltipFlag advancedTooltips) {
         this.addCheckedInformation(stack, world, lines, advancedTooltips);
     }
 
@@ -89,7 +90,7 @@ public abstract class AEBaseBlock extends Block implements IOrientableBlock {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(new IProperty<?>[0]);
     }
 
@@ -101,19 +102,19 @@ public abstract class AEBaseBlock extends Block implements IOrientableBlock {
     }
 
     @Override
-    public IBlockState getStateForPlacement(World world, BlockPos pos, EnumFacing facing, float hitX, float hitY,
-                                            float hitZ, int meta, EntityLivingBase placer, EnumHand hand) {
+    public @NotNull IBlockState getStateForPlacement(@NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing facing, float hitX, float hitY,
+                                                     float hitZ, int meta, @NotNull EntityLivingBase placer, @NotNull EnumHand hand) {
         IBlockState state = this.getStateFromMeta(meta);
         return getOrientationStrategy().getStateForPlacement(state, world, pos, facing, hitX, hitY, hitZ, placer);
     }
 
     @Override
-    public int getMetaFromState(IBlockState state) {
+    public int getMetaFromState(@NotNull IBlockState state) {
         return getOrientationStrategy().getFacing(state).getIndex();
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         IOrientationStrategy strategy = this.getOrientationStrategy();
         EnumFacing facing = EnumFacing.byIndex(meta & 7);
         if (facing == null) {
@@ -123,12 +124,12 @@ public abstract class AEBaseBlock extends Block implements IOrientableBlock {
     }
 
     @Override
-    public boolean isOpaqueCube(IBlockState state) {
+    public boolean isOpaqueCube(@NotNull IBlockState state) {
         return this.isOpaque() && this.isFullSize();
     }
 
     @Override
-    public boolean isFullCube(IBlockState state) {
+    public boolean isFullCube(@NotNull IBlockState state) {
         return this.isFullSize();
     }
 
@@ -157,18 +158,18 @@ public abstract class AEBaseBlock extends Block implements IOrientableBlock {
     }
 
     @Override
-    public void getSubBlocks(CreativeTabs creativeTab, NonNullList<ItemStack> itemStacks) {
+    public void getSubBlocks(@NotNull CreativeTabs creativeTab, NonNullList<ItemStack> itemStacks) {
         itemStacks.add(new ItemStack(Item.getItemFromBlock(this)));
     }
 
     @Override
-    public AxisAlignedBB getBoundingBox(IBlockState state, IBlockAccess source, BlockPos pos) {
+    public @NotNull AxisAlignedBB getBoundingBox(@NotNull IBlockState state, @NotNull IBlockAccess source, @NotNull BlockPos pos) {
         return this.boundingBox;
     }
 
     @Override
-    public void addCollisionBoxToList(IBlockState state, World world, BlockPos pos, AxisAlignedBB bb,
-                                      List<AxisAlignedBB> out, Entity entity, boolean isActualState) {
+    public void addCollisionBoxToList(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull AxisAlignedBB bb,
+                                      @NotNull List<AxisAlignedBB> out, Entity entity, boolean isActualState) {
         ICustomCollision collisionHandler = getCustomCollision(world, pos);
         if (collisionHandler == null || bb == null) {
             super.addCollisionBoxToList(state, world, pos, bb, out, entity, isActualState);
@@ -187,7 +188,7 @@ public abstract class AEBaseBlock extends Block implements IOrientableBlock {
 
     @Override
     @SideOnly(Side.CLIENT)
-    public AxisAlignedBB getSelectedBoundingBox(IBlockState state, World world, BlockPos pos) {
+    public @NotNull AxisAlignedBB getSelectedBoundingBox(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos) {
         ICustomCollision collisionHandler = getCustomCollision(world, pos);
         if (collisionHandler == null) {
             return super.getSelectedBoundingBox(state, world, pos);
@@ -231,7 +232,7 @@ public abstract class AEBaseBlock extends Block implements IOrientableBlock {
     }
 
     @Override
-    public RayTraceResult collisionRayTrace(IBlockState state, World world, BlockPos pos, Vec3d start, Vec3d end) {
+    public RayTraceResult collisionRayTrace(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Vec3d start, @NotNull Vec3d end) {
         ICustomCollision collisionHandler = getCustomCollision(world, pos);
         if (collisionHandler != null) {
             RayTraceResult bestHit = null;
@@ -274,7 +275,7 @@ public abstract class AEBaseBlock extends Block implements IOrientableBlock {
     }
 
     @Override
-    public String toString() {
+    public @NotNull String toString() {
         ResourceLocation id = this.getRegistryName();
         String regName = id != null ? id.getPath() : "unregistered";
         return this.getClass().getSimpleName() + "[" + regName + "]";

@@ -91,8 +91,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
 
     private final AEBaseGui<?> parent;
     private final IProviderSelectionEndpoint endpoint;
-    private int viewportWidth, viewportHeight;
-    private double textClipScale;
     private final DynamicIconButton closeButton;
     private final SimpleIconButton reloadButton;
     private final DirectoryState directory = new DirectoryState();
@@ -100,6 +98,10 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     private final ButtonPressState buttonPressState = new ButtonPressState();
     private final ObjectArrayList<GuiButton> dynamicButtons = new ObjectArrayList<>();
     private final Scrollbar scrollbar = new Scrollbar(Scrollbar.SMALL);
+    private final AETextField searchField;
+    private final AETextField mappingField;
+    private int viewportWidth, viewportHeight;
+    private double textClipScale;
     private Rectangle bounds = new Rectangle(0, 0, DEFAULT_WIDTH, DEFAULT_HEIGHT);
     private Point screenOrigin = Point.ZERO;
     private boolean visible;
@@ -108,8 +110,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     private boolean resetPositionOnOpen = true;
     private Point dragOffset = Point.ZERO;
     private TextInputTarget textInputTarget = TextInputTarget.NONE;
-    private final AETextField searchField;
-    private final AETextField mappingField;
 
     public ProviderSelectionOverlay(AEBaseGui<C> parent) {
         this.parent = parent;
@@ -137,6 +137,145 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         this.reloadButton.setHalfSize(true);
         this.reloadButton.setVisibility(false);
         this.scrollbar.setCaptureMouseWheel(false);
+    }
+
+    private static void expirePendingPageRequests(Int2LongMap pendingPages, long now) {
+        pendingPages.int2LongEntrySet().removeIf(entry -> {
+            long elapsed = now - entry.getLongValue();
+            return elapsed >= PAGE_REQUEST_RETRY_NANOS;
+        });
+    }
+
+    private static void tickTextField(AETextField field) {
+        if (!field.getVisible()) {
+            return;
+        }
+        field.updateCursorCounter();
+        field.tickKeyRepeat();
+    }
+
+    private static Rectangle getTitleBarBounds(Rectangle windowBounds) {
+        Objects.requireNonNull(windowBounds, "windowBounds");
+        return new Rectangle(windowBounds.x, windowBounds.y, windowBounds.width, TITLE_BAR_HEIGHT);
+    }
+
+    private static void restoreGuiStateAfterTitleIcon() {
+        RenderHelper.disableStandardItemLighting();
+        GlStateManager.colorMask(true, true, true, true);
+        GlStateManager.enableTexture2D();
+        GlStateManager.disableLighting();
+        GlStateManager.disableDepth();
+        GlStateManager.enableBlend();
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    private static String getRecipeTypeDisplayName(String uid) {
+        String title = Integrations.hei().getRecipeCategoryTitle(uid);
+        return title == null || title.isEmpty() ? uid : title;
+    }
+
+    private static ITextComponent getMappingAddTooltip(String mappingInputText, String providerName) {
+        Objects.requireNonNull(mappingInputText, "mappingInputText");
+        Objects.requireNonNull(providerName, "providerName");
+        if (mappingInputText.isEmpty()) {
+            return ButtonToolTips.ProviderSelectionMappingInputRequired.text();
+        }
+        return ButtonToolTips.ProviderSelectionMappingAdd.text(
+            new TextComponentString(mappingInputText),
+            new TextComponentString(providerName));
+    }
+
+    private static int getMaxScrollOffset(int entryCount) {
+        if (entryCount < 0) {
+            throw new IllegalArgumentException("Provider Selection entry count must not be negative");
+        }
+        return Math.max(0, entryCount - PAGE_SIZE);
+    }
+
+    private static int getMaxManagedMappingScrollOffset(int entryCount) {
+        if (entryCount < 0) {
+            throw new IllegalArgumentException("Provider Selection managed mapping entry count must not be negative");
+        }
+        if (entryCount <= PAGE_SIZE) {
+            return 0;
+        }
+        return (entryCount - 1) / PAGE_SIZE * PAGE_SIZE;
+    }
+
+    private static boolean contains(Rectangle area, int mouseX, int mouseY) {
+        return mouseX >= area.x
+            && mouseY >= area.y
+            && mouseX < area.x + area.width
+            && mouseY < area.y + area.height;
+    }
+
+    private static GuiStyle style() {
+        return StyleHolder.STYLE;
+    }
+
+    private static String readText(AETextField field) {
+        String text = field.getText();
+        return text != null ? text : "";
+    }
+
+    private static boolean matchesManagedDirectoryFocus(ProviderEntry entry,
+                                                        ProviderDirectoryPageRequest.Focus focus) {
+        if (entry.providerEntryId() == focus.providerEntryId()) {
+            return true;
+        }
+        ProviderLocation location = entry.location();
+        return location != null
+            && location.dimensionId() == focus.dimension()
+            && location.pos().toLong() == focus.position()
+            && sideOrdinal(location.side()) == focus.side();
+    }
+
+    @Nullable
+    private static ProviderDirectoryPageRequest.Focus createManagedDirectoryFocus(ProviderEntry provider) {
+        ProviderLocation location = provider.location();
+        if (!provider.hasMappingTarget() || location == null) {
+            return null;
+        }
+        return new ProviderDirectoryPageRequest.Focus(
+            provider.providerEntryId(),
+            location.dimensionId(),
+            location.pos().toLong(),
+            sideOrdinal(location.side()));
+    }
+
+    private static int sideOrdinal(@Nullable EnumFacing side) {
+        return side == null ? -1 : side.ordinal();
+    }
+
+    @Nullable
+    private static Tooltip getButtonTooltip(GuiButton button, Point mouse) {
+        if (button instanceof ITooltip tooltip
+            && tooltip.isTooltipAreaVisible()
+            && contains(tooltip.getTooltipArea(), mouse.x(), mouse.y())) {
+            return new Tooltip(tooltip.getTooltipMessage());
+        }
+        return null;
+    }
+
+    private static boolean isPointerOverButton(GuiButton button, Point mouse) {
+        return button.visible && contains(getButtonBounds(button), mouse.x(), mouse.y());
+    }
+
+    private static Rectangle getButtonBounds(GuiButton button) {
+        return new Rectangle(button.x, button.y, button.width, button.height);
+    }
+
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
+    private static boolean isMouseOverTextField(AETextField field, Point absoluteMouse) {
+        return field.getVisible() && field.isMouseOver(absoluteMouse.x(), absoluteMouse.y());
+    }
+
+    private static boolean isCtrlKeyDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
+    }
+
+    private static boolean isShiftKeyDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
     }
 
     private AETextField addTextField(ITextComponent placeHolder, List<ITextComponent> tooltips) {
@@ -255,13 +394,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     @Override
     public Rectangle getBounds() {
         return new Rectangle(this.bounds);
-    }
-
-    private static void expirePendingPageRequests(Int2LongMap pendingPages, long now) {
-        pendingPages.int2LongEntrySet().removeIf(entry -> {
-            long elapsed = now - entry.getLongValue();
-            return elapsed >= PAGE_REQUEST_RETRY_NANOS;
-        });
     }
 
     @Override
@@ -511,14 +643,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         tickTextField(this.mappingField);
     }
 
-    private static void tickTextField(AETextField field) {
-        if (!field.getVisible()) {
-            return;
-        }
-        field.updateCursorCounter();
-        field.tickKeyRepeat();
-    }
-
     @Override
     public boolean onKeyTyped(char typedChar, int keyCode) {
         if (!this.visible) {
@@ -579,10 +703,10 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             }
         }
 
-        if(this.searchField.getVisible() && this.searchField.isMouseOver(absoluteMouse.x(), absoluteMouse.y())) {
+        if (this.searchField.getVisible() && this.searchField.isMouseOver(absoluteMouse.x(), absoluteMouse.y())) {
             return new Tooltip(this.searchField.getTooltipMessage());
         }
-        if(this.mappingField.getVisible() && this.mappingField.isMouseOver(absoluteMouse.x(), absoluteMouse.y())) {
+        if (this.mappingField.getVisible() && this.mappingField.isMouseOver(absoluteMouse.x(), absoluteMouse.y())) {
             return new Tooltip(this.mappingField.getTooltipMessage());
         }
         return null;
@@ -664,11 +788,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         }
     }
 
-    private static Rectangle getTitleBarBounds(Rectangle windowBounds) {
-        Objects.requireNonNull(windowBounds, "windowBounds");
-        return new Rectangle(windowBounds.x, windowBounds.y, windowBounds.width, TITLE_BAR_HEIGHT);
-    }
-
     private void drawManagedProviderTitleInfo(Minecraft minecraft, int x, int y) {
         AEItemKey icon = getManagedProviderTitleIcon();
         if (icon == null) {
@@ -706,16 +825,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     private int getTitleInfoAvailableRight() {
         Point closePos = resolveWidgetOffset(BACK_WIDGET);
         return closePos.x() - 4;
-    }
-
-    private static void restoreGuiStateAfterTitleIcon() {
-        RenderHelper.disableStandardItemLighting();
-        GlStateManager.colorMask(true, true, true, true);
-        GlStateManager.enableTexture2D();
-        GlStateManager.disableLighting();
-        GlStateManager.disableDepth();
-        GlStateManager.enableBlend();
-        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
     }
 
     private List<ITextComponent> getManagedProviderTitleTooltip() {
@@ -761,50 +870,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         return tooltip;
     }
 
-    private static String getRecipeTypeDisplayName(String uid) {
-        String title = Integrations.hei().getRecipeCategoryTitle(uid);
-        return title == null || title.isEmpty() ? uid : title;
-    }
-
-    private static ITextComponent getMappingAddTooltip(String mappingInputText, String providerName) {
-        Objects.requireNonNull(mappingInputText, "mappingInputText");
-        Objects.requireNonNull(providerName, "providerName");
-        if (mappingInputText.isEmpty()) {
-            return ButtonToolTips.ProviderSelectionMappingInputRequired.text();
-        }
-        return ButtonToolTips.ProviderSelectionMappingAdd.text(
-            new TextComponentString(mappingInputText),
-            new TextComponentString(providerName));
-    }
-
-    private static int getMaxScrollOffset(int entryCount) {
-        if (entryCount < 0) {
-            throw new IllegalArgumentException("Provider Selection entry count must not be negative");
-        }
-        return Math.max(0, entryCount - PAGE_SIZE);
-    }
-
-    private static int getMaxManagedMappingScrollOffset(int entryCount) {
-        if (entryCount < 0) {
-            throw new IllegalArgumentException("Provider Selection managed mapping entry count must not be negative");
-        }
-        if (entryCount <= PAGE_SIZE) {
-            return 0;
-        }
-        return (entryCount - 1) / PAGE_SIZE * PAGE_SIZE;
-    }
-
-    private static boolean contains(Rectangle area, int mouseX, int mouseY) {
-        return mouseX >= area.x
-            && mouseY >= area.y
-            && mouseX < area.x + area.width
-            && mouseY < area.y + area.height;
-    }
-
-    private static GuiStyle style() {
-        return StyleHolder.STYLE;
-    }
-
     private void syncTextFieldsFromState() {
         this.searchField.setText(this.directory.searchText);
         this.mappingField.setText(this.mapping.text);
@@ -847,11 +912,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         }
         this.mapping.text = text;
         return true;
-    }
-
-    private static String readText(AETextField field) {
-        String text = field.getText();
-        return text != null ? text : "";
     }
 
     private void updateMappingInputVisibility() {
@@ -1204,18 +1264,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         rebuildButtons();
     }
 
-    private static boolean matchesManagedDirectoryFocus(ProviderEntry entry,
-                                                        ProviderDirectoryPageRequest.Focus focus) {
-        if (entry.providerEntryId() == focus.providerEntryId()) {
-            return true;
-        }
-        ProviderLocation location = entry.location();
-        return location != null
-            && location.dimensionId() == focus.dimension()
-            && location.pos().toLong() == focus.position()
-            && sideOrdinal(location.side()) == focus.side();
-    }
-
     private void returnToDirectoryAfterManagedProviderDisappeared() {
         exitMappingManagement();
         this.directory.scrollOffset = 0;
@@ -1337,23 +1385,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             this.directory.searchRequestPending = false;
             requestVisiblePages();
         }
-    }
-
-    @Nullable
-    private static ProviderDirectoryPageRequest.Focus createManagedDirectoryFocus(ProviderEntry provider) {
-        ProviderLocation location = provider.location();
-        if (!provider.hasMappingTarget() || location == null) {
-            return null;
-        }
-        return new ProviderDirectoryPageRequest.Focus(
-            provider.providerEntryId(),
-            location.dimensionId(),
-            location.pos().toLong(),
-            sideOrdinal(location.side()));
-    }
-
-    private static int sideOrdinal(@Nullable EnumFacing side) {
-        return side == null ? -1 : side.ordinal();
     }
 
     private long incrementRequestNonce() {
@@ -1613,20 +1644,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         return null;
     }
 
-    @Nullable
-    private static Tooltip getButtonTooltip(GuiButton button, Point mouse) {
-        if (button instanceof ITooltip tooltip
-            && tooltip.isTooltipAreaVisible()
-            && contains(tooltip.getTooltipArea(), mouse.x(), mouse.y())) {
-            return new Tooltip(tooltip.getTooltipMessage());
-        }
-        return null;
-    }
-
-    private static boolean isPointerOverButton(GuiButton button, Point mouse) {
-        return button.visible && contains(getButtonBounds(button), mouse.x(), mouse.y());
-    }
-
     private void handleProviderEntryLeftClick(ProviderViewKey viewKey, ProviderEntry entry) {
         if (!isCurrentProviderDirectory(viewKey)) {
             return;
@@ -1743,10 +1760,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         return this.mapping.text;
     }
 
-    private static Rectangle getButtonBounds(GuiButton button) {
-        return new Rectangle(button.x, button.y, button.width, button.height);
-    }
-
     private boolean canStartDrag(Point mousePos) {
         if (!contains(getTitleBarBounds(this.bounds), mousePos.x(), mousePos.y())) {
             return false;
@@ -1756,11 +1769,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         return getButtonAt(absoluteMouse) == null
             && !isMouseOverTextField(this.searchField, absoluteMouse)
             && !isMouseOverTextField(this.mappingField, absoluteMouse);
-    }
-
-    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
-    private static boolean isMouseOverTextField(AETextField field, Point absoluteMouse) {
-        return field.getVisible() && field.isMouseOver(absoluteMouse.x(), absoluteMouse.y());
     }
 
     private int screenWidth() {
@@ -1792,16 +1800,14 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         this.bounds.y = Math.clamp(top, 0, maxTop) - this.parent.getGuiTop();
     }
 
-    private static boolean isCtrlKeyDown() {
-        return Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
-    }
-
-    private static boolean isShiftKeyDown() {
-        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
-    }
-
     public List<AETextField> getTextFields() {
         return this.visible ? List.of(this.searchField, this.mappingField) : List.of();
+    }
+
+    private enum TextInputTarget {
+        NONE,
+        SEARCH,
+        MAPPING
     }
 
     private static final class StyleHolder {
@@ -1866,12 +1872,6 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         private boolean directoryRefreshPending;
     }
 
-    private enum TextInputTarget {
-        NONE,
-        SEARCH,
-        MAPPING
-    }
-
     public record ProviderEntry(long providerEntryId,
                                 @Nullable AEItemKey icon,
                                 @Nullable ProviderLocation location,
@@ -1920,24 +1920,24 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         private final ProviderEntry providerEntry;
 
         private ProviderEntryButton(ITextComponent component, Runnable onPress,
-                                       Supplier<List<ITextComponent>> tooltipSupplier,
-                                       ProviderViewKey viewKey,
-                                       @Nullable ProviderEntry providerEntry) {
+                                    Supplier<List<ITextComponent>> tooltipSupplier,
+                                    ProviderViewKey viewKey,
+                                    @Nullable ProviderEntry providerEntry) {
             super(component, tooltipSupplier, onPress);
             this.viewKey = Objects.requireNonNull(viewKey, "viewKey");
             this.providerEntry = providerEntry;
         }
 
         static ProviderEntryButton provider(ITextComponent component, Runnable onPress,
-                                               Supplier<List<ITextComponent>> tooltipSupplier,
-                                               ProviderViewKey viewKey, ProviderEntry providerEntry) {
+                                            Supplier<List<ITextComponent>> tooltipSupplier,
+                                            ProviderViewKey viewKey, ProviderEntry providerEntry) {
             Objects.requireNonNull(providerEntry, "providerEntry");
             return new ProviderEntryButton(component, onPress, tooltipSupplier, viewKey, providerEntry);
         }
 
         static ProviderEntryButton mapping(ITextComponent component, Runnable onPress,
-                                              Supplier<List<ITextComponent>> tooltipSupplier,
-                                              ProviderViewKey viewKey) {
+                                           Supplier<List<ITextComponent>> tooltipSupplier,
+                                           ProviderViewKey viewKey) {
             return new ProviderEntryButton(component, onPress, tooltipSupplier, viewKey, null);
         }
 

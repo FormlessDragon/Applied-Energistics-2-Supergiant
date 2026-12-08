@@ -11,7 +11,7 @@ import net.minecraft.inventory.IInventory;
 import net.minecraft.inventory.InventoryBasic;
 import net.minecraft.inventory.Slot;
 import net.minecraft.item.ItemStack;
-import org.jspecify.annotations.NonNull;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
@@ -93,7 +93,7 @@ class NormalSlotInputTest {
         }
 
         @Override
-        public @NonNull UUID getUniqueID() {
+        public @NotNull UUID getUniqueID() {
             return uuid;
         }
     }
@@ -106,15 +106,15 @@ class NormalSlotInputTest {
         }
 
         @Override
-        public boolean canInteractWith(@NonNull EntityPlayer player) {
+        public boolean canInteractWith(@NotNull EntityPlayer player) {
             return true;
         }
     }
 
     private static final class CopyingContainer extends NormalContainer {
         @Override
-        public @NonNull ItemStack slotClick(int slotId, int dragType, @NonNull ClickType clickType,
-                                            @NonNull EntityPlayer player) {
+        public @NotNull ItemStack slotClick(int slotId, int dragType, @NotNull ClickType clickType,
+                                            @NotNull EntityPlayer player) {
             if (slotId == 0 && clickType == ClickType.PICKUP
                 && !player.inventory.getItemStack().isEmpty()) {
                 inventory.setInventorySlotContents(0, player.inventory.getItemStack().copy());

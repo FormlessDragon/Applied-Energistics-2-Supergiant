@@ -9,6 +9,8 @@ import net.minecraftforge.client.model.ICustomModelLoader;
 import net.minecraftforge.client.model.IModel;
 
 import org.jetbrains.annotations.NotNull;
+
+
 import java.util.Map;
 
 @SuppressWarnings("deprecation")
@@ -54,7 +56,7 @@ public class BuiltInModelLoader implements ICustomModelLoader {
     }
 
     @Override
-    public IModel loadModel(ResourceLocation modelLocation) {
+    public @NotNull IModel loadModel(ResourceLocation modelLocation) {
         String path = modelLocation.getPath();
         String normalizedPath = normalizePath(path);
         IModel model = this.builtInModels.get(path);

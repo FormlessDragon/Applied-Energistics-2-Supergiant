@@ -14,19 +14,16 @@ import java.util.concurrent.Future;
 
 public class ContainerCraftingTree extends AEBaseContainer {
     private static final long TRANSFER_TIMEOUT_NANOS = 30_000_000_000L;
-
+    private final CraftingTreeTransferAccumulator transfer = new CraftingTreeTransferAccumulator();
     private Future<ICraftingPlan> job = null;
     private IGrid calculationGrid;
     @Nullable
     private PendingGridFills.Order pendingFillsOrder;
-    private final CraftingTreeTransferAccumulator transfer = new CraftingTreeTransferAccumulator();
     private ClientStatus clientStatus = ClientStatus.LOADING;
     private LiteCraftTreeNode clientRoot;
     private String clientError;
     private int clientRevision;
     private long clientLoadStartedNanos = System.nanoTime();
-
-    public enum ClientStatus {LOADING, SUCCESS, ERROR}
 
     public ContainerCraftingTree(final InventoryPlayer ip, final ITerminalHost te) {
         super(ip, te);
@@ -71,14 +68,6 @@ public class ContainerCraftingTree extends AEBaseContainer {
         return clientRoot;
     }
 
-    public String getClientError() {
-        return clientError;
-    }
-
-    public int getClientRevision() {
-        return clientRevision;
-    }
-
     public void setClientRoot(LiteCraftTreeNode root) {
         this.clientRoot = root;
         this.clientError = null;
@@ -86,11 +75,19 @@ public class ContainerCraftingTree extends AEBaseContainer {
         this.clientRevision++;
     }
 
+    public String getClientError() {
+        return clientError;
+    }
+
     public void setClientError(String error) {
         this.clientRoot = null;
         this.clientError = error;
         this.clientStatus = ClientStatus.ERROR;
         this.clientRevision++;
+    }
+
+    public int getClientRevision() {
+        return clientRevision;
     }
 
     public void setClientLoading() {
@@ -108,5 +105,7 @@ public class ContainerCraftingTree extends AEBaseContainer {
             setClientError("timeout");
         }
     }
+
+    public enum ClientStatus {LOADING, SUCCESS, ERROR}
 
 }

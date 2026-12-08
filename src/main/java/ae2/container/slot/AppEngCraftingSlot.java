@@ -35,7 +35,7 @@ public class AppEngCraftingSlot extends AppEngSlot {
     }
 
     @Override
-    public boolean isItemValid(ItemStack stack) {
+    public boolean isItemValid(@NotNull ItemStack stack) {
         return false;
     }
 

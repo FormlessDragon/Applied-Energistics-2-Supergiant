@@ -1,6 +1,8 @@
 package ae2.api.orientation;
 
 import ae2.block.orientation.SpinMapping;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.block.properties.IProperty;
 import net.minecraft.block.properties.PropertyInteger;
 import net.minecraft.block.state.IBlockState;
@@ -11,8 +13,6 @@ import net.minecraft.world.World;
 
 import java.util.Collection;
 import java.util.List;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectLists;
 
 /**
  * Specifies how a block determines its orientation and stores it in the blockstate. For use with
@@ -32,7 +32,7 @@ public interface IOrientationStrategy {
     }
 
     private static <T extends Comparable<T>> ObjectArrayList<IBlockState> enumerateValues(ObjectArrayList<IBlockState> states,
-                                                                                 IProperty<T> property) {
+                                                                                          IProperty<T> property) {
         var result = new ObjectArrayList<IBlockState>();
         Object[] elements = states.elements();
         for (int i = 0, size = states.size(); i < size; i++) {

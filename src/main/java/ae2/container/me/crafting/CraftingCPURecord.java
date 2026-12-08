@@ -71,12 +71,12 @@ public class CraftingCPURecord implements Comparable<CraftingCPURecord> {
         return this.name;
     }
 
+    public void setName(@Nullable ITextComponent name) {
+        this.name = name;
+    }
+
     @Nullable
     public ITextComponent getRawName() {
         return this.rawName;
-    }
-
-    public void setName(@Nullable ITextComponent name) {
-        this.name = name;
     }
 }

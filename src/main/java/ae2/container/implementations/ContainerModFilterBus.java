@@ -19,6 +19,10 @@ public class ContainerModFilterBus<T extends UpgradeablePart & ModFilterHost> ex
         registerClientAction(ACTION_SET, String.class, this::setModExpression);
     }
 
+    private static boolean isModExpressionAllowed(String expression) {
+        return expression == null || expression.length() <= MAX_MOD_EXPRESSION_LENGTH;
+    }
+
     @Override
     protected void setupConfig() {
         super.setupConfig();
@@ -35,10 +39,6 @@ public class ContainerModFilterBus<T extends UpgradeablePart & ModFilterHost> ex
             this.modExpression = getHost().getModFilter();
         }
         super.broadcastChanges();
-    }
-
-    private static boolean isModExpressionAllowed(String expression) {
-        return expression == null || expression.length() <= MAX_MOD_EXPRESSION_LENGTH;
     }
 
     public void setModExpression(String expression) {

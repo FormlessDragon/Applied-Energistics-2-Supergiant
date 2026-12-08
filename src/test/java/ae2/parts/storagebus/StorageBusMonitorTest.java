@@ -37,6 +37,27 @@ class StorageBusMonitorTest {
         Bootstrap.register();
     }
 
+    private static @NotNull StorageService createChild(AtomicInteger scans, AEItemKey key, AtomicInteger amount) {
+        var child = new StorageService(new EmptyGrid());
+        child.addGlobalStorageProvider(mounts -> mounts.mount(new MEStorageMonitor() {
+            public void getAvailableStacks(KeyCounter out) {
+                scans.incrementAndGet();
+                out.add(key, amount.get());
+            }
+
+            public ITextComponent getDescription() {
+                return new TextComponentString("test");
+            }
+
+            public void addListener(MEStorageChangeListener listener, Object token) {
+            }
+
+            public void removeListener(MEStorageChangeListener listener) {
+            }
+        }, 0));
+        return child;
+    }
+
     @Test
     void overflowIsRejectedAndWrongThreadInvalidationReachesASleepingBus() throws InterruptedException {
         var key = AEItemKey.of(Items.APPLE);
@@ -141,27 +162,6 @@ class StorageBusMonitorTest {
         assertEquals(2, scans.get());
         parent.removeGlobalStorageProvider(provider);
         assertFalse(((NetworkStorage) child.getInventory()).hasListeners());
-    }
-
-    private static @NotNull StorageService createChild(AtomicInteger scans, AEItemKey key, AtomicInteger amount) {
-        var child = new StorageService(new EmptyGrid());
-        child.addGlobalStorageProvider(mounts -> mounts.mount(new MEStorageMonitor() {
-            public void getAvailableStacks(KeyCounter out) {
-                scans.incrementAndGet();
-                out.add(key, amount.get());
-            }
-
-            public ITextComponent getDescription() {
-                return new TextComponentString("test");
-            }
-
-            public void addListener(MEStorageChangeListener listener, Object token) {
-            }
-
-            public void removeListener(MEStorageChangeListener listener) {
-            }
-        }, 0));
-        return child;
     }
 
     @Test

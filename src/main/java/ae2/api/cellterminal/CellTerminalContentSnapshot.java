@@ -137,7 +137,7 @@ public record CellTerminalContentSnapshot(List<GenericStack> entries, String con
     }
 
     private static int compareNullableResourceLocationString(@Nullable ResourceLocation left,
-                                                              @Nullable ResourceLocation right) {
+                                                             @Nullable ResourceLocation right) {
         if (left == null) {
             return right == null ? 0 : -1;
         }

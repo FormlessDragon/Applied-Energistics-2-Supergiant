@@ -1,8 +1,7 @@
 package ae2.client.gui.widgets;
 
-import ae2.util.CollectionLoops;
-
 import ae2.core.AELog;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.fml.relauncher.Side;

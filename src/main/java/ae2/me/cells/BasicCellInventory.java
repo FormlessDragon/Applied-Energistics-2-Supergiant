@@ -159,6 +159,16 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         return result.compareTo(LONG_MAX_VALUE) > 0 ? Long.MAX_VALUE : result.longValue();
     }
 
+    private static long divideRoundingUp(long value, long divisor) {
+        if (value <= 0) {
+            return 0;
+        }
+        if (divisor <= 0) {
+            return Long.MAX_VALUE;
+        }
+        return (value - 1) / divisor + 1;
+    }
+
     private void saveCellItems() {
         NBTTagCompound tag = getOrCreateTag();
         tag.setLong(ITEM_COUNT_TAG, storedItemCount);
@@ -193,16 +203,6 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
             itemStack.setTagCompound(new NBTTagCompound());
         }
         return Objects.requireNonNull(itemStack.getTagCompound());
-    }
-
-    private static long divideRoundingUp(long value, long divisor) {
-        if (value <= 0) {
-            return 0;
-        }
-        if (divisor <= 0) {
-            return Long.MAX_VALUE;
-        }
-        return (value - 1) / divisor + 1;
     }
 
     @Override
@@ -440,12 +440,12 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         if (this.dispatchingListeners) {
             if (this.currentListener != null) {
                 AELog.error(
-                        "Basic cell storage listener {} modified the cell during its callback; disabling it and requesting a full storage refresh.",
-                        this.currentListener.listener);
+                    "Basic cell storage listener {} modified the cell during its callback; disabling it and requesting a full storage refresh.",
+                    this.currentListener.listener);
                 this.currentListener.active = false;
             } else {
                 AELog.error(
-                        "Basic cell storage was modified during listener dispatch without an active listener; requesting a full storage refresh.");
+                    "Basic cell storage was modified during listener dispatch without an active listener; requesting a full storage refresh.");
             }
             this.listUpdateRequired = true;
             return;

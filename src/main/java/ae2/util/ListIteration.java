@@ -10,7 +10,9 @@ public final class ListIteration {
     private ListIteration() {
     }
 
-    /** The action must not structurally modify the list during traversal. */
+    /**
+     * The action must not structurally modify the list during traversal.
+     */
     @SuppressWarnings("unchecked")
     public static <T> void forEach(List<? extends T> list, Consumer<? super T> action) {
         if (list.getClass() == ObjectArrayList.class) {

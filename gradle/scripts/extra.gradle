@@ -133,14 +133,7 @@ tasks.register('printRuntimeTestPaths') {
     }
 }
 
-spotless {
-    java {
-        target 'src/main/java/**/*.java'
-        leadingTabsToSpaces()
-        endWithNewline()
-        removeUnusedImports()
-    }
-}
+apply from: 'gradle/scripts/spotless.gradle'
 
 def curseforgeProjectId = findProperty('curseforge_project_id')
 if (curseforgeProjectId != null && !curseforgeProjectId.toString().isBlank()) {

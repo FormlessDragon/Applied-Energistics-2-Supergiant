@@ -5,6 +5,7 @@ import ae2.container.AEBaseContainer;
 import ae2.container.guisync.GuiSync;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
+import org.jetbrains.annotations.NotNull;
 
 public class ContainerRenamer extends AEBaseContainer {
 
@@ -14,7 +15,7 @@ public class ContainerRenamer extends AEBaseContainer {
     @GuiSync(1)
     private String initialName;
     @GuiSync(2)
-    private boolean initialNameReady;
+    private final boolean initialNameReady;
     private String pendingName;
 
     public ContainerRenamer(InventoryPlayer playerInventory, ICustomName host) {
@@ -51,7 +52,7 @@ public class ContainerRenamer extends AEBaseContainer {
     }
 
     @Override
-    public void onContainerClosed(EntityPlayer player) {
+    public void onContainerClosed(@NotNull EntityPlayer player) {
         super.onContainerClosed(player);
         if (isServerSide()) {
             applyName(this.pendingName);

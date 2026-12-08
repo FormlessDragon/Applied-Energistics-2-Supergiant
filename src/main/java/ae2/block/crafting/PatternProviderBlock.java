@@ -34,13 +34,13 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 @SuppressWarnings("deprecation")
 public class PatternProviderBlock extends AEBaseTileBlock<TilePatternProvider> {
-    private static final PushDirection[] PUSH_DIRECTIONS = PushDirection.values();
-
     public static final PropertyEnum<PushDirection> PUSH_DIRECTION = PropertyEnum.create("push_direction",
         PushDirection.class);
+    private static final PushDirection[] PUSH_DIRECTIONS = PushDirection.values();
 
     public PatternProviderBlock() {
         super(Material.IRON);
@@ -51,7 +51,7 @@ public class PatternProviderBlock extends AEBaseTileBlock<TilePatternProvider> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(PUSH_DIRECTION);
     }
 
@@ -61,13 +61,13 @@ public class PatternProviderBlock extends AEBaseTileBlock<TilePatternProvider> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         int index = meta >= 0 && meta < PUSH_DIRECTIONS.length ? meta : PushDirection.ALL.ordinal();
         return this.getDefaultState().withProperty(PUSH_DIRECTION, PUSH_DIRECTIONS[index]);
     }
 
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         super.neighborChanged(state, world, pos, blockIn, fromPos);
         TilePatternProvider tile = this.getTileEntity(world, pos);
         if (tile != null) {

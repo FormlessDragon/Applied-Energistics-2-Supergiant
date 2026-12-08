@@ -34,16 +34,16 @@ final class StarmapModifierPanel {
     private static final GuiText[] MODES = {GuiText.PatternModifierMultiply, GuiText.PatternModifierReplace,
         GuiText.PatternModifierPatternMode, GuiText.PatternModifierClone};
     private static final Rectangle MATCH_AMOUNT = new Rectangle(170, 45, 69, 17);
-    StarmapChart chart;
+    private static final Blitter REPLACE_ROW = Blitter.texture("guis/pattern_editor_3.png").src(4, 24, 76, 24);
+    private static final Blitter INVENTORY = Blitter.texture("guis/pattern_editor_3.png").src(7, 127, 162, 76);
+    final StarmapInventoryPanel backpack;
     private final Consumer<NBTTagCompound> submit;
     private final Rectangle bounds = new Rectangle();
     private final ObjectArrayList<Button> buttons = new ObjectArrayList<>();
-    private static final Blitter REPLACE_ROW = Blitter.texture("guis/pattern_editor_3.png").src(4, 24, 76, 24);
-    private static final Blitter INVENTORY = Blitter.texture("guis/pattern_editor_3.png").src(7, 127, 162, 76);
     private final GuiStarmap screen;
     private final FakeSlot[] replaceSlots;
-    final StarmapInventoryPanel backpack;
     private final AETextField amount;
+    StarmapChart chart;
     private boolean divide;
     private boolean matchAmount;
     private int mode;
@@ -52,8 +52,6 @@ final class StarmapModifierPanel {
     private boolean open;
     private int[] pendingCopies;
     private int pendingCopyCount;
-
-    private record Button(Rectangle bounds, String label, Runnable click, boolean selected) {}
 
     StarmapModifierPanel(GuiStarmap screen, StarmapChart chart, GuiStyle style, Consumer<NBTTagCompound> submit) {
         this.screen = screen;
@@ -74,7 +72,10 @@ final class StarmapModifierPanel {
         this.submit = submit;
     }
 
-    boolean isOpen() { return open; }
+    boolean isOpen() {
+        return open;
+    }
+
     void close() {
         blur();
         open = false;
@@ -85,8 +86,13 @@ final class StarmapModifierPanel {
         if (amount.isFocused()) amount.setFocused(false);
     }
 
-    boolean typing() { return open && amount.isFocused(); }
-    void tick() { amount.updateCursorCounter(); }
+    boolean typing() {
+        return open && amount.isFocused();
+    }
+
+    void tick() {
+        amount.updateCursorCounter();
+    }
 
     boolean key(char typed, int key) {
         if (!open) return false;
@@ -105,7 +111,9 @@ final class StarmapModifierPanel {
         selectMode(0);
     }
 
-    Rectangle bounds() { return bounds; }
+    Rectangle bounds() {
+        return bounds;
+    }
 
     void layout(int width, int height) {
         int h = mode == 1 ? 177 : 112;
@@ -205,9 +213,9 @@ final class StarmapModifierPanel {
             mc.fontRenderer.drawSplitString(text, x + 8, y + 48, bounds.width - 16, pendingCopies == null ? 0x404040 : 0xcc2222);
         }
         int by = y + bounds.height - 24;
-        StarmapPanelPaint.button(I18n.format("gui.cancel"), x + 100, by, 64, 17, true, new Rectangle(x + 100, by, 64, 17).contains(mx,my));
+        StarmapPanelPaint.button(I18n.format("gui.cancel"), x + 100, by, 64, 17, true, new Rectangle(x + 100, by, 64, 17).contains(mx, my));
         StarmapPanelPaint.button(I18n.format(pendingCopies == null ? "gui.ae2.starmap.controls.confirm"
-            : "gui.ae2.starmap.controls.confirmCopy"), x + 167, by, 72, 17, canApply(), new Rectangle(x + 167, by, 72, 17).contains(mx,my));
+            : "gui.ae2.starmap.controls.confirmCopy"), x + 167, by, 72, 17, canApply(), new Rectangle(x + 167, by, 72, 17).contains(mx, my));
     }
 
     @Nullable GenericStack ingredientAt(int mx, int my) {
@@ -223,7 +231,8 @@ final class StarmapModifierPanel {
 
     @Nullable FakeSlot markAt(int x, int y) {
         if (replacing()) {
-            for (int i = 0; i < replaceSlots.length; i++) if (ingredientBounds(i).contains(x, y)) return replaceSlots[i];
+            for (int i = 0; i < replaceSlots.length; i++)
+                if (ingredientBounds(i).contains(x, y)) return replaceSlots[i];
         }
         return null;
     }
@@ -243,14 +252,17 @@ final class StarmapModifierPanel {
         var stack = GenericStack.fromItemStack(mark.getRawStack());
         var lines = new ObjectArrayList<String>();
         if (emptying != null) {
-            for (var line : Tooltips.getEmptyingTooltip(ButtonToolTips.SetAction, carried, emptying)) lines.add(line.getFormattedText());
+            for (var line : Tooltips.getEmptyingTooltip(ButtonToolTips.SetAction, carried, emptying))
+                lines.add(line.getFormattedText());
         } else if (stack != null && carried.isEmpty()) {
             for (var line : GuiSetProcessingPatternAmount.amountTooltip(stack)) lines.add(line.getFormattedText());
         }
         return lines;
     }
 
-    boolean replacing() { return open && mode == 1; }
+    boolean replacing() {
+        return open && mode == 1;
+    }
 
     private void invalidateCopyConfirmation() {
         if (pendingCopies != null && !chart.selectionMatches(pendingCopies)) pendingCopies = null;
@@ -267,7 +279,10 @@ final class StarmapModifierPanel {
         }
         blur();
         if (mouse == 0) for (var b : buttons) {
-            if (b.bounds.contains(x, y)) { b.click.run(); return; }
+            if (b.bounds.contains(x, y)) {
+                b.click.run();
+                return;
+            }
         }
         if (mode == 1) {
             var mark = markAt(mx, my);
@@ -302,5 +317,8 @@ final class StarmapModifierPanel {
         args.setBoolean("enabled", enabled);
         submit.accept(args);
         close();
+    }
+
+    private record Button(Rectangle bounds, String label, Runnable click, boolean selected) {
     }
 }

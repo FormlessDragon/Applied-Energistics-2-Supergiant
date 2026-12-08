@@ -1,20 +1,19 @@
 package ae2.crafting;
 
-import ae2.api.stacks.AEKey2LongMap;
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
-import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.KeyCounter;
 import ae2.container.ContainerConstants;
 import ae2.crafting.execution.CraftingCpuHelper;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.pattern.AECraftingPattern;
+import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -354,7 +353,8 @@ public final class CraftingAssemblerSimulation {
                 for (var bag : selected) {
                     var stacks = new ObjectArrayList<GenericStack>();
                     for (var entry : bag) {
-                        if (entry.getLongValue() > 0) stacks.add(new GenericStack(entry.getKey(), entry.getLongValue()));
+                        if (entry.getLongValue() > 0)
+                            stacks.add(new GenericStack(entry.getKey(), entry.getLongValue()));
                     }
                     key.add(stacks);
                 }

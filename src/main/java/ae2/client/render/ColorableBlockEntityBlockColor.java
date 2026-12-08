@@ -9,13 +9,14 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public class ColorableBlockEntityBlockColor implements IBlockColor {
     public static final ColorableBlockEntityBlockColor INSTANCE = new ColorableBlockEntityBlockColor();
 
     @Override
-    public int colorMultiplier(IBlockState state, @Nullable IBlockAccess world, @Nullable BlockPos pos, int tintIndex) {
+    public int colorMultiplier(@NotNull IBlockState state, @Nullable IBlockAccess world, @Nullable BlockPos pos, int tintIndex) {
         AEColor color = AEColor.TRANSPARENT;
         if (world != null && pos != null) {
             TileEntity tile = world.getTileEntity(pos);

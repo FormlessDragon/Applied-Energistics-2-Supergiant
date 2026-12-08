@@ -13,9 +13,9 @@ import java.util.List;
 public final class PatternRecipeTransferSlot {
 
     private final int slot;
+    private final List<AEKey> candidates = new ObjectArrayList<>();
     @Nullable
     private GenericStack stack;
-    private final List<AEKey> candidates = new ObjectArrayList<>();
 
     public PatternRecipeTransferSlot(int slot, @Nullable GenericStack stack) {
         this(slot, stack, null);
@@ -29,6 +29,10 @@ public final class PatternRecipeTransferSlot {
                 addCandidate(candidate);
             }
         }
+    }
+
+    private static boolean isValid(@Nullable GenericStack stack) {
+        return stack != null && stack.what() != null && stack.amount() > 0;
     }
 
     public int getSlot() {
@@ -63,9 +67,5 @@ public final class PatternRecipeTransferSlot {
         if (candidate != null && !this.candidates.contains(candidate)) {
             this.candidates.add(candidate);
         }
-    }
-
-    private static boolean isValid(@Nullable GenericStack stack) {
-        return stack != null && stack.what() != null && stack.amount() > 0;
     }
 }

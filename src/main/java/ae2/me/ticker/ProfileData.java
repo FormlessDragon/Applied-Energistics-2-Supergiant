@@ -29,10 +29,6 @@ public final class ProfileData {
     private ProfileData() {
     }
 
-    public boolean isCorrupt() {
-        return corrupt;
-    }
-
     public static ProfileData read(ByteBuf buf) {
         ProfileData data = new ProfileData();
         try (var stream = new DataInputStream(new BufferedInputStream(new GZIPInputStream(new ByteBufInputStream(buf))))) {
@@ -66,6 +62,10 @@ public final class ProfileData {
         rate = sanitizeRate(rate);
         float gradient = (float) Math.clamp(rate / 100.0, 0.0, 1.0);
         return new ColorData(Math.clamp(gradient, 0.07f, 0.7f), gradient, 1.0f - gradient, 0.0f);
+    }
+
+    public boolean isCorrupt() {
+        return corrupt;
     }
 
     public void write(ByteBuf buf) {

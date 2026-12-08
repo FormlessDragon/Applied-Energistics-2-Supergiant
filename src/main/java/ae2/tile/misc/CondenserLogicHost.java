@@ -24,7 +24,16 @@ public interface CondenserLogicHost {
      */
     OutputCommit commitCondenserOutput(AEItemKey output, long amount, double powerPerOutput);
 
-    /** Owner-thread receipt. Generation tokens are identities of this live source and its native target storage. */
+    /**
+     * Called after both sides of the conversion have committed. Never retry a committed conversion on failure.
+     */
+    void notifyCondenserOutput(AEItemKey output, long amount);
+
+    void saveCondenserChanges();
+
+    /**
+     * Owner-thread receipt. Generation tokens are identities of this live source and its native target storage.
+     */
     record OutputCommit(AEItemKey resourceKey, Object sourceGeneration, Object targetGeneration, long batchId,
                         long confirmed, long stillHeld, long unconfirmed) {
         public OutputCommit {
@@ -36,9 +45,4 @@ public interface CondenserLogicHost {
             }
         }
     }
-
-    /** Called after both sides of the conversion have committed. Never retry a committed conversion on failure. */
-    void notifyCondenserOutput(AEItemKey output, long amount);
-
-    void saveCondenserChanges();
 }

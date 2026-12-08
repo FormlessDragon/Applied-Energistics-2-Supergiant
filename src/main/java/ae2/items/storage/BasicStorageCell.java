@@ -41,6 +41,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.Set;
@@ -84,7 +85,7 @@ public class BasicStorageCell extends AEBaseItem implements IBasicCellItem {
     }
 
     @Override
-    public String getItemStackDisplayName(ItemStack stack) {
+    public @NotNull String getItemStackDisplayName(@NotNull ItemStack stack) {
         return getRestrictedDisplayName(stack, super.getItemStackDisplayName(stack));
     }
 
@@ -146,7 +147,7 @@ public class BasicStorageCell extends AEBaseItem implements IBasicCellItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World level, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World level, @NotNull EntityPlayer player, @NotNull EnumHand hand) {
         this.disassembleDrive(player.getHeldItem(hand), level, player);
         return new ActionResult<>(EnumActionResult.SUCCESS, player.getHeldItem(hand));
     }
@@ -184,8 +185,8 @@ public class BasicStorageCell extends AEBaseItem implements IBasicCellItem {
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos,
-                                           EnumFacing side, float hitX, float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(@NotNull EntityPlayer player, @NotNull World world, @NotNull BlockPos pos,
+                                                    @NotNull EnumFacing side, float hitX, float hitY, float hitZ, @NotNull EnumHand hand) {
         return this.disassembleDrive(player.getHeldItem(hand), world, player)
             ? EnumActionResult.SUCCESS
             : EnumActionResult.PASS;

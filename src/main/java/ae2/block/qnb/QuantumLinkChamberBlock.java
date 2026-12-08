@@ -32,6 +32,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Random;
 
@@ -43,7 +44,7 @@ public class QuantumLinkChamberBlock extends QuantumBaseBlock {
 
     @Override
     @SideOnly(Side.CLIENT)
-    public void randomDisplayTick(IBlockState state, World world, BlockPos pos, Random rand) {
+    public void randomDisplayTick(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Random rand) {
         TileQuantumBridge bridge = this.getTileEntity(world, pos);
         if (bridge != null && bridge.hasQES() && AppEng.instance().getClientWorld() != null) {
             AppEng.instance().spawnEffect(EffectType.Energy, world, pos.getX() + 0.5, pos.getY() + 0.5,

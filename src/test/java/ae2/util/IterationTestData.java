@@ -10,13 +10,17 @@ import java.util.List;
 import java.util.OptionalLong;
 import java.util.function.IntFunction;
 
-/** Primitive test-data generation without lazy traversal pipelines. */
+/**
+ * Primitive test-data generation without lazy traversal pipelines.
+ */
 public final class IterationTestData {
-    private IterationTestData() { }
+    private IterationTestData() {
+    }
 
     public static List<Arguments> cachedSeeds(int count) {
         var cases = new ObjectArrayList<Arguments>(count * 2);
-        for (int cache : new int[]{0, 10_000}) for (int seed = 0; seed < count; seed++) cases.add(Arguments.of(cache, seed));
+        for (int cache : new int[]{0, 10_000})
+            for (int seed = 0; seed < count; seed++) cases.add(Arguments.of(cache, seed));
         return cases;
     }
 

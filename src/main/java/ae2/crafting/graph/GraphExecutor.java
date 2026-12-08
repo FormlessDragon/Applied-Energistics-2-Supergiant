@@ -26,6 +26,44 @@ public class GraphExecutor {
         this.graph = graph;
     }
 
+    private static void ensurePlannedBoundaryCovers(CraftingGraphNode node,
+                                                    KeyCounter actual) {
+        var planned = node.getPlannedBoundaryDemands();
+        if (planned == null) {
+            throw new IllegalStateException("Local crafting unit has no boundary plan for " + node.getWhat());
+        }
+        for (var entry : actual) {
+            if (entry.getLongValue() > planned.get(entry.getKey())) throw new LocalBoundaryChanged(node, actual);
+        }
+    }
+
+    private static CraftingGraphEdge findBoundaryEdge(CraftingGraphNode node, AEKey key) {
+        for (var edge : node.getInputs()) {
+            if (edge.inputKey().equals(key)) return edge;
+        }
+        return null;
+    }
+
+    private static CraftingGraphEdge findBoundaryEdge(CraftingGraphTopology topology, int componentId,
+                                                      List<CraftingGraphNode> nodes, AEKey key) {
+        for (var node : nodes) {
+            for (var edge : node.getInputs()) {
+                if (edge.inputKey().equals(key)
+                    && (edge.producer() == null || topology.getComponentId(edge.producer()) != componentId)) {
+                    return edge;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasCycleSeed(CraftingGraphNode node) {
+        for (var edge : node.getInputs()) {
+            if (edge.cycleCut() && edge.seedDemand() > 0) return true;
+        }
+        return false;
+    }
+
     public CraftingGraphDisplaySnapshot.Builder applyGraph(CraftingSimulationState inv) throws InterruptedException {
         var order = graph.getTopologicalOrder();
         var snapshot = CraftingGraphDisplaySnapshot.builder(graph);
@@ -86,8 +124,9 @@ public class GraphExecutor {
             calc.recordLocalReplan();
             try {
                 var actual = calc.previewLocalComponent(component.nodes(), inv);
-                for (var entry : actual.boundaryDemands()) if (entry.getLongValue() > discovery.boundaryDemands().get(entry.getKey()))
-                    throw new LocalBoundaryChanged(component.nodes().getFirst(), actual.boundaryDemands());
+                for (var entry : actual.boundaryDemands())
+                    if (entry.getLongValue() > discovery.boundaryDemands().get(entry.getKey()))
+                        throw new LocalBoundaryChanged(component.nodes().getFirst(), actual.boundaryDemands());
                 discovery = actual;
             } catch (CraftBranchFailure failure) {
                 throw new IllegalStateException("Local component could not be refreshed", failure);
@@ -144,29 +183,6 @@ public class GraphExecutor {
         }
     }
 
-    private static void ensureBoundaryCovers(KeyCounter planned, KeyCounter actual, String message) {
-        actual.forEach((entryKey, entryAmount) -> {
-            if (entryAmount > planned.get(entryKey)) {
-                throw new IllegalStateException(message + ": " + entryKey);
-            }
-        });
-    }
-
-    private record BoundaryResult(AEKey key, long needed, long extracted,
-                                  CraftingGraphEdge edge) {
-    }
-
-    private static void ensurePlannedBoundaryCovers(CraftingGraphNode node,
-                                                    KeyCounter actual) {
-        var planned = node.getPlannedBoundaryDemands();
-        if (planned == null) {
-            throw new IllegalStateException("Local crafting unit has no boundary plan for " + node.getWhat());
-        }
-        for (var entry : actual) {
-            if (entry.getLongValue() > planned.get(entry.getKey())) throw new LocalBoundaryChanged(node, actual);
-        }
-    }
-
     private void applyLocalUnit(CraftingGraphNode node, CraftingSimulationState inv,
                                 CraftingGraphDisplaySnapshot.Builder snapshot) throws InterruptedException {
         try {
@@ -214,26 +230,6 @@ public class GraphExecutor {
         } catch (CraftBranchFailure e) {
             throw new IllegalStateException("Local crafting unit failed for " + node.getWhat(), e);
         }
-    }
-
-    private static CraftingGraphEdge findBoundaryEdge(CraftingGraphNode node, AEKey key) {
-        for (var edge : node.getInputs()) {
-            if (edge.inputKey().equals(key)) return edge;
-        }
-        return null;
-    }
-
-    private static CraftingGraphEdge findBoundaryEdge(CraftingGraphTopology topology, int componentId,
-                                                      List<CraftingGraphNode> nodes, AEKey key) {
-        for (var node : nodes) {
-            for (var edge : node.getInputs()) {
-                if (edge.inputKey().equals(key)
-                    && (edge.producer() == null || topology.getComponentId(edge.producer()) != componentId)) {
-                    return edge;
-                }
-            }
-        }
-        return null;
     }
 
     private void applyNode(CraftingGraphNode node, CraftingSimulationState inv,
@@ -336,13 +332,6 @@ public class GraphExecutor {
         }
     }
 
-    private static boolean hasCycleSeed(CraftingGraphNode node) {
-        for (var edge : node.getInputs()) {
-            if (edge.cycleCut() && edge.seedDemand() > 0) return true;
-        }
-        return false;
-    }
-
     private void applyEmitter(CraftingGraphNode node, CraftingSimulationState inv,
                               CraftingGraphDisplaySnapshot.Builder snapshot, long amount, boolean root) {
         long extracted = root ? 0 : inv.extract(node.getWhat(), amount, Actionable.MODULATE);
@@ -356,5 +345,9 @@ public class GraphExecutor {
             inv.insert(node.getWhat(), amount, Actionable.MODULATE);
         }
         snapshot.recordOutput(node, node.getWhat(), amount);
+    }
+
+    private record BoundaryResult(AEKey key, long needed, long extracted,
+                                  CraftingGraphEdge edge) {
     }
 }

@@ -32,6 +32,7 @@ import net.minecraftforge.common.property.IExtendedBlockState;
 import net.minecraftforge.common.property.IUnlistedProperty;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 
 public class QuartzGlassBlock extends BlockGlass {
     public static final UnlistedGlassStateProperty GLASS_STATE = new UnlistedGlassStateProperty();
@@ -105,12 +106,12 @@ public class QuartzGlassBlock extends BlockGlass {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return new ExtendedBlockState(this, new IProperty<?>[0], new IUnlistedProperty<?>[]{GLASS_STATE});
     }
 
     @Override
-    public IBlockState getExtendedState(IBlockState state, IBlockAccess level, BlockPos pos) {
+    public @NotNull IBlockState getExtendedState(@NotNull IBlockState state, @NotNull IBlockAccess level, @NotNull BlockPos pos) {
         if (!(state instanceof IExtendedBlockState)) {
             return state;
         }
@@ -120,7 +121,7 @@ public class QuartzGlassBlock extends BlockGlass {
 
     @SuppressWarnings("deprecation")
     @Override
-    public boolean shouldSideBeRendered(IBlockState state, IBlockAccess level, BlockPos pos, EnumFacing side) {
+    public boolean shouldSideBeRendered(@NotNull IBlockState state, IBlockAccess level, BlockPos pos, @NotNull EnumFacing side) {
         IBlockState adjacentBlockState = level.getBlockState(pos.offset(side));
         if (adjacentBlockState.getBlock() instanceof QuartzGlassBlock
             && adjacentBlockState.getRenderType() == state.getRenderType()) {
@@ -132,7 +133,7 @@ public class QuartzGlassBlock extends BlockGlass {
 
     @Override
     @SideOnly(Side.CLIENT)
-    public BlockRenderLayer getRenderLayer() {
+    public @NotNull BlockRenderLayer getRenderLayer() {
         return BlockRenderLayer.CUTOUT;
     }
 }

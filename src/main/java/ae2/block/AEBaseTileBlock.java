@@ -54,6 +54,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.property.ExtendedBlockState;
 import net.minecraftforge.common.property.IExtendedBlockState;
 import net.minecraftforge.common.property.IUnlistedProperty;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.InvocationTargetException;
@@ -73,13 +74,13 @@ public abstract class AEBaseTileBlock<T extends AEBaseTile> extends AEBaseBlock 
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return new ExtendedBlockState(this, getOrientationStrategy().getProperties().toArray(new IProperty<?>[0]),
             new IUnlistedProperty<?>[]{FORWARD, UP});
     }
 
     @Override
-    public IBlockState getExtendedState(IBlockState state, IBlockAccess level, BlockPos pos) {
+    public @NotNull IBlockState getExtendedState(@NotNull IBlockState state, @NotNull IBlockAccess level, @NotNull BlockPos pos) {
         if (!(state instanceof IExtendedBlockState)) {
             return state;
         }
@@ -116,13 +117,13 @@ public abstract class AEBaseTileBlock<T extends AEBaseTile> extends AEBaseBlock 
     }
 
     @Override
-    public boolean hasTileEntity(IBlockState state) {
+    public boolean hasTileEntity(@NotNull IBlockState state) {
         return this.tileEntityClass != null;
     }
 
     @Nullable
     @Override
-    public final TileEntity createNewTileEntity(World worldIn, int meta) {
+    public final TileEntity createNewTileEntity(@NotNull World worldIn, int meta) {
         if (this.tileEntityClass == null) {
             return null;
         }
@@ -139,8 +140,8 @@ public abstract class AEBaseTileBlock<T extends AEBaseTile> extends AEBaseBlock 
     }
 
     @Override
-    public void onBlockPlacedBy(World world, BlockPos pos, IBlockState state, EntityLivingBase placer,
-                                ItemStack stack) {
+    public void onBlockPlacedBy(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state, @NotNull EntityLivingBase placer,
+                                @NotNull ItemStack stack) {
         T tile = this.getTileEntity(world, pos);
         if (tile == null) {
             return;
@@ -165,8 +166,8 @@ public abstract class AEBaseTileBlock<T extends AEBaseTile> extends AEBaseBlock 
     }
 
     @Override
-    public boolean onBlockActivated(World world, BlockPos pos, IBlockState state, EntityPlayer player, EnumHand hand,
-                                    EnumFacing side, float hitX, float hitY, float hitZ) {
+    public boolean onBlockActivated(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state, EntityPlayer player, @NotNull EnumHand hand,
+                                    @NotNull EnumFacing side, float hitX, float hitY, float hitZ) {
         ItemStack heldItem = player.getHeldItem(hand);
         if (!heldItem.isEmpty() && this.useMemoryCard(world, pos, heldItem, player)) {
             return true;
@@ -188,13 +189,13 @@ public abstract class AEBaseTileBlock<T extends AEBaseTile> extends AEBaseBlock 
 
     @Override
     @SuppressWarnings("deprecation")
-    public boolean hasComparatorInputOverride(IBlockState state) {
+    public boolean hasComparatorInputOverride(@NotNull IBlockState state) {
         return this.tileEntityClass != null && AEBaseInvTile.class.isAssignableFrom(this.tileEntityClass);
     }
 
     @Override
     @SuppressWarnings("deprecation")
-    public int getComparatorInputOverride(IBlockState state, World world, BlockPos pos) {
+    public int getComparatorInputOverride(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos) {
         T tile = this.getTileEntity(world, pos);
         if (tile instanceof AEBaseInvTile invTile) {
             if (!invTile.getInternalInventory().isEmpty()) {
@@ -206,14 +207,14 @@ public abstract class AEBaseTileBlock<T extends AEBaseTile> extends AEBaseBlock 
 
     @Override
     @SuppressWarnings("deprecation")
-    public boolean eventReceived(IBlockState state, World world, BlockPos pos, int id, int param) {
+    public boolean eventReceived(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, int id, int param) {
         super.eventReceived(state, world, pos, id, param);
         TileEntity tile = world.getTileEntity(pos);
         return tile != null && tile.receiveClientEvent(id, param);
     }
 
     @Override
-    public void breakBlock(World world, BlockPos pos, IBlockState state) {
+    public void breakBlock(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state) {
         T tile = this.getTileEntity(world, pos);
         if (tile != null && !world.isRemote) {
             List<ItemStack> drops = new ObjectArrayList<>();
@@ -225,7 +226,7 @@ public abstract class AEBaseTileBlock<T extends AEBaseTile> extends AEBaseBlock 
     }
 
     @Override
-    public void getDrops(NonNullList<ItemStack> drops, IBlockAccess world, BlockPos pos, IBlockState state,
+    public void getDrops(@NotNull NonNullList<ItemStack> drops, @NotNull IBlockAccess world, @NotNull BlockPos pos, @NotNull IBlockState state,
                          int fortune) {
         super.getDrops(drops, world, pos, state, fortune);
 
@@ -321,7 +322,7 @@ public abstract class AEBaseTileBlock<T extends AEBaseTile> extends AEBaseBlock 
     }
 
     @Override
-    public ItemStack getPickBlock(IBlockState state, RayTraceResult target, World world, BlockPos pos, EntityPlayer player) {
+    public @NotNull ItemStack getPickBlock(@NotNull IBlockState state, @NotNull RayTraceResult target, @NotNull World world, @NotNull BlockPos pos, @NotNull EntityPlayer player) {
         var i = super.getPickBlock(state, target, world, pos, player);
         if (this.hasTileEntity(state)) {
             var t = this.getTileEntity(world, pos);

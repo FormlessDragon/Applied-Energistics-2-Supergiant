@@ -99,7 +99,9 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
         rebuildButtons();
     }
 
-    /** Opens in the caller's local coordinate space, for an embedded terminal. */
+    /**
+     * Opens in the caller's local coordinate space, for an embedded terminal.
+     */
     public void openAt(Point position) {
         this.visible = true;
         this.dragging = false;

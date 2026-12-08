@@ -370,7 +370,10 @@ public final class PortableItemCellAutoPickup {
         cell.persist();
         int insertedCount = Math.toIntExact(Math.min(inserted, before));
         dropped.shrink(insertedCount);
-        player.addStat(StatList.getObjectsPickedUpStats(key.getItem()), insertedCount);
+        var pickupStat = StatList.getObjectsPickedUpStats(key.getItem());
+        if (pickupStat != null) {
+            player.addStat(pickupStat, insertedCount);
+        }
         player.onItemPickup(entityItem, insertedCount);
         entityItem.setItem(dropped);
         if (dropped.isEmpty()) {

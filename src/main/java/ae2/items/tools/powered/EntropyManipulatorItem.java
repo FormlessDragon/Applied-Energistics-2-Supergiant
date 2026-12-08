@@ -59,6 +59,8 @@ import net.minecraftforge.fluids.FluidRegistry;
 import net.minecraftforge.fluids.FluidStack;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
+
 import java.util.Collections;
 import java.util.List;
 
@@ -164,7 +166,7 @@ public class EntropyManipulatorItem extends AEBasePoweredItem implements IBlockT
     }
 
     @Override
-    public boolean hitEntity(ItemStack item, EntityLivingBase target, EntityLivingBase hitter) {
+    public boolean hitEntity(@NotNull ItemStack item, @NotNull EntityLivingBase target, @NotNull EntityLivingBase hitter) {
         if (this.getAECurrentPower(item) > ENERGY_PER_USE) {
             this.extractAEPower(item, ENERGY_PER_USE, Actionable.MODULATE);
             target.setFire(8);
@@ -173,7 +175,7 @@ public class EntropyManipulatorItem extends AEBasePoweredItem implements IBlockT
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World world, EntityPlayer player, @NotNull EnumHand hand) {
         ItemStack stack = player.getHeldItem(hand);
         RayTraceResult target = this.rayTraceTarget(world, player);
         if (target == null || target.typeOfHit != RayTraceResult.Type.BLOCK) {
@@ -194,8 +196,8 @@ public class EntropyManipulatorItem extends AEBasePoweredItem implements IBlockT
     }
 
     @Override
-    public EnumActionResult onItemUse(EntityPlayer player, World world, BlockPos pos, EnumHand hand, EnumFacing side,
-                                      float hitX, float hitY, float hitZ) {
+    public @NotNull EnumActionResult onItemUse(@NotNull EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumHand hand, @NotNull EnumFacing side,
+                                               float hitX, float hitY, float hitZ) {
         return this.onItemUse(player.getHeldItem(hand), player, world, pos, hand, side, hitX, hitY, hitZ);
     }
 

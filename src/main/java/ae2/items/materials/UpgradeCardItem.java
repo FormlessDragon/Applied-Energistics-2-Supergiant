@@ -48,6 +48,7 @@ import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -129,15 +130,15 @@ public class UpgradeCardItem extends AEBaseItem {
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         if (player.isSneaking()) {
             TileEntity tileEntity = world.getTileEntity(pos);
             IUpgradeInventory upgrades = null;
 
             if (tileEntity instanceof IPartHost partHost) {
                 SelectedPart selectedPart = partHost.selectPartLocal(new Vec3d(hitX, hitY, hitZ));
-                if (selectedPart.part instanceof IUpgradeableObject upgradeableObject) {
+                if (selectedPart.part() instanceof IUpgradeableObject upgradeableObject) {
                     upgrades = upgradeableObject.getUpgrades();
                 }
             } else if (tileEntity instanceof IUpgradeableObject upgradeableObject) {

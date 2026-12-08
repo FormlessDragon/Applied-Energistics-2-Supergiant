@@ -134,8 +134,19 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     private final IEnergyService energyGrid;
     private final ObjectSet<AEKey> currentlyCrafting = new ObjectOpenHashSet<>();
     private final ObjectArrayList<StackWatcher<ICraftingWatcherNode>> watcherDispatch = new ObjectArrayList<>();
-    private boolean currentlyCraftingDirty = true;
     private final ObjectOpenHashSet<AEKey> currentlyCraftable = new ObjectOpenHashSet<>();
+    /**
+     * Reusable graph structures keyed by output. A graph is taken (removed) for the duration of one calculation so
+     * concurrent attempts never share the mutable structure; it is put back when the calculation finishes.
+     */
+    private final ConcurrentMap<AEKey, CraftingGraph> graphCache = new ConcurrentHashMap<>();
+    /**
+     * Material closures keyed by output, remembered when a calculation's graph is published. Callers answer
+     * {@link ICraftingSimulationRequester#getSimulationSubset} from here instead of holding caches of their own; the
+     * closure stays available even while a graph for the same output is taken by a running calculation.
+     */
+    private final ConcurrentMap<AEKey, CachedClosure> simulationClosures = new ConcurrentHashMap<>();
+    private boolean currentlyCraftingDirty = true;
     private long lastProcessedCraftingLogicChangeTick;
     private long lastProcessedCraftablesVersion;
     private long recursiveIngredientReserveAmount = DEFAULT_RECURSIVE_INGREDIENT_RESERVE_AMOUNT;
@@ -144,21 +155,7 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     @Nullable
     private Cache<Object, Object> craftingMemoCache;
     private long memoRevision;
-    /**
-     * Reusable graph structures keyed by output. A graph is taken (removed) for the duration of one calculation so
-     * concurrent attempts never share the mutable structure; it is put back when the calculation finishes.
-     */
-    private final ConcurrentMap<AEKey, CraftingGraph> graphCache = new ConcurrentHashMap<>();
     private volatile long graphCacheRevision;
-    /**
-     * Material closures keyed by output, remembered when a calculation's graph is published. Callers answer
-     * {@link ICraftingSimulationRequester#getSimulationSubset} from here instead of holding caches of their own; the
-     * closure stays available even while a graph for the same output is taken by a running calculation.
-     */
-    private final ConcurrentMap<AEKey, CachedClosure> simulationClosures = new ConcurrentHashMap<>();
-
-    private record CachedClosure(long revision, MaterialClosure closure) {
-    }
 
     public CraftingService(IGrid grid, IStorageService storageGrid, IEnergyService energyGrid) {
         this.grid = grid;
@@ -225,6 +222,20 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
             secondCore != null ? secondCore.getZ() : Integer.MIN_VALUE);
     }
 
+    /**
+     * @return true if the node's owner contributes crafting CPUs, either as a single CPU multi-block or through
+     * {@link ICraftingCpuProvider}.
+     */
+    private static boolean ownsCraftingCpus(IGridNode gridNode) {
+        var owner = gridNode.getOwner();
+        return owner instanceof ICraftingCPUTileEntity || owner instanceof ICraftingCpuProvider;
+    }
+
+    public static boolean deferPatternRebuild(@Nullable IGrid grid, Object owner, Runnable rebuild) {
+        return grid != null && grid.getCraftingService() instanceof CraftingService service
+            && service.craftingProviders.deferPatternRebuild(owner, rebuild);
+    }
+
     @Override
     public void removeNode(IGridNode gridNode) {
         var craftingWatcher = this.craftingWatchers.remove(gridNode);
@@ -281,15 +292,6 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         }
     }
 
-    /**
-     * @return true if the node's owner contributes crafting CPUs, either as a single CPU multi-block or through
-     * {@link ICraftingCpuProvider}.
-     */
-    private static boolean ownsCraftingCpus(IGridNode gridNode) {
-        var owner = gridNode.getOwner();
-        return owner instanceof ICraftingCPUTileEntity || owner instanceof ICraftingCpuProvider;
-    }
-
     @Override
     public void saveNodeData(IGridNode gridNode, NBTTagCompound savedData) {
         savedData.setLong(TAG_RECURSIVE_INGREDIENT_RESERVE_AMOUNT, this.recursiveIngredientReserveAmount);
@@ -304,11 +306,6 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     public long getCraftablesVersion() {
         this.craftingProviders.ensureInitialized();
         return this.craftingProviders.getCraftablesRevision();
-    }
-
-    public static boolean deferPatternRebuild(@Nullable IGrid grid, Object owner, Runnable rebuild) {
-        return grid != null && grid.getCraftingService() instanceof CraftingService service
-            && service.craftingProviders.deferPatternRebuild(owner, rebuild);
     }
 
     public <T> T batchPatternChanges(Supplier<T> changes) {
@@ -505,7 +502,8 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
                 if (!this.craftingProviders.isKnownPattern(definition)) return;
             }
             // Providers may have changed while their definitions were being checked.
-            if (this.craftingProviders.getRevision() != currentRevision || this.graphCacheRevision != currentRevision) return;
+            if (this.craftingProviders.getRevision() != currentRevision || this.graphCacheRevision != currentRevision)
+                return;
             graph.recordVerifiedPatternDefinitions(this, currentRevision);
         }
         graph.setCacheRevision(currentRevision);
@@ -762,6 +760,11 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         return this.recursiveIngredientReserveAmount;
     }
 
+    @Override
+    public void setRecursiveIngredientReserveAmount(long amount) {
+        this.recursiveIngredientReserveAmount = Math.max(amount, 0);
+    }
+
     private CpuSelection findCraftingCPU(ICraftingPlan job, boolean prioritizePower, IActionSource src,
                                          boolean includeMergeCpu) {
         CraftingCPUCluster bestSuitableCpu = null;
@@ -830,16 +833,6 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         return bestCpu;
     }
 
-    private record CpuSelection(@Nullable CraftingCPUCluster suitableCpu,
-                                @Nullable CraftingCPUCluster mergeCpu,
-                                @Nullable UnsuitableCpus unsuitableCpus) {
-    }
-
-    @Override
-    public void setRecursiveIngredientReserveAmount(long amount) {
-        this.recursiveIngredientReserveAmount = Math.max(amount, 0);
-    }
-
     public Iterable<ICraftingProvider> getProviders(IPatternDetails key) {
         return this.craftingProviders.getMediums(key);
     }
@@ -858,5 +851,13 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
 
     public boolean hasCpu(ICraftingCPU cpu) {
         return cpu instanceof CraftingCPUCluster cluster && this.craftingCPUClusters.contains(cluster);
+    }
+
+    private record CachedClosure(long revision, MaterialClosure closure) {
+    }
+
+    private record CpuSelection(@Nullable CraftingCPUCluster suitableCpu,
+                                @Nullable CraftingCPUCluster mergeCpu,
+                                @Nullable UnsuitableCpus unsuitableCpus) {
     }
 }

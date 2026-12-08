@@ -16,6 +16,7 @@ import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 public class PortableCellWorkbenchItem extends AEBaseItem implements IGuiItem {
 
@@ -24,7 +25,7 @@ public class PortableCellWorkbenchItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(World world, @NotNull EntityPlayer player, @NotNull EnumHand hand) {
         if (!world.isRemote) {
             GuiOpener.openItemGui(player, GuiIds.GuiKey.PORTABLE_CELL_WORKBENCH, GuiHostLocators.forHand(player, hand));
         }

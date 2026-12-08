@@ -7,15 +7,16 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.world.World;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.registries.IForgeRegistryEntry;
+import org.jetbrains.annotations.NotNull;
 
 public final class AENonCraftingRecipe extends IForgeRegistryEntry.Impl<IRecipe> implements IRecipe {
     @Override
-    public boolean matches(InventoryCrafting inv, World worldIn) {
+    public boolean matches(@NotNull InventoryCrafting inv, @NotNull World worldIn) {
         return false;
     }
 
     @Override
-    public ItemStack getCraftingResult(InventoryCrafting inv) {
+    public @NotNull ItemStack getCraftingResult(@NotNull InventoryCrafting inv) {
         return ItemStack.EMPTY;
     }
 
@@ -25,12 +26,12 @@ public final class AENonCraftingRecipe extends IForgeRegistryEntry.Impl<IRecipe>
     }
 
     @Override
-    public ItemStack getRecipeOutput() {
+    public @NotNull ItemStack getRecipeOutput() {
         return ItemStack.EMPTY;
     }
 
     @Override
-    public NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
+    public @NotNull NonNullList<ItemStack> getRemainingItems(@NotNull InventoryCrafting inv) {
         return ForgeHooks.defaultRecipeGetRemainingItems(inv);
     }
 

@@ -2,7 +2,9 @@ package ae2.client.gui;
 
 import java.util.List;
 
-/** Content coordinates supplied by Forge's native text-tooltip rendering path. */
+/**
+ * Content coordinates supplied by Forge's native text-tooltip rendering path.
+ */
 public record TooltipImageLayout(int x, int y, int width) {
     public static final int ROW_HEIGHT = 17;
 

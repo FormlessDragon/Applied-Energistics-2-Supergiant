@@ -37,6 +37,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.function.Predicate;
@@ -82,23 +83,23 @@ public class AdvancedMemoryCardItem extends AEBaseItem implements IGuiItem {
     }
 
     static @Nullable EnumFacing resolveClickedSide(@Nullable SelectedPart selectedPart, Predicate<IPart> focusablePart) {
-        if (selectedPart != null && selectedPart.side != null && selectedPart.part != null
-            && focusablePart.test(selectedPart.part)) {
-            return selectedPart.side;
+        if (selectedPart != null && selectedPart.side() != null && selectedPart.part() != null
+            && focusablePart.test(selectedPart.part())) {
+            return selectedPart.side();
         }
         return null;
     }
 
     static @Nullable IGridNode resolveClickedGridNode(@Nullable SelectedPart selectedPart,
                                                       Predicate<IPart> focusablePart) {
-        if (selectedPart != null && selectedPart.part != null && focusablePart.test(selectedPart.part)) {
-            return selectedPart.part.getGridNode();
+        if (selectedPart != null && selectedPart.part() != null && focusablePart.test(selectedPart.part())) {
+            return selectedPart.part().getGridNode();
         }
         return null;
     }
 
     static @Nullable IGridNode resolveSelectedPartGridNode(@Nullable SelectedPart selectedPart) {
-        return selectedPart != null && selectedPart.part != null ? selectedPart.part.getGridNode() : null;
+        return selectedPart != null && selectedPart.part() != null ? selectedPart.part().getGridNode() : null;
     }
 
     private static SelectedPart resolveClickedPart(IPartHost partHost, RayTraceResult hitResult) {
@@ -112,7 +113,7 @@ public class AdvancedMemoryCardItem extends AEBaseItem implements IGuiItem {
                                                    double hitZ) {
         Vec3d localHit = new Vec3d(hitX, hitY, hitZ);
         SelectedPart selectedPart = partHost.selectPartLocal(localHit);
-        if (selectedPart.part instanceof P2PTunnelPart<?>) {
+        if (selectedPart.part() instanceof P2PTunnelPart<?>) {
             return selectedPart;
         }
 
@@ -121,12 +122,12 @@ public class AdvancedMemoryCardItem extends AEBaseItem implements IGuiItem {
             if (sidePart instanceof P2PTunnelPart<?>) {
                 return new SelectedPart(sidePart, side);
             }
-            if (selectedPart.part == null && sidePart != null) {
+            if (selectedPart.part() == null && sidePart != null) {
                 return new SelectedPart(sidePart, side);
             }
         }
 
-        if (selectedPart.part != null) {
+        if (selectedPart.part() != null) {
             return selectedPart;
         }
 
@@ -148,8 +149,8 @@ public class AdvancedMemoryCardItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         if (player.isSneaking()) {
             return EnumActionResult.PASS;
         }
@@ -165,8 +166,8 @@ public class AdvancedMemoryCardItem extends AEBaseItem implements IGuiItem {
                 EnumFacing guiSide = side;
                 if (tile instanceof IPartHost partHost) {
                     SelectedPart selectedPart = resolveClickedPart(partHost, side, hitX, hitY, hitZ);
-                    if (selectedPart.part instanceof P2PTunnelPart<?> && selectedPart.side != null) {
-                        guiSide = selectedPart.side;
+                    if (selectedPart.part() instanceof P2PTunnelPart<?> && selectedPart.side() != null) {
+                        guiSide = selectedPart.side();
                     }
                 }
                 return GuiOpener.openItemGui(player, GuiIds.GuiKey.ADVANCED_MEMORY_CARD,
@@ -180,7 +181,7 @@ public class AdvancedMemoryCardItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World world, EntityPlayer player, @NotNull EnumHand hand) {
         ItemStack held = player.getHeldItem(hand);
         if (player.isSneaking()) {
             if (world.isRemote) {
@@ -206,7 +207,7 @@ public class AdvancedMemoryCardItem extends AEBaseItem implements IGuiItem {
                 SelectedPart selectedPart = resolveClickedPart(partHost, hitResult);
                 focusedSide = resolveClickedSide(selectedPart, part -> part instanceof P2PTunnelPart<?>);
                 clickedGridNode = resolveSelectedPartGridNode(selectedPart);
-                preferClickedNodeForGrid = selectedPart.part instanceof P2PTunnelPart<?>;
+                preferClickedNodeForGrid = selectedPart.part() instanceof P2PTunnelPart<?>;
             } else if (tile instanceof IActionHost actionHost) {
                 clickedGridNode = actionHost.getActionableNode();
             }

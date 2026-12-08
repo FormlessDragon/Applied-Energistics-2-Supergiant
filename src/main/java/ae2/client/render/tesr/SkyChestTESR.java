@@ -35,6 +35,7 @@ import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 
 public class SkyChestTESR extends TileEntitySpecialRenderer<TileSkyChest> {
@@ -51,57 +52,6 @@ public class SkyChestTESR extends TileEntitySpecialRenderer<TileSkyChest> {
             return s.type;
         }
         return SkyChestType.BLOCK;
-    }
-
-    @Override
-    public void render(TileSkyChest te, double x, double y, double z, float partialTicks, int destroyStage,
-                       float alpha) {
-        GlStateManager.enableDepth();
-        GlStateManager.depthFunc(515);
-        GlStateManager.depthMask(true);
-
-        if (destroyStage >= 0) {
-            this.bindTexture(DESTROY_STAGES[destroyStage]);
-            GlStateManager.matrixMode(5890);
-            GlStateManager.pushMatrix();
-            GlStateManager.scale(4.0F, 4.0F, 1.0F);
-            GlStateManager.translate(0.0625F, 0.0625F, 0.0625F);
-            GlStateManager.matrixMode(5888);
-        } else {
-            this.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
-        }
-
-        GlStateManager.pushMatrix();
-        GlStateManager.enableRescaleNormal();
-        GlStateManager.disableCull();
-        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-        GlStateManager.translate((float) x, (float) y, (float) z);
-        if (te != null) {
-            GlStateManager.translate(0.5F, 0.5F, 0.5F);
-            EnumFacing forward = te.getOrientation().getSide(RelativeSide.FRONT);
-            EnumFacing up = te.getOrientation().getSide(RelativeSide.TOP);
-            BlockOrientation orientation = BlockOrientation.get(forward, up);
-            BlockEntityRenderHelper.applyOrientation(orientation);
-            GlStateManager.translate(-0.5F, -0.5F, -0.5F);
-        }
-        float f = te != null ? te.getPrevLidAngle() + (te.getLidAngle() - te.getPrevLidAngle()) * partialTicks : 0;
-        f = 1.0F - f;
-        f = 1.0F - f * f * f;
-
-        TextureAtlasSprite sprite = destroyStage >= 0 ? null : getTexture(te);
-        renderBase(sprite);
-        renderLidAndKnob(sprite, f);
-
-        GlStateManager.enableCull();
-        GlStateManager.disableRescaleNormal();
-        GlStateManager.popMatrix();
-        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-
-        if (destroyStage >= 0) {
-            GlStateManager.matrixMode(5890);
-            GlStateManager.popMatrix();
-            GlStateManager.matrixMode(5888);
-        }
     }
 
     private static TextureAtlasSprite getTexture(TileSkyChest te) {
@@ -219,6 +169,57 @@ public class SkyChestTESR extends TileEntitySpecialRenderer<TileSkyChest> {
 
     private static double mapV(TextureAtlasSprite sprite, float v) {
         return sprite == null ? v / 16.0F : sprite.getInterpolatedV(v);
+    }
+
+    @Override
+    public void render(@NotNull TileSkyChest te, double x, double y, double z, float partialTicks, int destroyStage,
+                       float alpha) {
+        GlStateManager.enableDepth();
+        GlStateManager.depthFunc(515);
+        GlStateManager.depthMask(true);
+
+        if (destroyStage >= 0) {
+            this.bindTexture(DESTROY_STAGES[destroyStage]);
+            GlStateManager.matrixMode(5890);
+            GlStateManager.pushMatrix();
+            GlStateManager.scale(4.0F, 4.0F, 1.0F);
+            GlStateManager.translate(0.0625F, 0.0625F, 0.0625F);
+            GlStateManager.matrixMode(5888);
+        } else {
+            this.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
+        }
+
+        GlStateManager.pushMatrix();
+        GlStateManager.enableRescaleNormal();
+        GlStateManager.disableCull();
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        GlStateManager.translate((float) x, (float) y, (float) z);
+        if (te != null) {
+            GlStateManager.translate(0.5F, 0.5F, 0.5F);
+            EnumFacing forward = te.getOrientation().getSide(RelativeSide.FRONT);
+            EnumFacing up = te.getOrientation().getSide(RelativeSide.TOP);
+            BlockOrientation orientation = BlockOrientation.get(forward, up);
+            BlockEntityRenderHelper.applyOrientation(orientation);
+            GlStateManager.translate(-0.5F, -0.5F, -0.5F);
+        }
+        float f = te != null ? te.getPrevLidAngle() + (te.getLidAngle() - te.getPrevLidAngle()) * partialTicks : 0;
+        f = 1.0F - f;
+        f = 1.0F - f * f * f;
+
+        TextureAtlasSprite sprite = destroyStage >= 0 ? null : getTexture(te);
+        renderBase(sprite);
+        renderLidAndKnob(sprite, f);
+
+        GlStateManager.enableCull();
+        GlStateManager.disableRescaleNormal();
+        GlStateManager.popMatrix();
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+
+        if (destroyStage >= 0) {
+            GlStateManager.matrixMode(5890);
+            GlStateManager.popMatrix();
+            GlStateManager.matrixMode(5888);
+        }
     }
 
     private enum Face {

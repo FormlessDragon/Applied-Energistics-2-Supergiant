@@ -32,6 +32,7 @@ import ae2.api.networking.crafting.UnsuitableCpus;
 import ae2.api.networking.security.IActionHost;
 import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AmountOverflowException;
 import ae2.api.stacks.GenericStack;
 import ae2.api.storage.ISubGuiHost;
 import ae2.container.AEBaseContainer;
@@ -52,9 +53,8 @@ import ae2.core.network.NetworkPacketHelper;
 import ae2.core.network.clientbound.CraftConfirmPlanPacket;
 import ae2.core.network.serverbound.SwitchGuisPacket;
 import ae2.crafting.BatchCraftingPlan;
-import ae2.crafting.CraftingCalculationFailure;
 import ae2.crafting.CraftingAmountOverflow;
-import ae2.api.stacks.AmountOverflowException;
+import ae2.crafting.CraftingCalculationFailure;
 import ae2.crafting.TemporaryPseudoCraftingProvider;
 import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.items.tools.powered.WirelessTerminals;
@@ -77,13 +77,13 @@ import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.List;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -101,6 +101,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
 
     private final CraftingCPUCycler cpuCycler;
     private final ISubGuiHost host;
+    private final Reference2BooleanMap<ICraftingCPU> cachedMergeableCpus = new Reference2BooleanOpenHashMap<>();
     @GuiSync(3)
     public boolean autoStart;
     @GuiSync(6)
@@ -116,14 +117,19 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
     public SyncableSubmitResult submitError = NO_ERROR;
     @GuiSync(9)
     public boolean mergeAvailable;
-    private final Reference2BooleanMap<ICraftingCPU> cachedMergeableCpus = new Reference2BooleanOpenHashMap<>();
+    @GuiSync(13)
+    public String planSession = UUID.randomUUID().toString();
+    @GuiSync(10)
+    public CraftConfirmCpuList cpuList = CraftConfirmCpuList.EMPTY;
+    @GuiSync(11)
+    public int taskPriority;
+    @GuiSync(12)
+    public boolean canSubscribe;
     @Nullable
     private ICraftingCPU selectedCpu;
     @Nullable
     private AEKey whatToCraft;
     private long amount;
-    @GuiSync(13)
-    public String planSession = UUID.randomUUID().toString();
     @Nullable
     private UUID clientPlanRequest = UUID.randomUUID();
     @Nullable
@@ -154,16 +160,10 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
     @Nullable
     private ICraftingCPU cachedMergeCpu;
     private long cachedMergeCpuStateChangeTick = Long.MIN_VALUE;
-    @GuiSync(10)
-    public CraftConfirmCpuList cpuList = CraftConfirmCpuList.EMPTY;
     private long cpuListRevision = Long.MIN_VALUE;
     private long cpuListPlanStateRevision = Long.MIN_VALUE;
     @Nullable
     private ICraftingPlan cpuListPlan;
-    @GuiSync(11)
-    public int taskPriority;
-    @GuiSync(12)
-    public boolean canSubscribe;
     @Nullable
     private ICraftingPlan cachedMergeableCpuResult;
     private long cachedMergeableCpuStateChangeTick = Long.MIN_VALUE;
@@ -281,18 +281,6 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         return false;
     }
 
-    public void setRecipeTransferCancellation(@Nullable Runnable cancellation) {
-        this.recipeTransferCancellation = cancellation;
-    }
-
-    private void cancelRecipeTransfer() {
-        Runnable cancellation = this.recipeTransferCancellation;
-        this.recipeTransferCancellation = null;
-        if (cancellation != null) {
-            cancellation.run();
-        }
-    }
-
     static boolean canUseCpuForRequest(ICraftingCPU cpu, boolean playerRequest) {
         return switch (cpu.getSelectionMode()) {
             case ANY -> true;
@@ -355,6 +343,23 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
             future.cancel(true);
         } catch (RuntimeException failure) {
             AELog.error(failure, "Failed to cancel crafting confirmation calculation");
+        }
+    }
+
+    static boolean cpuMatchesPlan(ICraftingCPU cpu, CraftingPlanSummary plan, @Nullable ICraftingPlan result) {
+        return (cpu.getAvailableStorage() >= plan.usedBytes() && !cpu.isBusy())
+            || (result != null && cpu.canMergeJob(result));
+    }
+
+    public void setRecipeTransferCancellation(@Nullable Runnable cancellation) {
+        this.recipeTransferCancellation = cancellation;
+    }
+
+    private void cancelRecipeTransfer() {
+        Runnable cancellation = this.recipeTransferCancellation;
+        this.recipeTransferCancellation = null;
+        if (cancellation != null) {
+            cancellation.run();
         }
     }
 
@@ -760,11 +765,6 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         }
         return cpu.getAvailableStorage() >= this.plan.usedBytes() && !cpu.isBusy()
             || isCachedMergeableCpu(cpu);
-    }
-
-    static boolean cpuMatchesPlan(ICraftingCPU cpu, CraftingPlanSummary plan, @Nullable ICraftingPlan result) {
-        return (cpu.getAvailableStorage() >= plan.usedBytes() && !cpu.isBusy())
-            || (result != null && cpu.canMergeJob(result));
     }
 
     private void ensureMergeableCpuCache(IGrid grid) {
@@ -1219,12 +1219,12 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         this.submitError = NO_ERROR;
     }
 
-    public record PlanRequest(String session, @Nullable UUID previousRequest, UUID request) {
-    }
-
     @Nullable
     public ICraftingPlan getResult() {
         return this.result;
+    }
+
+    public record PlanRequest(String session, @Nullable UUID previousRequest, UUID request) {
     }
 
     public record SyncableSubmitResult(@Nullable ICraftingSubmitResult result) implements PacketWritable {

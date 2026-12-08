@@ -45,6 +45,7 @@ import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.world.World;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Map;
 import java.util.Objects;
@@ -96,7 +97,7 @@ public class NetworkAnalyserItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, @NotNull EnumHand hand) {
         ItemStack held = player.getHeldItem(hand);
         if (!world.isRemote && !player.isSneaking()) {
             GuiOpener.openItemGui(player, GuiIds.GuiKey.NETWORK_ANALYSER, GuiHostLocators.forHand(player, hand));
@@ -105,8 +106,8 @@ public class NetworkAnalyserItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(@NotNull EntityPlayer player, World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         if (!world.isRemote && player.getHeldItem(hand).getItem() == this) {
             setTarget(player.getHeldItem(hand), world, pos);
             return EnumActionResult.SUCCESS;
@@ -115,7 +116,7 @@ public class NetworkAnalyserItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public void onUpdate(ItemStack stack, World world, Entity entity, int itemSlot, boolean isSelected) {
+    public void onUpdate(@NotNull ItemStack stack, World world, @NotNull Entity entity, int itemSlot, boolean isSelected) {
         if (world.isRemote || !(entity instanceof EntityPlayerMP player) || !isSelected || player.getHeldItemMainhand() != stack) {
             return;
         }

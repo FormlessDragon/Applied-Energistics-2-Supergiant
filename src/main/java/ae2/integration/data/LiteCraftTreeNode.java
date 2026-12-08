@@ -10,9 +10,9 @@ import com.google.common.math.LongMath;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import net.minecraft.network.PacketBuffer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -35,32 +35,17 @@ public final class LiteCraftTreeNode implements Comparable<LiteCraftTreeNode> {
     public static final int FEEDBACK_REMAINDER = Integer.MAX_VALUE - 1;
     // Absolute producer references allow a cycle to share a producer across sibling branches.
     private static final int FEEDBACK_SOURCE_BASE = 1 << 30;
-
-    public static int sourceFeedback(int sourceId) {
-        if (sourceId < 0 || sourceId >= CraftingTreeStackRegistry.MAX_TREE_PROCESSES) {
-            throw new IllegalArgumentException("Invalid crafting tree source id: " + sourceId);
-        }
-        return FEEDBACK_SOURCE_BASE + sourceId;
-    }
-
-    public static int feedbackSourceId(int feedback) {
-        return feedback >= FEEDBACK_SOURCE_BASE && feedback < FEEDBACK_SOURCE_BASE + CraftingTreeStackRegistry.MAX_TREE_PROCESSES
-            ? feedback - FEEDBACK_SOURCE_BASE : -1;
-    }
-
     private final LiteCraftTreeProc parent;
     private final GenericStack output;
     private final List<LiteCraftTreeProc> inputs;
     private final long missing;
     private final int feedback;
-
     private boolean missingCached = false;
     private boolean missingCache = false;
 
     public LiteCraftTreeNode(final LiteCraftTreeProc parent, GenericStack output, List<LiteCraftTreeProc> inputs, long missing) {
         this(parent, output, inputs, missing, -1);
     }
-
     /**
      * @param feedback for an input fed back around a crafting cycle, how many crafts above the one taking it the one
      *                 making it is, 0 for the same; a value from {@link #sourceFeedback} for a shared producer;
@@ -73,6 +58,18 @@ public final class LiteCraftTreeNode implements Comparable<LiteCraftTreeNode> {
         this.inputs = inputs;
         this.missing = missing;
         this.feedback = feedback;
+    }
+
+    public static int sourceFeedback(int sourceId) {
+        if (sourceId < 0 || sourceId >= CraftingTreeStackRegistry.MAX_TREE_PROCESSES) {
+            throw new IllegalArgumentException("Invalid crafting tree source id: " + sourceId);
+        }
+        return FEEDBACK_SOURCE_BASE + sourceId;
+    }
+
+    public static int feedbackSourceId(int feedback) {
+        return feedback >= FEEDBACK_SOURCE_BASE && feedback < FEEDBACK_SOURCE_BASE + CraftingTreeStackRegistry.MAX_TREE_PROCESSES
+            ? feedback - FEEDBACK_SOURCE_BASE : -1;
     }
 
     public static LiteCraftTreeNode of(final CraftingTreeNode node, final LiteCraftTreeProc parent) {
@@ -218,6 +215,28 @@ public final class LiteCraftTreeNode implements Comparable<LiteCraftTreeNode> {
         return false;
     }
 
+    private static boolean isMissing(final LiteCraftTreeProc proc) {
+        List<LiteCraftTreeNode> inputs = proc.inputs();
+        if (inputs instanceof RandomAccess) {
+            for (int i = 0, size = inputs.size(); i < size; i++) {
+                if (isMissing(inputs.get(i))) {
+                    return true;
+                }
+            }
+        } else {
+            for (LiteCraftTreeNode input : inputs) {
+                if (isMissing(input)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public static boolean isCycleFeedback(int feedback) {
+        return feedback >= 0 && feedback != FEEDBACK_PENDING && feedback != FEEDBACK_REMAINDER;
+    }
+
     public void writeToBuffer(final ByteBuf buf, final CraftingTreeStackRegistry stackSet) {
         writeToBuffer(buf, stackSet, new CraftingTreeStackRegistry.DecodeLimits(), 0);
     }
@@ -245,24 +264,6 @@ public final class LiteCraftTreeNode implements Comparable<LiteCraftTreeNode> {
         }
         CraftingTreeByteBuf.writeVarLong(buf, missing);
         new PacketBuffer(buf).writeVarInt(feedback + 1);
-    }
-
-    private static boolean isMissing(final LiteCraftTreeProc proc) {
-        List<LiteCraftTreeNode> inputs = proc.inputs();
-        if (inputs instanceof RandomAccess) {
-            for (int i = 0, size = inputs.size(); i < size; i++) {
-                if (isMissing(inputs.get(i))) {
-                    return true;
-                }
-            }
-        } else {
-            for (LiteCraftTreeNode input : inputs) {
-                if (isMissing(input)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     public void sort() {
@@ -338,16 +339,36 @@ public final class LiteCraftTreeNode implements Comparable<LiteCraftTreeNode> {
         return feedback;
     }
 
-    public static boolean isCycleFeedback(int feedback) {
-        return feedback >= 0 && feedback != FEEDBACK_PENDING && feedback != FEEDBACK_REMAINDER;
-    }
-
     /**
      * Marks it as missing ingredients below it, for a node standing for others that are.
      */
     public void markMissing() {
         this.missingCached = true;
         this.missingCache = true;
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (obj == this) return true;
+        if (obj == null || obj.getClass() != this.getClass()) return false;
+        var that = (LiteCraftTreeNode) obj;
+        return Objects.equals(this.output, that.output) &&
+            Objects.equals(this.inputs, that.inputs) &&
+            this.missing == that.missing &&
+            this.feedback == that.feedback;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(output, inputs, missing, feedback);
+    }
+
+    @Override
+    public String toString() {
+        return "LiteCraftTreeNode[" +
+            "output=" + output + ", " +
+            "inputs=" + inputs + ", " +
+            "missing=" + missing + ']';
     }
 
     /**
@@ -467,30 +488,6 @@ public final class LiteCraftTreeNode implements Comparable<LiteCraftTreeNode> {
             remainingSelfReturningInputs.addTo(key, -allocated);
             return allocated;
         }
-    }
-
-    @Override
-    public boolean equals(Object obj) {
-        if (obj == this) return true;
-        if (obj == null || obj.getClass() != this.getClass()) return false;
-        var that = (LiteCraftTreeNode) obj;
-        return Objects.equals(this.output, that.output) &&
-            Objects.equals(this.inputs, that.inputs) &&
-            this.missing == that.missing &&
-            this.feedback == that.feedback;
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(output, inputs, missing, feedback);
-    }
-
-    @Override
-    public String toString() {
-        return "LiteCraftTreeNode[" +
-            "output=" + output + ", " +
-            "inputs=" + inputs + ", " +
-            "missing=" + missing + ']';
     }
 
     public static class DepthRecorder {

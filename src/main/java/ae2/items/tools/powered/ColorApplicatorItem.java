@@ -42,6 +42,7 @@ import ae2.items.storage.StorageTier;
 import ae2.items.tools.powered.powersink.AEBasePoweredItem;
 import ae2.me.helpers.BaseActionSource;
 import ae2.util.ConfigInventory;
+
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -67,8 +68,8 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.oredict.OreDictionary;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jspecify.annotations.NonNull;
 
 import java.util.Collections;
 import java.util.Comparator;
@@ -115,16 +116,24 @@ public class ColorApplicatorItem extends AEBasePoweredItem implements IBasicCell
         return applicator;
     }
 
-    @Override
-    public @NonNull String getItemStackDisplayName(@NonNull ItemStack stack) {
-        return getRestrictedDisplayName(stack, super.getItemStackDisplayName(stack));
-    }
-
     private static String capitalize(String input) {
         if (input == null || input.isEmpty()) {
             return input;
         }
         return Character.toUpperCase(input.charAt(0)) + input.substring(1);
+    }
+
+    private static ItemStack readStack(NBTTagCompound tag) {
+        try {
+            return new ItemStack(tag);
+        } catch (RuntimeException ignored) {
+            return ItemStack.EMPTY;
+        }
+    }
+
+    @Override
+    public @NotNull String getItemStackDisplayName(@NotNull ItemStack stack) {
+        return getRestrictedDisplayName(stack, super.getItemStackDisplayName(stack));
     }
 
     @Override
@@ -139,13 +148,13 @@ public class ColorApplicatorItem extends AEBasePoweredItem implements IBasicCell
     }
 
     @Override
-    public @NonNull EnumActionResult onItemUse(@NonNull EntityPlayer p, @NonNull World w, @NonNull BlockPos pos, @NonNull EnumHand hand, @NonNull EnumFacing side, float hitX,
+    public @NotNull EnumActionResult onItemUse(@NotNull EntityPlayer p, @NotNull World w, @NotNull BlockPos pos, @NotNull EnumHand hand, @NotNull EnumFacing side, float hitX,
                                                float hitY, float hitZ) {
         return this.onItemUse(p.getHeldItem(hand), p, w, pos, hand, side, hitX, hitY, hitZ);
     }
 
     @Override
-    public @NonNull ActionResult<ItemStack> onItemRightClick(@NonNull World w, EntityPlayer p, @NonNull EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World w, EntityPlayer p, @NotNull EnumHand hand) {
         ItemStack stack = p.getHeldItem(hand);
         if (p.isSneaking()) {
             if (!w.isRemote) {
@@ -194,14 +203,6 @@ public class ColorApplicatorItem extends AEBasePoweredItem implements IBasicCell
         }
 
         return EnumActionResult.FAIL;
-    }
-
-    private static ItemStack readStack(NBTTagCompound tag) {
-        try {
-            return new ItemStack(tag);
-        } catch (RuntimeException ignored) {
-            return ItemStack.EMPTY;
-        }
     }
 
     public boolean consumeColor(ItemStack applicator, AEColor color, boolean simulate) {

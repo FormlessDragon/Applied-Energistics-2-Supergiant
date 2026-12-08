@@ -15,11 +15,10 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 public class CellTerminalSyncChunkPacket extends ClientboundPacket {
+    static final PendingTransferMap PENDING_TRANSFERS = new PendingTransferMap();
     private static final int MAX_PENDING_TRANSFERS = 16;
     private static final int MAX_PENDING_WIRE_BYTES = CellTerminalSyncPacket.MAX_WIRE_BYTES;
     private static final long PENDING_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(5);
-    static final PendingTransferMap PENDING_TRANSFERS = new PendingTransferMap();
-
     private int windowId;
     private int transferId;
     private int chunkIndex;
@@ -112,7 +111,7 @@ public class CellTerminalSyncChunkPacket extends ClientboundPacket {
         if (this.chunkIndex < 0 || this.chunkIndex >= this.totalChunks) {
             throw new IllegalArgumentException("Invalid Cell Terminal chunk index: " + this.chunkIndex);
         }
-        if (this.payload.length <= 0 || this.payload.length > CellTerminalSyncPacket.CHUNK_PAYLOAD_BYTES
+        if (this.payload.length == 0 || this.payload.length > CellTerminalSyncPacket.CHUNK_PAYLOAD_BYTES
             || this.payload.length > this.totalWireBytes) {
             throw new IllegalArgumentException("Invalid Cell Terminal chunk payload size: " + this.payload.length);
         }

@@ -135,7 +135,7 @@ public class CellTerminalSyncPacket extends ClientboundPacket {
     }
 
     static DecodedState decodePayload(int expectedWindowId, boolean compressed, int uncompressedLength,
-                                     byte[] payload) {
+                                      byte[] payload) {
         byte[] rawPayload = TerminalPayloadCodec.decode(compressed, uncompressedLength, payload,
             MAX_UNCOMPRESSED_BYTES);
         ByteBuf buffer = Unpooled.wrappedBuffer(rawPayload);
@@ -160,10 +160,6 @@ public class CellTerminalSyncPacket extends ClientboundPacket {
         }
     }
 
-    DecodedState decodePayload() {
-        return decodePayload(this.windowId, this.compressed, this.uncompressedLength, this.payload);
-    }
-
     @SideOnly(Side.CLIENT)
     static void applyPayload(Minecraft minecraft, int windowId, boolean compressed, int uncompressedLength,
                              byte[] payload) {
@@ -184,6 +180,10 @@ public class CellTerminalSyncPacket extends ClientboundPacket {
             && container.windowId == windowId) {
             container.applyClientState(state);
         }
+    }
+
+    DecodedState decodePayload() {
+        return decodePayload(this.windowId, this.compressed, this.uncompressedLength, this.payload);
     }
 
     @Override
@@ -224,7 +224,7 @@ public class CellTerminalSyncPacket extends ClientboundPacket {
             throw new IllegalArgumentException("Invalid Cell Terminal sync uncompressed length: "
                 + this.uncompressedLength);
         }
-        if (this.payload.length <= 0 || this.payload.length > CHUNK_PAYLOAD_BYTES) {
+        if (this.payload.length == 0 || this.payload.length > CHUNK_PAYLOAD_BYTES) {
             throw new IllegalArgumentException("Invalid Cell Terminal sync wire payload length: "
                 + this.payload.length);
         }

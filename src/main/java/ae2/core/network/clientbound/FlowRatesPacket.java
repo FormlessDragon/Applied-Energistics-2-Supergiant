@@ -20,6 +20,7 @@ public class FlowRatesPacket extends ClientboundPacket {
 
     public static final int MAX_RATES = 4096;
     public static final int MAX_PAGES = 64;
+    private static final int MIN_BYTES_PER_RATE = 19;
     private int windowId;
     private long sourceGeneration;
     private boolean trackingActive;
@@ -28,7 +29,6 @@ public class FlowRatesPacket extends ClientboundPacket {
     private int pageCount;
     private boolean complete;
     private Map<AEKey, LongLongPair> rates;
-    private static final int MIN_BYTES_PER_RATE = 19;
 
     public FlowRatesPacket() {
     }
@@ -95,7 +95,7 @@ public class FlowRatesPacket extends ClientboundPacket {
         }
 
         final Map<AEKey, LongLongPair> decoded = new HashMap<>(size);
-        for(int i = 0; i < size; i++) {
+        for (int i = 0; i < size; i++) {
             final AEKey key = AEKey.readKey(packetBuffer);
             final long in = packetBuffer.readLong();
             final long out = packetBuffer.readLong();
@@ -145,7 +145,7 @@ public class FlowRatesPacket extends ClientboundPacket {
             && container.getClientRepo() instanceof Repo repo) {
             boolean changed = this.trackingActive
                 ? repo.updateFlowRates(this.sourceGeneration, this.snapshotId, this.pageIndex, this.pageCount,
-                    this.complete, this.rates)
+                this.complete, this.rates)
                 : repo.clearFlowRates(this.sourceGeneration);
             if (changed) repo.updateView();
         }

@@ -1,10 +1,9 @@
 package ae2.crafting.graph;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.stacks.AEItemKey;
 import ae2.crafting.execution.CraftingSupplierLocation;
+import ae2.util.CollectionLoops;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.util.text.TextComponentString;

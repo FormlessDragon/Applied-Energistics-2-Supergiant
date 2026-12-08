@@ -7,13 +7,14 @@ import mezz.jei.api.gui.IGhostIngredientHandler.Target;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+
 import java.awt.Rectangle;
 
 public record ManualPinTarget<T>(GuiMEStorage<?> gui, RepoSlot slot, int fallbackMouseButton,
                                  @Nullable GenericStack leftClickStack,
                                  @Nullable GenericStack rightClickStack) implements Target<T> {
     @Override
-    public Rectangle getArea() {
+    public @NotNull Rectangle getArea() {
         return new Rectangle(this.gui.getGuiLeft() + this.slot.xPos, this.gui.getGuiTop() + this.slot.yPos, 16, 16);
     }
 

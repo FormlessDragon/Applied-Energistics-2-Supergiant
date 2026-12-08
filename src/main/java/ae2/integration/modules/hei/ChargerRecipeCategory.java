@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.util.ITooltipFlag;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.Collections;
@@ -46,22 +47,22 @@ class ChargerRecipeCategory implements IRecipeCategory<ChargerRecipeWrapper> {
     }
 
     @Override
-    public String getUid() {
+    public @NotNull String getUid() {
         return UID;
     }
 
     @Override
-    public String getTitle() {
+    public @NotNull String getTitle() {
         return AEBlocks.CHARGER.stack().getDisplayName();
     }
 
     @Override
-    public String getModName() {
+    public @NotNull String getModName() {
         return AppEng.MOD_NAME;
     }
 
     @Override
-    public IDrawable getBackground() {
+    public @NotNull IDrawable getBackground() {
         return this.background;
     }
 
@@ -92,7 +93,7 @@ class ChargerRecipeCategory implements IRecipeCategory<ChargerRecipeWrapper> {
     }
 
     @Override
-    public List<String> getTooltipStrings(int mouseX, int mouseY) {
+    public @NotNull List<String> getTooltipStrings(int mouseX, int mouseY) {
         if (mouseX < CRANK_SLOT_X + ITEM_PADDING || mouseY < CRANK_SLOT_Y + ITEM_PADDING
             || mouseX >= CRANK_SLOT_X + ITEM_PADDING + ITEM_SIZE
             || mouseY >= CRANK_SLOT_Y + ITEM_PADDING + ITEM_SIZE) {

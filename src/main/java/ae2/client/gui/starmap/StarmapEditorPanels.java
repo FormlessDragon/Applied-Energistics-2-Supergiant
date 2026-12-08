@@ -49,7 +49,9 @@ import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** The editor has its own fixed pixel scale inside the dispatcher's virtual viewport. */
+/**
+ * The editor has its own fixed pixel scale inside the dispatcher's virtual viewport.
+ */
 public final class StarmapEditorPanels {
     private static final float UNIT = StarmapViewport.PANEL_SCALE;
     private static final int WIDTH = 176, HEIGHT = 108, MENU_ROWS = 7;
@@ -58,6 +60,7 @@ public final class StarmapEditorPanels {
     private static final Rectangle VARIANT = new Rectangle(102, 4, 63, 12);
     private static final Rectangle MODE = new Rectangle(173, 10, 22, 22);
     private static final Rectangle LOCATE = new Rectangle(120, 89, 47, 12);
+    private static final Rectangle PROCESSING_AREA = new Rectangle(BOARD.x, BOARD.y, 129, BOARD.height);
     private final Rectangle body = new Rectangle(0, 0, WIDTH, HEIGHT);
     private final GuiStarmap screen;
     private final GuiStyle encodingStyle = GuiStyleManager.loadStyleDoc("/screens/terminals/pattern_encoding_terminal.json");
@@ -66,38 +69,23 @@ public final class StarmapEditorPanels {
     private final ConfigInventory footerInventory = ConfigInventory.configStacks(2).allowOverstacking(true).build();
     private final AppEngSlot blankSlot = footerSlot(0, SlotSemantics.BLANK_PATTERN, SlotBackgroundIcon.BLANK_PATTERN);
     private final AppEngSlot resultSlot = footerSlot(1, SlotSemantics.ENCODED_PATTERN, SlotBackgroundIcon.ENCODED_PATTERN);
-
-    private AppEngSlot footerSlot(int index, SlotSemantic semantic, SlotBackgroundIcon icon) {
-        var pos = encodingStyle.getSlots().get(semantic.id()).resolve(footerBounds);
-        var slot = new AppEngSlot(footerInventory.createGuiWrapper(), index, pos.x(), pos.y());
-        slot.setBackgroundIcon(icon);
-        return slot;
-    }
-
-
     private final Rectangle uploadBounds = new Rectangle(
-            (blankSlot.xPos + resultSlot.xPos + 16 - PatternUploadButton.SIZE) / 2,
-            (blankSlot.yPos + resultSlot.yPos + 16 - PatternUploadButton.SIZE) / 2,
-            PatternUploadButton.SIZE, PatternUploadButton.SIZE);
+        (blankSlot.xPos + resultSlot.xPos + 16 - PatternUploadButton.SIZE) / 2,
+        (blankSlot.yPos + resultSlot.yPos + 16 - PatternUploadButton.SIZE) / 2,
+        PatternUploadButton.SIZE, PatternUploadButton.SIZE);
     private final Rectangle saveBounds = new Rectangle(108, 89, 59, 14);
-
-    private enum Menu {
-        NONE,
-        TYPES
-    }
-
     private final ProviderSelectionOverlay<?> picker;
     private final Minecraft mc = Minecraft.getMinecraft();
     private final PatternUploadButton uploadButton;
+    private final ContainerStarmap container;
+    private final BiConsumer<String, NBTTagCompound> send;
+    private final Consumer<AEItemKey> locate;
+    private final IntBuffer clipBuffer = BufferUtils.createIntBuffer(16);
     private boolean uploadPressed;
     private String uploadTarget;
     private StarmapPatternForm targetForm;
     private int targetRevision;
     private long nextTargetQuery;
-
-    private final ContainerStarmap container;
-    private final BiConsumer<String, NBTTagCompound> send;
-    private final Consumer<AEItemKey> locate;
     private StarmapPatternForm base, form;
     private StarmapEditorPanel board;
     private AEItemKey definition;
@@ -116,10 +104,11 @@ public final class StarmapEditorPanels {
     private GenericStack result;
     private int left, top, displayWidth, displayHeight;
     private StarmapViewport viewport;
-    private final IntBuffer clipBuffer = BufferUtils.createIntBuffer(16);
+    private StarmapEditorPanel.Context context;
+    private String footerText = "";
 
     public StarmapEditorPanels(
-            GuiStarmap screen, Consumer<AEItemKey> locate) {
+        GuiStarmap screen, Consumer<AEItemKey> locate) {
         this.screen = screen;
         uploadButton = new PatternUploadButton(this::upload, this::uploadTargetTooltip);
         var container = screen.getContainer();
@@ -134,13 +123,24 @@ public final class StarmapEditorPanels {
         return I18n.format("gui.ae2.StarmapEditor." + key, args);
     }
 
+    private static Point pickerMouse(int x, int y) {
+        return new Point(StarmapViewport.panelCoordinate(x), StarmapViewport.panelCoordinate(y));
+    }
+
+    private AppEngSlot footerSlot(int index, SlotSemantic semantic, SlotBackgroundIcon icon) {
+        var pos = encodingStyle.getSlots().get(semantic.id()).resolve(footerBounds);
+        var slot = new AppEngSlot(footerInventory.createGuiWrapper(), index, pos.x(), pos.y());
+        slot.setBackgroundIcon(icon);
+        return slot;
+    }
+
     public void open(
-            String origin,
-            @Nullable AEItemKey definition,
-            StarmapPatternForm form,
-            int writable,
-            int readonly,
-            @Nullable AEItemKey duplicate) {
+        String origin,
+        @Nullable AEItemKey definition,
+        StarmapPatternForm form,
+        int writable,
+        int readonly,
+        @Nullable AEItemKey duplicate) {
         uploadTarget = null;
         targetForm = null;
         targetRevision++;
@@ -176,13 +176,6 @@ public final class StarmapEditorPanels {
         return true;
     }
 
-    record State(String origin, @Nullable AEItemKey definition, StarmapPatternForm base,
-                 StarmapPatternForm form, @Nullable AEItemKey duplicate) {
-        boolean resumesSource() {
-            return "live".equals(origin) || "readonly".equals(origin) || "draft".equals(origin);
-        }
-    }
-
     public void close() {
         blurText();
         base = null;
@@ -215,7 +208,8 @@ public final class StarmapEditorPanels {
     }
 
     private @Nullable StarmapChart.Node variant() {
-        if (definition == null || !("live".equals(origin) || "readonly".equals(origin) || "draft".equals(origin))) return null;
+        if (definition == null || !("live".equals(origin) || "readonly".equals(origin) || "draft".equals(origin)))
+            return null;
         var node = screen.editorVariant(definition, "draft".equals(origin));
         return node != null && node.canSwitchVariant() ? node : null;
     }
@@ -226,7 +220,7 @@ public final class StarmapEditorPanels {
 
     private boolean needsConfirm() {
         return ("draft".equals(origin) || "live".equals(origin))
-                && !base.equals(form);
+            && !base.equals(form);
     }
 
     private boolean canCopy() {
@@ -311,22 +305,6 @@ public final class StarmapEditorPanels {
         }
     }
 
-    private StarmapEditorPanel.Context context;
-
-    private final class BoardContext implements StarmapEditorPanel.Context {
-        public StarmapPatternForm form() { return form; }
-        public int width() { return BOARD.width; }
-        public int height() { return BOARD.height; }
-        public boolean readOnly() { return this != context || !isOpen() || locked(); }
-
-        public void setForm(StarmapPatternForm next) {
-            if (readOnly() || !next.type().equals(form.type())) return;
-            form = next;
-            resetMenu();
-            preview();
-        }
-    }
-
     private String name(ResourceLocation type) {
         if (type.equals(StarmapEncoders.CRAFTING)) return I18n.format("gui.ae2.CraftingPattern");
         if (type.equals(StarmapEncoders.PROCESSING))
@@ -355,16 +333,14 @@ public final class StarmapEditorPanels {
             for (int i = 0; i < Math.min(9, inputs.size()); i++) {
                 var v = inputs.get(i);
                 grid.add(
-                        v == null || !(v.what() instanceof AEItemKey)
-                                ? null
-                                : new GenericStack(v.what(), 1));
+                    v == null || !(v.what() instanceof AEItemKey)
+                        ? null
+                        : new GenericStack(v.what(), 1));
             }
             inputs = grid;
         }
         return inputs;
     }
-
-    private String footerText = "";
 
     private String saveLabel() {
         return label("live".equals(origin) ? "applyChanges" : "saveDraft");
@@ -383,8 +359,8 @@ public final class StarmapEditorPanels {
 
     public void layout(int width, int height, float progress) {
         if (viewport == null
-                || displayWidth != mc.displayWidth
-                || displayHeight != mc.displayHeight) {
+            || displayWidth != mc.displayWidth
+            || displayHeight != mc.displayHeight) {
             displayWidth = mc.displayWidth;
             displayHeight = mc.displayHeight;
             viewport = StarmapViewport.from(mc);
@@ -419,10 +395,10 @@ public final class StarmapEditorPanels {
     private Rectangle popup() {
         int rows = Math.clamp(count(), 1, MENU_ROWS);
         return new Rectangle(
-                WIDTH + 21 - 131,
-                30,
-                131,
-                rows * 17 + 8);
+            WIDTH + 21 - 131,
+            30,
+            131,
+            rows * 17 + 8);
     }
 
     public List<Rectangle> exclusionAreas() {
@@ -443,8 +419,8 @@ public final class StarmapEditorPanels {
         if (!isOpen()) return false;
         int x = x(vx), y = y(vy);
         return body.contains(x, y)
-                || MODE.contains(x, y)
-                || menu != Menu.NONE && popup().contains(x, y);
+            || MODE.contains(x, y)
+            || menu != Menu.NONE && popup().contains(x, y);
     }
 
     private void button(String title, Rectangle r, boolean enabled, int x, int y) {
@@ -464,7 +440,7 @@ public final class StarmapEditorPanels {
             GlStateManager.color(1, 1, 1, 1);
             StarmapPanelPaint.frame(0, 0, WIDTH, body.height);
             encodingFooter.copy().src(encodingFooter.getSrcX() + 4, encodingFooter.getSrcY(), WIDTH - 8, 84)
-                .dest(4, 4).blit();
+                          .dest(4, 4).blit();
             mc.fontRenderer.drawString(I18n.format("gui.ae2.PatternEncoding"), 8, 7, 0x404040);
             var variant = variant();
             if (variant != null) button(label("variant", variant.variantCount()),
@@ -482,7 +458,7 @@ public final class StarmapEditorPanels {
             uploadButton.drawButton(mc, mx, my, mc.getRenderPartialTicks());
             screen.drawEditorSlot(resultSlot, !menuCoversSlot && AEBaseGui.isMouseOverSlot(resultSlot, mx, my));
             StarmapPanelPaint.icon(
-                    Icon.TAB_BUTTON_BACKGROUND, MODE.x, MODE.y, MODE.width, MODE.height);
+                Icon.TAB_BUTTON_BACKGROUND, MODE.x, MODE.y, MODE.width, MODE.height);
             var type = StarmapEncoders.get(form.type());
             if (type != null) StarmapPanelPaint.icon(type.icon(), MODE.x + 3, MODE.y + 3, 16, 16);
             if (menu != Menu.NONE) drawMenu(mx, my);
@@ -497,10 +473,6 @@ public final class StarmapEditorPanels {
 
     void tick() {
         picker.tick();
-    }
-
-    private static Point pickerMouse(int x, int y) {
-        return new Point(StarmapViewport.panelCoordinate(x), StarmapViewport.panelCoordinate(y));
     }
 
     void drawPicker(int x, int y) {
@@ -522,8 +494,6 @@ public final class StarmapEditorPanels {
         return board instanceof StarmapRecipeBoard && form.type().equals(StarmapEncoders.PROCESSING)
             ? PROCESSING_AREA : BOARD;
     }
-
-    private static final Rectangle PROCESSING_AREA = new Rectangle(BOARD.x, BOARD.y, 129, BOARD.height);
 
     private void drawBoard(int mx, int my) {
         Rectangle clip = viewport.scissorBounds(virtual(boardArea()));
@@ -623,7 +593,8 @@ public final class StarmapEditorPanels {
         }
         var currentVariant = variant();
         if (currentVariant != null && VARIANT.contains(mx, my)) {
-            if (base.equals(form) && (button == 0 || button == 1)) screen.choosePattern(currentVariant, virtual(VARIANT), true);
+            if (base.equals(form) && (button == 0 || button == 1))
+                screen.choosePattern(currentVariant, virtual(VARIANT), true);
             return true;
         }
         if (MODE.contains(mx, my)) {
@@ -673,8 +644,8 @@ public final class StarmapEditorPanels {
     public boolean drag(int vx, int vy, int button, long elapsed) {
         if (picker.isVisible()) return picker.onMouseDrag(pickerMouse(vx, vy), button);
         return isOpen()
-                && menu == Menu.NONE
-                && board.mouseDragged(context, x(vx) - BOARD.x, y(vy) - BOARD.y, button, elapsed);
+            && menu == Menu.NONE
+            && board.mouseDragged(context, x(vx) - BOARD.x, y(vy) - BOARD.y, button, elapsed);
     }
 
     public boolean release(int vx, int vy, int button) {
@@ -710,10 +681,10 @@ public final class StarmapEditorPanels {
         if (key == Keyboard.KEY_UP || key == Keyboard.KEY_DOWN) {
             keyboardSelection = true;
             menuCursor =
-                    Math.clamp(
-                            menuCursor + (key == Keyboard.KEY_UP ? -1 : 1),
-                            0,
-                            Math.max(0, count() - 1));
+                Math.clamp(
+                    menuCursor + (key == Keyboard.KEY_UP ? -1 : 1),
+                    0,
+                    Math.max(0, count() - 1));
             first = Math.clamp(first, Math.max(0, menuCursor - MENU_ROWS + 1), menuCursor);
         } else if (key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER)
             choose(menuCursor);
@@ -725,7 +696,8 @@ public final class StarmapEditorPanels {
         int mx = x(vx), my = y(vy);
         if (menu != Menu.NONE && popup().contains(mx, my)) return null;
         if (boardArea().contains(mx, my)) return board.ingredientAt(context, mx - BOARD.x, my - BOARD.y);
-        if (AEBaseGui.isMouseOverSlot(blankSlot, mx, my) && blanks > 0) return new GenericStack(AEItemKey.of(AEItems.BLANK_PATTERN.asItem()), blanks);
+        if (AEBaseGui.isMouseOverSlot(blankSlot, mx, my) && blanks > 0)
+            return new GenericStack(AEItemKey.of(AEItems.BLANK_PATTERN.asItem()), blanks);
         return AEBaseGui.isMouseOverSlot(resultSlot, mx, my) ? GenericStack.fromItemStack(preview) : null;
     }
 
@@ -745,15 +717,15 @@ public final class StarmapEditorPanels {
             int i = first + (my - r.y - 4) / 17;
             if (i < count())
                 return ObjectLists.singleton(
-                        name(StarmapEncoders.all().get(i).id()));
+                    name(StarmapEncoders.all().get(i).id()));
         } else if (VARIANT.contains(mx, my) && variant() != null) {
             return ObjectLists.singleton(label(base.equals(form) ? "chooseVariant" : "saveBeforeSwitch"));
         } else if (boardArea().contains(mx, my))
             return board.tooltip(context, mx - BOARD.x, my - BOARD.y);
         else if (MODE.contains(mx, my)) return ObjectArrayList.of(name(form.type()), label("mode"));
         else if (!locked() && saveBounds.contains(mx, my)) return "live".equals(origin) && needsConfirm()
-                ? ObjectArrayList.of(saveLabel(), label("replaceCopies", writable))
-                : ObjectLists.singleton(saveLabel());
+            ? ObjectArrayList.of(saveLabel(), label("replaceCopies", writable))
+            : ObjectLists.singleton(saveLabel());
         else if (uploadBounds.contains(mx, my)) {
             var lines = new ObjectArrayList<String>();
             for (var line : uploadButton.getTooltipMessage()) lines.add(line.getFormattedText());
@@ -787,6 +759,43 @@ public final class StarmapEditorPanels {
         if (!isOpen() || locked() || picker.isVisible() || menu != Menu.NONE) return false;
         int mx = x(vx), my = y(vy);
         return boardArea().contains(mx, my)
-                && board.placeGhost(context, mx - BOARD.x, my - BOARD.y, ingredient);
+            && board.placeGhost(context, mx - BOARD.x, my - BOARD.y, ingredient);
+    }
+
+    private enum Menu {
+        NONE,
+        TYPES
+    }
+
+    record State(String origin, @Nullable AEItemKey definition, StarmapPatternForm base,
+                 StarmapPatternForm form, @Nullable AEItemKey duplicate) {
+        boolean resumesSource() {
+            return "live".equals(origin) || "readonly".equals(origin) || "draft".equals(origin);
+        }
+    }
+
+    private final class BoardContext implements StarmapEditorPanel.Context {
+        public StarmapPatternForm form() {
+            return form;
+        }
+
+        public int width() {
+            return BOARD.width;
+        }
+
+        public int height() {
+            return BOARD.height;
+        }
+
+        public boolean readOnly() {
+            return this != context || !isOpen() || locked();
+        }
+
+        public void setForm(StarmapPatternForm next) {
+            if (readOnly() || !next.type().equals(form.type())) return;
+            form = next;
+            resetMenu();
+            preview();
+        }
     }
 }

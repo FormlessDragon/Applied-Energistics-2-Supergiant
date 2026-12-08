@@ -4,6 +4,7 @@ import ae2.util.CollectionLoops;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Comparator;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,6 +17,6 @@ class CraftingStatusEntryComparatorTest {
         var equalTotalHigherStored = new CraftingStatusEntry(3, null, 9, Long.MAX_VALUE, 1);
 
         assertEquals(List.of(equalTotalHigherStored, huge, small),
-            CollectionLoops.sorted(List.of(huge, small, equalTotalHigherStored), java.util.Comparator.naturalOrder()));
+            CollectionLoops.sorted(List.of(huge, small, equalTotalHigherStored), Comparator.naturalOrder()));
     }
 }

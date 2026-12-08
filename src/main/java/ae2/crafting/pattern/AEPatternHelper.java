@@ -1,8 +1,8 @@
 package ae2.crafting.pattern;
 
 import ae2.api.stacks.AEKey2LongMap;
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import ae2.api.stacks.GenericStack;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.util.List;
@@ -26,7 +26,7 @@ final class AEPatternHelper {
         }
 
         ObjectArrayList<GenericStack> result = new ObjectArrayList<>(totals.size());
-        for (var entryIterator = Object2LongMaps.fastIterator(totals); entryIterator.hasNext();) {
+        for (var entryIterator = Object2LongMaps.fastIterator(totals); entryIterator.hasNext(); ) {
             var entry = entryIterator.next();
             result.add(new GenericStack(entry.getKey(), entry.getLongValue()));
         }

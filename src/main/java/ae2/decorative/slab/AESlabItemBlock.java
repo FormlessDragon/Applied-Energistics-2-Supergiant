@@ -4,6 +4,7 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockSlab;
 import net.minecraft.item.ItemSlab;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 public class AESlabItemBlock extends ItemSlab {
 
@@ -15,7 +16,7 @@ public class AESlabItemBlock extends ItemSlab {
     }
 
     @Override
-    public String getTranslationKey(ItemStack stack) {
+    public @NotNull String getTranslationKey(@NotNull ItemStack stack) {
         return this.singleSlabBlock.getTranslationKey();
     }
 }

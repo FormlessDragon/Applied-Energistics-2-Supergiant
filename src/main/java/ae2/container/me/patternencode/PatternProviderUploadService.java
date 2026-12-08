@@ -63,21 +63,6 @@ public final class PatternProviderUploadService {
     private PatternProviderUploadService() {
     }
 
-    public enum ProcessingPatternUploadResult {
-        SUCCESS,
-        NO_ENCODED_PATTERN,
-        PROCESSING_PATTERN_REQUIRED,
-        DUPLICATE_IN_CONTAINER,
-        NO_PROVIDER_TARGET
-    }
-
-    public enum ProviderMappingValidationResult {
-        SUCCESS,
-        NO_PROVIDER_TARGET,
-        INVALID_RECIPE_TYPE,
-        ASSEMBLER_PROVIDER
-    }
-
     public static List<String> collectProcessingPatternRecipeTypeUids(PatternContainer container, World world) {
         Objects.requireNonNull(container, "container");
         Objects.requireNonNull(world, "world");
@@ -109,7 +94,9 @@ public final class PatternProviderUploadService {
         return Collections.unmodifiableList(new ObjectArrayList<>(recipeTypes));
     }
 
-    /** Rebuilds persisted mappings from every currently selectable provider in the active directory. */
+    /**
+     * Rebuilds persisted mappings from every currently selectable provider in the active directory.
+     */
     public static void rebuildMappingsFromActiveProviders(PatternProviderMappingData mappingData, World world,
                                                           IGrid grid) {
         Objects.requireNonNull(mappingData, "mappingData");
@@ -159,7 +146,7 @@ public final class PatternProviderUploadService {
     }
 
     private static List<PatternContainer> processingUploadCandidates(IGrid grid, List<ProviderReference> mappings,
-                                                                      boolean includeUnmapped) {
+                                                                     boolean includeUnmapped) {
         Set<ProviderReference> exact = mappings.isEmpty() ? Collections.emptySet() : new ObjectOpenHashSet<>(mappings);
         var preferred = new ObjectArrayList<PatternContainer>();
         var fallback = new ObjectArrayList<PatternContainer>();
@@ -179,19 +166,12 @@ public final class PatternProviderUploadService {
         return Collections.unmodifiableList(preferred);
     }
 
-    private record ProviderMappingReplacement(ProviderReference reference, List<String> recipeTypes) {
-        private ProviderMappingReplacement {
-            Objects.requireNonNull(reference, "reference");
-            recipeTypes = Collections.unmodifiableList(Objects.requireNonNull(recipeTypes, "recipeTypes"));
-        }
-    }
-
     @SuppressWarnings("unused")
     public static boolean hasAvailableProvider(IGrid grid) {
         Objects.requireNonNull(grid, "grid");
 
         for (ProviderDescriptor descriptor : grid.getService(ActivePatternProviderDirectory.class)
-            .getSelectableProviderDescriptors()) {
+                                                 .getSelectableProviderDescriptors()) {
             if (descriptor.emptySlots() > 0) {
                 return true;
             }
@@ -338,7 +318,7 @@ public final class PatternProviderUploadService {
         Objects.requireNonNull(recipeType, "recipeType");
 
         PatternContainer container = grid.getService(ActivePatternProviderDirectory.class)
-            .resolveSelectableProvider(providerKey);
+                                         .resolveSelectableProvider(providerKey);
         if (container == null) {
             return ProviderMappingValidationResult.NO_PROVIDER_TARGET;
         }
@@ -354,7 +334,7 @@ public final class PatternProviderUploadService {
 
     @Nullable
     private static PatternContainer resolveSelectableProvider(EntityPlayer player, @Nullable IGrid grid,
-                                                               ProviderKey providerKey) {
+                                                              ProviderKey providerKey) {
         Objects.requireNonNull(player, "player");
         Objects.requireNonNull(providerKey, "providerKey");
         PatternContainer container = grid == null ? null
@@ -403,41 +383,6 @@ public final class PatternProviderUploadService {
                 return true;
             }
         }
-    }
-
-    static final class ProviderActionWarningLimiter {
-        private final int maximumTrackedKeys;
-        private final long intervalNanos;
-        private final Object2LongLinkedOpenHashMap<Object> lastWarningNanos = new Object2LongLinkedOpenHashMap<>();
-
-        ProviderActionWarningLimiter(int maximumTrackedKeys, long intervalNanos) {
-            if (maximumTrackedKeys <= 0) {
-                throw new IllegalArgumentException("maximumTrackedKeys must be positive");
-            }
-            if (intervalNanos <= 0) {
-                throw new IllegalArgumentException("intervalNanos must be positive");
-            }
-            this.maximumTrackedKeys = maximumTrackedKeys;
-            this.intervalNanos = intervalNanos;
-        }
-
-        synchronized boolean shouldLog(Object key, long nowNanos) {
-            Objects.requireNonNull(key, "key");
-            boolean known = this.lastWarningNanos.containsKey(key);
-            if (known) {
-                long elapsed = nowNanos - this.lastWarningNanos.getLong(key);
-                if (elapsed >= 0 && elapsed < this.intervalNanos) {
-                    return false;
-                }
-            }
-
-            if (!known && this.lastWarningNanos.size() >= this.maximumTrackedKeys) {
-                this.lastWarningNanos.removeFirstLong();
-            }
-            this.lastWarningNanos.putAndMoveToLast(key, nowNanos);
-            return true;
-        }
-
     }
 
     private static boolean isAcceptedByContainer(PatternContainer container, @Nullable IPatternDetails details) {
@@ -506,6 +451,63 @@ public final class PatternProviderUploadService {
         return value == null ? "" : value.trim();
     }
 
+    public enum ProcessingPatternUploadResult {
+        SUCCESS,
+        NO_ENCODED_PATTERN,
+        PROCESSING_PATTERN_REQUIRED,
+        DUPLICATE_IN_CONTAINER,
+        NO_PROVIDER_TARGET
+    }
+
+    public enum ProviderMappingValidationResult {
+        SUCCESS,
+        NO_PROVIDER_TARGET,
+        INVALID_RECIPE_TYPE,
+        ASSEMBLER_PROVIDER
+    }
+
+    private record ProviderMappingReplacement(ProviderReference reference, List<String> recipeTypes) {
+        private ProviderMappingReplacement {
+            Objects.requireNonNull(reference, "reference");
+            recipeTypes = Collections.unmodifiableList(Objects.requireNonNull(recipeTypes, "recipeTypes"));
+        }
+    }
+
+    static final class ProviderActionWarningLimiter {
+        private final int maximumTrackedKeys;
+        private final long intervalNanos;
+        private final Object2LongLinkedOpenHashMap<Object> lastWarningNanos = new Object2LongLinkedOpenHashMap<>();
+
+        ProviderActionWarningLimiter(int maximumTrackedKeys, long intervalNanos) {
+            if (maximumTrackedKeys <= 0) {
+                throw new IllegalArgumentException("maximumTrackedKeys must be positive");
+            }
+            if (intervalNanos <= 0) {
+                throw new IllegalArgumentException("intervalNanos must be positive");
+            }
+            this.maximumTrackedKeys = maximumTrackedKeys;
+            this.intervalNanos = intervalNanos;
+        }
+
+        synchronized boolean shouldLog(Object key, long nowNanos) {
+            Objects.requireNonNull(key, "key");
+            boolean known = this.lastWarningNanos.containsKey(key);
+            if (known) {
+                long elapsed = nowNanos - this.lastWarningNanos.getLong(key);
+                if (elapsed >= 0 && elapsed < this.intervalNanos) {
+                    return false;
+                }
+            }
+
+            if (!known && this.lastWarningNanos.size() >= this.maximumTrackedKeys) {
+                this.lastWarningNanos.removeFirstLong();
+            }
+            this.lastWarningNanos.putAndMoveToLast(key, nowNanos);
+            return true;
+        }
+
+    }
+
     public record UploadPlan(String recipeTypeUid, String initialSearchText, String initialMappingText,
                              boolean openProviderSelection) {
         public UploadPlan {
@@ -522,7 +524,7 @@ public final class PatternProviderUploadService {
         }
 
         private static UploadPlan openProviderSelection(String recipeTypeUid, String initialSearchText,
-                                                     String initialMappingText) {
+                                                        String initialMappingText) {
             return new UploadPlan(recipeTypeUid, initialSearchText, initialMappingText, true);
         }
 

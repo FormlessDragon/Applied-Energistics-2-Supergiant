@@ -114,11 +114,11 @@ public final class CraftingSupplierLocator {
             return tile.getPos();
         }
         if (owner instanceof IPartHost partHost) {
-            return partHost.getLocation().getPos();
+            return partHost.getLocation().pos();
         }
         if (owner instanceof IPart part && part instanceof AEBasePart basePart
             && basePart.getHost() != null) {
-            return basePart.getHost().getLocation().getPos();
+            return basePart.getHost().getLocation().pos();
         }
         if (owner instanceof Entity entity) {
             return entity.getPosition();

@@ -13,6 +13,8 @@ import net.minecraft.nbt.NBTTagCompound;
 import java.util.Map;
 
 public record NetworkAnalyserConfig(AnalyserMode mode, float nodeSize, Map<Enum<?>, ColorData> colors) {
+    public static final Reference2ObjectMap<Enum<?>, ColorData> DEFAULT_COLORS = new Reference2ObjectOpenHashMap<>();
+    public static final NetworkAnalyserConfig DEFAULT;
     private static final String TAG_MODE = "mode";
     private static final String TAG_NODE_SIZE = "nodeSize";
     private static final String TAG_COLORS = "colors";
@@ -20,9 +22,6 @@ public record NetworkAnalyserConfig(AnalyserMode mode, float nodeSize, Map<Enum<
     private static final FlagType[] FLAG_TYPES = FlagType.values();
     private static final LinkFlag[] LINK_FLAGS = LinkFlag.values();
     private static final NodeFlag[] NODE_FLAGS = NodeFlag.values();
-
-    public static final Reference2ObjectMap<Enum<?>, ColorData> DEFAULT_COLORS = new Reference2ObjectOpenHashMap<>();
-    public static final NetworkAnalyserConfig DEFAULT;
 
     static {
         DEFAULT_COLORS.put(NodeFlag.NORMAL, new ColorData(0.8f, 0f, 0f, 1f));

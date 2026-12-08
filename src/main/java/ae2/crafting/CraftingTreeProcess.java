@@ -18,8 +18,6 @@
 
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
@@ -29,14 +27,16 @@ import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.crafting.ICraftingService;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
-import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.KeyCounter;
 import ae2.crafting.execution.CraftingSupplierLocation;
 import ae2.crafting.inv.ChildCraftingSimulationState;
 import ae2.crafting.inv.CraftingSimulationState;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.me.service.CraftingService;
+import ae2.util.CollectionLoops;
+
 import it.unimi.dsi.fastutil.objects.AbstractObject2LongMap;
 import it.unimi.dsi.fastutil.objects.AbstractObjectSet;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
@@ -49,8 +49,8 @@ import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import it.unimi.dsi.fastutil.objects.Reference2LongMap;
 import net.minecraft.util.text.ITextComponent;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jspecify.annotations.NonNull;
 
 import java.util.Collections;
 import java.util.Comparator;
@@ -68,20 +68,25 @@ import java.util.Set;
  */
 public class CraftingTreeProcess {
 
-    final IPatternDetails details;
     private static final Comparator<PatternContainerGroup> MACHINE_GROUP_COMPARATOR =
         Comparator.comparing(group -> group.name().getFormattedText().toLowerCase(Locale.ROOT));
-    private @Nullable MachineInfo machineInfo;
+    final IPatternDetails details;
     private final CraftingTreeNode parent;
     private final CraftingCalculation job;
     private final ICraftingService craftingService;
     private final @Nullable CraftingAssemblerSimulation assemblerSimulation;
     private final IPatternDetails.IInput[] inputs;
     private final List<GenericStack> outputs;
+    /*
+     * Per input slot: how much of a catalyst one craft gives back, and the container a precise input leaves. Both only
+     * have to be there for the first craft of a batch, the later ones take back what the earlier ones returned.
+     */
+    private final CraftingTreeNode[] slotNodes;
+    boolean possible = true;
+    private @Nullable MachineInfo machineInfo;
     // Planning uses slotNodes directly; only display consumers need a keyed, ordered view.
     private volatile @Nullable Object2LongMap<CraftingTreeNode> nodes;
     private @Nullable Object2LongOpenHashMap<CraftingTreeNode> treeInputDisplayAmounts;
-    boolean possible = true;
     private boolean containerItems;
     private Preview reusablePreview;
     private long treeRequestTimes;
@@ -91,11 +96,6 @@ public class CraftingTreeProcess {
      * possible.
      */
     private boolean limitQty;
-    /*
-     * Per input slot: how much of a catalyst one craft gives back, and the container a precise input leaves. Both only
-     * have to be there for the first craft of a batch, the later ones take back what the earlier ones returned.
-     */
-    private final CraftingTreeNode[] slotNodes;
     private long[] catalystReturns;
     private @Nullable AEKey[] slotContainers;
     private boolean batchedSlots;
@@ -599,7 +599,7 @@ public class CraftingTreeProcess {
     }
 
     long getTimesRequiredForSiblingRemainders(CraftingTreeNode outputNode, CraftingSimulationState inventory,
-                                               long requestedItems, long times) {
+                                              long requestedItems, long times) {
         if (this.assemblerSimulation == null || times <= 0) return times;
         var remainders = this.assemblerSimulation.defaultRemainders();
         if (remainders == null || remainders.isEmpty()) return times;
@@ -1010,10 +1010,6 @@ public class CraftingTreeProcess {
         return result;
     }
 
-    public record MachineInfo(List<PatternContainerGroup> groups,
-                              Map<PatternContainerGroup, List<CraftingSupplierLocation>> locations) {
-    }
-
     public Object2LongMap<CraftingTreeNode> getNodes() {
         var result = this.nodes;
         if (result == null) {
@@ -1032,6 +1028,10 @@ public class CraftingTreeProcess {
             }
         }
         return result;
+    }
+
+    public record MachineInfo(List<PatternContainerGroup> groups,
+                              Map<PatternContainerGroup, List<CraftingSupplierLocation>> locations) {
     }
 
     private static final class NodeMap extends AbstractObject2LongMap<CraftingTreeNode> {
@@ -1065,7 +1065,7 @@ public class CraftingTreeProcess {
                 }
 
                 @Override
-                public @NonNull ObjectIterator<Entry<CraftingTreeNode>> iterator() {
+                public @NotNull ObjectIterator<Entry<CraftingTreeNode>> iterator() {
                     return new ObjectIterator<>() {
                         private int next;
 

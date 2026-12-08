@@ -70,11 +70,11 @@ public final class RequestRowWidget {
         this.forceStartBtn.setTooltipOn(List.of(
             GuiText.ForceStart.text(),
             GuiText.RequesterForceStartDetailOn.text()
-                .setStyle(new Style().setColor(TextFormatting.GRAY))));
+                                               .setStyle(new Style().setColor(TextFormatting.GRAY))));
         this.forceStartBtn.setTooltipOff(List.of(
             GuiText.ForceStart.text(),
             GuiText.RequesterForceStartDetailOff.text()
-                .setStyle(new Style().setColor(TextFormatting.GRAY))));
+                                                .setStyle(new Style().setColor(TextFormatting.GRAY))));
 
         this.buttons.add(this.enableBtn);
         this.buttons.add(this.forceStartBtn);

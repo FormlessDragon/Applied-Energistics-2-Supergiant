@@ -15,9 +15,22 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StarmapSessionRowsTest {
+    private static NBTTagCompound row(int id, String name) {
+        var data = new NBTTagCompound();
+        var definition = new NBTTagCompound();
+        definition.setString("name", name);
+        data.setInteger("id", id);
+        data.setTag("definition", definition);
+        return data;
+    }
+
     @Test
     void searchMetadataRetainsRowIdentityAndRejectsDataForADifferentDefinition() {
         var session = new StarmapSessionRows();
@@ -141,14 +154,5 @@ class StarmapSessionRowsTest {
         assertSame(copy, merged.added().getFirst());
         assertSame(updated, merged.added().getLast());
         assertNull(changes.drain());
-    }
-
-    private static NBTTagCompound row(int id, String name) {
-        var data = new NBTTagCompound();
-        var definition = new NBTTagCompound();
-        definition.setString("name", name);
-        data.setInteger("id", id);
-        data.setTag("definition", definition);
-        return data;
     }
 }

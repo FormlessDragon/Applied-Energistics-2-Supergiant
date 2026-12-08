@@ -44,6 +44,11 @@ public abstract class ItemEntityTransformMixin extends Entity implements FluidTr
         super(world);
     }
 
+    @Unique
+    private static boolean ae2_$isSameFluid(Fluid left, Fluid right) {
+        return left != null && left == right;
+    }
+
     @Inject(method = "onUpdate", at = @At("HEAD"))
     private void ae2$refreshFireProtection(CallbackInfo ci) {
         EntityItem self = (EntityItem) (Object) this;
@@ -207,10 +212,5 @@ public abstract class ItemEntityTransformMixin extends Entity implements FluidTr
     private boolean ae2_$grantsFireProtection(EntityItem self, Fluid fluid) {
         return ae2_$isSameFluid(this.ae2_craftedFluidProtection, fluid)
             || TransformLogic.canProtectFromFluidDamage(self, fluid);
-    }
-
-    @Unique
-    private static boolean ae2_$isSameFluid(Fluid left, Fluid right) {
-        return left != null && right != null && left.getName().equals(right.getName());
     }
 }

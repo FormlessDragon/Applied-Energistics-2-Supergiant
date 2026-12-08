@@ -99,6 +99,15 @@ public class PathingCalculation {
         this.grid = grid;
     }
 
+    @SuppressWarnings("unchecked")
+    private static Queue<IPathItem>[] createQueues() {
+        return (Queue<IPathItem>[]) new Queue<?>[]{
+            new ArrayDeque<IPathItem>(), // 0: dense cable queue
+            new ArrayDeque<IPathItem>(), // 1: normal cable queue
+            new ArrayDeque<IPathItem>() // 2: non-cable queue
+        };
+    }
+
     public void compute() {
         compute(grid.getMachineNodes(TileController.class));
     }
@@ -156,15 +165,6 @@ public class PathingCalculation {
                 }
             }
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Queue<IPathItem>[] createQueues() {
-        return (Queue<IPathItem>[]) new Queue<?>[]{
-            new ArrayDeque<IPathItem>(), // 0: dense cable queue
-            new ArrayDeque<IPathItem>(), // 1: normal cable queue
-            new ArrayDeque<IPathItem>() // 2: non-cable queue
-        };
     }
 
     private void enqueue(IPathItem pathItem, int queueIndex) {
@@ -271,7 +271,7 @@ public class PathingCalculation {
         for (int i = visitationOrder.size() - 1; i >= 0; i--) {
             IPathItem item = visitationOrder.get(i);
             if (item instanceof GridNode node) {
-                boolean hasChannel = channelNodes.contains(item);
+                boolean hasChannel = channelNodes.contains(node);
                 channelsByBlocks += node.propagateChannelsUpwards(hasChannel);
                 if (hasChannel) {
                     channelsInUse++;

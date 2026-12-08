@@ -1,8 +1,7 @@
 package ae2.items.tools.powered;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.implementations.items.WirelessTerminalDefinition;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
 import net.minecraft.item.ItemStack;

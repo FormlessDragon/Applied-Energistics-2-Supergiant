@@ -41,15 +41,12 @@ public class NetworkAmount {
 
     private static final int IDLE_TICKS = 40;
     private static final int SCAN_TICKS = 20;
-
-    private static long inventoryTerminals;
-    private static long baubleTerminals;
-
     private static final WeakHashMap<AEKey, Long> AMOUNTS = new WeakHashMap<>();
     private static final WeakHashMap<AEKey, Integer> REFRESH_AT = new WeakHashMap<>();
     private static final WeakHashMap<AEKey, Boolean> CRAFTABLE = new WeakHashMap<>();
     private static final WeakHashMap<AEKey, AEKey> FALLBACK = new WeakHashMap<>();
-
+    private static long inventoryTerminals;
+    private static long baubleTerminals;
     private static int clientTicks;
     private static int scanCountdown = SCAN_TICKS;
 
@@ -132,16 +129,6 @@ public class NetworkAmount {
             scanCountdown = 0;
         }
         Integrations.hei().refreshRecipeTransferLayouts();
-    }
-
-    @SubscribeEvent
-    public void addNetworkAmountTooltip(ItemTooltipEvent event) {
-        if (!AEConfig.instance().isShowAmountsInNetwork()) {
-            return;
-        }
-        Object ingredient = hoveredIngredient(event);
-
-        appendLine(event.getToolTip(), ingredient);
     }
 
     public static void appendTooltipLine(@Nullable Object ingredient, List<String> tooltip) {
@@ -282,5 +269,15 @@ public class NetworkAmount {
 
         Object ingredient = Integrations.hei().getHoveredInBookmark();
         return ingredient != null ? ingredient : event.getItemStack();
+    }
+
+    @SubscribeEvent
+    public void addNetworkAmountTooltip(ItemTooltipEvent event) {
+        if (!AEConfig.instance().isShowAmountsInNetwork()) {
+            return;
+        }
+        Object ingredient = hoveredIngredient(event);
+
+        appendLine(event.getToolTip(), ingredient);
     }
 }

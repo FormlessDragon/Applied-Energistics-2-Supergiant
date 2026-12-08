@@ -42,7 +42,9 @@ import ae2.parts.AEBasePart;
 import ae2.util.InteractionUtil;
 import ae2.util.Platform;
 import ae2.util.SettingsFrom;
+
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -57,7 +59,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.List;
 
 public abstract class P2PTunnelPart<T extends P2PTunnelPart<T>> extends AEBasePart {
     private static final String EXPORTED_SETTINGS_SOURCE_TAG = "exported_settings_source";
@@ -94,19 +95,15 @@ public abstract class P2PTunnelPart<T extends P2PTunnelPart<T>> extends AEBasePa
     }
 
     public List<T> getOutputs() {
-        var outputs = new ObjectArrayList<T>();
-        getOutputTunnels().forEach(outputs::add);
-        return outputs;
+        var outputs = getOutputTunnels();
+        return outputs.isEmpty() ? new ObjectArrayList<>() : outputs;
     }
 
     public List<T> getInputs() {
         if (this.getFrequency() == 0 || getMainNode().getGrid() == null) {
             return List.of();
         }
-        var inputs = new ObjectArrayList<T>();
-        P2PService.get(getMainNode().getGrid()).getInputs(this.getFrequency(), getTunnelClass())
-                  .forEach(inputs::add);
-        return inputs;
+        return P2PService.get(getMainNode().getGrid()).getInputs(this.getFrequency(), getTunnelClass());
     }
 
     public boolean supportsMultipleInputs() {
@@ -117,7 +114,7 @@ public abstract class P2PTunnelPart<T extends P2PTunnelPart<T>> extends AEBasePa
         if (this.getMainNode().isOnline() && getMainNode().getGrid() != null) {
             return P2PService.get(getMainNode().getGrid()).getOutputs(this.getFrequency(), getTunnelClass());
         }
-        return it.unimi.dsi.fastutil.objects.ObjectLists.emptyList();
+        return ObjectLists.emptyList();
     }
 
     @SuppressWarnings("unchecked")

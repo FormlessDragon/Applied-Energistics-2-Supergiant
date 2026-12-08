@@ -41,13 +41,13 @@ public class SpatialPylonService implements ISpatialService, IGridServiceProvide
     }
 
     private final IGrid myGrid;
+    private final Reference2BooleanOpenHashMap<IGridNode> channelEligibility = new Reference2BooleanOpenHashMap<>();
     private long powerRequired;
     private double efficiency;
     private World captureLevel;
     private BlockPos captureMin;
     private BlockPos captureMax;
     private boolean isValid;
-    private final Reference2BooleanOpenHashMap<IGridNode> channelEligibility = new Reference2BooleanOpenHashMap<>();
     private long structureRevision;
     private long observedStructureRevision;
 

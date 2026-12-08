@@ -30,6 +30,8 @@ import net.minecraft.world.chunk.ChunkPrimer;
 import net.minecraft.world.gen.IChunkGenerator;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
+
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -45,7 +47,7 @@ public class SpatialStorageChunkGenerator implements IChunkGenerator {
     }
 
     @Override
-    public Chunk generateChunk(int x, int z) {
+    public @NotNull Chunk generateChunk(int x, int z) {
         ChunkPrimer primer = new ChunkPrimer();
         IBlockState matrixFrame = AEBlocks.MATRIX_FRAME.block().getDefaultState();
         for (int localX = 0; localX < 16; localX++) {
@@ -68,28 +70,28 @@ public class SpatialStorageChunkGenerator implements IChunkGenerator {
     }
 
     @Override
-    public boolean generateStructures(Chunk chunkIn, int x, int z) {
+    public boolean generateStructures(@NotNull Chunk chunkIn, int x, int z) {
         return false;
     }
 
     @Override
-    public List<Biome.SpawnListEntry> getPossibleCreatures(EnumCreatureType creatureType, BlockPos pos) {
+    public @NotNull List<Biome.SpawnListEntry> getPossibleCreatures(@NotNull EnumCreatureType creatureType, @NotNull BlockPos pos) {
         return Collections.emptyList();
     }
 
     @Nullable
     @Override
-    public BlockPos getNearestStructurePos(World worldIn, String structureName, BlockPos position,
+    public BlockPos getNearestStructurePos(@NotNull World worldIn, @NotNull String structureName, @NotNull BlockPos position,
                                            boolean findUnexplored) {
         return null;
     }
 
     @Override
-    public void recreateStructures(Chunk chunkIn, int x, int z) {
+    public void recreateStructures(@NotNull Chunk chunkIn, int x, int z) {
     }
 
     @Override
-    public boolean isInsideStructure(World worldIn, String structureName, BlockPos pos) {
+    public boolean isInsideStructure(@NotNull World worldIn, @NotNull String structureName, @NotNull BlockPos pos) {
         return false;
     }
 }

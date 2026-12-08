@@ -26,33 +26,31 @@ package ae2.api.util;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
+
 
 import java.util.Objects;
 
 /**
  * Represents a location in the Minecraft Universe
  */
-public final class DimensionalBlockPos {
-
-    private final World level;
-
-    private final BlockPos pos;
+public record DimensionalBlockPos(World level, BlockPos pos) {
 
     public DimensionalBlockPos(DimensionalBlockPos coordinate) {
-        this(coordinate.getLevel(), coordinate.pos);
+        this(coordinate.level(), coordinate.pos);
     }
 
     public DimensionalBlockPos(TileEntity tileEntity) {
         this(tileEntity.getWorld(), tileEntity.getPos());
     }
 
-    public DimensionalBlockPos(World level, BlockPos pos) {
-        this(level, pos.getX(), pos.getY(), pos.getZ());
+    public DimensionalBlockPos {
+        Objects.requireNonNull(level, "level");
+        pos = Objects.requireNonNull(pos, "pos").toImmutable();
     }
 
     public DimensionalBlockPos(World level, int x, int y, int z) {
-        this.level = Objects.requireNonNull(level, "level");
-        this.pos = new BlockPos(x, y, z);
+        this(level, new BlockPos(x, y, z));
     }
 
     @Override
@@ -66,24 +64,12 @@ public final class DimensionalBlockPos {
     }
 
     @Override
-    public int hashCode() {
-        return Objects.hash(level, pos);
-    }
-
-    @Override
+    @NotNull
     public String toString() {
-        return pos.getX() + "," + pos.getY() + "," + pos.getZ() + " in " + getLevel().provider.getDimensionType();
+        return pos.getX() + "," + pos.getY() + "," + pos.getZ() + " in " + level().provider.getDimensionType();
     }
 
     public boolean isInWorld(World level) {
         return this.level == level;
-    }
-
-    public World getLevel() {
-        return this.level;
-    }
-
-    public BlockPos getPos() {
-        return pos;
     }
 }

@@ -18,10 +18,10 @@
 
 package ae2.client.gui.me.common;
 
-import ae2.client.gui.GuiRenderLayers;
 import ae2.api.client.AEKeyRendering;
 import ae2.api.config.PinDisplayMode;
 import ae2.api.stacks.AmountFormat;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.style.Blitter;
 import ae2.client.gui.style.TerminalStyle;
 import ae2.container.me.common.GridInventoryEntry;
@@ -43,7 +43,8 @@ public final class TerminalGridRenderer {
     private static final int RAINBOW_BORDER_PIXELS = 72;
     private static final int RAINBOW_BORDER_ALPHA = 220;
 
-    private TerminalGridRenderer() {}
+    private TerminalGridRenderer() {
+    }
 
     public static void drawBackground(TerminalStyle style, Repo repo, List<RepoSlot> slots, PinDisplayMode mode,
                                       int rows, int width, int offsetX, int offsetY) {
@@ -91,11 +92,6 @@ public final class TerminalGridRenderer {
                        .blit();
             }
         }
-    }
-
-    @FunctionalInterface
-    public interface PinBorder {
-        void draw(int x, int y, boolean animated);
     }
 
     public static void drawPinDecorations(Repo repo, List<RepoSlot> slots, PinBorder border) {
@@ -226,5 +222,10 @@ public final class TerminalGridRenderer {
         GlStateManager.enableLighting();
         GlStateManager.popMatrix();
         restoreGuiStateAfterRepoItem();
+    }
+
+    @FunctionalInterface
+    public interface PinBorder {
+        void draw(int x, int y, boolean animated);
     }
 }

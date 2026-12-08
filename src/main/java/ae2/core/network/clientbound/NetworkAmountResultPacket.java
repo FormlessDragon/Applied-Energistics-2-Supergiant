@@ -18,7 +18,8 @@ public class NetworkAmountResultPacket extends ClientboundPacket {
     private long amount;
     private boolean craftable;
 
-    public NetworkAmountResultPacket() {}
+    public NetworkAmountResultPacket() {
+    }
 
     public NetworkAmountResultPacket(AEKey what, long amount) {
         this(what, amount, false);

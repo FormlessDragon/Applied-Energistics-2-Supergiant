@@ -40,15 +40,13 @@ import java.util.List;
 import java.util.StringJoiner;
 import java.util.function.Predicate;
 
-/** Standard AE terminal sidebar rendered in the left panel's native 1x texture coordinates. */
+/**
+ * Standard AE terminal sidebar rendered in the left panel's native 1x texture coordinates.
+ */
 final class StarmapTerminalToolbar {
     private static final Rectangle ORIGIN = new Rectangle();
     private final ContainerMEStorage container;
     private final GuiStarmap screen;
-    private GridSelectionPopup<?> settingPopup;
-    private IconButton pressedButton;
-    private int viewportWidth, viewportHeight;
-    private Rectangle viewport = new Rectangle();
     private final Runnable refreshView;
     private final IConfigManager config;
     private final VerticalButtonBar rail = new VerticalButtonBar();
@@ -60,7 +58,12 @@ final class StarmapTerminalToolbar {
     private final ToggleButton freeze;
     private final Rectangle railBounds;
     private final int minimumHeight;
-    @Nullable private KeyTypeSelectionWindow<?> typeWindow;
+    private GridSelectionPopup<?> settingPopup;
+    private IconButton pressedButton;
+    private int viewportWidth, viewportHeight;
+    private Rectangle viewport = new Rectangle();
+    @Nullable
+    private KeyTypeSelectionWindow<?> typeWindow;
 
     StarmapTerminalToolbar(GuiStarmap screen, ContainerMEStorage container, Runnable refreshView, Point position) {
         this.container = container;

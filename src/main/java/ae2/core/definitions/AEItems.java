@@ -412,7 +412,7 @@ public final class AEItems {
     public static final ItemDefinition<AdvancedMemoryCardItem> ADVANCED_MEMORY_CARD = new ItemDefinition<>(
         AEItemIds.ADVANCED_MEMORY_CARD, new AdvancedMemoryCardItem());
     public static final ItemDefinition<PortableCellWorkbenchItem> PORTABLE_CELL_WORKBENCH = new ItemDefinition<>(
-            AEItemIds.PORTABLE_CELL_WORKBENCH, new PortableCellWorkbenchItem());
+        AEItemIds.PORTABLE_CELL_WORKBENCH, new PortableCellWorkbenchItem());
     public static final ItemDefinition<DebugCardItem> DEBUG_CARD = new ItemDefinition<>(AEItemIds.DEBUG_CARD,
         new DebugCardItem(), DebugCreativeTab.INSTANCE);
     public static final ItemDefinition<EraserItem> DEBUG_ERASER = new ItemDefinition<>(AEItemIds.DEBUG_ERASER,

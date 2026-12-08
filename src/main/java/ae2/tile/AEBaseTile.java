@@ -72,6 +72,13 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     private boolean orientationInitialized = false;
     private boolean pendingVisualStateUpdate = false;
 
+    private static EnumFacing readPackedFacing(int ordinal) {
+        if (ordinal >= 0 && ordinal < EnumFacing.VALUES.length) {
+            return EnumFacing.VALUES[ordinal];
+        }
+        return null;
+    }
+
     @Override
     public final void readFromNBT(@NotNull NBTTagCompound compound) {
         super.readFromNBT(compound);
@@ -188,13 +195,6 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
         if (this.canBeRotated()) {
             data.writeByte((this.getUp().ordinal() << 3) | this.getForward().ordinal());
         }
-    }
-
-    private static EnumFacing readPackedFacing(int ordinal) {
-        if (ordinal >= 0 && ordinal < EnumFacing.VALUES.length) {
-            return EnumFacing.VALUES[ordinal];
-        }
-        return null;
     }
 
     protected boolean readFromStream(ByteBuf data) {

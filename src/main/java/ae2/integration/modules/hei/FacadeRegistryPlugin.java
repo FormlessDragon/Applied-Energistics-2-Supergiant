@@ -7,6 +7,7 @@ import mezz.jei.api.recipe.IRecipeRegistryPlugin;
 import mezz.jei.api.recipe.IRecipeWrapper;
 import mezz.jei.api.recipe.VanillaRecipeCategoryUid;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.Collections;
@@ -23,7 +24,7 @@ class FacadeRegistryPlugin implements IRecipeRegistryPlugin {
     }
 
     @Override
-    public <V> List<String> getRecipeCategoryUids(IFocus<V> focus) {
+    public <V> @NotNull List<String> getRecipeCategoryUids(IFocus<V> focus) {
         if (!(focus.getValue() instanceof ItemStack itemStack)) {
             return Collections.emptyList();
         }
@@ -41,7 +42,7 @@ class FacadeRegistryPlugin implements IRecipeRegistryPlugin {
 
     @SuppressWarnings("unchecked")
     @Override
-    public <T extends IRecipeWrapper, V> List<T> getRecipeWrappers(IRecipeCategory<T> recipeCategory, IFocus<V> focus) {
+    public <T extends IRecipeWrapper, V> @NotNull List<T> getRecipeWrappers(IRecipeCategory<T> recipeCategory, IFocus<V> focus) {
         if (!VanillaRecipeCategoryUid.CRAFTING.equals(recipeCategory.getUid())
             || !(focus.getValue() instanceof ItemStack itemStack)) {
             return Collections.emptyList();
@@ -63,7 +64,7 @@ class FacadeRegistryPlugin implements IRecipeRegistryPlugin {
     }
 
     @Override
-    public <T extends IRecipeWrapper> List<T> getRecipeWrappers(IRecipeCategory<T> recipeCategory) {
+    public <T extends IRecipeWrapper> @NotNull List<T> getRecipeWrappers(IRecipeCategory<T> recipeCategory) {
         return Collections.emptyList();
     }
 }

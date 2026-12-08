@@ -22,8 +22,8 @@ import java.util.Map;
 import java.util.RandomAccess;
 
 /**
- * @param pattern the pattern crafting it, known only where the tree is built and not sent to clients
- * @param cycle   the crafting cycle it belongs to, numbered within its tree, or -1, see {@link CraftingTreeCycles}
+ * @param pattern  the pattern crafting it, known only where the tree is built and not sent to clients
+ * @param cycle    the crafting cycle it belongs to, numbered within its tree, or -1, see {@link CraftingTreeCycles}
  * @param sourceId stable producer identity for shared references, preserved when the client sorts or folds the tree
  */
 public record LiteCraftTreeProc(List<LiteCraftTreeNode> inputs,
@@ -145,6 +145,48 @@ public record LiteCraftTreeProc(List<LiteCraftTreeNode> inputs,
         return proc;
     }
 
+    public static int diveToDeep(final LiteCraftTreeProc proc, final int depth, final LiteCraftTreeNode.DepthRecorder recorder) {
+        if (proc.inputs instanceof RandomAccess) {
+            for (int inputIndex = 0, inputCount = proc.inputs.size(); inputIndex < inputCount; inputIndex++) {
+                LiteCraftTreeNode node = proc.inputs.get(inputIndex);
+                List<LiteCraftTreeProc> subProcesses = node.inputs();
+                if (subProcesses instanceof RandomAccess) {
+                    for (int subProcessIndex = 0, subProcessCount = subProcesses.size();
+                         subProcessIndex < subProcessCount; subProcessIndex++) {
+                        int newDepth = depth + 1;
+                        recorder.dive(newDepth);
+                        diveToDeep(subProcesses.get(subProcessIndex), newDepth, recorder);
+                    }
+                } else {
+                    for (LiteCraftTreeProc subProc : subProcesses) {
+                        int newDepth = depth + 1;
+                        recorder.dive(newDepth);
+                        diveToDeep(subProc, newDepth, recorder);
+                    }
+                }
+            }
+        } else {
+            for (LiteCraftTreeNode node : proc.inputs) {
+                List<LiteCraftTreeProc> subProcesses = node.inputs();
+                if (subProcesses instanceof RandomAccess) {
+                    for (int subProcessIndex = 0, subProcessCount = subProcesses.size();
+                         subProcessIndex < subProcessCount; subProcessIndex++) {
+                        int newDepth = depth + 1;
+                        recorder.dive(newDepth);
+                        diveToDeep(subProcesses.get(subProcessIndex), newDepth, recorder);
+                    }
+                } else {
+                    for (LiteCraftTreeProc subProc : subProcesses) {
+                        int newDepth = depth + 1;
+                        recorder.dive(newDepth);
+                        diveToDeep(subProc, newDepth, recorder);
+                    }
+                }
+            }
+        }
+        return recorder.getDepth();
+    }
+
     @SuppressWarnings("unused")
     public void writeToBuffer(final ByteBuf buf, final CraftingTreeStackRegistry stackSet) {
         writeToBuffer(buf, stackSet, new CraftingTreeStackRegistry.DecodeLimits(), 0);
@@ -198,48 +240,6 @@ public record LiteCraftTreeProc(List<LiteCraftTreeNode> inputs,
         }
     }
 
-    public static int diveToDeep(final LiteCraftTreeProc proc, final int depth, final LiteCraftTreeNode.DepthRecorder recorder) {
-        if (proc.inputs instanceof RandomAccess) {
-            for (int inputIndex = 0, inputCount = proc.inputs.size(); inputIndex < inputCount; inputIndex++) {
-                LiteCraftTreeNode node = proc.inputs.get(inputIndex);
-                List<LiteCraftTreeProc> subProcesses = node.inputs();
-                if (subProcesses instanceof RandomAccess) {
-                    for (int subProcessIndex = 0, subProcessCount = subProcesses.size();
-                         subProcessIndex < subProcessCount; subProcessIndex++) {
-                        int newDepth = depth + 1;
-                        recorder.dive(newDepth);
-                        diveToDeep(subProcesses.get(subProcessIndex), newDepth, recorder);
-                    }
-                } else {
-                    for (LiteCraftTreeProc subProc : subProcesses) {
-                        int newDepth = depth + 1;
-                        recorder.dive(newDepth);
-                        diveToDeep(subProc, newDepth, recorder);
-                    }
-                }
-            }
-        } else {
-            for (LiteCraftTreeNode node : proc.inputs) {
-                List<LiteCraftTreeProc> subProcesses = node.inputs();
-                if (subProcesses instanceof RandomAccess) {
-                    for (int subProcessIndex = 0, subProcessCount = subProcesses.size();
-                         subProcessIndex < subProcessCount; subProcessIndex++) {
-                        int newDepth = depth + 1;
-                        recorder.dive(newDepth);
-                        diveToDeep(subProcesses.get(subProcessIndex), newDepth, recorder);
-                    }
-                } else {
-                    for (LiteCraftTreeProc subProc : subProcesses) {
-                        int newDepth = depth + 1;
-                        recorder.dive(newDepth);
-                        diveToDeep(subProc, newDepth, recorder);
-                    }
-                }
-            }
-        }
-        return recorder.getDepth();
-    }
-
     public List<CraftingSupplierLocation> machineLocations(PatternContainerGroup machine) {
         return machineLocations.getOrDefault(machine, List.of());
     }
@@ -281,6 +281,11 @@ public record LiteCraftTreeProc(List<LiteCraftTreeNode> inputs,
         }
     }
 
+    @Override
+    public int compareTo(@NotNull final LiteCraftTreeProc o) {
+        return Integer.compare(diveToDeep(this, 0, new LiteCraftTreeNode.DepthRecorder()), diveToDeep(o, 0, new LiteCraftTreeNode.DepthRecorder()));
+    }
+
     static final class MissingAllocator {
         private final Object2LongOpenHashMap<AEKey> remainingMissingByKey = new Object2LongOpenHashMap<>();
         private final boolean fromPlan;
@@ -313,11 +318,6 @@ public record LiteCraftTreeProc(List<LiteCraftTreeNode> inputs,
             remainingMissingByKey.put(key, remainingMissing - missing);
             return missing;
         }
-    }
-
-    @Override
-    public int compareTo(@NotNull final LiteCraftTreeProc o) {
-        return Integer.compare(diveToDeep(this, 0, new LiteCraftTreeNode.DepthRecorder()), diveToDeep(o, 0, new LiteCraftTreeNode.DepthRecorder()));
     }
 
 }

@@ -77,40 +77,6 @@ class CraftingCalculationPerformanceTest {
         return net;
     }
 
-    // The batch is what one craft needs plus what the later ones do not get back, not one craft at a time
-    @Test
-    void catalystCostDoesNotGrowWithTheAmount() {
-        catalystNetwork().plan("b", 1_000);
-        var small = new long[1];
-        var large = new long[1];
-        timed("catalyst x1000", small, () -> catalystNetwork().plan("b", 1_000));
-        var plan = timed("catalyst x100000000", large, () -> catalystNetwork().plan("b", 100_000_000));
-
-        assertEquals(1, used(plan, "catalyst"));
-        assertTrue(ms(large[0]) < 2_000, () -> "took " + ms(large[0]) + " ms");
-    }
-
-    @Test
-    void containerCostDoesNotGrowWithTheAmount() {
-        containerNetwork().plan("plate", 1_000);
-        var large = new long[1];
-        var plan = timed("container x100000000", large, () -> containerNetwork().plan("plate", 100_000_000));
-
-        assertEquals(1, used(plan, "bucket"));
-        assertEquals(0, total(plan.missingItems()));
-        assertTrue(ms(large[0]) < 2_000, () -> "took " + ms(large[0]) + " ms");
-    }
-
-    @Test
-    void cycleCostDoesNotGrowWithTheAmount() {
-        cycleNetwork().plan("z", 1_000);
-        var large = new long[1];
-        var plan = timed("cycle x100000000", large, () -> cycleNetwork().plan("z", 100_000_000));
-
-        assertEquals(1, used(plan, "x"));
-        assertTrue(ms(large[0]) < 2_000, () -> "took " + ms(large[0]) + " ms");
-    }
-
     private static long craftingAllocatedBytes() {
         if (!(ManagementFactory.getThreadMXBean() instanceof ThreadMXBean threads)
             || !threads.isThreadAllocatedMemorySupported()) return 0;
@@ -122,25 +88,6 @@ class CraftingCalculationPerformanceTest {
             }
         }
         return bytes;
-    }
-
-    @Test
-    void amplificationFeedingAConsumerDoesNotIterateOverBillionsOfCrafts() {
-        var net = new CraftingTestNetwork();
-        net.pattern("grow", of("stone", 1), of("stone", 2));
-        net.pattern("bricks", of("stone", 3), of("bricks", 4));
-        net.store("stone", 1);
-        net.plan("bricks", 1000);
-        var elapsed = new long[1];
-        long allocated = craftingAllocatedBytes();
-        var plan = timed("amplification x4294967296", elapsed, () -> net.plan("bricks", 4_294_967_296L));
-        allocated = craftingAllocatedBytes() - allocated;
-        System.out.printf("amplification x4294967296 allocated: %.3f MiB%n", allocated / 1048576.0);
-        assertEquals(0, total(plan.missingItems()));
-        assertEquals(1, used(plan, "stone"));
-        assertEquals(2, plan.patternTimes().size(), "keep aggregate tasks, not a schedule per craft");
-        assertTrue(ms(elapsed[0]) < 2000, () -> "took " + ms(elapsed[0]) + " ms");
-        assertTrue(allocated < 16 * 1024 * 1024, "tiny recipe graph allocated " + allocated + " bytes");
     }
 
     /**
@@ -190,6 +137,82 @@ class CraftingCalculationPerformanceTest {
         var copy = values.clone();
         Arrays.sort(copy);
         return copy[copy.length / 2];
+    }
+
+    private static CraftingTestNetwork legacyNetwork(int seed, int width) {
+        var random = new Random(seed);
+        var net = new CraftingTestNetwork();
+        String prefix = "l" + seed + "_";
+        for (int i = 0; i < width; i++) {
+            net.store(prefix + "0_" + i, 1_000_000_000L);
+        }
+        for (int layer = 1; layer <= 6; layer++) {
+            for (int i = 0; i < width; i++) {
+                var in = of(prefix + (layer - 1) + "_" + random.nextInt(width), 1 + random.nextInt(2),
+                    prefix + (layer - 1) + "_" + random.nextInt(width) + "|" + prefix + "0_" + i, 1);
+                net.pattern(prefix + layer + "_" + i, in, of(prefix + layer + "_" + i, 1, prefix + "slag", 1));
+            }
+        }
+        var root = new Object[width * 2];
+        for (int i = 0; i < width; i++) {
+            root[i * 2] = prefix + "6_" + i;
+            root[i * 2 + 1] = 1;
+        }
+        net.pattern("lroot" + seed, root, of("lroot" + seed, 1));
+        return net;
+    }
+
+    // The batch is what one craft needs plus what the later ones do not get back, not one craft at a time
+    @Test
+    void catalystCostDoesNotGrowWithTheAmount() {
+        catalystNetwork().plan("b", 1_000);
+        var small = new long[1];
+        var large = new long[1];
+        timed("catalyst x1000", small, () -> catalystNetwork().plan("b", 1_000));
+        var plan = timed("catalyst x100000000", large, () -> catalystNetwork().plan("b", 100_000_000));
+
+        assertEquals(1, used(plan, "catalyst"));
+        assertTrue(ms(large[0]) < 2_000, () -> "took " + ms(large[0]) + " ms");
+    }
+
+    @Test
+    void containerCostDoesNotGrowWithTheAmount() {
+        containerNetwork().plan("plate", 1_000);
+        var large = new long[1];
+        var plan = timed("container x100000000", large, () -> containerNetwork().plan("plate", 100_000_000));
+
+        assertEquals(1, used(plan, "bucket"));
+        assertEquals(0, total(plan.missingItems()));
+        assertTrue(ms(large[0]) < 2_000, () -> "took " + ms(large[0]) + " ms");
+    }
+
+    @Test
+    void cycleCostDoesNotGrowWithTheAmount() {
+        cycleNetwork().plan("z", 1_000);
+        var large = new long[1];
+        var plan = timed("cycle x100000000", large, () -> cycleNetwork().plan("z", 100_000_000));
+
+        assertEquals(1, used(plan, "x"));
+        assertTrue(ms(large[0]) < 2_000, () -> "took " + ms(large[0]) + " ms");
+    }
+
+    @Test
+    void amplificationFeedingAConsumerDoesNotIterateOverBillionsOfCrafts() {
+        var net = new CraftingTestNetwork();
+        net.pattern("grow", of("stone", 1), of("stone", 2));
+        net.pattern("bricks", of("stone", 3), of("bricks", 4));
+        net.store("stone", 1);
+        net.plan("bricks", 1000);
+        var elapsed = new long[1];
+        long allocated = craftingAllocatedBytes();
+        var plan = timed("amplification x4294967296", elapsed, () -> net.plan("bricks", 4_294_967_296L));
+        allocated = craftingAllocatedBytes() - allocated;
+        System.out.printf("amplification x4294967296 allocated: %.3f MiB%n", allocated / 1048576.0);
+        assertEquals(0, total(plan.missingItems()));
+        assertEquals(1, used(plan, "stone"));
+        assertEquals(2, plan.patternTimes().size(), "keep aggregate tasks, not a schedule per craft");
+        assertTrue(ms(elapsed[0]) < 2000, () -> "took " + ms(elapsed[0]) + " ms");
+        assertTrue(allocated < 16 * 1024 * 1024, "tiny recipe graph allocated " + allocated + " bytes");
     }
 
     // 3000 patterns over 10 layers
@@ -266,29 +289,6 @@ class CraftingCalculationPerformanceTest {
         } finally {
             AEConfig.CRAFTING.memoizationCacheSize = previous;
         }
-    }
-
-    private static CraftingTestNetwork legacyNetwork(int seed, int width) {
-        var random = new Random(seed);
-        var net = new CraftingTestNetwork();
-        String prefix = "l" + seed + "_";
-        for (int i = 0; i < width; i++) {
-            net.store(prefix + "0_" + i, 1_000_000_000L);
-        }
-        for (int layer = 1; layer <= 6; layer++) {
-            for (int i = 0; i < width; i++) {
-                var in = of(prefix + (layer - 1) + "_" + random.nextInt(width), 1 + random.nextInt(2),
-                    prefix + (layer - 1) + "_" + random.nextInt(width) + "|" + prefix + "0_" + i, 1);
-                net.pattern(prefix + layer + "_" + i, in, of(prefix + layer + "_" + i, 1, prefix + "slag", 1));
-            }
-        }
-        var root = new Object[width * 2];
-        for (int i = 0; i < width; i++) {
-            root[i * 2] = prefix + "6_" + i;
-            root[i * 2 + 1] = 1;
-        }
-        net.pattern("lroot" + seed, root, of("lroot" + seed, 1));
-        return net;
     }
 
     @Test

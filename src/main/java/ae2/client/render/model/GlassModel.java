@@ -27,6 +27,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.common.model.IModelState;
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.Collection;
 import java.util.function.Function;
 
@@ -35,7 +36,7 @@ import java.util.function.Function;
  */
 public class GlassModel implements BasicUnbakedModel {
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         return ImmutableSet.<ResourceLocation>builder()
                            .add(GlassBakedModel.TEXTURE_A, GlassBakedModel.TEXTURE_B, GlassBakedModel.TEXTURE_C,
                                GlassBakedModel.TEXTURE_D)
@@ -44,8 +45,8 @@ public class GlassModel implements BasicUnbakedModel {
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         return new GlassBakedModel(format, bakedTextureGetter);
     }
 }

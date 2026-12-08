@@ -1,9 +1,9 @@
 package ae2.integration.modules.hei;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.features.P2PTunnelAttunementInternal;
 import ae2.core.localization.ItemModText;
+import ae2.util.CollectionLoops;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import mezz.jei.api.ingredients.IIngredients;
 import mezz.jei.api.ingredients.VanillaTypes;
 import mezz.jei.api.recipe.IRecipeWrapper;
@@ -13,6 +13,7 @@ import net.minecraft.util.text.ITextComponent;
 import net.minecraftforge.oredict.OreDictionary;
 
 import javax.annotation.ParametersAreNonnullByDefault;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
@@ -28,8 +29,8 @@ class P2PAttunementRecipeWrapper implements IRecipeWrapper {
         this.description = description;
     }
 
-    static P2PAttunementRecipeWrapper forApi(P2PTunnelAttunementInternal.Resultant entry, List<ItemStack> allStacks) {
-        List<ItemStack> inputs = it.unimi.dsi.fastutil.objects.ObjectLists.unmodifiable(CollectionLoops.filterMap(allStacks, entry.stackPredicate(), ItemStack::copy));
+    static P2PAttunementRecipeWrapper forApi(P2PTunnelAttunementInternal.Resultant entry, Collection<ItemStack> allStacks) {
+        List<ItemStack> inputs = ObjectLists.unmodifiable(CollectionLoops.filterMap(allStacks, entry.stackPredicate(), ItemStack::copy));
         ITextComponent entryDescription = entry.description();
         return new P2PAttunementRecipeWrapper(inputs, entry.tunnelType(), List.of(
             ItemModText.P2P_API_ATTUNEMENT.getLocal(),

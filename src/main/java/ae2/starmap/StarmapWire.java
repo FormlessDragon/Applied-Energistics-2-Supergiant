@@ -22,7 +22,8 @@ import java.util.UUID;
 public final class StarmapWire {
     private static final String[] LISTS = {"inputs", "searchInputs", "outputs"};
 
-    private StarmapWire() {}
+    private StarmapWire() {
+    }
 
     @SuppressWarnings("UnstableApiUsage")
     public static UUID reference(NBTTagCompound definition) {
@@ -93,14 +94,17 @@ public final class StarmapWire {
             for (var key : row.getKeySet()) {
                 boolean searchField = key.equals("searchInputs") || key.equals("outputs") || key.equals("providers");
                 if (searchField && !search) continue;
-                if (searchOnly && !searchField && !key.equals("id") && !key.equals("refMost") && !key.equals("refLeast")) continue;
+                if (searchOnly && !searchField && !key.equals("id") && !key.equals("refMost") && !key.equals("refLeast"))
+                    continue;
                 switch (key) {
                     case "definition" -> {
                         var ref = new NBTTagCompound();
                         copyReference(row, ref);
                         wire.setTag(key, ref);
                     }
-                    case "refMost", "refLeast" -> { if (searchOnly) wire.setTag(key, row.getTag(key)); }
+                    case "refMost", "refLeast" -> {
+                        if (searchOnly) wire.setTag(key, row.getTag(key));
+                    }
                     case "inputs", "searchInputs", "outputs" -> {
                         var list = row.getTagList(key, 10);
                         int[] ids = new int[list.tagCount()];
@@ -124,6 +128,25 @@ public final class StarmapWire {
         message.setTag("rows", result);
     }
 
+    public static NBTTagList readPage(NBTTagCompound message) {
+        var rows = message.getTagList("rows", 10);
+        var palette = message.getTagList("palette", 10);
+        for (int i = 0; i < rows.tagCount(); i++) {
+            var row = rows.getCompoundTagAt(i);
+            for (var key : LISTS) {
+                if (!row.hasKey(key, 11)) continue;
+                var list = new NBTTagList();
+                for (int id : row.getIntArray(key)) {
+                    if (id < 0 || id >= palette.tagCount())
+                        throw new IllegalArgumentException("Invalid starmap item index");
+                    list.appendTag(palette.getCompoundTagAt(id));
+                }
+                row.setTag(key, list);
+            }
+        }
+        return rows;
+    }
+
     public static final class Batch {
         private final int id, pages, count;
         private final ObjectArrayList<NBTTagCompound> rows = new ObjectArrayList<>();
@@ -136,7 +159,9 @@ public final class StarmapWire {
             count = begin.getInteger("count");
         }
 
-        public ObjectArrayList<NBTTagCompound> rows() { return rows; }
+        public ObjectArrayList<NBTTagCompound> rows() {
+            return rows;
+        }
 
         public void accept(NBTTagCompound message) {
             if (id != message.getInteger("batch") || invalid) return;
@@ -153,28 +178,12 @@ public final class StarmapWire {
             nextPage++;
         }
 
-        public boolean matches(NBTTagCompound end) { return end.getInteger("batch") == id; }
+        public boolean matches(NBTTagCompound end) {
+            return end.getInteger("batch") == id;
+        }
 
         public boolean complete(NBTTagCompound end) {
             return "end".equals(end.getString("event")) && matches(end) && !invalid && nextPage == pages && rows.size() == count;
         }
-    }
-
-    public static NBTTagList readPage(NBTTagCompound message) {
-        var rows = message.getTagList("rows", 10);
-        var palette = message.getTagList("palette", 10);
-        for (int i = 0; i < rows.tagCount(); i++) {
-            var row = rows.getCompoundTagAt(i);
-            for (var key : LISTS) {
-                if (!row.hasKey(key, 11)) continue;
-                var list = new NBTTagList();
-                for (int id : row.getIntArray(key)) {
-                    if (id < 0 || id >= palette.tagCount()) throw new IllegalArgumentException("Invalid starmap item index");
-                    list.appendTag(palette.getCompoundTagAt(id));
-                }
-                row.setTag(key, list);
-            }
-        }
-        return rows;
     }
 }

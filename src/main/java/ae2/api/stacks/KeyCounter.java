@@ -24,7 +24,9 @@
 package ae2.api.stacks;
 
 import ae2.api.config.FuzzyMode;
+
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
@@ -47,11 +49,9 @@ import java.util.function.ObjLongConsumer;
  */
 public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     private static final Reference2ObjectMap<Object, VariantCounter> EMPTY_LISTS = Reference2ObjectMaps.emptyMap();
+    private final OverflowPolicy overflowPolicy;
     // First map contains a mapping from AEKey#primaryKey
     private Reference2ObjectMap<Object, VariantCounter> lists;
-    enum OverflowPolicy { WRAP, SATURATE, REJECT }
-
-    private final OverflowPolicy overflowPolicy;
 
     public KeyCounter() {
         this(OverflowPolicy.WRAP);
@@ -82,7 +82,9 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         return new KeyCounter(OverflowPolicy.SATURATE, expectedKeys);
     }
 
-    /** Creates a material counter that reports the exact key and quantity instead of wrapping or clamping. */
+    /**
+     * Creates a material counter that reports the exact key and quantity instead of wrapping or clamping.
+     */
     public static KeyCounter checked() {
         return new KeyCounter(OverflowPolicy.REJECT);
     }
@@ -163,7 +165,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     public KeyCounter copyPositive() {
         var result = KeyCounter.saturating();
         int expectedGroups = lists.size();
-        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext();) {
+        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext(); ) {
             if (!iterator.next().getValue().isPositiveSingle()) {
                 expectedGroups = 1;
                 break;
@@ -267,7 +269,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public boolean isEmpty() {
-        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext();) {
+        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext(); ) {
             if (!iterator.next().getValue().isEmpty()) {
                 return false;
             }
@@ -277,7 +279,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     public int size() {
         int tot = 0;
-        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext();) {
+        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext(); ) {
             tot += iterator.next().getValue().size();
         }
         return tot;
@@ -287,7 +289,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     public @NotNull Iterator<Object2LongMap.Entry<AEKey>> iterator() {
         if (lists.isEmpty()) return Collections.emptyIterator();
         return new Iterator<>() {
-            private final it.unimi.dsi.fastutil.objects.ObjectIterator<Reference2ObjectMap.Entry<Object, VariantCounter>> groups = Reference2ObjectMaps.fastIterator(lists);
+            private final ObjectIterator<Reference2ObjectMap.Entry<Object, VariantCounter>> groups = Reference2ObjectMaps.fastIterator(lists);
             private Iterator<Object2LongMap.Entry<AEKey>> current = Collections.emptyIterator();
             private Iterator<Object2LongMap.Entry<AEKey>> lastReturned;
 
@@ -349,7 +351,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     @Nullable
     public Object2LongMap.Entry<AEKey> getFirstEntry() {
-        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext();) {
+        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext(); ) {
             var it = iterator.next().getValue().iterator();
             if (it.hasNext()) {
                 return it.next();
@@ -360,7 +362,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     @Nullable
     public <T extends AEKey> Object2LongMap.Entry<AEKey> getFirstEntry(Class<T> keyClass) {
-        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext();) {
+        for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext(); ) {
             for (var entry : iterator.next().getValue()) {
                 if (keyClass.isInstance(entry.getKey())) {
                     return entry;
@@ -377,4 +379,6 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         forEach((key, amount) -> keys.add(key));
         return keys;
     }
+
+    enum OverflowPolicy {WRAP, SATURATE, REJECT}
 }

@@ -1,9 +1,5 @@
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
-import ae2.util.IterationTestData;
-
 import ae2.api.config.Actionable;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEFluidKey;
@@ -15,6 +11,9 @@ import ae2.crafting.execution.CraftingCpuHelper;
 import ae2.crafting.inv.ListCraftingInventory;
 import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.util.CollectionLoops;
+import ae2.util.IterationTestData;
+
 import com.sun.management.ThreadMXBean;
 import net.minecraft.init.Items;
 import net.minecraft.inventory.InventoryCrafting;
@@ -129,7 +128,7 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
         AECraftingPattern.encode(encoded, recipe, grid, new ItemStack(Items.CARROT), substitutes, false);
         var pattern = new AECraftingPattern(AEItemKey.of(encoded), CraftingTestNetwork.world());
         assertEquals(slots, CollectionLoops.sumLong(pattern.getInputs(), input -> input.possibleInputs()[0].what().equals(tool(0))
-            ? input.getMultiplier() * input.possibleInputs()[0].amount() : 0),
+                ? input.getMultiplier() * input.possibleInputs()[0].amount() : 0),
             "fixture lost simultaneous tool slots");
         return pattern;
     }
@@ -223,7 +222,7 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
         assertEquals(consumed.get(AEItemKey.of(Items.APPLE)), displayed.get(AEItemKey.of(Items.APPLE)));
         long toolUses = 0;
         boolean wears = !tool(0).equals(CollectionLoops.findFirst(pattern.getInputs(), i -> i.possibleInputs()[0].what().equals(tool(0))).orElseThrow().getRemainingKey(tool(0)));
-        for (int damage = 0; damage < Items.WOODEN_PICKAXE.getMaxDamage(); damage++) {
+        for (int damage = 0; damage < new ItemStack(Items.WOODEN_PICKAXE).getMaxDamage(); damage++) {
             long uses = displayed.get(tool(damage));
             long initial = plan.usedItems().get(tool(damage)) + plan.missingItems().get(tool(damage));
             long returned = wears && damage > 0 ? displayed.get(tool(damage - 1)) : 0;
@@ -268,7 +267,7 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
     void toolsAreReusedAcrossDamageStatesUntilTheyActuallyBreak(int cache, int slots, int stored, int damage,
                                                                 int requested, int missing) throws Exception {
         memo(cache);
-        assertEquals(59, Items.WOODEN_PICKAXE.getMaxDamage(), "fixture lifetime changed");
+        assertEquals(59, new ItemStack(Items.WOODEN_PICKAXE).getMaxDamage(), "fixture lifetime changed");
         // Each physical tool can occupy at most one slot per craft. Bound both simultaneous slots and
         // total uses independently of the planner's batching; the execution check below verifies a witness.
         long deficit = Math.max(0, (long) slots * requested - (long) stored * Math.min(59 - damage, requested));

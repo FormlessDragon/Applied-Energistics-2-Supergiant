@@ -26,6 +26,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Random;
 
@@ -38,7 +39,7 @@ public class QuartzLampBlock extends QuartzGlassBlock {
 
     @Override
     @SideOnly(Side.CLIENT)
-    public void randomDisplayTick(IBlockState state, World level, BlockPos pos, Random random) {
+    public void randomDisplayTick(@NotNull IBlockState state, @NotNull World level, @NotNull BlockPos pos, @NotNull Random random) {
         if (!AEConfig.instance().isEnableEffects()) {
             return;
         }

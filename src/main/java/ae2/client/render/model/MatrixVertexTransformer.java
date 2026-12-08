@@ -24,6 +24,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraftforge.client.model.pipeline.QuadGatheringTransformer;
 
 import org.jetbrains.annotations.NotNull;
+
 import javax.vecmath.Matrix4f;
 import javax.vecmath.Vector3f;
 import javax.vecmath.Vector4f;

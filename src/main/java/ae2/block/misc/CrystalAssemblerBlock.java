@@ -17,6 +17,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 @SuppressWarnings("deprecation")
 public class CrystalAssemblerBlock extends AEBaseTileBlock<TileCrystalAssembler> {
@@ -38,7 +39,7 @@ public class CrystalAssemblerBlock extends AEBaseTileBlock<TileCrystalAssembler>
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(POWERED);
     }
 
@@ -48,7 +49,7 @@ public class CrystalAssemblerBlock extends AEBaseTileBlock<TileCrystalAssembler>
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         return super.getStateFromMeta(meta).withProperty(POWERED, (meta & 8) == 8);
     }
 
@@ -58,7 +59,7 @@ public class CrystalAssemblerBlock extends AEBaseTileBlock<TileCrystalAssembler>
     }
 
     @Override
-    public EnumBlockRenderType getRenderType(IBlockState state) {
+    public @NotNull EnumBlockRenderType getRenderType(@NotNull IBlockState state) {
         return EnumBlockRenderType.MODEL;
     }
 
@@ -86,7 +87,7 @@ public class CrystalAssemblerBlock extends AEBaseTileBlock<TileCrystalAssembler>
     }
 
     @Override
-    public void neighborChanged(IBlockState state, World world, BlockPos pos, Block blockIn, BlockPos fromPos) {
+    public void neighborChanged(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull Block blockIn, @NotNull BlockPos fromPos) {
         super.neighborChanged(state, world, pos, blockIn, fromPos);
         TileCrystalAssembler tile = getTileEntity(world, pos);
         if (tile != null) {

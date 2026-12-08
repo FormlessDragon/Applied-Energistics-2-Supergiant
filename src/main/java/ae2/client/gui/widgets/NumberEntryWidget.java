@@ -491,19 +491,19 @@ public class NumberEntryWidget implements ICompositeWidget {
         return getCachedValidation().Value().internalValue();
     }
 
-    private Optional<BigDecimal> getOperableValue() {
-        if (textField.getText().trim().isEmpty()) {
-            return Optional.of(BigDecimal.ZERO);
-        }
-        return getValueInternal();
-    }
-
     /**
      * Changes the Value displayed to the user.
      */
     private void setValueInternal(BigDecimal value) {
         invalidateValidationCache();
         textField.setText(decimalFormat.format(value.stripTrailingZeros()));
+    }
+
+    private Optional<BigDecimal> getOperableValue() {
+        if (textField.getText().trim().isEmpty()) {
+            return Optional.of(BigDecimal.ZERO);
+        }
+        return getValueInternal();
     }
 
     private Optional<BigDecimal> getValueInternal(String textValue) {
@@ -820,7 +820,7 @@ public class NumberEntryWidget implements ICompositeWidget {
                         .setStyle(new Style().setColor(TextFormatting.AQUA))
                         .appendSibling(
                             GuiText.Set.text()
-                                .setStyle(new Style().setColor(TextFormatting.GRAY))
+                                       .setStyle(new Style().setColor(TextFormatting.GRAY))
                         )
                 );
             }
@@ -830,19 +830,19 @@ public class NumberEntryWidget implements ICompositeWidget {
         return tooltip;
     }
 
+    private enum ButtonMode {
+        ADD,
+        SHIFT_ADD,
+        MULTIPLY,
+        ALT_MULTIPLY
+    }
+
     private record ValidatedValue(Optional<BigDecimal> internalValue, OptionalLong externalValue,
                                   boolean notAnInteger) {
     }
 
     private record CachedValidation(ValidatedValue Value, boolean valid, List<ITextComponent> tooltip,
                                     String previewText) {
-    }
-
-    private enum ButtonMode {
-        ADD,
-        SHIFT_ADD,
-        MULTIPLY,
-        ALT_MULTIPLY
     }
 
 }

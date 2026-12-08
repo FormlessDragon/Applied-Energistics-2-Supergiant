@@ -323,11 +323,12 @@ public class TileSpatialAnchor extends AENetworkedTile
 
     private void cleanUp() {
         IGrid grid = this.getMainNode().getGrid();
-        if (grid == null || this.getServerLevel() == null) {
+        var level = this.getServerLevel();
+        if (grid == null || level == null) {
             return;
         }
 
-        Multiset<ChunkPos> requiredChunks = grid.getService(StatisticsService.class).getChunks().get(this.getServerLevel());
+        Multiset<ChunkPos> requiredChunks = grid.getService(StatisticsService.class).getChunks().get(level);
         if (requiredChunks == null) {
             requiredChunks = ImmutableMultiset.of();
         }
@@ -339,7 +340,7 @@ public class TileSpatialAnchor extends AENetworkedTile
             ChunkPos chunkPos = iterator.next();
             if (!this.receivedChunks.contains(chunkPos)) {
                 iterator.remove();
-                ChunkLoadingService.getInstance().releaseChunk(this.getServerLevel(), this.pos, chunkPos,
+                ChunkLoadingService.getInstance().releaseChunk(level, this.pos, chunkPos,
                     this.chunks.isEmpty());
                 removed = true;
             }

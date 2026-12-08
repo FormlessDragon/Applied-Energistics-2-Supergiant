@@ -35,19 +35,19 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.List;
 
 public class ContainerPatternProvider extends AEBaseContainer
     implements IConfigurableObject, PatternModifierPanel.Host {
 
     public static final String ACTION_SET_PAGE = "setPage";
-    @GuiSync(12)
-    public boolean remote;
     private final PatternProviderLogicHost host;
     private final PatternProviderLogic logic;
     private final List<AppEngSlot> patternSlots = new ObjectArrayList<>();
     private final PatternModifierPanel patternModifierPanel;
-    private boolean patternModifierPanelVisible;
+    @GuiSync(12)
+    public boolean remote;
     @GuiSync(3)
     public BlockingMode blockingMode = BlockingMode.NO;
     @GuiSync(4)
@@ -72,6 +72,7 @@ public class ContainerPatternProvider extends AEBaseContainer
     public int pageCount = 1;
     @GuiSync(13)
     public boolean patternModifierPanelAvailable;
+    private boolean patternModifierPanelVisible;
 
     public ContainerPatternProvider(InventoryPlayer playerInventory, PatternProviderLogicHost host) {
         super(playerInventory, host);
@@ -130,7 +131,7 @@ public class ContainerPatternProvider extends AEBaseContainer
     }
 
     @Override
-    public @NotNull ItemStack transferStackInSlot(EntityPlayer player, int index) {
+    public @NotNull ItemStack transferStackInSlot(@NotNull EntityPlayer player, int index) {
         if (!isClientSide() && index >= 0 && index < this.inventorySlots.size()) {
             Slot sourceSlot = this.inventorySlots.get(index);
             if (isValidQuickMoveSource(sourceSlot, player)

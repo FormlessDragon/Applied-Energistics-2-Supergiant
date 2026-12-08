@@ -7,6 +7,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
 import ae2.crafting.execution.CraftingCpuTestDriver;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.AfterEach;
@@ -18,17 +19,25 @@ import java.util.Random;
 
 import static ae2.crafting.CraftingTestNetwork.key;
 import static ae2.crafting.CraftingTestNetwork.of;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
     private int interval;
-    @BeforeEach void uninterrupted() {
+
+    @BeforeEach
+    void uninterrupted() {
         interval = AEConfig.CRAFTING.craftingCalculationPausingInterval;
         AEConfig.CRAFTING.craftingCalculationPausingInterval = Integer.MAX_VALUE;
     }
-    @AfterEach void restore() { AEConfig.CRAFTING.craftingCalculationPausingInterval = interval; }
 
-    private record Delivery(AEKey key, long amount) { }
+    @AfterEach
+    void restore() {
+        AEConfig.CRAFTING.craftingCalculationPausingInterval = interval;
+    }
 
     @Test
     void resourceWakeupsCrossBitmapWordsAndPreserveLongCirculatingSeeds() throws Exception {
@@ -39,9 +48,11 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
             for (int i = length - 1; i >= 0; i--) {
                 var p = net.pattern("relay-" + i, of("seed-" + i, 1),
                     i == length - 1 ? of("seed-0", 1, "result", 1) : of("seed-" + (i + 1), 1));
-                p.staticExecution = true; counts.put(p, crafts);
+                p.staticExecution = true;
+                counts.put(p, crafts);
             }
-            var used = KeyCounter.checked(); used.add(key("seed-0"), 1);
+            var used = KeyCounter.checked();
+            used.add(key("seed-0"), 1);
             var calculation = net.calculation(key("result"), crafts);
             var plan = new CraftingPlan(new GenericStack(key("result"), crafts), 0, false, false,
                 used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, null, List.of(), null,
@@ -70,13 +81,25 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
                 var source = net.pattern("source" + component, of("raw" + component, 1), of(fuel, 1));
                 var inputs = new ObjectArrayList<Object>(List.of(a, seed));
                 var outputs = new ObjectArrayList<Object>(List.of(dust, 1, b, 2));
-                if (sharedTool) { inputs.add("tool"); inputs.add(1); outputs.add("tool"); outputs.add(1); }
+                if (sharedTool) {
+                    inputs.add("tool");
+                    inputs.add(1);
+                    outputs.add("tool");
+                    outputs.add(1);
+                }
                 var exchange = net.pattern("exchange" + component, inputs.toArray(), outputs.toArray());
                 var recover = net.pattern("recover" + component, of(b, 2, fuel, 1), of(a, seed + 1));
                 var consume = net.pattern("consume" + component, of(a, 1), of(part, 1));
-                patterns.add(source); patterns.add(exchange); patterns.add(recover); patterns.add(consume);
-                used.add(key(a), seed); used.add(key("raw" + component), crafts);
-                finishInputs.add(dust); finishInputs.add(1); finishInputs.add(part); finishInputs.add(1);
+                patterns.add(source);
+                patterns.add(exchange);
+                patterns.add(recover);
+                patterns.add(consume);
+                used.add(key(a), seed);
+                used.add(key("raw" + component), crafts);
+                finishInputs.add(dust);
+                finishInputs.add(1);
+                finishInputs.add(part);
+                finishInputs.add(1);
             }
             if (sharedTool) used.add(key("tool"), 1);
             var finish = net.pattern("finish", finishInputs.toArray(), of("result", 1));
@@ -84,7 +107,8 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
             Object[] elements = patterns.elements();
             for (int i = 0, size = patterns.size(); i < size; i++) {
                 var pattern = (CraftingTestNetwork.TestPattern) elements[i];
-                pattern.staticExecution = true; counts.put(pattern, crafts);
+                pattern.staticExecution = true;
+                counts.put(pattern, crafts);
             }
             var calculation = net.calculation(key("result"), crafts);
             var plan = new CraftingPlan(new GenericStack(key("result"), crafts), 0, false, false,
@@ -104,10 +128,16 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
                 used.forEach(cpu::stock);
                 var pending = new ObjectArrayList<Delivery>();
                 var provider = new ICraftingProvider() {
-                    public List<IPatternDetails> getAvailablePatterns() { return new ObjectArrayList<>(patterns); }
-                    public boolean isBusy() { return false; }
+                    public List<IPatternDetails> getAvailablePatterns() {
+                        return new ObjectArrayList<>(patterns);
+                    }
+
+                    public boolean isBusy() {
+                        return false;
+                    }
+
                     public boolean pushPattern(IPatternDetails pattern, KeyCounter[] inputs, int multiplier) {
-                        ae2.util.CollectionLoops.forEach(pattern.getOutputs(), output -> pending.add(new Delivery(output.what(), output.amount() * multiplier)));
+                        CollectionLoops.forEach(pattern.getOutputs(), output -> pending.add(new Delivery(output.what(), output.amount() * multiplier)));
                         return true;
                     }
                 };
@@ -123,8 +153,12 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
                     }
                     pending.clear();
                 }
-                assertEquals(0, cpu.remaining()); assertEquals(crafts, produced);
+                assertEquals(0, cpu.remaining());
+                assertEquals(crafts, produced);
             }
         }
+    }
+
+    private record Delivery(AEKey key, long amount) {
     }
 }

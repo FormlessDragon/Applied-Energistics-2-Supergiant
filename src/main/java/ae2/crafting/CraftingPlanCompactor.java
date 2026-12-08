@@ -1,30 +1,28 @@
 package ae2.crafting;
 
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
-import it.unimi.dsi.fastutil.ints.Int2LongMaps;
-import ae2.util.CollectionLoops;
-
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
-import ae2.api.stacks.AmountOverflowException;
 import ae2.api.stacks.AEKey2LongMap;
+import ae2.api.stacks.AmountOverflowException;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AELog;
 import ae2.core.localization.PlayerMessages;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
+import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
-
 import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2LongMaps;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntHeapPriorityQueue;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.world.World;
@@ -248,6 +246,32 @@ final class CraftingPlanCompactor {
         }
     }
 
+    private static CraftingPlan withMissing(CraftingPlan plan, AEKey what, long amount,
+                                            CraftingCalculation calculation) {
+        final KeyCounter missing = KeyCounter.checked();
+        missing.addAll(plan.missingItems());
+        missing.add(what, amount);
+        return plan.withContents(plan.usedItems(), plan.emittedItems(), missing, plan.patternTimes(), calculation);
+    }
+
+    private static long total(KeyCounter counter) {
+        long total = 0;
+        for (Object2LongMap.Entry<AEKey> entry : counter) {
+            total = LongMath.saturatedAdd(total, entry.getLongValue());
+        }
+        return total;
+    }
+
+    private static void borrow(int key, long amount, long[] inventory, long[] borrowed) {
+        inventory[key] = Math.addExact(inventory[key], amount);
+        borrowed[key] = Math.addExact(borrowed[key], amount);
+    }
+
+    private static long ceilDiv(long dividend, long divisor) {
+        final long quotient = dividend / divisor;
+        return dividend % divisor == 0 ? quotient : quotient + 1;
+    }
+
     /**
      * An allocation to one input variant is not a reservation on the CPU. In an acyclic plan, reserve the maximum
      * consumption of each available variant and propagate those demands once, from consumers to producers. This
@@ -335,13 +359,16 @@ final class CraftingPlanCompactor {
                 int key = recipe.keys[i];
                 produced[key] = Math.addExact(produced[key], Math.multiplyExact(recipe.out[i], crafts));
             }
-            for (var inputIterator = Int2LongMaps.fastIterator(inputs.get(index)); inputIterator.hasNext();) {
+            for (var inputIterator = Int2LongMaps.fastIterator(inputs.get(index)); inputIterator.hasNext(); ) {
                 var input = inputIterator.next();
                 int key = input.getIntKey();
                 demand[key] = Math.addExact(demand[key], Math.multiplyExact(input.getLongValue(), crafts));
             }
             for (int producer : dependencies.get(index)) {
-                if (--consumers[producer] == 0) { order.add(producer); orderCount++; }
+                if (--consumers[producer] == 0) {
+                    order.add(producer);
+                    orderCount++;
+                }
             }
         }
         if (order.size() != this.recipes.size()) return null;
@@ -364,7 +391,7 @@ final class CraftingPlanCompactor {
      */
     private boolean prepare(CraftingPlan plan) {
         var included = new ObjectOpenHashSet<IPatternDetails>();
-        for (var entryIterator = Object2LongMaps.fastIterator(plan.patternTimes()); entryIterator.hasNext();) {
+        for (var entryIterator = Object2LongMaps.fastIterator(plan.patternTimes()); entryIterator.hasNext(); ) {
             var entry = entryIterator.next();
             if (entry.getLongValue() <= 0) continue;
             final Recipe recipe = Recipe.of(entry.getKey(), entry.getLongValue(), this);
@@ -649,12 +676,6 @@ final class CraftingPlanCompactor {
         return Replay.DONE;
     }
 
-    private enum Replay {
-        DONE,
-        SHORT,
-        LIMIT
-    }
-
     private long prepareGreedyBatch(Recipe recipe, long[] inventory, long wanted, Batch batch, int avoided) {
         batch.reset(recipe);
         for (int s = 0; s < recipe.slots.length; s++) {
@@ -707,22 +728,6 @@ final class CraftingPlanCompactor {
             if (any) return true;
         }
         return false;
-    }
-
-    private static CraftingPlan withMissing(CraftingPlan plan, AEKey what, long amount,
-                                            CraftingCalculation calculation) {
-        final KeyCounter missing = KeyCounter.checked();
-        missing.addAll(plan.missingItems());
-        missing.add(what, amount);
-        return plan.withContents(plan.usedItems(), plan.emittedItems(), missing, plan.patternTimes(), calculation);
-    }
-
-    private static long total(KeyCounter counter) {
-        long total = 0;
-        for (Object2LongMap.Entry<AEKey> entry : counter) {
-            total = LongMath.saturatedAdd(total, entry.getLongValue());
-        }
-        return total;
     }
 
     private CraftingPlan keepOrFail(CraftingPlan plan) {
@@ -1145,7 +1150,7 @@ final class CraftingPlanCompactor {
             final Int2LongLinkedOpenHashMap[] allocation = allocations.get(recipe.index);
             for (int s = 0; s < recipe.slots.length; s++) {
                 final Slot slot = recipe.slots[s];
-                for (var entryIterator = Int2LongMaps.fastIterator(allocation[s]); entryIterator.hasNext();) {
+                for (var entryIterator = Int2LongMaps.fastIterator(allocation[s]); entryIterator.hasNext(); ) {
                     var entry = entryIterator.next();
                     if (entry.getLongValue() <= 0) continue;
                     final long lacking = slot.amount - inventory[entry.getIntKey()];
@@ -1161,11 +1166,6 @@ final class CraftingPlanCompactor {
         return false;
     }
 
-    private static void borrow(int key, long amount, long[] inventory, long[] borrowed) {
-        inventory[key] = Math.addExact(inventory[key], amount);
-        borrowed[key] = Math.addExact(borrowed[key], amount);
-    }
-
     private long prepareBatch(Recipe recipe, Int2LongLinkedOpenHashMap[] allocation, long[] inventory, long wanted,
                               Batch batch) {
         batch.reset(recipe);
@@ -1173,7 +1173,7 @@ final class CraftingPlanCompactor {
         for (int s = 0; s < recipe.slots.length; s++) {
             final Slot slot = recipe.slots[s];
             int chosen = -1;
-            for (var entryIterator = Int2LongMaps.fastIterator(allocation[s]); entryIterator.hasNext();) {
+            for (var entryIterator = Int2LongMaps.fastIterator(allocation[s]); entryIterator.hasNext(); ) {
                 var entry = entryIterator.next();
                 if (entry.getLongValue() > 0 && inventory[entry.getIntKey()] >= slot.amount) {
                     chosen = entry.getIntKey();
@@ -1255,9 +1255,10 @@ final class CraftingPlanCompactor {
         return result;
     }
 
-    private static long ceilDiv(long dividend, long divisor) {
-        final long quotient = dividend / divisor;
-        return dividend % divisor == 0 ? quotient : quotient + 1;
+    private enum Replay {
+        DONE,
+        SHORT,
+        LIMIT
     }
 
     private static final class Slot {
@@ -1425,6 +1426,33 @@ final class CraftingPlanCompactor {
             return recipe;
         }
 
+        static long runnable(int[] keys, long[] in, long[] out, int size, long[] inventory, long wanted) {
+            long crafts = wanted;
+            for (int i = 0; i < size && crafts > 0; i++) {
+                if (in[i] == 0) continue;
+                final long available = inventory[keys[i]];
+                if (available < in[i]) return 0;
+                final long loss = in[i] - out[i];
+                if (loss > 0) {
+                    crafts = Math.min(crafts, (available - in[i]) / loss + 1);
+                }
+            }
+            return crafts;
+        }
+
+        static void run(int[] keys, long[] in, long[] out, int size, long[] inventory, long[] lowest, long crafts) {
+            for (int i = 0; i < size; i++) {
+                final int key = keys[i];
+                if (in[i] > 0) {
+                    // The inputs of the last craft are out while its outputs are not back yet
+                    final long loss = Math.max(0, in[i] - out[i]);
+                    final long low = inventory[key] - in[i] - Math.multiplyExact(loss, crafts - 1);
+                    lowest[key] = Math.min(lowest[key], low);
+                }
+                inventory[key] = Math.addExact(inventory[key], Math.multiplyExact(out[i] - in[i], crafts));
+            }
+        }
+
         int firstOutput() {
             for (int i = 0; i < this.keys.length; i++) {
                 if (this.out[i] > this.in[i]) return this.keys[i];
@@ -1459,33 +1487,6 @@ final class CraftingPlanCompactor {
 
         void run(long[] inventory, long[] lowest, long crafts) {
             run(this.keys, this.in, this.out, this.keys.length, inventory, lowest, crafts);
-        }
-
-        static long runnable(int[] keys, long[] in, long[] out, int size, long[] inventory, long wanted) {
-            long crafts = wanted;
-            for (int i = 0; i < size && crafts > 0; i++) {
-                if (in[i] == 0) continue;
-                final long available = inventory[keys[i]];
-                if (available < in[i]) return 0;
-                final long loss = in[i] - out[i];
-                if (loss > 0) {
-                    crafts = Math.min(crafts, (available - in[i]) / loss + 1);
-                }
-            }
-            return crafts;
-        }
-
-        static void run(int[] keys, long[] in, long[] out, int size, long[] inventory, long[] lowest, long crafts) {
-            for (int i = 0; i < size; i++) {
-                final int key = keys[i];
-                if (in[i] > 0) {
-                    // The inputs of the last craft are out while its outputs are not back yet
-                    final long loss = Math.max(0, in[i] - out[i]);
-                    final long low = inventory[key] - in[i] - Math.multiplyExact(loss, crafts - 1);
-                    lowest[key] = Math.min(lowest[key], low);
-                }
-                inventory[key] = Math.addExact(inventory[key], Math.multiplyExact(out[i] - in[i], crafts));
-            }
         }
     }
 }

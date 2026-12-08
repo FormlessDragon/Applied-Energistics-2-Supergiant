@@ -1,0 +1,109 @@
+import java.util.regex.Pattern
+
+class NullabilityAnnotations {
+    private static final Map<String, String> TYPES = [
+        'org.jspecify.annotations.NonNull': 'NotNull',
+        'org.jspecify.annotations.Nullable': 'Nullable',
+        'javax.annotation.Nonnull': 'NotNull',
+        'javax.annotation.Nullable': 'Nullable',
+        'javax.annotation.CheckForNull': 'Nullable',
+        'jakarta.annotation.Nonnull': 'NotNull',
+        'jakarta.annotation.Nullable': 'Nullable',
+        'jakarta.annotation.CheckForNull': 'Nullable',
+        'org.eclipse.jdt.annotation.NonNull': 'NotNull',
+        'org.eclipse.jdt.annotation.Nullable': 'Nullable',
+        'org.checkerframework.checker.nullness.qual.NonNull': 'NotNull',
+        'org.checkerframework.checker.nullness.qual.Nullable': 'Nullable',
+        'edu.umd.cs.findbugs.annotations.NonNull': 'NotNull',
+        'edu.umd.cs.findbugs.annotations.Nullable': 'Nullable',
+        'edu.umd.cs.findbugs.annotations.CheckForNull': 'Nullable',
+        'androidx.annotation.NonNull': 'NotNull',
+        'androidx.annotation.Nullable': 'Nullable'
+    ].asImmutable()
+    private static final Pattern LITERALS = ~/(?s)\/\*.*?\*\/|\/\/[^\r\n]*|"""(?:\\.|(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/
+    private static final Pattern IMPORTS = ~/\bimport\s+([\w.]+(?:\.\*)?)\s*;/
+    private static final Pattern ANNOTATIONS = ~/@\s*(\w+(?:\s*\.\s*\w+)*)/
+
+    static String format(String input) {
+        String code = input.replaceAll(LITERALS) { text ->
+            def masked = new StringBuilder(text)
+            for (int i = 0; i < masked.length(); i++) {
+                if (masked.charAt(i) != '\r' && masked.charAt(i) != '\n') masked.setCharAt(i, ' ' as char)
+            }
+            masked.toString()
+        }
+        def imports = IMPORTS.matcher(code)
+        def imported = [:]
+        def explicit = [:]
+        def present = [] as Set
+        def edits = []
+        def wildcardPackages = [] as Set
+        while (imports.find()) {
+            String name = imports.group(1)
+            present.add(name)
+            if (!name.endsWith('.*')) explicit[name.tokenize('.').last()] = name
+            if (TYPES.containsKey(name)) {
+                imported[name.tokenize('.').last()] = TYPES[name]
+            } else if (name.endsWith('.*')) {
+                wildcardPackages.add(name.substring(0, name.length() - 2))
+            } else if (name.startsWith('org.jspecify.annotations.')) {
+                throw new IllegalArgumentException("Cannot safely convert ${name}; use the repository's permitted default annotations.")
+            }
+        }
+        def used = [] as Set
+        def annotations = ANNOTATIONS.matcher(code)
+        while (annotations.find()) {
+            String name = annotations.group(1).replaceAll(/\s+/, '')
+            String target = TYPES[name] ?: imported[name]
+            if (target == null && !name.contains('.') && !explicit.containsKey(name)) {
+                for (String pkg : wildcardPackages) {
+                    target = TYPES["${pkg}.${name}".toString()]
+                    if (target != null) break
+                }
+            }
+            if (target != null) {
+                if (code.substring(annotations.end()) ==~ /(?s)^\s*\(.*/) {
+                    throw new IllegalArgumentException("Cannot safely convert annotation arguments on @${name}.")
+                }
+                String canonical = "org.jetbrains.annotations.${target}"
+                boolean qualified = name.contains('.') || (code =~ /\b(?:class|interface|enum|record)\s+${target}\b/).find() || present.any { it.endsWith('.' + target) && it != canonical && !TYPES.containsKey(it) }
+                edits.add([annotations.start(), annotations.end(), '@' + (qualified ? canonical : target)])
+                if (!qualified) used.add(canonical)
+            } else if (name.startsWith('org.jspecify.annotations.')
+                || wildcardPackages.contains('org.jspecify.annotations') && !explicit.containsKey(name) && name in ['NullMarked', 'NullUnmarked']) {
+                throw new IllegalArgumentException("Cannot safely convert @${name}; use the repository's permitted default annotations.")
+            }
+        }
+        imports.reset()
+        while (imports.find()) {
+            String name = imports.group(1)
+            if (TYPES.containsKey(name) || name.endsWith('.*') && TYPES.keySet().any { it.startsWith(name.substring(0, name.length() - 1)) }) {
+                def replacements = []
+                if (TYPES.containsKey(name)) {
+                    String canonical = "org.jetbrains.annotations.${TYPES[name]}"
+                    if (used.contains(canonical) && present.add(canonical)) replacements.add("import ${canonical};")
+                } else {
+                    if (name != 'org.jspecify.annotations.*') replacements.add("import ${name};")
+                    used.sort().each { canonical ->
+                        if (present.add(canonical)) replacements.add("import ${canonical};")
+                    }
+                }
+                edits.add([imports.start(), imports.end(), replacements.join('\n')])
+            }
+        }
+        def result = new StringBuilder(input)
+        edits.sort { a, b -> b[0] <=> a[0] }.each { edit -> result.replace(edit[0], edit[1], edit[2]) }
+        return result.toString()
+    }
+}
+
+spotless {
+    java {
+        target 'src/**/*.java'
+        leadingTabsToSpaces()
+        endWithNewline()
+        custom('nullabilityAnnotations') { input -> NullabilityAnnotations.format(input) }
+        bumpThisNumberIfACustomStepChanges(2)
+        removeUnusedImports()
+    }
+}

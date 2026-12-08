@@ -9,14 +9,9 @@ import ae2.api.integrations.theoneprobe.TopEntityContext;
 import ae2.integration.modules.theoneprobe.BlockEntityInfoProvider;
 import ae2.integration.modules.theoneprobe.EntityInfoProvider;
 import ae2.integration.modules.theoneprobe.ProbeInfoRecorder;
+import ae2.integration.modules.theoneprobe.TopTooltipBuilder;
 import ae2.integration.modules.waila.WailaBlockEntityInfoProvider;
 import ae2.integration.modules.waila.WailaEntityInfoProvider;
-
-import java.lang.reflect.Proxy;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
-
 import mcjty.theoneprobe.api.IProbeHitData;
 import mcjty.theoneprobe.api.ProbeMode;
 import mcp.mobius.waila.api.IWailaDataAccessor;
@@ -34,6 +29,7 @@ import net.minecraft.init.Bootstrap;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.tileentity.TileEntityChest;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
@@ -44,7 +40,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
 
-import static org.junit.jupiter.api.Assertions.*;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class TooltipProviderRegistryTest {
     private static final ResourceLocation ID = new ResourceLocation("test", "tooltip");
@@ -153,9 +157,9 @@ class TooltipProviderRegistryTest {
         registry.bodyRegistration().addBlockEntityBody(TileEntity.class, BlockChest.class, ID,
             (tile, context, builder) -> fail("tile matches but block does not"));
         var target = new BlockTooltipTarget(null, BlockPos.ORIGIN, Blocks.STONE.getDefaultState(),
-            new net.minecraft.tileentity.TileEntityChest());
+            new TileEntityChest());
         registry.buildBlockBody(target, new TooltipContext(new NBTTagCompound(), Vec3d.ZERO, null),
-            new ae2.integration.modules.theoneprobe.TopTooltipBuilder(new ProbeInfoRecorder().info));
+            new TopTooltipBuilder(new ProbeInfoRecorder().info));
     }
 
     @Test

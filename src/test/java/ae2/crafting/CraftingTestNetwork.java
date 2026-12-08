@@ -21,8 +21,11 @@ import ae2.core.AEConfig;
 import ae2.crafting.graph.CraftingGraph;
 import ae2.hooks.ticking.TickHandler;
 import ae2.me.service.CraftingService;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import ae2.util.CollectionLoops;
+
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
@@ -49,6 +52,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
@@ -124,8 +128,8 @@ final class CraftingTestNetwork {
             long visits = 0;
             for (var batch : order) {
                 if (!batch.ordered()) {
-                    var inputs = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<AEKey>();
-                    var outputs = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<AEKey>();
+                    var inputs = new ObjectOpenHashSet<AEKey>();
+                    var outputs = new ObjectOpenHashSet<AEKey>();
                     for (int i = 0, size = batch.steps().size(); i < size; i++) {
                         var pattern = batch.steps().get(i).pattern();
                         for (var input : pattern.getInputs()) {
@@ -133,15 +137,19 @@ final class CraftingTestNetwork {
                                 return "unordered test replay needs exact, remainder-free inputs";
                             inputs.add(input.possibleInputs()[0].what());
                         }
-                        ae2.util.CollectionLoops.forEach(pattern.getOutputs(), output -> outputs.add(output.what()));
+                        CollectionLoops.forEach(pattern.getOutputs(), output -> outputs.add(output.what()));
                     }
-                    for (var key : inputs) if (outputs.contains(key)) return "unordered certificate has an internal dependency";
+                    for (var key : inputs)
+                        if (outputs.contains(key)) return "unordered certificate has an internal dependency";
                 }
                 Object[] steps = batch.steps().toArray();
-                var random = new java.util.Random(818);
+                var random = new Random(818);
                 for (long repeat = 0; repeat < batch.repetitions(); repeat++) {
                     if (!batch.ordered()) for (int i = steps.length - 1; i > 0; i--) {
-                        int other = random.nextInt(i + 1); var saved = steps[i]; steps[i] = steps[other]; steps[other] = saved;
+                        int other = random.nextInt(i + 1);
+                        var saved = steps[i];
+                        steps[i] = steps[other];
+                        steps[other] = saved;
                     }
                     for (var value : steps) {
                         var step = (CraftingDispatchOrder.Step) value;
@@ -270,10 +278,6 @@ final class CraftingTestNetwork {
         });
     }
 
-    void store(String name, long amount) {
-        stock.add(key(name), amount);
-    }
-
     static long crafts(ICraftingPlan plan, IPatternDetails pattern) {
         return plan.patternTimes().getLong(pattern);
     }
@@ -286,115 +290,8 @@ final class CraftingTestNetwork {
         return names;
     }
 
-    /** One craft of the pattern leaves {@code remaining} in place of each {@code input} it takes. */
-    void container(String input, String remaining) {
-        containers.put(key(input), key(remaining));
-    }
-
-    /**
-     * Adds a pattern of the highest priority so far. Inputs and outputs alternate names and amounts; an input name
-     * {@code a|b} accepts either key.
-     */
-    TestPattern pattern(String name, Object[] inputs, Object[] outputs) {
-        return pattern(name, -this.patterns.size(), inputs, outputs);
-    }
-
-    void store(AEKey what, long amount) {
-        stock.add(what, amount);
-    }
-
-    void setStock(String name, long amount) {
-        stock.set(key(name), amount);
-    }
-
-    TestPattern pattern(String name, int priority, Object[] inputs, Object[] outputs) {
-        var pattern = new TestPattern(name, AEItemKey.of(new ItemStack(Items.PAPER, 1, nextDefinition++)), inputs,
-            outputs, containers);
-        this.patterns.add(pattern);
-        return addPattern(pattern, priority);
-    }
-
-    TestPattern pattern(String name, IPatternDetails.IInput[] inputs, Object[] outputs) {
-        var pattern = new TestPattern(name, AEItemKey.of(new ItemStack(Items.PAPER, 1, nextDefinition++)),
-            inputs, outputs);
-        this.patterns.add(pattern);
-        return addPattern(pattern, -this.patterns.size());
-    }
-
-    IPatternDetails.IInput input(long multiplier, String... variants) {
-        var stacks = new GenericStack[variants.length];
-        for (int i = 0; i < variants.length; i++) stacks[i] = new GenericStack(key(variants[i]), 1);
-        return new Input(stacks, containers, multiplier);
-    }
-
-    IPatternDetails.IInput input(long multiplier, GenericStack... variants) {
-        return new Input(variants.clone(), containers, multiplier);
-    }
-
-    <T extends IPatternDetails> T addPattern(T pattern, int priority) {
-        var provider = new Provider(pattern, priority);
-        if (providers.putIfAbsent(pattern, provider) != null) throw new IllegalArgumentException("Already registered");
-        this.service.addGlobalCraftingProvider(provider);
-        return pattern;
-    }
-
     static Object[] of(Object... values) {
         return values;
-    }
-
-    ICraftingPlan plan(String what, long amount) {
-        return plan(what, amount, CalculationStrategy.REPORT_MISSING_ITEMS);
-    }
-
-    void removePattern(IPatternDetails pattern) {
-        var provider = providers.remove(pattern);
-        if (provider == null) throw new IllegalArgumentException("Not registered");
-        this.service.removeGlobalCraftingProvider(provider);
-        patterns.remove(pattern);
-    }
-
-    void priority(IPatternDetails pattern, int priority) {
-        var provider = providers.get(pattern);
-        if (provider == null) throw new IllegalArgumentException("Not registered");
-        provider.priority = priority;
-        this.service.refreshGlobalCraftingProvider(provider);
-    }
-
-    @Nullable CraftingGraph cachedGraph(String what) {
-        return this.service.peekCachedGraph(key(what));
-    }
-
-    ICraftingPlan plan(String what, long amount, CalculationStrategy strategy) {
-        return plan(key(what), amount, strategy);
-    }
-
-    ICraftingPlan plan(AEKey what, long amount) {
-        return plan(what, amount, CalculationStrategy.REPORT_MISSING_ITEMS);
-    }
-
-    ICraftingPlan plan(AEKey what, long amount, CalculationStrategy strategy) {
-        var requester = requester();
-        var future = this.service.beginCraftingCalculation(world, requester, what, amount, strategy);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
-        try {
-            while (!future.isDone()) {
-                if (System.nanoTime() > deadline) {
-                    future.cancel(true);
-                    throw new AssertionError("Crafting calculation of " + amount + "x " + what + " did not finish");
-                }
-                simulateCraftingJobs.invoke(TickHandler.instance(), world);
-                Thread.onSpinWait();
-            }
-            return future.get();
-        } catch (ExecutionException e) {
-            // Thrown as it reaches the crafting confirm screen, see ContainerCraftConfirm#getCraftingErrorText
-            if (e.getCause() instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            throw new IllegalStateException(e.getCause());
-        } catch (ReflectiveOperationException | InterruptedException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     static long total(KeyCounter counter) {
@@ -403,22 +300,6 @@ final class CraftingTestNetwork {
             total += entry.getLongValue();
         }
         return total;
-    }
-
-    CraftingCalculation calculation(AEKey what, long amount) {
-        this.service.canEmitFor(what); // Initialize the provider index on the driving thread, as beginCalculation does.
-        return new CraftingCalculation(world, this.grid, requester(), new GenericStack(what, amount),
-            CalculationStrategy.REPORT_MISSING_ITEMS, null);
-    }
-
-    CraftingCalculation calculation(AEKey what, long amount, CraftingPerformanceListener listener) {
-        return calculation(what, amount, listener, null);
-    }
-
-    CraftingCalculation calculation(AEKey what, long amount, CraftingPerformanceListener listener, Object sharedMemoCache) {
-        this.service.canEmitFor(what);
-        return new CraftingCalculation(world, this.grid, requester(), new GenericStack(what, amount),
-            CalculationStrategy.REPORT_MISSING_ITEMS, listener, sharedMemoCache);
     }
 
     static long used(ICraftingPlan plan, String what) {
@@ -491,14 +372,6 @@ final class CraftingTestNetwork {
         return false;
     }
 
-    IGrid grid() {
-        return this.grid;
-    }
-
-    void recursiveReserve(long amount) {
-        this.service.setRecursiveIngredientReserveAmount(amount);
-    }
-
     @SuppressWarnings("unchecked")
     private static <T> T proxy(Class<T> type, Handler handler) {
         InvocationHandler invocation = (p, method, args) -> {
@@ -533,9 +406,141 @@ final class CraftingTestNetwork {
         return null;
     }
 
-    private interface Handler {
-        @Nullable
-        Object handle(Method method, Object[] args) throws Throwable;
+    void store(String name, long amount) {
+        stock.add(key(name), amount);
+    }
+
+    /**
+     * One craft of the pattern leaves {@code remaining} in place of each {@code input} it takes.
+     */
+    void container(String input, String remaining) {
+        containers.put(key(input), key(remaining));
+    }
+
+    /**
+     * Adds a pattern of the highest priority so far. Inputs and outputs alternate names and amounts; an input name
+     * {@code a|b} accepts either key.
+     */
+    TestPattern pattern(String name, Object[] inputs, Object[] outputs) {
+        return pattern(name, -this.patterns.size(), inputs, outputs);
+    }
+
+    void store(AEKey what, long amount) {
+        stock.add(what, amount);
+    }
+
+    void setStock(String name, long amount) {
+        stock.set(key(name), amount);
+    }
+
+    TestPattern pattern(String name, int priority, Object[] inputs, Object[] outputs) {
+        var pattern = new TestPattern(name, AEItemKey.of(new ItemStack(Items.PAPER, 1, nextDefinition++)), inputs,
+            outputs, containers);
+        this.patterns.add(pattern);
+        return addPattern(pattern, priority);
+    }
+
+    TestPattern pattern(String name, IPatternDetails.IInput[] inputs, Object[] outputs) {
+        var pattern = new TestPattern(name, AEItemKey.of(new ItemStack(Items.PAPER, 1, nextDefinition++)),
+            inputs, outputs);
+        this.patterns.add(pattern);
+        return addPattern(pattern, -this.patterns.size());
+    }
+
+    IPatternDetails.IInput input(long multiplier, String... variants) {
+        var stacks = new GenericStack[variants.length];
+        for (int i = 0; i < variants.length; i++) stacks[i] = new GenericStack(key(variants[i]), 1);
+        return new Input(stacks, containers, multiplier);
+    }
+
+    IPatternDetails.IInput input(long multiplier, GenericStack... variants) {
+        return new Input(variants.clone(), containers, multiplier);
+    }
+
+    <T extends IPatternDetails> T addPattern(T pattern, int priority) {
+        var provider = new Provider(pattern, priority);
+        if (providers.putIfAbsent(pattern, provider) != null) throw new IllegalArgumentException("Already registered");
+        this.service.addGlobalCraftingProvider(provider);
+        return pattern;
+    }
+
+    ICraftingPlan plan(String what, long amount) {
+        return plan(what, amount, CalculationStrategy.REPORT_MISSING_ITEMS);
+    }
+
+    void removePattern(IPatternDetails pattern) {
+        var provider = providers.remove(pattern);
+        if (provider == null) throw new IllegalArgumentException("Not registered");
+        this.service.removeGlobalCraftingProvider(provider);
+        patterns.remove(pattern);
+    }
+
+    void priority(IPatternDetails pattern, int priority) {
+        var provider = providers.get(pattern);
+        if (provider == null) throw new IllegalArgumentException("Not registered");
+        provider.priority = priority;
+        this.service.refreshGlobalCraftingProvider(provider);
+    }
+
+    @Nullable CraftingGraph cachedGraph(String what) {
+        return this.service.peekCachedGraph(key(what));
+    }
+
+    ICraftingPlan plan(String what, long amount, CalculationStrategy strategy) {
+        return plan(key(what), amount, strategy);
+    }
+
+    ICraftingPlan plan(AEKey what, long amount) {
+        return plan(what, amount, CalculationStrategy.REPORT_MISSING_ITEMS);
+    }
+
+    ICraftingPlan plan(AEKey what, long amount, CalculationStrategy strategy) {
+        var requester = requester();
+        var future = this.service.beginCraftingCalculation(world, requester, what, amount, strategy);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
+        try {
+            while (!future.isDone()) {
+                if (System.nanoTime() > deadline) {
+                    future.cancel(true);
+                    throw new AssertionError("Crafting calculation of " + amount + "x " + what + " did not finish");
+                }
+                simulateCraftingJobs.invoke(TickHandler.instance(), world);
+                Thread.onSpinWait();
+            }
+            return future.get();
+        } catch (ExecutionException e) {
+            // Thrown as it reaches the crafting confirm screen, see ContainerCraftConfirm#getCraftingErrorText
+            if (e.getCause() instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new IllegalStateException(e.getCause());
+        } catch (ReflectiveOperationException | InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    CraftingCalculation calculation(AEKey what, long amount) {
+        this.service.canEmitFor(what); // Initialize the provider index on the driving thread, as beginCalculation does.
+        return new CraftingCalculation(world, this.grid, requester(), new GenericStack(what, amount),
+            CalculationStrategy.REPORT_MISSING_ITEMS, null);
+    }
+
+    CraftingCalculation calculation(AEKey what, long amount, CraftingPerformanceListener listener) {
+        return calculation(what, amount, listener, null);
+    }
+
+    CraftingCalculation calculation(AEKey what, long amount, CraftingPerformanceListener listener, Object sharedMemoCache) {
+        this.service.canEmitFor(what);
+        return new CraftingCalculation(world, this.grid, requester(), new GenericStack(what, amount),
+            CalculationStrategy.REPORT_MISSING_ITEMS, listener, sharedMemoCache);
+    }
+
+    IGrid grid() {
+        return this.grid;
+    }
+
+    void recursiveReserve(long amount) {
+        this.service.setRecursiveIngredientReserveAmount(amount);
     }
 
     private ICraftingSimulationRequester requester() {
@@ -573,6 +578,11 @@ final class CraftingTestNetwork {
         }
         text.append("stock ").append(names(this.stock));
         return text.toString();
+    }
+
+    private interface Handler {
+        @Nullable
+        Object handle(Method method, Object[] args) throws Throwable;
     }
 
     private static final class KeyType extends AEKeyType {
@@ -663,13 +673,11 @@ final class CraftingTestNetwork {
     }
 
     static final class TestPattern implements IPatternDetails {
-        boolean staticExecution;
-        @Override public boolean supportsStaticExecution() { return staticExecution; }
         private final String name;
         private final AEItemKey definition;
         private final IInput[] inputs;
         private final List<GenericStack> outputs = new ArrayList<>();
-
+        boolean staticExecution;
         TestPattern(String name, AEItemKey definition, Object[] inputs, Object[] outputs,
                     Map<AEKey, AEKey> containers) {
             this.name = name;
@@ -697,6 +705,11 @@ final class CraftingTestNetwork {
             for (int i = 0; i < outputs.length; i += 2) {
                 this.outputs.add(new GenericStack(key((String) outputs[i]), ((Number) outputs[i + 1]).longValue()));
             }
+        }
+
+        @Override
+        public boolean supportsStaticExecution() {
+            return staticExecution;
         }
 
         @Override
@@ -762,6 +775,7 @@ final class CraftingTestNetwork {
             this.pattern = pattern;
             this.priority = priority;
         }
+
         @Override
         public List<? extends IPatternDetails> getAvailablePatterns() {
             return List.of(this.pattern);

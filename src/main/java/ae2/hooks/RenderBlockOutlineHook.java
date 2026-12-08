@@ -53,12 +53,12 @@ public class RenderBlockOutlineHook {
             }
 
             var selectedPart = partHost.selectPartWorld(hitResult.hitVec);
-            if (selectedPart.facade != null) {
-                renderFacade(pos, selectedPart.facade, selectedPart.side, false, false, partialTicks);
+            if (selectedPart.facade() != null) {
+                renderFacade(pos, selectedPart.facade(), selectedPart.side(), false, false, partialTicks);
                 return true;
             }
-            if (selectedPart.part != null) {
-                renderPart(pos, selectedPart.part, selectedPart.side, false, false, partialTicks);
+            if (selectedPart.part() != null) {
+                renderPart(pos, selectedPart.part(), selectedPart.side(), false, false, partialTicks);
                 return true;
             }
         }

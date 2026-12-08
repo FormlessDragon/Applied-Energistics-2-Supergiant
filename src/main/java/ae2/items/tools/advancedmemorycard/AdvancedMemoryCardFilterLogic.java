@@ -80,7 +80,8 @@ public final class AdvancedMemoryCardFilterLogic {
         return paddedFrequency.contains(searchText);
     }
 
-    public record Filter(AdvancedMemoryCardStatusFilter stateFilter, Set<ResourceLocation> tunnelTypes, String searchText) {
+    public record Filter(AdvancedMemoryCardStatusFilter stateFilter, Set<ResourceLocation> tunnelTypes,
+                         String searchText) {
         public Filter {
             Objects.requireNonNull(stateFilter, "stateFilter");
             tunnelTypes = Set.copyOf(Objects.requireNonNull(tunnelTypes, "tunnelTypes"));

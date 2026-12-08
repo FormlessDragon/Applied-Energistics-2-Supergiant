@@ -1,6 +1,8 @@
 package ae2.client.gui;
 
-/** Shared GUI depth budget. Leave room for Forge listeners that add their own item-model depth. */
+/**
+ * Shared GUI depth budget. Leave room for Forge listeners that add their own item-model depth.
+ */
 public final class GuiRenderLayers {
     public static final float REPOSITORY_ITEM = 40;
     public static final float ITEM_AMOUNT = 40;

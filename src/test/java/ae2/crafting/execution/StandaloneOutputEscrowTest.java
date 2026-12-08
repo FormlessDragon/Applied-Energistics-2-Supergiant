@@ -15,6 +15,7 @@ import ae2.crafting.CraftingAttemptMetrics;
 import ae2.crafting.CraftingLink;
 import ae2.crafting.CraftingPlan;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
+
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
@@ -173,6 +174,9 @@ class StandaloneOutputEscrowTest {
                     return Math.min(this.accepted, (long) a[1]);
                 }
                 if (m.getName().equals("getDescription")) return null;
+                if (m.getName().equals("hashCode")) return System.identityHashCode(p);
+                if (m.getName().equals("equals")) return p == a[0];
+                if (m.getName().equals("toString")) return "Escrow test storage";
                 return 0L;
             });
         long accepted;

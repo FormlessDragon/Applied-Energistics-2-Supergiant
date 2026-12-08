@@ -10,6 +10,7 @@ import net.minecraftforge.common.model.TRSRTransformation;
 
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.function.Function;
@@ -17,23 +18,23 @@ import java.util.function.Function;
 public class PaintModel implements IModel {
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return Collections.emptyList();
     }
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         return PaintBakedModel.getRequiredTextures();
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     @NotNull Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         return new PaintBakedModel(format, bakedTextureGetter);
     }
 
     @Override
-    public IModelState getDefaultState() {
+    public @NotNull IModelState getDefaultState() {
         return TRSRTransformation.identity();
     }
 }

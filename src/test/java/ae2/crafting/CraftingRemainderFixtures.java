@@ -1,7 +1,5 @@
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
@@ -10,6 +8,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.container.ContainerConstants;
 import ae2.crafting.pattern.AECraftingPattern;
+import ae2.util.CollectionLoops;
 import net.minecraft.init.Items;
 import net.minecraft.inventory.InventoryCrafting;
 import net.minecraft.item.Item;

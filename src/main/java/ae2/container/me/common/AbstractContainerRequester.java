@@ -28,7 +28,6 @@ public abstract class AbstractContainerRequester extends AEBaseContainer {
     public static final int REQUEST_SLOT_X = 27;
     public static final int REQUEST_SLOT_FIRST_Y = 21;
     public static final int REQUEST_SLOT_SPACING = 19;
-    private final List<RequestSlot> requestSlots = new ArrayList<>(REQUEST_SLOT_COUNT);
     private static final VarHandle NEXT_SYNC_GENERATION;
     // Updated through NEXT_SYNC_GENERATION; the backing field must remain writable.
     @SuppressWarnings("FieldMayBeFinal")
@@ -43,6 +42,7 @@ public abstract class AbstractContainerRequester extends AEBaseContainer {
         }
     }
 
+    private final List<RequestSlot> requestSlots = new ArrayList<>(REQUEST_SLOT_COUNT);
     private long syncGeneration = (long) NEXT_SYNC_GENERATION.getAndAdd(1L);
     private Consumer<RequesterSyncPacket> requesterPacketSender = createRequesterPacketSender();
     private long idSerial = Long.MIN_VALUE;

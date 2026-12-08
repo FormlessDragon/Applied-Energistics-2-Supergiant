@@ -46,6 +46,8 @@ public class ContainerNetworkStatus extends AEBaseContainer {
     private static final String ACTION_EXPORT_GRID = "export_grid";
     private static final String ACTION_TOGGLE_FLOW_TRACKING = "toggle_flow_tracking";
     private static final VarHandle NEXT_STATUS_GENERATION;
+    private static final int MAX_STATUS_PAGES = 64;
+    private static final int MAX_STATUS_PAGE_BYTES = 900_000;
     // Updated through NEXT_STATUS_GENERATION; the backing field must remain writable.
     @SuppressWarnings("FieldMayBeFinal")
     private static volatile long nextStatusGeneration = 1;
@@ -59,10 +61,12 @@ public class ContainerNetworkStatus extends AEBaseContainer {
         }
     }
 
+    @GuiSync(35)
+    public boolean flowTrackingMode;
+    @GuiSync(36)
+    public boolean flowTrackingGloballyEnabled;
     @Nullable
     private IGrid grid;
-    private static final int MAX_STATUS_PAGES = 64;
-    private static final int MAX_STATUS_PAGE_BYTES = 900_000;
     @Nullable
     private IInWorldGridNodeHost gridHost;
     private int delay = 40;
@@ -81,10 +85,6 @@ public class ContainerNetworkStatus extends AEBaseContainer {
     private int pendingStatusPageCount;
     private int pendingStatusPagesReceived;
     private boolean pendingCanExportGrid;
-    @GuiSync(35)
-    public boolean flowTrackingMode;
-    @GuiSync(36)
-    public boolean flowTrackingGloballyEnabled;
 
     public ContainerNetworkStatus(InventoryPlayer ip, IInWorldGridNodeHost host) {
         super(ip, host);

@@ -18,8 +18,6 @@
 
 package ae2.client.gui.widgets;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.client.AEKeyRendering;
 import ae2.api.config.CpuSelectionMode;
 import ae2.api.config.Setting;
@@ -42,7 +40,9 @@ import ae2.core.definitions.AEParts;
 import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.GuiText;
 import ae2.crafting.execution.CraftingSupplierLocator;
+import ae2.util.CollectionLoops;
 import ae2.util.ContiguousGrouping;
+
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -1393,8 +1393,9 @@ public class CPUSelectionList implements ICompositeWidget {
             Int2ObjectMap<String> nameCache = new Int2ObjectOpenHashMap<>();
             Int2ObjectMap<String> outputCache = new Int2ObjectOpenHashMap<>();
             Comparator<ContainerCraftingStatus.CraftingCpuListEntry> comparator = comparator(nameCache);
-            List<ContainerCraftingStatus.CraftingCpuListEntry> filtered = CollectionLoops.sorted(CollectionLoops.filter(cpus, cpu -> matchesSearch(normalizedSearch, cpu, nameCache, outputCache)
-                && modeFilter.matches(cpu.mode()) && activityFilter.matches(cpu)), comparator);
+            List<ContainerCraftingStatus.CraftingCpuListEntry> filtered = CollectionLoops.filter(cpus, cpu -> matchesSearch(normalizedSearch, cpu, nameCache, outputCache)
+                && modeFilter.matches(cpu.mode()) && activityFilter.matches(cpu));
+            filtered.sort(comparator);
 
             // Keep CPUs of the same group together no matter which sort mode is active.
             filtered = ContiguousGrouping.groupContiguously(
@@ -1531,7 +1532,7 @@ public class CPUSelectionList implements ICompositeWidget {
         }
 
         @Override
-        public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+        public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
             if (!this.visible) {
                 return;
             }
@@ -1642,7 +1643,7 @@ public class CPUSelectionList implements ICompositeWidget {
         }
 
         @Override
-        public void drawButton(Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+        public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
             if (!this.visible) {
                 return;
             }

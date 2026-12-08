@@ -56,12 +56,12 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
     private final PageNavigationButton nextProviderPageButton;
     private final AE2Button replaceButton;
     private final IconButton matchAmountButton;
-    private boolean matchAmount;
     private final IconButton cloneButton;
     private final AE2Button clearButton;
     private final IconButton inventoryButton;
     private final AE2Button[] multiplyButtons;
     private final AE2Button[] propertyButtons;
+    private boolean matchAmount;
 
     public GuiPatternModifier(ContainerPatternModifier container, InventoryPlayer playerInventory, GuiStyle style) {
         super(container, playerInventory, style);
@@ -117,6 +117,17 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
         }
     }
 
+    private static GridSelectionPopup.Entry<Integer> modeEntry(int page, Icon icon, GuiText label) {
+        return GridSelectionPopup.Entry.icon(page, icon, Collections.singletonList(label.text()));
+    }
+
+    private static List<ITextComponent> modeButtonTooltip() {
+        return List.of(
+            GuiText.PatternModifierChangeMode.text(),
+            Tooltips.muted(ButtonToolTips.CycleModeAction.text(Tooltips.getMouseButtonText(0))),
+            Tooltips.muted(ButtonToolTips.SelectModeAction.text(Tooltips.getMouseButtonText(1))));
+    }
+
     @Override
     protected void mouseClicked(int x, int y, int button) throws IOException {
         if (button == 2 && container.getPage() == PAGE_REPLACE && findSlot(x, y) instanceof FakeSlot mark) {
@@ -137,10 +148,6 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
             }
         }
         super.renderHoveredToolTip(x, y);
-    }
-
-    private static GridSelectionPopup.Entry<Integer> modeEntry(int page, Icon icon, GuiText label) {
-        return GridSelectionPopup.Entry.icon(page, icon, Collections.singletonList(label.text()));
     }
 
     @Override
@@ -288,12 +295,5 @@ public class GuiPatternModifier extends AEBaseGui<ContainerPatternModifier> {
         ITextComponent label = value ? GuiText.PatternModifierEnable.text() : GuiText.PatternModifierDisable.text();
         return new AE2Button(0, 0, 23, 20, label,
             () -> this.container.setCraftingProperty(property, value));
-    }
-
-    private static List<ITextComponent> modeButtonTooltip() {
-        return List.of(
-            GuiText.PatternModifierChangeMode.text(),
-            Tooltips.muted(ButtonToolTips.CycleModeAction.text(Tooltips.getMouseButtonText(0))),
-            Tooltips.muted(ButtonToolTips.SelectModeAction.text(Tooltips.getMouseButtonText(1))));
     }
 }

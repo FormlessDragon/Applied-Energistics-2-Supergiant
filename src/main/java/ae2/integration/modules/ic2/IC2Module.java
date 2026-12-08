@@ -2,10 +2,10 @@ package ae2.integration.modules.ic2;
 
 import ae2.api.features.P2PTunnelAttunement;
 import ae2.api.ids.AEPartIds;
-import ae2.integration.abstraction.IIC2;
 import ae2.integration.abstraction.IC2P2PHost;
 import ae2.integration.abstraction.IC2P2PTunnel;
 import ae2.integration.abstraction.IC2PowerSink;
+import ae2.integration.abstraction.IIC2;
 import ae2.tile.powersink.IExternalPowerSink;
 import ic2.api.item.IC2Items;
 import net.minecraft.item.ItemStack;
@@ -21,6 +21,22 @@ public final class IC2Module implements IIC2 {
 
     public IC2Module() {
         requireIc2Api();
+    }
+
+    private static void requireIc2Api() {
+        require("ic2.api.energy.prefab.BasicSink");
+        require("ic2.api.energy.prefab.BasicSinkSource");
+        require("ic2.api.energy.tile.IEnergyEmitter");
+        require("ic2.api.energy.tile.IEnergyAcceptor");
+        require("ic2.api.item.IC2Items");
+    }
+
+    private static void require(String className) {
+        try {
+            Class.forName(className, false, IC2Module.class.getClassLoader());
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("Missing IC2 API class: " + className, e);
+        }
     }
 
     @Override
@@ -41,22 +57,6 @@ public final class IC2Module implements IIC2 {
             if (!cable.isEmpty()) {
                 OreDictionary.registerOre(euTunnelTag, cable);
             }
-        }
-    }
-
-    private static void requireIc2Api() {
-        require("ic2.api.energy.prefab.BasicSink");
-        require("ic2.api.energy.prefab.BasicSinkSource");
-        require("ic2.api.energy.tile.IEnergyEmitter");
-        require("ic2.api.energy.tile.IEnergyAcceptor");
-        require("ic2.api.item.IC2Items");
-    }
-
-    private static void require(String className) {
-        try {
-            Class.forName(className, false, IC2Module.class.getClassLoader());
-        } catch (ClassNotFoundException e) {
-            throw new IllegalStateException("Missing IC2 API class: " + className, e);
         }
     }
 }

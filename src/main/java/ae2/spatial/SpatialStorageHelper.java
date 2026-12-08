@@ -34,6 +34,7 @@ import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 public class SpatialStorageHelper {
 
@@ -261,13 +262,13 @@ public class SpatialStorageHelper {
         }
 
         @Override
-        public boolean placeInExistingPortal(Entity entityIn, float rotationYaw) {
+        public boolean placeInExistingPortal(@NotNull Entity entityIn, float rotationYaw) {
             this.placeInPortal(entityIn, rotationYaw);
             return true;
         }
 
         @Override
-        public boolean makePortal(Entity entityIn) {
+        public boolean makePortal(@NotNull Entity entityIn) {
             return true;
         }
 

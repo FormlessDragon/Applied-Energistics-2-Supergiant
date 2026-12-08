@@ -2,8 +2,8 @@ package ae2.crafting.graph;
 
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
-import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.GenericStack;
+import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
@@ -13,13 +13,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 public class CraftingGraphNode {
-    public enum Kind {
-        NATIVE_PATTERN,
-        LOCAL_PATTERN,
-        EMITTER,
-        EXTERNAL_LEAF
-    }
-
     private final AEKey what;
     private final @Nullable IPatternDetails pattern;
     private final List<GenericStack> outputs;
@@ -31,31 +24,23 @@ public class CraftingGraphNode {
     private final ObjectList<CraftingGraphNode> parents = new ObjectArrayList<>();
     private final List<CraftingGraphEdge> readOnlyInputs = ObjectLists.unmodifiable(inputs);
     private final List<CraftingGraphNode> readOnlyParents = ObjectLists.unmodifiable(parents);
-
     private int ordinal = -1;
     private long demandAmount = 0;
     private long craftTimes = 0;
     private long productionDemand;
-
-    public long getProductionDemand() { return productionDemand; }
-    public void setProductionDemand(long amount) { productionDemand = amount; }
     private @Nullable KeyCounter plannedBoundaryDemands;
     private int localComponentId = -1;
     private boolean edgePlanning;
-    void markEdgePlanning() { edgePlanning = true; }
-    boolean hasEdgePlanning() { return edgePlanning; }
 
     public CraftingGraphNode(AEKey what, @Nullable IPatternDetails pattern, List<GenericStack> outputs,
                              long outputPerCraft) {
         this(what, pattern, outputs, outputPerCraft, false, false);
     }
-
     public CraftingGraphNode(AEKey what, @Nullable IPatternDetails pattern, List<GenericStack> outputs,
                              long outputPerCraft, boolean localUnit, boolean externalLeaf) {
         this(what, pattern, pattern == null ? List.of() : List.of(pattern), outputs, outputPerCraft, localUnit,
             externalLeaf);
     }
-
     public CraftingGraphNode(AEKey what, @Nullable IPatternDetails pattern,
                              List<IPatternDetails> patternCandidates, List<GenericStack> outputs,
                              long outputPerCraft, boolean localUnit, boolean externalLeaf) {
@@ -86,6 +71,22 @@ public class CraftingGraphNode {
             this.kind = localUnit ? Kind.LOCAL_PATTERN : Kind.NATIVE_PATTERN;
         }
         this.localReason = this.kind == Kind.LOCAL_PATTERN ? localReason : null;
+    }
+
+    public long getProductionDemand() {
+        return productionDemand;
+    }
+
+    public void setProductionDemand(long amount) {
+        productionDemand = amount;
+    }
+
+    void markEdgePlanning() {
+        edgePlanning = true;
+    }
+
+    boolean hasEdgePlanning() {
+        return edgePlanning;
     }
 
     public AEKey getWhat() {
@@ -177,11 +178,6 @@ public class CraftingGraphNode {
         this.craftTimes = craftTimes;
     }
 
-    public void setPlannedBoundaryDemands(KeyCounter demands) {
-        this.plannedBoundaryDemands = KeyCounter.checked();
-        this.plannedBoundaryDemands.addAll(demands);
-    }
-
     public void clearPlannedBoundaryDemands() {
         this.plannedBoundaryDemands = null;
     }
@@ -193,6 +189,11 @@ public class CraftingGraphNode {
         var result = KeyCounter.checked();
         result.addAll(this.plannedBoundaryDemands);
         return result;
+    }
+
+    public void setPlannedBoundaryDemands(KeyCounter demands) {
+        this.plannedBoundaryDemands = KeyCounter.checked();
+        this.plannedBoundaryDemands.addAll(demands);
     }
 
     public void resetPlanningAmounts() {
@@ -213,5 +214,12 @@ public class CraftingGraphNode {
 
     public void setLocalComponentId(int localComponentId) {
         this.localComponentId = localComponentId;
+    }
+
+    public enum Kind {
+        NATIVE_PATTERN,
+        LOCAL_PATTERN,
+        EMITTER,
+        EXTERNAL_LEAF
     }
 }

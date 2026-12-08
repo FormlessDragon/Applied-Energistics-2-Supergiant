@@ -21,11 +21,12 @@ package ae2.tile.networking;
 import ae2.api.parts.IPart;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.util.EnumFacing;
+import org.jetbrains.annotations.NotNull;
 
 public class CableBusTESR extends TileEntitySpecialRenderer<TileCableBus> {
 
     @Override
-    public void render(TileCableBus te, double x, double y, double z, float partialTicks, int destroyStage,
+    public void render(@NotNull TileCableBus te, double x, double y, double z, float partialTicks, int destroyStage,
                        float partial) {
         if (te == null || !te.isRequiresDynamicRender()) {
             return;

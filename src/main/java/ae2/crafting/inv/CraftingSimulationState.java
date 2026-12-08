@@ -18,13 +18,12 @@
 
 package ae2.crafting.inv;
 
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import ae2.api.config.Actionable;
 import ae2.api.config.FuzzyMode;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
-import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.GenericStack;
+import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.CraftingPlan;
@@ -32,6 +31,7 @@ import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
 import com.google.common.collect.Iterables;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import org.jetbrains.annotations.Nullable;
@@ -72,12 +72,12 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
      */
     private final KeyCounter boundaryItems;
     private final KeyCounter boundaryRequests;
-    private @Nullable Set<AEKey> recordedReads;
     /**
      * Minimum amount of each item that needs to be extracted from the network. This is the maximum of (unmodified -
      * modifiable).
      */
     private final KeyCounter requiredExtract;
+    private @Nullable Set<AEKey> recordedReads;
     /**
      * Byte count.
      */
@@ -274,7 +274,9 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
         }
     }
 
-    public void prepareCraftingCapacity(int expected) { this.crafts.ensureCapacity(expected); }
+    public void prepareCraftingCapacity(int expected) {
+        this.crafts.ensureCapacity(expected);
+    }
 
     public long getOriginalAmount(AEKey what) {
         cacheFuzzy(what);
@@ -319,10 +321,12 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
         return LongMath.saturatedAdd(this.modifiableCache.get(what), this.boundaryItems.get(what));
     }
 
-    /** Commits one exact-array ledger, including its minimum stock requirement, to this simulation. */
+    /**
+     * Commits one exact-array ledger, including its minimum stock requirement, to this simulation.
+     */
     public void applyIndexedResult(AEKey key, long initial, long remaining, long required) {
         cacheFuzzy(key);
-        if (initial < 0 || remaining < 0 || required < 0 || required > initial
+        if (remaining < 0 || required < 0 || required > initial
             || boundaryItems.get(key) != 0 || modifiableCache.get(key) != initial)
             throw new IllegalStateException("Indexed inventory does not match its source");
         // Intermediate items produced and fully consumed inside the numeric ledger need no variant-map entry.
@@ -353,7 +357,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
      */
     public long getNetCraftedAmount(AEKey what) {
         long amount = 0;
-        for (var entryIterator = Object2LongMaps.fastIterator(this.crafts); entryIterator.hasNext();) {
+        for (var entryIterator = Object2LongMaps.fastIterator(this.crafts); entryIterator.hasNext(); ) {
             var entry = entryIterator.next();
             var pattern = entry.getKey();
             long net = 0;
@@ -440,10 +444,31 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
 
         this.addBytes(addedBytes);
 
-        for (var entryIterator = Object2LongMaps.fastIterator(addedCrafts); entryIterator.hasNext();) {
+        for (var entryIterator = Object2LongMaps.fastIterator(addedCrafts); entryIterator.hasNext(); ) {
             var entry = entryIterator.next();
             this.addCrafting(entry.getKey(), entry.getLongValue());
         }
+    }
+
+    public Object2LongMap<IPatternDetails> getCrafts() {
+        return crafts;
+    }
+
+    public KeyCounter getExtractedItems() {
+        return requiredExtract;
+    }
+
+    // 新增 getter：供 MemoRecorder 录制副作用
+    public KeyCounter getEmittedItems() {
+        return emittedItems;
+    }
+
+    public KeyCounter getPseudoItems() {
+        return pseudoItems;
+    }
+
+    public KeyCounter getModifiableCache() {
+        return modifiableCache;
     }
 
     /**
@@ -470,26 +495,5 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
             }
             return true;
         }
-    }
-
-    public Object2LongMap<IPatternDetails> getCrafts() {
-        return crafts;
-    }
-
-    public KeyCounter getExtractedItems() {
-        return requiredExtract;
-    }
-
-    // 新增 getter：供 MemoRecorder 录制副作用
-    public KeyCounter getEmittedItems() {
-        return emittedItems;
-    }
-
-    public KeyCounter getPseudoItems() {
-        return pseudoItems;
-    }
-
-    public KeyCounter getModifiableCache() {
-        return modifiableCache;
     }
 }

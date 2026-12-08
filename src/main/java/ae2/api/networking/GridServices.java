@@ -23,10 +23,11 @@
 
 package ae2.api.networking;
 
+import ae2.me.helpers.GridServiceContainer;
 import ae2.util.CollectionLoops;
 
-import ae2.me.helpers.GridServiceContainer;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.world.World;
 
@@ -158,7 +159,7 @@ public final class GridServices {
             }
             this.constructor = ctors[0];
             this.constructorParameterTypes = this.constructor.getParameterTypes();
-            this.dependencies = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<>();
+            this.dependencies = new ObjectOpenHashSet<>();
             for (var type : this.constructorParameterTypes) if (!type.equals(IGrid.class)) this.dependencies.add(type);
 
             try {

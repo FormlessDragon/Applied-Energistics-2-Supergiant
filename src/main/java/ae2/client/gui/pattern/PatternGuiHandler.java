@@ -22,11 +22,11 @@ public final class PatternGuiHandler {
     private static final Minecraft minecraft = Minecraft.getMinecraft();
 
     static {
-        register(AECraftingPattern.class, (pattern)->{
+        register(AECraftingPattern.class, (pattern) -> {
             ContainerCraftingPattern container = new ContainerCraftingPattern(minecraft.player.inventory, pattern);
             return new GuiCraftingPattern(container, minecraft.player.inventory);
         });
-        register(AEProcessingPattern.class, (pattern)->{
+        register(AEProcessingPattern.class, (pattern) -> {
             ContainerProcessingPattern container = new ContainerProcessingPattern(minecraft.player.inventory, pattern);
             return new GuiProcessingPattern(container, minecraft.player.inventory);
         });

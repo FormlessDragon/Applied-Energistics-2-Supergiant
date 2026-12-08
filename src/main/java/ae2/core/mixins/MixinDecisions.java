@@ -4,18 +4,16 @@ import java.util.Set;
 
 public final class MixinDecisions {
 
+    public static final boolean JEI_PRESENT = isClassPresent("mezz.jei.JustEnoughItems");
+    public static final boolean HEI_PRESENT = isClassPresent("mezz.jei.gui.navigation.NavigationLayout");
     private static final Set<String> HEI_ONLY_MIXINS = Set.of(
         "ae2.mixins.hei.AccessorBookmarkItem",
         "ae2.mixins.hei.MixinInputHandlerFocus");
-
     private static final Set<String> PLAIN_JEI_ONLY_MIXINS = Set.of(
         "ae2.mixins.hei.AccessorBookmarkOverlay",
         "ae2.mixins.hei.InvokerGhostIngredientDragManager",
         "ae2.mixins.hei.MixinBookmarkOverlay",
         "ae2.mixins.hei.MixinLeftAreaDispatcher");
-
-    public static final boolean JEI_PRESENT = isClassPresent("mezz.jei.JustEnoughItems");
-    public static final boolean HEI_PRESENT = isClassPresent("mezz.jei.gui.navigation.NavigationLayout");
 
     /**
      * Checks whether a class is on the classpath, without loading it. Mixins are applied long before mod classes may

@@ -20,12 +20,15 @@ package ae2.api.stacks;
 
 import ae2.core.AppEng;
 import ae2.core.localization.GuiText;
+
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.oredict.OreDictionary;
 
-import java.util.Objects;
 import java.util.List;
+import java.util.Objects;
 
 final class AEItemKeys extends AEKeyType {
     static final AEItemKeys INSTANCE = new AEItemKeys();
@@ -53,7 +56,7 @@ final class AEItemKeys extends AEKeyType {
 
     @Override
     public List<String> getTagNames() {
-        return it.unimi.dsi.fastutil.objects.ObjectLists.unmodifiable(
-            it.unimi.dsi.fastutil.objects.ObjectArrayList.wrap(OreDictionary.getOreNames()));
+        return ObjectLists.unmodifiable(
+            ObjectArrayList.wrap(OreDictionary.getOreNames()));
     }
 }

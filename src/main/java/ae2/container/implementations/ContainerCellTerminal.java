@@ -1,7 +1,5 @@
 package ae2.container.implementations;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.cellterminal.CellTerminalBusPartitionMode;
 import ae2.api.cellterminal.CellTerminalBusTarget;
 import ae2.api.cellterminal.CellTerminalCapability;
@@ -64,6 +62,7 @@ import ae2.core.network.clientbound.CellTerminalSubnetHighlightPacket;
 import ae2.core.network.clientbound.CellTerminalSyncPacket;
 import ae2.core.network.serverbound.GuiActionPacket;
 import ae2.helpers.WirelessTerminalGuiHost;
+import ae2.util.CollectionLoops;
 import ae2.util.Platform;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
@@ -83,6 +82,7 @@ import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -593,10 +593,6 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         return single;
     }
 
-    private static String tempAreaKey(String suffix) {
-        return "gui.ae2.CellTerminal.tempArea." + suffix;
-    }
-
     private static NBTTagCompound readPayload(String payload) {
         if (payload == null || payload.isEmpty()) {
             throw new IllegalArgumentException("Cell Terminal client action payload is empty");
@@ -1020,7 +1016,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     }
 
     @Override
-    public void addListener(IContainerListener listener) {
+    public void addListener(@NotNull IContainerListener listener) {
         super.addListener(listener);
         if (listener instanceof EntityPlayerMP player) {
             updateServerState();
@@ -1082,7 +1078,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     }
 
     @Override
-    public ItemStack transferStackInSlot(EntityPlayer player, int index) {
+    public @NotNull ItemStack transferStackInSlot(@NotNull EntityPlayer player, int index) {
         if (isClientSide() || index < 0 || index >= this.inventorySlots.size()) {
             return ItemStack.EMPTY;
         }
@@ -2926,14 +2922,6 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
             ItemStack stack = upgrades.get(index);
             this.clientTargetUpgradeMirror[index] = stack.isEmpty() ? ItemStack.EMPTY : stack.copy();
         }
-    }
-
-    private SelectedTargetUpgrade requireSelectedTargetUpgrade(CellTerminalSnapshot snapshot) {
-        SelectedTargetUpgrade target = findSelectedTargetUpgrade(snapshot);
-        if (target == null) {
-            throw new IllegalStateException("Cell Terminal target upgrade selection is not visible");
-        }
-        return target;
     }
 
     private @Nullable SelectedTargetUpgrade findSelectedTargetUpgrade(CellTerminalSnapshot snapshot) {

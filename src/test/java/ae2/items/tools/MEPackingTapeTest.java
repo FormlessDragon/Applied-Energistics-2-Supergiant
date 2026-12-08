@@ -10,6 +10,7 @@ import ae2.core.definitions.AEBlocks;
 import ae2.core.definitions.AEItems;
 import ae2.core.definitions.AEParts;
 import ae2.tile.crafting.TileMolecularAssembler;
+
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
@@ -24,8 +25,8 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTUtil;
 import net.minecraft.tileentity.TileEntity;
-import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumActionResult;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
@@ -49,6 +50,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -86,8 +88,46 @@ class MEPackingTapeTest {
         return List.of(Blocks.CHEST, Blocks.FURNACE, Blocks.HOPPER, Blocks.DROPPER);
     }
 
+    private static EnumActionResult unpack(ProbePlayer player, TestWorld world) {
+        return player.held.getItem().onItemUseFirst(player, world, TARGET.down(), EnumFacing.UP,
+            0.5f, 0.5f, 0.5f, EnumHand.MAIN_HAND);
+    }
+
+    private static ProbePlayer player(ItemStack held) throws Exception {
+        var player = allocate(ProbePlayer.class);
+        player.held = held;
+        player.capabilities = new PlayerCapabilities();
+        return player;
+    }
+
+    private static ItemStack pack(TestWorld world, BlockPos pos) throws Exception {
+        var method = MEPackingTapeItem.class.getDeclaredMethod("packBlock", World.class, BlockPos.class, TileEntity.class);
+        method.setAccessible(true);
+        return (ItemStack) method.invoke(null, world, pos, world.getTileEntity(pos));
+    }
+
+    private static boolean restore(TestWorld world, BlockPos pos, ItemStack packed) throws Exception {
+        var method = MEPackageItem.class.getDeclaredMethod("restoreBlock", World.class, BlockPos.class, NBTTagCompound.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(null, world, pos, packed.getTagCompound());
+    }
+
+    private static TestWorld world() throws Exception {
+        var world = allocate(TestWorld.class);
+        world.states = new HashMap<>();
+        world.tiles = new HashMap<>();
+        return world;
+    }
+
+    private static <T> T allocate(Class<T> type) throws Exception {
+        var field = Unsafe.class.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        return type.cast(((Unsafe) field.get(null)).allocateInstance(type));
+    }
+
     @ParameterizedTest
     @MethodSource("containers")
+    @SuppressWarnings("deprecation")
     void packsAndRestoresUnlistedContainersWithInventoryAndState(Block block) throws Exception {
         var world = world();
         var state = block.getStateFromMeta(2);
@@ -150,7 +190,11 @@ class MEPackingTapeTest {
         var host = (IPartHost) Proxy.newProxyInstance(IPartHost.class.getClassLoader(), new Class<?>[]{IPartHost.class},
             (p, m, a) -> switch (m.getName()) {
                 case "selectPartLocal" -> new SelectedPart(part, EnumFacing.NORTH);
-                case "removePart" -> { assertSame(part, a[0]); removed[0] = true; yield true; }
+                case "removePart" -> {
+                    assertSame(part, a[0]);
+                    removed[0] = true;
+                    yield true;
+                }
                 default -> null;
             });
         var method = MEPackingTapeItem.class.getDeclaredMethod("packPart", World.class, IPartHost.class, Vec3d.class);
@@ -219,7 +263,7 @@ class MEPackingTapeTest {
         world.omitTile = false;
         assertEquals(EnumActionResult.SUCCESS, unpack(player, world));
         assertTrue(player.held.isEmpty());
-        assertTrue(world.getTileEntity(TARGET) instanceof IInventory);
+        assertInstanceOf(IInventory.class, world.getTileEntity(TARGET));
     }
 
     @Test
@@ -230,7 +274,7 @@ class MEPackingTapeTest {
         player.denyEdits = true;
         assertEquals(EnumActionResult.FAIL, player.held.getItem().onItemUseFirst(player, world, SOURCE,
             EnumFacing.UP, 0.5f, 0.5f, 0.5f, EnumHand.MAIN_HAND));
-        assertTrue(world.getTileEntity(SOURCE) instanceof IInventory);
+        assertInstanceOf(IInventory.class, world.getTileEntity(SOURCE));
         player.held = pack(world, SOURCE);
         assertEquals(EnumActionResult.FAIL, unpack(player, world));
         assertEquals(1, player.held.getCount());
@@ -247,51 +291,28 @@ class MEPackingTapeTest {
         assertFalse(tile.isInvalid());
     }
 
-    private static EnumActionResult unpack(ProbePlayer player, TestWorld world) {
-        return player.held.getItem().onItemUseFirst(player, world, TARGET.down(), EnumFacing.UP,
-            0.5f, 0.5f, 0.5f, EnumHand.MAIN_HAND);
-    }
-
-    private static ProbePlayer player(ItemStack held) throws Exception {
-        var player = allocate(ProbePlayer.class);
-        player.held = held;
-        player.capabilities = new PlayerCapabilities();
-        return player;
-    }
-
-    private static ItemStack pack(TestWorld world, BlockPos pos) throws Exception {
-        var method = MEPackingTapeItem.class.getDeclaredMethod("packBlock", World.class, BlockPos.class, TileEntity.class);
-        method.setAccessible(true);
-        return (ItemStack) method.invoke(null, world, pos, world.getTileEntity(pos));
-    }
-
-    private static boolean restore(TestWorld world, BlockPos pos, ItemStack packed) throws Exception {
-        var method = MEPackageItem.class.getDeclaredMethod("restoreBlock", World.class, BlockPos.class, NBTTagCompound.class);
-        method.setAccessible(true);
-        return (boolean) method.invoke(null, world, pos, packed.getTagCompound());
-    }
-
-    private static TestWorld world() throws Exception {
-        var world = allocate(TestWorld.class);
-        world.states = new HashMap<>();
-        world.tiles = new HashMap<>();
-        return world;
-    }
-
-    private static <T> T allocate(Class<T> type) throws Exception {
-        var field = Unsafe.class.getDeclaredField("theUnsafe");
-        field.setAccessible(true);
-        return type.cast(((Unsafe) field.get(null)).allocateInstance(type));
-    }
-
     private static class ProbePlayer extends EntityPlayerMP {
         private ItemStack held;
         private boolean denyEdits;
 
-        private ProbePlayer() { super(null, null, null, null); }
-        @Override public ItemStack getHeldItem(EnumHand hand) { return held; }
-        @Override public boolean isSneaking() { return true; }
-        @Override public boolean canPlayerEdit(BlockPos pos, EnumFacing side, ItemStack stack) { return !denyEdits; }
+        private ProbePlayer() {
+            super(null, null, null, null);
+        }
+
+        @Override
+        public ItemStack getHeldItem(EnumHand hand) {
+            return held;
+        }
+
+        @Override
+        public boolean isSneaking() {
+            return true;
+        }
+
+        @Override
+        public boolean canPlayerEdit(BlockPos pos, EnumFacing side, ItemStack stack) {
+            return !denyEdits;
+        }
     }
 
     private static class TestWorld extends World {
@@ -301,25 +322,57 @@ class MEPackingTapeTest {
         private boolean omitTile;
         private boolean removedTileBeforeBlock;
 
-        private TestWorld() { super(null, null, null, null, false); }
-        @Override protected IChunkProvider createChunkProvider() { return null; }
-        @Override protected boolean isChunkLoaded(int x, int z, boolean allowEmpty) { return true; }
-        @Override public boolean isBlockLoaded(BlockPos pos) { return true; }
-        @Override public boolean isBlockModifiable(EntityPlayer player, BlockPos pos) { return true; }
-        @Override public IBlockState getBlockState(BlockPos pos) { return states.getOrDefault(pos, Blocks.AIR.getDefaultState()); }
-        @Override public TileEntity getTileEntity(BlockPos pos) { return tiles.get(pos); }
-        @Override public void removeTileEntity(BlockPos pos) {
+        private TestWorld() {
+            super(null, null, null, null, false);
+        }
+
+        @Override
+        protected IChunkProvider createChunkProvider() {
+            return null;
+        }
+
+        @Override
+        protected boolean isChunkLoaded(int x, int z, boolean allowEmpty) {
+            return true;
+        }
+
+        @Override
+        public boolean isBlockLoaded(BlockPos pos) {
+            return true;
+        }
+
+        @Override
+        public boolean isBlockModifiable(EntityPlayer player, BlockPos pos) {
+            return true;
+        }
+
+        @Override
+        public IBlockState getBlockState(BlockPos pos) {
+            return states.getOrDefault(pos, Blocks.AIR.getDefaultState());
+        }
+
+        @Override
+        public TileEntity getTileEntity(BlockPos pos) {
+            return tiles.get(pos);
+        }
+
+        @Override
+        public void removeTileEntity(BlockPos pos) {
             var tile = tiles.remove(pos);
             if (tile != null) tile.invalidate();
         }
-        @Override public void setTileEntity(BlockPos pos, TileEntity tile) {
+
+        @Override
+        public void setTileEntity(BlockPos pos, TileEntity tile) {
             if (tile.isInvalid()) return;
             tile.setWorld(this);
             tile.setPos(pos);
             tile.validate();
             tiles.put(pos, tile);
         }
-        @Override public boolean setBlockState(BlockPos pos, IBlockState state, int flags) {
+
+        @Override
+        public boolean setBlockState(BlockPos pos, IBlockState state, int flags) {
             if (rejectChanges) return false;
             removedTileBeforeBlock = !tiles.containsKey(pos);
             states.put(pos, state);
@@ -329,11 +382,22 @@ class MEPackingTapeTest {
             }
             return true;
         }
-        @Override public boolean mayPlace(Block block, BlockPos pos, boolean skipCollision, EnumFacing side, Entity entity) {
+
+        @Override
+        public boolean mayPlace(Block block, BlockPos pos, boolean skipCollision, EnumFacing side, Entity entity) {
             return getBlockState(pos).getBlock() == Blocks.AIR;
         }
-        @Override public void notifyBlockUpdate(BlockPos pos, IBlockState oldState, IBlockState newState, int flags) { }
-        @Override public void markChunkDirty(BlockPos pos, TileEntity tile) { }
-        @Override public void updateComparatorOutputLevel(BlockPos pos, Block block) { }
+
+        @Override
+        public void notifyBlockUpdate(BlockPos pos, IBlockState oldState, IBlockState newState, int flags) {
+        }
+
+        @Override
+        public void markChunkDirty(BlockPos pos, TileEntity tile) {
+        }
+
+        @Override
+        public void updateComparatorOutputLevel(BlockPos pos, Block block) {
+        }
     }
 }

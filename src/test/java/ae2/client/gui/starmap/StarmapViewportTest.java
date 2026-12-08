@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class StarmapViewportTest {
     @Test
     void chartAndPointerKeepTheirPhysicalSizeAtEveryGuiScale() {
-        for (int[] size : new int[][] {{1920, 1080}, {3440, 1440}, {801, 1079}}) {
+        for (int[] size : new int[][]{{1920, 1080}, {3440, 1440}, {801, 1079}}) {
             int width = size[0], height = size[1];
             double scale = Math.min(width / 1536.0, height / 864.0);
             for (int factor = 1; factor <= 4; factor++) {

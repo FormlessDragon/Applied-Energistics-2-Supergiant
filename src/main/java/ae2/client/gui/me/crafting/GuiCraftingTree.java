@@ -74,15 +74,6 @@ public class GuiCraftingTree extends AEBaseGui<ContainerCraftingTree> {
         widgets.add("back", back);
     }
 
-    // Out of the ring shown, or back to the crafting plan
-    private void goBack() {
-        if (tree.isInRing()) {
-            tree.leaveRing();
-        } else {
-            InitNetwork.sendToServer(new SwitchCraftingTreePacket(this.container.windowId));
-        }
-    }
-
     private static ITextComponent savedMessage(Path file) {
         ITextComponent message = PlayerMessages.CraftingTreeScreenshotSaved.text();
         TextComponentString path = new TextComponentString(file.toString());
@@ -153,6 +144,15 @@ public class GuiCraftingTree extends AEBaseGui<ContainerCraftingTree> {
                        .dest(targetX + x, targetY + y, width, height)
                        .blit();
             }
+        }
+    }
+
+    // Out of the ring shown, or back to the crafting plan
+    private void goBack() {
+        if (tree.isInRing()) {
+            tree.leaveRing();
+        } else {
+            InitNetwork.sendToServer(new SwitchCraftingTreePacket(this.container.windowId));
         }
     }
 

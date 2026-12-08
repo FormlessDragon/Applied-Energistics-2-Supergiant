@@ -2,7 +2,9 @@ package ae2.api.stacks;
 
 import java.math.BigInteger;
 
-/** Checked arithmetic that preserves the material identity when a quantity overflows. */
+/**
+ * Checked arithmetic that preserves the material identity when a quantity overflows.
+ */
 public final class KeyAmounts {
     private KeyAmounts() {
     }

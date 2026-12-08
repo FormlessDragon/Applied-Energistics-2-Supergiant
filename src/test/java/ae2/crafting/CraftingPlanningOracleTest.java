@@ -1,12 +1,10 @@
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
-import ae2.util.IterationTestData;
-
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEKey;
+import ae2.util.CollectionLoops;
+import ae2.util.IterationTestData;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;

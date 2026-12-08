@@ -75,6 +75,11 @@ public class GenericStackInv implements MEStorage, GenericInternalInventory {
         this.mode = mode;
     }
 
+    private static long saturatingAdd(long left, long right) {
+        long result = left + right;
+        return result < 0 ? Long.MAX_VALUE : result;
+    }
+
     @Nullable
     public AEKeySlotFilter getFilter() {
         return filter;
@@ -129,11 +134,6 @@ public class GenericStackInv implements MEStorage, GenericInternalInventory {
             stacks[slot] = stack;
             onChange();
         }
-    }
-
-    private static long saturatingAdd(long left, long right) {
-        long result = left + right;
-        return result < 0 ? Long.MAX_VALUE : result;
     }
 
     @Override

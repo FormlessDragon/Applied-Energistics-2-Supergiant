@@ -22,6 +22,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.model.IModel;
 import net.minecraftforge.common.model.IModelState;
 import net.minecraftforge.common.model.TRSRTransformation;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -31,17 +32,17 @@ import java.util.Collections;
  */
 public interface BasicUnbakedModel extends IModel {
     @Override
-    default Collection<ResourceLocation> getDependencies() {
+    default @NotNull Collection<ResourceLocation> getDependencies() {
         return Collections.emptyList();
     }
 
     @Override
-    default Collection<ResourceLocation> getTextures() {
+    default @NotNull Collection<ResourceLocation> getTextures() {
         return Collections.emptyList();
     }
 
     @Override
-    default IModelState getDefaultState() {
+    default @NotNull IModelState getDefaultState() {
         return TRSRTransformation.identity();
     }
 }

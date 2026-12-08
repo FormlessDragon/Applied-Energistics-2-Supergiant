@@ -52,14 +52,12 @@ import java.util.Map;
 import java.util.Objects;
 
 public class ContainerCellWorkbench extends UpgradeableContainer<ICellWorkbenchHost> implements IPartitionSlotHost {
-    private static final int CONFIG_SLOTS_PER_PAGE = 63;
-
     public static final String ACTION_NEXT_COPYMODE = "nextCopyMode";
     public static final String ACTION_PARTITION = "partition";
     public static final String ACTION_CLEAR = "clear";
     public static final String ACTION_SET_FUZZY_MODE = "setFuzzyMode";
     public static final String ACTION_SET_PAGE = "setPage";
-
+    private static final int CONFIG_SLOTS_PER_PAGE = 63;
     @GuiSync(2)
     public CopyMode copyMode = CopyMode.CLEAR_ON_REMOVE;
     @GuiSync(3)
@@ -89,6 +87,14 @@ public class ContainerCellWorkbench extends UpgradeableContainer<ICellWorkbenchH
             return 0;
         }
         return Math.clamp(page, 0, pageCount - 1);
+    }
+
+    private static int getPageCount(int slots) {
+        return Math.max(1, (Math.max(0, slots) + CONFIG_SLOTS_PER_PAGE - 1) / CONFIG_SLOTS_PER_PAGE);
+    }
+
+    private static int getFirstSlotOnPage(int page) {
+        return Math.max(0, page) * CONFIG_SLOTS_PER_PAGE;
     }
 
     @Override
@@ -263,14 +269,6 @@ public class ContainerCellWorkbench extends UpgradeableContainer<ICellWorkbenchH
         if (this.configPageInventory != null) {
             this.configPageInventory.setPage(this.currentPage);
         }
-    }
-
-    private static int getPageCount(int slots) {
-        return Math.max(1, (Math.max(0, slots) + CONFIG_SLOTS_PER_PAGE - 1) / CONFIG_SLOTS_PER_PAGE);
-    }
-
-    private static int getFirstSlotOnPage(int page) {
-        return Math.max(0, page) * CONFIG_SLOTS_PER_PAGE;
     }
 
     private FuzzyMode getWorkbenchFuzzyMode() {

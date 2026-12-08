@@ -24,6 +24,7 @@ import ae2.container.slot.AppEngSlot;
 import ae2.tile.storage.TileSkyChest;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
+import org.jetbrains.annotations.NotNull;
 
 public class ContainerSkyChest extends AEBaseContainer {
     private final TileSkyChest chest;
@@ -42,7 +43,7 @@ public class ContainerSkyChest extends AEBaseContainer {
     }
 
     @Override
-    public void onContainerClosed(EntityPlayer player) {
+    public void onContainerClosed(@NotNull EntityPlayer player) {
         super.onContainerClosed(player);
         this.chest.closeInventory(player);
     }

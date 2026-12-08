@@ -34,6 +34,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class VibrationChamberBlock extends AEBaseTileBlock<TileVibrationChamber> {
     public static final PropertyBool ACTIVE = PropertyBool.create("active");
@@ -47,7 +48,7 @@ public class VibrationChamberBlock extends AEBaseTileBlock<TileVibrationChamber>
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(ACTIVE);
     }
 

@@ -18,26 +18,25 @@
 
 package ae2.crafting;
 
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
-import ae2.util.CollectionLoops;
-
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.stacks.GenericStack;
-import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.KeyCounter;
 import ae2.integration.data.LiteCraftTreeNode;
 import ae2.integration.data.LiteCraftTreeProc;
+import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
-import java.util.List;
 import java.util.ArrayList;
-import java.util.Map;
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -108,7 +107,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
             usedItems.addAll(subPlan.usedItems());
             emittedItems.addAll(subPlan.emittedItems());
             missingItems.addAll(subPlan.missingItems());
-            for (var entryIterator = Object2LongMaps.fastIterator(subPlan.patternTimes()); entryIterator.hasNext();) {
+            for (var entryIterator = Object2LongMaps.fastIterator(subPlan.patternTimes()); entryIterator.hasNext(); ) {
                 var entry = entryIterator.next();
                 var pattern = entry.getKey();
                 patternTimes.put(pattern, KeyAmounts.add(pattern.getPrimaryOutput().what(),
@@ -148,7 +147,8 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
     }
 
     public List<CraftingDispatchOrder.Batch> dispatchOrder() {
-        if (CollectionLoops.allMatch(this.subPlans, plan -> CraftingDispatchOrder.forPlan(plan).isEmpty())) return List.of();
+        if (CollectionLoops.allMatch(this.subPlans, plan -> CraftingDispatchOrder.forPlan(plan).isEmpty()))
+            return List.of();
         var result = new ArrayList<CraftingDispatchOrder.Batch>();
         for (var plan : this.subPlans) {
             var order = CraftingDispatchOrder.forPlan(plan);

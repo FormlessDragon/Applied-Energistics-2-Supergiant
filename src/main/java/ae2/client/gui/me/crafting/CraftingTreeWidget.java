@@ -86,6 +86,11 @@ public class CraftingTreeWidget implements ICompositeWidget {
     private final List<TreeRow> rows = new ObjectArrayList<>();
 
     private final Rectangle bounds = new Rectangle();
+    // The rings open, each opened from the one before
+    private final List<RingState> rings = new ObjectArrayList<>();
+    private final Map<LiteCraftTreeNode, TreeNode> nodeWidgets = new Reference2ObjectOpenHashMap<>();
+    // Per craft, the node a line to it ends at: its machine, or the node it makes
+    private final Map<LiteCraftTreeProc, TreeNode> procAnchors = new Reference2ObjectOpenHashMap<>();
     private int offsetX;
     private int offsetY;
     private int totalWidth;
@@ -107,11 +112,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
     private CraftingTreeCycleView.Contracted contracted;
     @Nullable
     private CraftingTreeCycleView.Contracted contractedMissingOnly;
-    // The rings open, each opened from the one before
-    private final List<RingState> rings = new ObjectArrayList<>();
-    private final Map<LiteCraftTreeNode, TreeNode> nodeWidgets = new Reference2ObjectOpenHashMap<>();
-    // Per craft, the node a line to it ends at: its machine, or the node it makes
-    private final Map<LiteCraftTreeProc, TreeNode> procAnchors = new Reference2ObjectOpenHashMap<>();
     private int lanePadding;
 
     private static boolean hasSameOutput(@Nullable GenericStack left, GenericStack right) {
@@ -197,6 +197,68 @@ public class CraftingTreeWidget implements ICompositeWidget {
             OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, 0);
         }
         GlStateManager.viewport(0, 0, minecraft.displayWidth, minecraft.displayHeight);
+    }
+
+    private static boolean isMissing(LiteCraftTreeProc proc) {
+        for (LiteCraftTreeNode input : proc.inputs()) {
+            if (LiteCraftTreeNode.isMissing(input)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int getNodeRenderDepth(LiteCraftTreeNode node) {
+        int maxDepth = 0;
+        for (LiteCraftTreeProc proc : node.inputs()) {
+            maxDepth = Math.max(maxDepth, 1 + getProcessRenderDepth(proc));
+        }
+        return maxDepth;
+    }
+
+    private static int getProcessRenderDepth(LiteCraftTreeProc proc) {
+        int inputDepth = getProcessInputDepth(proc);
+        int maxDepth = inputDepth;
+        for (LiteCraftTreeNode input : proc.inputs()) {
+            maxDepth = Math.max(maxDepth, inputDepth + getNodeRenderDepth(input));
+        }
+        return maxDepth;
+    }
+
+    private static int getProcessInputDepth(LiteCraftTreeProc proc) {
+        if (proc.machines().isEmpty()) {
+            return 0;
+        }
+        return proc.machines().size() > 1 ? 2 : 1;
+    }
+
+    private static void renderFeedbackLine(List<Point> points, int lineColor) {
+        GlStateManager.disableDepth();
+        for (int pass = 0; pass < 2; pass++) {
+            int color = pass == 0 ? FEEDBACK_LINE_SHADOW_COLOR : lineColor;
+            int shift = pass == 0 ? 1 : 0;
+            for (int i = 0; i + 1 < points.size(); i++) {
+                Point from = points.get(i);
+                Point to = points.get(i + 1);
+                GuiContainer.drawRect(Math.min(from.x(), to.x()) + shift, Math.min(from.y(), to.y()) + shift,
+                    Math.max(from.x(), to.x()) + 1 + shift, Math.max(from.y(), to.y()) + 1 + shift, color);
+            }
+            // A head where the item arrives
+            Point tip = points.getLast();
+            Point before = points.get(points.size() - 2);
+            int dx = Integer.signum(tip.x() - before.x());
+            int dy = Integer.signum(tip.y() - before.y());
+            for (int k = 1; k <= 2; k++) {
+                int x = tip.x() - dx * k + shift;
+                int y = tip.y() - dy * k + shift;
+                if (dx != 0) {
+                    GuiContainer.drawRect(x, y - k, x + 1, y + k + 1, color);
+                } else {
+                    GuiContainer.drawRect(x - k, y, x + k + 1, y + 1, color);
+                }
+            }
+        }
+        GlStateManager.enableDepth();
     }
 
     @Override
@@ -332,15 +394,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
         }
     }
 
-    private static boolean isMissing(LiteCraftTreeProc proc) {
-        for (LiteCraftTreeNode input : proc.inputs()) {
-            if (LiteCraftTreeNode.isMissing(input)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     @Override
     public boolean wantsAllMouseUpEvents() {
         return mouseDown;
@@ -386,14 +439,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
         return true;
     }
 
-    private static int getNodeRenderDepth(LiteCraftTreeNode node) {
-        int maxDepth = 0;
-        for (LiteCraftTreeProc proc : node.inputs()) {
-            maxDepth = Math.max(maxDepth, 1 + getProcessRenderDepth(proc));
-        }
-        return maxDepth;
-    }
-
     /**
      * Only machine nodes use the generic widget tooltip. Ingredient nodes are drawn by the screen through
      * {@link #getHoveredKeyTooltip}, see there.
@@ -422,9 +467,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
         Point relativeMouse = toScaledTreeMouse(new Point(mouseX, mouseY));
         TreeNode node = findNodeAt(relativeMouse);
         return node == null ? null : node.getKeyTooltip();
-    }
-
-    public record KeyTooltip(AEKey what, List<ITextComponent> lines) {
     }
 
     public BufferedImage createNodeAreaScreenshot() {
@@ -482,15 +524,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
         }
 
         return image;
-    }
-
-    private static int getProcessRenderDepth(LiteCraftTreeProc proc) {
-        int inputDepth = getProcessInputDepth(proc);
-        int maxDepth = inputDepth;
-        for (LiteCraftTreeNode input : proc.inputs()) {
-            maxDepth = Math.max(maxDepth, inputDepth + getNodeRenderDepth(input));
-        }
-        return maxDepth;
     }
 
     private void clearTree() {
@@ -571,13 +604,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
         offsetX = state.savedOffsetX;
         offsetY = state.savedOffsetY;
         clampOffsets();
-    }
-
-    private static int getProcessInputDepth(LiteCraftTreeProc proc) {
-        if (proc.machines().isEmpty()) {
-            return 0;
-        }
-        return proc.machines().size() > 1 ? 2 : 1;
     }
 
     @Override
@@ -909,9 +935,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
         for (var line : layoutFeedbackLines()) renderFeedbackLine(line.points(), line.color());
     }
 
-    record FeedbackLine(List<Point> points, int color) {
-    }
-
     List<FeedbackLine> layoutFeedbackLines() {
         return layoutFeedbackLines(offsetX, offsetY);
     }
@@ -972,35 +995,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
             lines.add(new FeedbackLine(List.copyOf(points), color));
         }
         return lines;
-    }
-
-    private static void renderFeedbackLine(List<Point> points, int lineColor) {
-        GlStateManager.disableDepth();
-        for (int pass = 0; pass < 2; pass++) {
-            int color = pass == 0 ? FEEDBACK_LINE_SHADOW_COLOR : lineColor;
-            int shift = pass == 0 ? 1 : 0;
-            for (int i = 0; i + 1 < points.size(); i++) {
-                Point from = points.get(i);
-                Point to = points.get(i + 1);
-                GuiContainer.drawRect(Math.min(from.x(), to.x()) + shift, Math.min(from.y(), to.y()) + shift,
-                    Math.max(from.x(), to.x()) + 1 + shift, Math.max(from.y(), to.y()) + 1 + shift, color);
-            }
-            // A head where the item arrives
-            Point tip = points.getLast();
-            Point before = points.get(points.size() - 2);
-            int dx = Integer.signum(tip.x() - before.x());
-            int dy = Integer.signum(tip.y() - before.y());
-            for (int k = 1; k <= 2; k++) {
-                int x = tip.x() - dx * k + shift;
-                int y = tip.y() - dy * k + shift;
-                if (dx != 0) {
-                    GuiContainer.drawRect(x, y - k, x + 1, y + k + 1, color);
-                } else {
-                    GuiContainer.drawRect(x - k, y, x + k + 1, y + 1, color);
-                }
-            }
-        }
-        GlStateManager.enableDepth();
     }
 
     private Point toScaledTreeMouse(Point mouse) {
@@ -1176,6 +1170,12 @@ public class CraftingTreeWidget implements ICompositeWidget {
         void setPos(int pos);
     }
 
+    public record KeyTooltip(AEKey what, List<ITextComponent> lines) {
+    }
+
+    record FeedbackLine(List<Point> points, int color) {
+    }
+
     private static class Placeholder implements RowElement {
 
         private final int height;
@@ -1278,6 +1278,20 @@ public class CraftingTreeWidget implements ICompositeWidget {
             OpenGlHelper.glDeleteRenderbuffers(depthBuffer);
             OpenGlHelper.glDeleteFramebuffers(framebuffer);
             GL11.glDeleteTextures(colorTexture);
+        }
+    }
+
+    private static final class RingState {
+        private final CraftingTreeCycleView.Region region;
+        private final Set<LiteCraftTreeNode> unfolded = new ReferenceOpenHashSet<>();
+        private final int savedOffsetX;
+        private final int savedOffsetY;
+        private CraftingTreeCycleView.Ring ring;
+
+        private RingState(CraftingTreeCycleView.Region region, int savedOffsetX, int savedOffsetY) {
+            this.region = region;
+            this.savedOffsetX = savedOffsetX;
+            this.savedOffsetY = savedOffsetY;
         }
     }
 
@@ -1403,20 +1417,6 @@ public class CraftingTreeWidget implements ICompositeWidget {
                 }
             }
             return !widgets.isEmpty();
-        }
-    }
-
-    private static final class RingState {
-        private final CraftingTreeCycleView.Region region;
-        private final Set<LiteCraftTreeNode> unfolded = new ReferenceOpenHashSet<>();
-        private final int savedOffsetX;
-        private final int savedOffsetY;
-        private CraftingTreeCycleView.Ring ring;
-
-        private RingState(CraftingTreeCycleView.Region region, int savedOffsetX, int savedOffsetY) {
-            this.region = region;
-            this.savedOffsetX = savedOffsetX;
-            this.savedOffsetY = savedOffsetY;
         }
     }
 

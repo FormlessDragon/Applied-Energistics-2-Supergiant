@@ -1,7 +1,5 @@
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEKey;
@@ -10,6 +8,7 @@ import ae2.container.me.crafting.CraftingPlanSummary;
 import ae2.integration.data.CraftingTreeStackRegistry;
 import ae2.integration.data.LiteCraftTreeNode;
 import ae2.integration.data.LiteCraftTreeProc;
+import ae2.util.CollectionLoops;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.PacketBuffer;
 
@@ -94,10 +93,11 @@ final class CraftingTreeAudit {
             assertNotNull(parent);
             assertTrue(parent.cycle() >= 0);
             assertEquals(parent.cycle(), producer.cycle(), "feedback crosses unrelated cycle groups");
-            if (producer.pattern() != null) assertTrue(CollectionLoops.anyMatch(producer.pattern().getOutputs(), o -> o.what().equals(node.output().what()))
-                    || remainders.containsKey(producer.pattern())
-                    && remainders.get(producer.pattern()).get(node.output().what()) > 0,
-                "feedback targets a different material");
+            if (producer.pattern() != null)
+                assertTrue(CollectionLoops.anyMatch(producer.pattern().getOutputs(), o -> o.what().equals(node.output().what()))
+                        || remainders.containsKey(producer.pattern())
+                        && remainders.get(producer.pattern()).get(node.output().what()) > 0,
+                    "feedback targets a different material");
         }
         for (var proc : node.inputs()) {
             assertFalse(proc.inputs().isEmpty(), "empty displayed process");

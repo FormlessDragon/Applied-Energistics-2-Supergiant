@@ -20,6 +20,7 @@ import ae2.helpers.beamformer.BeamFormerLinkLogic;
 import ae2.helpers.beamformer.BeamFormerRenderGeometry;
 import ae2.helpers.beamformer.BeamFormerType;
 import ae2.tile.grid.AENetworkedTile;
+
 import io.netty.buffer.ByteBuf;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
@@ -27,8 +28,8 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jspecify.annotations.NonNull;
 
 import java.util.EnumSet;
 
@@ -340,7 +341,7 @@ public class TileDenseBeamFormer extends AENetworkedTile implements BeamFormerEn
     }
 
     @Override
-    public @NonNull AxisAlignedBB getRenderBoundingBox() {
+    public @NotNull AxisAlignedBB getRenderBoundingBox() {
         if (this.cachedRenderBoundingBox == null) {
             this.cachedRenderBoundingBox = BeamFormerRenderGeometry.computeRenderBoundingBox(this);
         }

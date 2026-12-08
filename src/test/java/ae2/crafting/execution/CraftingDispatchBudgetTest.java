@@ -1,7 +1,5 @@
 package ae2.crafting.execution;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.CraftingJobOptions;
@@ -18,6 +16,7 @@ import ae2.crafting.CraftingPlan;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
 import ae2.me.service.CraftingService;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
@@ -101,6 +100,58 @@ class CraftingDispatchBudgetTest {
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
+    }
+
+    private static IPatternDetails processing(AEKey input, long in, AEKey output, long out) {
+        var stack = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(stack, List.of(new GenericStack(input, in)), List.of(new GenericStack(output, out)));
+        return new AEProcessingPattern(AEItemKey.of(stack));
+    }
+
+    private static CraftingPlan plan(Object2LongOpenHashMap<IPatternDetails> times, long amount) {
+        return new CraftingPlan(new GenericStack(carrot, amount), 128, false, false,
+            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, null, List.of(), null,
+            new CraftingAttemptMetrics(), null);
+    }
+
+    private static Cpu cyclicCpu(Object2LongOpenHashMap<IPatternDetails> times, long amount) {
+        var cluster = new CraftingCPUCluster(BlockPos.ORIGIN, BlockPos.ORIGIN);
+        var logic = cluster.craftingLogic;
+        var link = new CraftingLink(CraftingCpuHelper.generateLinkData(UUID.randomUUID(), true, false), cluster);
+        var job = new ExecutingCraftingJob(plan(times, amount), key -> {
+        }, link, null, CraftingJobOptions.DEFAULT);
+        setJob(logic, job);
+        return new Cpu(logic, job);
+    }
+
+    private static ICraftingProvider returningProvider(boolean merge, KeyCounter pending) {
+        return new ICraftingProvider() {
+            public List<IPatternDetails> getAvailablePatterns() {
+                return List.of();
+            }
+
+            public boolean isBusy() {
+                return false;
+            }
+
+            public boolean canMergePatternPush(IPatternDetails pattern) {
+                return merge;
+            }
+
+            public int getMaxPatternPushMultiplier(IPatternDetails pattern, int max) {
+                return max;
+            }
+
+            public boolean pushPattern(IPatternDetails pattern, KeyCounter[] inputs, int multiplier) {
+                for (int i = 0; i < inputs.length; i++) {
+                    var expected = pattern.getInputs()[i].possibleInputs()[0];
+                    assertEquals(expected.amount() * pattern.getInputs()[i].getMultiplier() * multiplier,
+                        inputs[i].get(expected.what()));
+                }
+                for (var output : pattern.getOutputs()) pending.add(output.what(), output.amount() * multiplier);
+                return true;
+            }
+        };
     }
 
     @Test
@@ -376,58 +427,6 @@ class CraftingDispatchBudgetTest {
         assertEquals(0, cpu.run(1, new Energy(), provider));
         assertTrue(provider.busyCalls <= 16);
         assertNotEquals(firstCursor, cpu.job.schedulingCursor, "blocked work still advances the fair cursor");
-    }
-
-    private static IPatternDetails processing(AEKey input, long in, AEKey output, long out) {
-        var stack = new ItemStack(Items.PAPER);
-        AEProcessingPattern.encode(stack, List.of(new GenericStack(input, in)), List.of(new GenericStack(output, out)));
-        return new AEProcessingPattern(AEItemKey.of(stack));
-    }
-
-    private static CraftingPlan plan(Object2LongOpenHashMap<IPatternDetails> times, long amount) {
-        return new CraftingPlan(new GenericStack(carrot, amount), 128, false, false,
-            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, null, List.of(), null,
-            new CraftingAttemptMetrics(), null);
-    }
-
-    private static Cpu cyclicCpu(Object2LongOpenHashMap<IPatternDetails> times, long amount) {
-        var cluster = new CraftingCPUCluster(BlockPos.ORIGIN, BlockPos.ORIGIN);
-        var logic = cluster.craftingLogic;
-        var link = new CraftingLink(CraftingCpuHelper.generateLinkData(UUID.randomUUID(), true, false), cluster);
-        var job = new ExecutingCraftingJob(plan(times, amount), key -> {
-        }, link, null, CraftingJobOptions.DEFAULT);
-        setJob(logic, job);
-        return new Cpu(logic, job);
-    }
-
-    private static ICraftingProvider returningProvider(boolean merge, KeyCounter pending) {
-        return new ICraftingProvider() {
-            public List<IPatternDetails> getAvailablePatterns() {
-                return List.of();
-            }
-
-            public boolean isBusy() {
-                return false;
-            }
-
-            public boolean canMergePatternPush(IPatternDetails pattern) {
-                return merge;
-            }
-
-            public int getMaxPatternPushMultiplier(IPatternDetails pattern, int max) {
-                return max;
-            }
-
-            public boolean pushPattern(IPatternDetails pattern, KeyCounter[] inputs, int multiplier) {
-                for (int i = 0; i < inputs.length; i++) {
-                    var expected = pattern.getInputs()[i].possibleInputs()[0];
-                    assertEquals(expected.amount() * pattern.getInputs()[i].getMultiplier() * multiplier,
-                        inputs[i].get(expected.what()));
-                }
-                for (var output : pattern.getOutputs()) pending.add(output.what(), output.amount() * multiplier);
-                return true;
-            }
-        };
     }
 
     @ParameterizedTest

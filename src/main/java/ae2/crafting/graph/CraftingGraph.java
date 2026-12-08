@@ -24,14 +24,18 @@ public class CraftingGraph {
     private final ObjectArrayList<CraftingGraphNode> nodesInCreationOrder = new ObjectArrayList<>();
     private final List<CraftingGraphNode> allNodes = ObjectLists.unmodifiable(nodesInCreationOrder);
     private final ObjectOpenHashSet<AEKey> cyclicKeys = new ObjectOpenHashSet<>();
-    private CraftingGraphNode rootNode;
-    private CraftingGraphTopology topology;
-    private CompiledCraftingGraph compiled;
-    private boolean compilationChecked;
     private final Int2ObjectMap<LocalComponentPlan> localComponentPlans = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<SccPlan> sccPlans = new Int2ObjectOpenHashMap<>();
     private final Reference2ObjectMap<CraftingGraphNode, LocalPatternPlan> localUnitPlans =
         new Reference2ObjectOpenHashMap<>();
+    private final ObjectOpenHashSet<AEKey> fuzzyKeys = new ObjectOpenHashSet<>();
+    private final ObjectOpenHashSet<AEKey> extraSnapshotKeys = new ObjectOpenHashSet<>();
+    private final ObjectSet<AEItemKey> patternDefinitions = new ObjectOpenHashSet<>();
+    private final Object2ObjectMap<AEKey, MaterialClosure.Node> closureNodes = new Object2ObjectOpenHashMap<>();
+    private CraftingGraphNode rootNode;
+    private CraftingGraphTopology topology;
+    private CompiledCraftingGraph compiled;
+    private boolean compilationChecked;
     private Object2ObjectMap<AEKey, CraftingGraphNode> nodeByWhat;
     private boolean requiresLegacyFallback;
     private boolean hasRecursion;
@@ -41,24 +45,7 @@ public class CraftingGraph {
     private Object verifiedDefinitionsOwner;
     private long verifiedDefinitionsRevision;
     private long cacheRevision = Long.MIN_VALUE;
-    private final ObjectOpenHashSet<AEKey> fuzzyKeys = new ObjectOpenHashSet<>();
     private ObjectSet<AEKey> snapshotKeys;
-    private final ObjectOpenHashSet<AEKey> extraSnapshotKeys = new ObjectOpenHashSet<>();
-    private final ObjectSet<AEItemKey> patternDefinitions = new ObjectOpenHashSet<>();
-    private final Object2ObjectMap<AEKey, MaterialClosure.Node> closureNodes = new Object2ObjectOpenHashMap<>();
-
-    public record NodeKey(AEKey what, @Nullable IPatternDetails pattern) {
-        @Override
-        public int hashCode() {
-            return what.hashCode() * 31 + Objects.hashCode(pattern);
-        }
-
-        @Override
-        public boolean equals(Object o) {
-            if (!(o instanceof NodeKey(AEKey what1, IPatternDetails pattern1))) return false;
-            return what.equals(what1) && Objects.equals(pattern, pattern1);
-        }
-    }
 
     @Nullable
     public CraftingGraphNode getNode(NodeKey key) {
@@ -89,9 +76,13 @@ public class CraftingGraph {
         return nodes.size();
     }
 
-    public int getPatternNodeCount() { return patternNodeCount; }
+    public int getPatternNodeCount() {
+        return patternNodeCount;
+    }
 
-    public boolean hasMultiplePaths() { return multiplePaths; }
+    public boolean hasMultiplePaths() {
+        return multiplePaths;
+    }
 
     public void invalidateTopology() {
         topology = null;
@@ -112,7 +103,10 @@ public class CraftingGraph {
     }
 
     public @Nullable CompiledCraftingGraph compiled() {
-        if (!compilationChecked) { compiled = CompiledCraftingGraph.compile(this); compilationChecked = true; }
+        if (!compilationChecked) {
+            compiled = CompiledCraftingGraph.compile(this);
+            compilationChecked = true;
+        }
         return compiled;
     }
 
@@ -212,7 +206,9 @@ public class CraftingGraph {
         if (this.patternDefinitions.add(definition)) this.verifiedDefinitionsOwner = null;
     }
 
-    /** Registration is reusable only in the same service, at the same provider revision and definition set. */
+    /**
+     * Registration is reusable only in the same service, at the same provider revision and definition set.
+     */
     public boolean hasVerifiedPatternDefinitions(Object owner, long revision) {
         return verifiedDefinitionsOwner == owner && verifiedDefinitionsRevision == revision;
     }
@@ -336,5 +332,18 @@ public class CraftingGraph {
         localComponentPlans.clear();
         sccPlans.clear();
         localUnitPlans.clear();
+    }
+
+    public record NodeKey(AEKey what, @Nullable IPatternDetails pattern) {
+        @Override
+        public int hashCode() {
+            return what.hashCode() * 31 + Objects.hashCode(pattern);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof NodeKey(AEKey what1, IPatternDetails pattern1))) return false;
+            return what.equals(what1) && Objects.equals(pattern, pattern1);
+        }
     }
 }

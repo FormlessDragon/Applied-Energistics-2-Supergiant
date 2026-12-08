@@ -48,6 +48,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
 
 import org.jetbrains.annotations.Nullable;
+
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -69,6 +70,10 @@ public class TileDrive extends AENetworkedInvTile implements IChestOrDrive, IPri
         getMainNode().setFlags(GridFlags.REQUIRE_CHANNEL).addService(IStorageProvider.class, this);
         inv.setFilter(new CellValidInventoryFilter());
         Arrays.fill(clientCellState, CellState.ABSENT);
+    }
+
+    private static boolean isValidCellSlot(int slot) {
+        return slot >= 0 && slot < CELL_COUNT;
     }
 
     @Override
@@ -97,10 +102,6 @@ public class TileDrive extends AENetworkedInvTile implements IChestOrDrive, IPri
         for (int i = 0; i < CELL_COUNT; i++) {
             data.writeInt(Item.getIdFromItem(clientCellItems[i]));
         }
-    }
-
-    private static boolean isValidCellSlot(int slot) {
-        return slot >= 0 && slot < CELL_COUNT;
     }
 
     @Override

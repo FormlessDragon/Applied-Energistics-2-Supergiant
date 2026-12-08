@@ -35,41 +35,43 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
         return new OverlaySpace(sideWidth, screen.width, screen.height);
     }
 
-    private record OverlaySpace(int sideWidth, int screenWidth, int screenHeight) implements IGuiProperties {
-        @Override
-        public @NotNull Class<GuiStarmap> getGuiClass() {
-            return GuiStarmap.class;
+    /**
+     * Called after the chart and before the panels, with the vanilla GUI matrix.
+     */
+    public static void drawBackground(GuiStarmap screen) {
+        frame++;
+        var runtime = HeiPlugin.getRuntime();
+        if (screen.jeiEnabled() && runtime != null) {
+            if (runtime.getIngredientListOverlay() instanceof IngredientListOverlay items) {
+                items.updateScreen(screen, false);
+                if (items.isListDisplayed()) drawArea(area(items));
+            }
+            if (runtime.getBookmarkOverlay() instanceof BookmarkOverlay bookmarks && bookmarks.isListDisplayed()) {
+                drawArea(area(bookmarks));
+            }
         }
+    }
 
-        @Override
-        public int getGuiLeft() {
-            return sideWidth;
+    /**
+     * Keep unhandled clicks/scrolls on empty sidebar cells from reaching the map.
+     */
+    public static boolean overOverlay(GuiStarmap screen, int x, int y) {
+        var runtime = HeiPlugin.getRuntime();
+        if (!screen.jeiEnabled() || runtime == null) return false;
+        for (var excluded : screen.jeiExclusions()) if (excluded.contains(x, y)) return false;
+        if (runtime.getIngredientListOverlay() instanceof IngredientListOverlay items && items.isMouseOver(x, y)) {
+            return true;
         }
+        return runtime.getBookmarkOverlay() instanceof BookmarkOverlay bookmarks && bookmarks.isListDisplayed()
+            && area(bookmarks).contains(x, y);
+    }
 
-        @Override
-        public int getGuiTop() {
-            return 0;
-        }
+    private static Rectangle area(Object overlay) {
+        return ((AccessorOverlayArea) overlay).ae2$getDisplayArea();
+    }
 
-        @Override
-        public int getGuiXSize() {
-            return screenWidth - 2 * sideWidth;
-        }
-
-        @Override
-        public int getGuiYSize() {
-            return screenHeight;
-        }
-
-        @Override
-        public int getScreenWidth() {
-            return screenWidth;
-        }
-
-        @Override
-        public int getScreenHeight() {
-            return screenHeight;
-        }
+    private static void drawArea(Rectangle area) {
+        if (!area.isEmpty()) BACKGROUND.dest(area.x, area.y, area.width, area.height).blit();
     }
 
     @Override
@@ -158,42 +160,40 @@ public final class StarmapJei implements IAdvancedGuiHandler<GuiStarmap>, IGhost
         HeiPlugin.GUI_HANDLER.onComplete();
     }
 
-    /**
-     * Called after the chart and before the panels, with the vanilla GUI matrix.
-     */
-    public static void drawBackground(GuiStarmap screen) {
-        frame++;
-        var runtime = HeiPlugin.getRuntime();
-        if (screen.jeiEnabled() && runtime != null) {
-            if (runtime.getIngredientListOverlay() instanceof IngredientListOverlay items) {
-                items.updateScreen(screen, false);
-                if (items.isListDisplayed()) drawArea(area(items));
-            }
-            if (runtime.getBookmarkOverlay() instanceof BookmarkOverlay bookmarks && bookmarks.isListDisplayed()) {
-                drawArea(area(bookmarks));
-            }
+    private record OverlaySpace(int sideWidth, int screenWidth, int screenHeight) implements IGuiProperties {
+        @Override
+        public @NotNull Class<GuiStarmap> getGuiClass() {
+            return GuiStarmap.class;
         }
-    }
 
-    /**
-     * Keep unhandled clicks/scrolls on empty sidebar cells from reaching the map.
-     */
-    public static boolean overOverlay(GuiStarmap screen, int x, int y) {
-        var runtime = HeiPlugin.getRuntime();
-        if (!screen.jeiEnabled() || runtime == null) return false;
-        for (var excluded : screen.jeiExclusions()) if (excluded.contains(x, y)) return false;
-        if (runtime.getIngredientListOverlay() instanceof IngredientListOverlay items && items.isMouseOver(x, y)) {
-            return true;
+        @Override
+        public int getGuiLeft() {
+            return sideWidth;
         }
-        return runtime.getBookmarkOverlay() instanceof BookmarkOverlay bookmarks && bookmarks.isListDisplayed()
-            && area(bookmarks).contains(x, y);
-    }
 
-    private static Rectangle area(Object overlay) {
-        return ((AccessorOverlayArea) overlay).ae2$getDisplayArea();
-    }
+        @Override
+        public int getGuiTop() {
+            return 0;
+        }
 
-    private static void drawArea(Rectangle area) {
-        if (!area.isEmpty()) BACKGROUND.dest(area.x, area.y, area.width, area.height).blit();
+        @Override
+        public int getGuiXSize() {
+            return screenWidth - 2 * sideWidth;
+        }
+
+        @Override
+        public int getGuiYSize() {
+            return screenHeight;
+        }
+
+        @Override
+        public int getScreenWidth() {
+            return screenWidth;
+        }
+
+        @Override
+        public int getScreenHeight() {
+            return screenHeight;
+        }
     }
 }

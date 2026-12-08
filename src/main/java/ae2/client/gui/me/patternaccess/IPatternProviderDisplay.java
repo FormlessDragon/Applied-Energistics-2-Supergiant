@@ -33,22 +33,22 @@ public interface IPatternProviderDisplay {
      *
      * @param inventoryId provider inventory id used by later provider updates
      * @param dimensionId dimension containing the provider
-     * @param pos provider block position
-     * @param face provider side when the provider exposes a sided location
+     * @param pos         provider block position
+     * @param face        provider side when the provider exposes a sided location
      */
     void postProviderInfo(long inventoryId, int dimensionId, BlockPos pos, @Nullable EnumFacing face);
 
     /**
      * Replaces or creates a provider inventory entry from a full packet update.
      *
-     * @param inventoryId provider inventory id
-     * @param sortBy server-side sort key for stable provider ordering
-     * @param canEditTerminalName whether the terminal allows editing this provider name
+     * @param inventoryId                 provider inventory id
+     * @param sortBy                      server-side sort key for stable provider ordering
+     * @param canEditTerminalName         whether the terminal allows editing this provider name
      * @param canModifyTerminalVisibility whether the terminal allows toggling this provider visibility
-     * @param readOnly whether the provider's pattern slots reject player edits
-     * @param group provider group metadata
-     * @param inventorySize number of slots in the provider inventory
-     * @param slots full slot payload keyed by provider slot index
+     * @param readOnly                    whether the provider's pattern slots reject player edits
+     * @param group                       provider group metadata
+     * @param inventorySize               number of slots in the provider inventory
+     * @param slots                       full slot payload keyed by provider slot index
      */
     void postFullUpdate(long inventoryId, long sortBy, boolean canEditTerminalName,
                         boolean canModifyTerminalVisibility, boolean readOnly, PatternContainerGroup group,
@@ -58,7 +58,7 @@ public interface IPatternProviderDisplay {
      * Applies changed provider slots to an existing provider inventory entry.
      *
      * @param inventoryId provider inventory id that must already be known to the display
-     * @param slots changed slot payload keyed by provider slot index
+     * @param slots       changed slot payload keyed by provider slot index
      */
     void postIncrementalUpdate(long inventoryId, Int2ObjectMap<ItemStack> slots);
 }

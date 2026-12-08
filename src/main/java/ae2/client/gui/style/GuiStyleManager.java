@@ -29,6 +29,7 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourceManagerReloadListener;
+import org.jetbrains.annotations.NotNull;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -211,7 +212,7 @@ public final class GuiStyleManager {
 
     private static class ReloadListener implements IResourceManagerReloadListener {
         @Override
-        public void onResourceManagerReload(IResourceManager resourceManager) {
+        public void onResourceManagerReload(@NotNull IResourceManager resourceManager) {
             setResourceManager(resourceManager);
         }
     }

@@ -10,6 +10,7 @@ import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourceManagerReloadListener;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 
 import javax.imageio.ImageIO;
 import java.awt.Graphics2D;
@@ -136,7 +137,7 @@ public final class IconAtlas {
 
     private static class ReloadListener implements IResourceManagerReloadListener {
         @Override
-        public void onResourceManagerReload(IResourceManager resourceManager) {
+        public void onResourceManagerReload(@NotNull IResourceManager resourceManager) {
             rebuild(resourceManager);
         }
     }

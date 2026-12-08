@@ -4,7 +4,9 @@ import ae2.api.stacks.AmountOverflowException;
 import ae2.core.localization.PlayerMessages;
 import net.minecraft.util.text.ITextComponent;
 
-/** Terminal planning failure; retrying or clamping would hide an unrepresentable material requirement. */
+/**
+ * Terminal planning failure; retrying or clamping would hide an unrepresentable material requirement.
+ */
 public final class CraftingAmountOverflow extends CraftingCalculationFailure {
     private final AmountOverflowException overflow;
 

@@ -139,6 +139,7 @@ public abstract class AbstractPatternAccessTerm<C extends AEBaseContainer & IPat
     @Nullable
     private PatternContainerGroup activeRenameGroup;
     private String activeGroupRenameOriginalName = "";
+    private boolean providerLayoutDirty;
 
     protected AbstractPatternAccessTerm(C container, InventoryPlayer playerInventory, @Nullable ITextComponent title,
                                         ITextComponent defaultTitle, GuiStyle style, String logName, int footerHeight) {
@@ -362,8 +363,6 @@ public abstract class AbstractPatternAccessTerm<C extends AEBaseContainer & IPat
         }
     }
 
-    private boolean providerLayoutDirty;
-
     protected void beforePatternAccessUpdate() {
     }
 
@@ -523,8 +522,10 @@ public abstract class AbstractPatternAccessTerm<C extends AEBaseContainer & IPat
             }
 
             PatternAccessDisplaySupport.Row row = rows().get(scroll + i);
-            if (row instanceof PatternAccessDisplaySupport.SlotsRow(PatternContainerEntry containerEntry, int offset,
-                                                                     int count)) {
+            if (row instanceof PatternAccessDisplaySupport.SlotsRow(
+                PatternContainerEntry containerEntry, int offset,
+                int count
+            )) {
                 if (containerEntry.isReadOnly()) {
                     continue;
                 }
@@ -861,8 +862,10 @@ public abstract class AbstractPatternAccessTerm<C extends AEBaseContainer & IPat
                 }
                 continue;
             }
-            if (row instanceof PatternAccessDisplaySupport.SlotsRow(PatternContainerEntry patternContainer, int offset,
-                                                                     int slots)) {
+            if (row instanceof PatternAccessDisplaySupport.SlotsRow(
+                PatternContainerEntry patternContainer, int offset,
+                int slots
+            )) {
                 if (offset == 0) {
                     PatternAccessDisplaySupport.PatternProviderInfo info =
                         this.patternAccessDisplay.getProviderInfo(patternContainer.getServerId());
@@ -930,8 +933,10 @@ public abstract class AbstractPatternAccessTerm<C extends AEBaseContainer & IPat
         }
 
         PatternAccessDisplaySupport.Row row = rows().get(rowIndex);
-        if (!(row instanceof PatternAccessDisplaySupport.SlotsRow(PatternContainerEntry containerEntry, int offset,
-                                                                   int slots))) {
+        if (!(row instanceof PatternAccessDisplaySupport.SlotsRow(
+            PatternContainerEntry containerEntry, int offset,
+            int slots
+        ))) {
             return false;
         }
 
@@ -1224,6 +1229,37 @@ public abstract class AbstractPatternAccessTerm<C extends AEBaseContainer & IPat
     private record GroupRenameFieldLayout(int x, int y, int width) {
     }
 
+    private record PatternAccessPanelHost<C extends AEBaseContainer & IPatternAccess>(C container)
+        implements PatternModifierPanelWidget.PanelHost {
+
+        @Override
+        public boolean isPatternModifierPanelAvailable() {
+            return this.container.isPatternModifierPanelAvailable();
+        }
+
+        @Override
+        public Point getPatternModifierPanelOffset() {
+            return new Point(
+                PatternModifierToolboxLayout.PANEL_LEFT_OFFSET + 8,
+                PatternModifierToolboxLayout.PANEL_TOP_OFFSET - 52);
+        }
+
+        @Override
+        public void updatePatternModifierPanelVisibleSlots(boolean visible) {
+            this.container.updatePatternModifierPanelVisibleSlots(visible);
+        }
+
+        @Override
+        public void clearPatternModifierPanel() {
+            this.container.getPatternModifierPanel().clearPatterns();
+        }
+
+        @Override
+        public void modifyPatternModifierPanelAmounts(int factor, boolean divide) {
+            this.container.getPatternModifierPanel().modifyAmounts(factor, divide);
+        }
+    }
+
     private final class ProviderActionButton extends GuiButton implements ITooltip {
         private final PatternContainerEntry entry;
         @Nullable
@@ -1341,37 +1377,6 @@ public abstract class AbstractPatternAccessTerm<C extends AEBaseContainer & IPat
         @Override
         public boolean isTooltipAreaVisible() {
             return this.visible;
-        }
-    }
-
-    private record PatternAccessPanelHost<C extends AEBaseContainer & IPatternAccess>(C container)
-        implements PatternModifierPanelWidget.PanelHost {
-
-        @Override
-        public boolean isPatternModifierPanelAvailable() {
-            return this.container.isPatternModifierPanelAvailable();
-        }
-
-        @Override
-        public Point getPatternModifierPanelOffset() {
-            return new Point(
-                PatternModifierToolboxLayout.PANEL_LEFT_OFFSET + 8,
-                PatternModifierToolboxLayout.PANEL_TOP_OFFSET - 52);
-        }
-
-        @Override
-        public void updatePatternModifierPanelVisibleSlots(boolean visible) {
-            this.container.updatePatternModifierPanelVisibleSlots(visible);
-        }
-
-        @Override
-        public void clearPatternModifierPanel() {
-            this.container.getPatternModifierPanel().clearPatterns();
-        }
-
-        @Override
-        public void modifyPatternModifierPanelAmounts(int factor, boolean divide) {
-            this.container.getPatternModifierPanel().modifyAmounts(factor, divide);
         }
     }
 }

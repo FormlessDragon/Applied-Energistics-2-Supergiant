@@ -29,6 +29,7 @@ import net.minecraftforge.common.model.IModelState;
 import net.minecraftforge.common.model.TRSRTransformation;
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Objects;
@@ -42,12 +43,12 @@ public class CraftingCubeModel implements IModel {
     }
 
     @Override
-    public Collection<ResourceLocation> getDependencies() {
+    public @NotNull Collection<ResourceLocation> getDependencies() {
         return Collections.emptyList();
     }
 
     @Override
-    public Collection<ResourceLocation> getTextures() {
+    public @NotNull Collection<ResourceLocation> getTextures() {
         ImmutableList.Builder<ResourceLocation> builder = ImmutableList.builder();
         builder.add(
             this.visualDefinition.ringCornerTexture(),
@@ -75,8 +76,8 @@ public class CraftingCubeModel implements IModel {
     }
 
     @Override
-    public IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
-                            Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
+    public @NotNull IBakedModel bake(@NotNull IModelState state, @NotNull VertexFormat format,
+                                     Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter) {
         TextureAtlasSprite ringCorner = bakedTextureGetter.apply(this.visualDefinition.ringCornerTexture());
         TextureAtlasSprite ringSideHor = bakedTextureGetter.apply(this.visualDefinition.ringSideHorTexture());
         TextureAtlasSprite ringSideVer = bakedTextureGetter.apply(this.visualDefinition.ringSideVerTexture());
@@ -107,7 +108,7 @@ public class CraftingCubeModel implements IModel {
     }
 
     @Override
-    public IModelState getDefaultState() {
+    public @NotNull IModelState getDefaultState() {
         return TRSRTransformation.identity();
     }
 }

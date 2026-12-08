@@ -18,6 +18,7 @@ import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.world.World;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 public class TickAnalyserItem extends AEBaseItem implements IGuiItem {
     private static final String CONFIG_TAG = "tickAnalyserConfig";
@@ -39,7 +40,7 @@ public class TickAnalyserItem extends AEBaseItem implements IGuiItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, @NotNull EnumHand hand) {
         ItemStack held = player.getHeldItem(hand);
         if (!world.isRemote && !player.isSneaking()) {
             GuiOpener.openItemGui(player, GuiIds.GuiKey.TICK_ANALYSER, GuiHostLocators.forHand(player, hand));

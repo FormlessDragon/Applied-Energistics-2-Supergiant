@@ -29,6 +29,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
 import org.lwjgl.input.Keyboard;
 
 import java.util.List;
@@ -95,7 +96,7 @@ public class WirelessUniversalTerminalItem extends WirelessTerminalItem {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World level, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World level, EntityPlayer player, @NotNull EnumHand hand) {
         ItemStack stack = player.getHeldItem(hand);
         if (!level.isRemote && openFromInventory(player, GuiHostLocators.forHand(player, hand), false)) {
             return new ActionResult<>(EnumActionResult.SUCCESS, stack);

@@ -104,6 +104,7 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
     private final InternalInventory craftingGrid;
     private final CraftingMatrixSlot[] craftingSlots = new CraftingMatrixSlot[9];
     private final CraftingTermSlot outputSlot;
+    private final DeferredRecipeLookup deferredRecipeLookup = new DeferredRecipeLookup();
     @Nullable
     private NonNullList<ItemStack> lastTestedInput;
     @Nullable
@@ -112,7 +113,6 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
     @GuiSync(90)
     @Nullable
     private ResourceLocation selectedRecipeId;
-    private final DeferredRecipeLookup deferredRecipeLookup = new DeferredRecipeLookup();
     @GuiSync(91)
     private boolean authoritativeRecipeSelection;
     @GuiSync(92)
@@ -155,13 +155,35 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
         registerClientAction(ACTION_RESTORE_LAST_RECIPE, Boolean.class, this::restoreLastRecipe);
     }
 
+    /**
+     * Identical materials of several slots end up in a single sub-plan.
+     */
+    private static List<GenericStack> mergeGridFills(List<GridFill> gridFills) {
+        var merged = new ObjectArrayList<GenericStack>(gridFills.size());
+        for (var fill : gridFills) {
+            boolean found = false;
+            for (int i = 0; i < merged.size(); i++) {
+                GenericStack existing = merged.get(i);
+                if (existing.what().equals(fill.what())) {
+                    merged.set(i, GenericStack.sum(existing, new GenericStack(fill.what(), fill.amount())));
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                merged.add(new GenericStack(fill.what(), fill.amount()));
+            }
+        }
+        return merged;
+    }
+
     @Override
     public IEnergySource getEnergySource() {
         return this.energySource;
     }
 
     @Override
-    public void onCraftMatrixChanged(IInventory inventory) {
+    public void onCraftMatrixChanged(@NotNull IInventory inventory) {
         super.onCraftMatrixChanged(inventory);
         if (isServerSide()) {
             markCraftingRecipeDirty();
@@ -256,28 +278,6 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
     }
 
     /**
-     * Identical materials of several slots end up in a single sub-plan.
-     */
-    private static List<GenericStack> mergeGridFills(List<GridFill> gridFills) {
-        var merged = new ObjectArrayList<GenericStack>(gridFills.size());
-        for (var fill : gridFills) {
-            boolean found = false;
-            for (int i = 0; i < merged.size(); i++) {
-                GenericStack existing = merged.get(i);
-                if (existing.what().equals(fill.what())) {
-                    merged.set(i, GenericStack.sum(existing, new GenericStack(fill.what(), fill.amount())));
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                merged.add(new GenericStack(fill.what(), fill.amount()));
-            }
-        }
-        return merged;
-    }
-
-    /**
      * The slots a batch order still has to fill. The GUI draws the ordered materials there, and this container puts
      * them in place as they arrive.
      */
@@ -287,49 +287,6 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
 
     public CraftingMatrixSlot getCraftingSlot(int index) {
         return this.craftingSlots[index];
-    }
-
-    /**
-     * One batch of crafting grid slots. Sent to the client so the GUI can show what the terminal is waiting for.
-     */
-    public record GridFillSync(List<GridFill> fills) implements PacketWritable {
-        public static final GridFillSync EMPTY = new GridFillSync(List.of());
-
-        @SuppressWarnings("unused")
-        public GridFillSync(ByteBuf data) {
-            this(readFills(data));
-        }
-
-        private static List<GridFill> readFills(ByteBuf data) {
-            var buffer = new PacketBuffer(data);
-            int count = buffer.readByte();
-            if (count < 0 || count > 9) {
-                throw new IllegalArgumentException("Invalid crafted grid fill count: " + count);
-            }
-
-            var fills = new ObjectArrayList<GridFill>(count);
-            for (int i = 0; i < count; i++) {
-                int slot = buffer.readByte();
-                var what = AEKey.readKey(buffer);
-                long amount = buffer.readVarLong();
-                if (what == null || amount <= 0 || slot < 0 || slot > 8) {
-                    throw new IllegalArgumentException("Invalid crafting grid fill");
-                }
-                fills.add(new GridFill(slot, what, amount));
-            }
-            return fills;
-        }
-
-        @Override
-        public void writeToPacket(ByteBuf data) {
-            var buffer = new PacketBuffer(data);
-            buffer.writeByte(this.fills.size());
-            for (var fill : this.fills) {
-                buffer.writeByte(fill.slot());
-                AEKey.writeKey(buffer, fill.what());
-                buffer.writeVarLong(fill.amount());
-            }
-        }
     }
 
     @Nullable
@@ -831,6 +788,49 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
         }
 
         onCraftMatrixChanged(this.craftingGrid.toContainer());
+    }
+
+    /**
+     * One batch of crafting grid slots. Sent to the client so the GUI can show what the terminal is waiting for.
+     */
+    public record GridFillSync(List<GridFill> fills) implements PacketWritable {
+        public static final GridFillSync EMPTY = new GridFillSync(List.of());
+
+        @SuppressWarnings("unused")
+        public GridFillSync(ByteBuf data) {
+            this(readFills(data));
+        }
+
+        private static List<GridFill> readFills(ByteBuf data) {
+            var buffer = new PacketBuffer(data);
+            int count = buffer.readByte();
+            if (count < 0 || count > 9) {
+                throw new IllegalArgumentException("Invalid crafted grid fill count: " + count);
+            }
+
+            var fills = new ObjectArrayList<GridFill>(count);
+            for (int i = 0; i < count; i++) {
+                int slot = buffer.readByte();
+                var what = AEKey.readKey(buffer);
+                long amount = buffer.readVarLong();
+                if (what == null || amount <= 0 || slot < 0 || slot > 8) {
+                    throw new IllegalArgumentException("Invalid crafting grid fill");
+                }
+                fills.add(new GridFill(slot, what, amount));
+            }
+            return fills;
+        }
+
+        @Override
+        public void writeToPacket(ByteBuf data) {
+            var buffer = new PacketBuffer(data);
+            buffer.writeByte(this.fills.size());
+            for (var fill : this.fills) {
+                buffer.writeByte(fill.slot());
+                AEKey.writeKey(buffer, fill.what());
+                buffer.writeVarLong(fill.amount());
+            }
+        }
     }
 
     public record MissingIngredientSlots(IntSet missingSlots, IntSet craftableSlots) {

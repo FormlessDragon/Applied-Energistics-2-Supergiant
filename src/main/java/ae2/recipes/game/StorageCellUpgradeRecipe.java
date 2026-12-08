@@ -8,6 +8,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.NonNullList;
 import net.minecraft.world.World;
 import net.minecraftforge.registries.IForgeRegistryEntry;
+import org.jetbrains.annotations.NotNull;
 
 public class StorageCellUpgradeRecipe extends IForgeRegistryEntry.Impl<IRecipe> implements IRecipe {
     private final Item inputCell;
@@ -39,7 +40,7 @@ public class StorageCellUpgradeRecipe extends IForgeRegistryEntry.Impl<IRecipe> 
     }
 
     @Override
-    public boolean matches(InventoryCrafting inv, World worldIn) {
+    public boolean matches(InventoryCrafting inv, @NotNull World worldIn) {
         int cellsFound = 0;
         int componentsFound = 0;
 
@@ -64,7 +65,7 @@ public class StorageCellUpgradeRecipe extends IForgeRegistryEntry.Impl<IRecipe> 
     }
 
     @Override
-    public ItemStack getCraftingResult(InventoryCrafting inv) {
+    public @NotNull ItemStack getCraftingResult(InventoryCrafting inv) {
         ItemStack cell = ItemStack.EMPTY;
         int componentsFound = 0;
 
@@ -100,7 +101,7 @@ public class StorageCellUpgradeRecipe extends IForgeRegistryEntry.Impl<IRecipe> 
     }
 
     @Override
-    public NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
+    public @NotNull NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
         NonNullList<ItemStack> remaining = NonNullList.withSize(inv.getSizeInventory(), ItemStack.EMPTY);
         for (int i = 0; i < inv.getSizeInventory(); i++) {
             ItemStack stack = inv.getStackInSlot(i);
@@ -119,7 +120,7 @@ public class StorageCellUpgradeRecipe extends IForgeRegistryEntry.Impl<IRecipe> 
     }
 
     @Override
-    public ItemStack getRecipeOutput() {
+    public @NotNull ItemStack getRecipeOutput() {
         return new ItemStack(this.resultCell);
     }
 }

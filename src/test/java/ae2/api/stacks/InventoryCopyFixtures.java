@@ -13,11 +13,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Shared inputs for the correctness checks and the before/after allocation benchmark. */
+/**
+ * Shared inputs for the correctness checks and the before/after allocation benchmark.
+ */
 final class InventoryCopyFixtures {
-    record Fixture(String name, KeyCounter source) {
-    }
-
     private InventoryCopyFixtures() {
     }
 
@@ -125,5 +124,8 @@ final class InventoryCopyFixtures {
             }
         }
         return source;
+    }
+
+    record Fixture(String name, KeyCounter source) {
     }
 }

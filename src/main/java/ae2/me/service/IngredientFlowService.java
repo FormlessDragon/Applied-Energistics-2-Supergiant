@@ -54,6 +54,24 @@ public class IngredientFlowService implements IGridService, IGridServiceProvider
         return current + delta;
     }
 
+    @Nullable
+    private static DimensionalBlockPos resolveHostLocation(@Nullable Object owner) {
+        if (owner instanceof TileEntity tile) {
+            return new DimensionalBlockPos(tile);
+        }
+        if (owner instanceof IPartHost partHost) {
+            return partHost.getLocation();
+        }
+        if (owner instanceof IPart part && part instanceof AEBasePart basePart
+            && basePart.getHost() != null) {
+            return basePart.getHost().getLocation();
+        }
+        if (owner instanceof Entity entity) {
+            return new DimensionalBlockPos(entity.world, entity.getPosition());
+        }
+        return null;
+    }
+
     @Override
     public void saveNodeData(IGridNode gridNode, NBTTagCompound savedData) {
         savedData.setBoolean(TRACKING_ENABLED_KEY, this.trackingEnabled);
@@ -160,24 +178,6 @@ public class IngredientFlowService implements IGridService, IGridServiceProvider
         this.flowRevision++;
     }
 
-    @Nullable
-    private static DimensionalBlockPos resolveHostLocation(@Nullable Object owner) {
-        if (owner instanceof TileEntity tile) {
-            return new DimensionalBlockPos(tile);
-        }
-        if (owner instanceof IPartHost partHost) {
-            return partHost.getLocation();
-        }
-        if (owner instanceof IPart part && part instanceof AEBasePart basePart
-            && basePart.getHost() != null) {
-            return basePart.getHost().getLocation();
-        }
-        if (owner instanceof Entity entity) {
-            return new DimensionalBlockPos(entity.world, entity.getPosition());
-        }
-        return null;
-    }
-
     private DimensionalBlockPos resolveLocation(IActionSource src) {
         if (src.machine().isEmpty()) {
             return null;
@@ -271,9 +271,9 @@ public class IngredientFlowService implements IGridService, IGridServiceProvider
 
     private static final class ItemFlowAccumulator {
 
+        public final Map<DimensionalBlockPos, LocationFlow> byLocation = new Object2ObjectOpenHashMap<>();
         public long in;
         public long out;
-        public final Map<DimensionalBlockPos, LocationFlow> byLocation = new Object2ObjectOpenHashMap<>();
 
     }
 

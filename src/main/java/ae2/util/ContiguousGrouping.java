@@ -48,9 +48,9 @@ public final class ContiguousGrouping {
      * left untouched. The sort within a group is stable, so members with equal ordinals keep their incoming relative
      * order.
      *
-     * @param sorted           the list in its already sorted order. Not modified.
-     * @param groupIdOf        returns the group id of an element, or null if it is ungrouped.
-     * @param memberOrdinalOf  returns the intra-group ordering key of an element.
+     * @param sorted          the list in its already sorted order. Not modified.
+     * @param groupIdOf       returns the group id of an element, or null if it is ungrouped.
+     * @param memberOrdinalOf returns the intra-group ordering key of an element.
      * @return a new list with the same elements, grouped. Returns {@code sorted} itself when nothing is grouped.
      */
     public static <T> List<T> groupContiguously(List<T> sorted,

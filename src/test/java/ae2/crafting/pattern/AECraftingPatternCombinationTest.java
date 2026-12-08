@@ -109,6 +109,14 @@ class AECraftingPatternCombinationTest {
         return new InventoryCrafting(ContainerConstants.EMPTY_CONTAINER, 3, 3);
     }
 
+    private static AECraftingPattern pattern(IRecipe recipe, InventoryCrafting template, boolean fluids) {
+        var encoded = new ItemStack(Items.PAPER);
+        var inputs = new ItemStack[9];
+        for (int i = 0; i < inputs.length; i++) inputs[i] = template.getStackInSlot(i);
+        AECraftingPattern.encode(encoded, recipe, inputs, recipe.getCraftingResult(template), true, fluids);
+        return new AECraftingPattern(AEItemKey.of(encoded), null);
+    }
+
     @Test
     void assembleRejectsInvalidCombinationAfterOneFullValidation() {
         var pattern = pattern();
@@ -146,14 +154,6 @@ class AECraftingPatternCombinationTest {
         assertTrue(pattern.assemble(actual, null).isEmpty());
         assertEquals(0, recipe.matchCalls);
         assertEquals(0, recipe.resultCalls);
-    }
-
-    private static AECraftingPattern pattern(IRecipe recipe, InventoryCrafting template, boolean fluids) {
-        var encoded = new ItemStack(Items.PAPER);
-        var inputs = new ItemStack[9];
-        for (int i = 0; i < inputs.length; i++) inputs[i] = template.getStackInSlot(i);
-        AECraftingPattern.encode(encoded, recipe, inputs, recipe.getCraftingResult(template), true, fluids);
-        return new AECraftingPattern(AEItemKey.of(encoded), null);
     }
 
     @Test

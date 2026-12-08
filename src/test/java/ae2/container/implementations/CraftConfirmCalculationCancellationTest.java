@@ -1,7 +1,5 @@
 package ae2.container.implementations;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.CpuSelectionMode;
 import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.networking.IGrid;
@@ -28,6 +26,7 @@ import ae2.core.AEConfig;
 import ae2.core.PlayerState;
 import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.hooks.ticking.TickHandler;
+import ae2.util.CollectionLoops;
 import ae2.util.ILevelRunnable;
 import com.google.common.base.Stopwatch;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
@@ -998,12 +997,12 @@ class CraftConfirmCalculationCancellationTest {
         private final IGrid original;
         private final ContainerCraftConfirm.SyncableSubmitResult newError =
             new ContainerCraftConfirm.SyncableSubmitResult(CraftingSubmitResult.CPU_OFFLINE);
+        private final KeyCounter missing = new KeyCounter();
         private HeadlessTerminal terminal;
         private Runnable onSubmit, onSuccess, onError, onDetail, onOutput;
         private CraftingSubmitErrorCode error;
         private int submissions, returns, errorReads, detailReads;
         private boolean simulation, forcedSubmission;
-        private final KeyCounter missing = new KeyCounter();
         private ICraftingPlan replacement;
 
         SubmissionFixture() throws Exception {

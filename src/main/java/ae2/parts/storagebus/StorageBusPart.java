@@ -112,15 +112,15 @@ public class StorageBusPart extends UpgradeablePart
     protected final IActionSource source;
     protected final StorageBusInventory handler = createHandler();
     private final PartAdjacentApi<MEStorage> adjacentStorageAccessor;
+    private final ConfigInventory config = ConfigInventory.configTypes(63)
+                                                          .changeListener(this::onConfigurationChanged)
+                                                          .build();
     @Nullable
     private ITextComponent handlerDescription;
     @Nullable
     private Map<AEKeyType, ExternalStorageStrategy> externalStorageStrategies;
     private boolean wasOnline;
     private boolean targetValidated;
-    private final ConfigInventory config = ConfigInventory.configTypes(63)
-                                                          .changeListener(this::onConfigurationChanged)
-                                                          .build();
     private int priority;
     private PendingUpdateStatus updateStatus = PendingUpdateStatus.FAST_UPDATE;
     private boolean externalStorageExtractableOnly;
@@ -136,12 +136,6 @@ public class StorageBusPart extends UpgradeablePart
         getMainNode().addService(IStorageProvider.class, this).addService(IGridTickable.class, this);
     }
 
-    @Override
-    public void removeFromWorld() {
-        this.handler.removeAllListeners();
-        super.removeFromWorld();
-    }
-
     private static synchronized StatBase getRecursiveNetworkingStat() {
         if (recursiveNetworkingStat == null) {
             StatBase existing = StatList.getOneShotStat(RECURSIVE_NETWORKING_STAT_KEY);
@@ -155,6 +149,12 @@ public class StorageBusPart extends UpgradeablePart
         }
 
         return recursiveNetworkingStat;
+    }
+
+    @Override
+    public void removeFromWorld() {
+        this.handler.removeAllListeners();
+        super.removeFromWorld();
     }
 
     @Override
@@ -938,6 +938,17 @@ public class StorageBusPart extends UpgradeablePart
             }
         }
 
+        private static final class ListenerRegistration {
+            private final MEStorageChangeListener listener;
+            private final Object verificationToken;
+            private boolean active = true;
+
+            private ListenerRegistration(MEStorageChangeListener listener, Object verificationToken) {
+                this.listener = listener;
+                this.verificationToken = verificationToken;
+            }
+        }
+
         private final class DelegateListener implements MEStorageChangeListener {
             private static final VarHandle INVALIDATION_QUEUED;
 
@@ -1025,17 +1036,6 @@ public class StorageBusPart extends UpgradeablePart
                         this.invalidationQueued = false;
                     }
                 }
-            }
-        }
-
-        private static final class ListenerRegistration {
-            private final MEStorageChangeListener listener;
-            private final Object verificationToken;
-            private boolean active = true;
-
-            private ListenerRegistration(MEStorageChangeListener listener, Object verificationToken) {
-                this.listener = listener;
-                this.verificationToken = verificationToken;
             }
         }
     }

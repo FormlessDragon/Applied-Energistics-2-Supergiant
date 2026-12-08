@@ -72,6 +72,8 @@ import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -462,8 +464,8 @@ public class MemoryCardItem extends AEBaseItem implements IMemoryCard {
     }
 
     @Override
-    public EnumActionResult onItemUseFirst(EntityPlayer player, World world, BlockPos pos, EnumFacing side, float hitX,
-                                           float hitY, float hitZ, EnumHand hand) {
+    public @NotNull EnumActionResult onItemUseFirst(@NotNull EntityPlayer player, @NotNull World world, @NotNull BlockPos pos, @NotNull EnumFacing side, float hitX,
+                                                    float hitY, float hitZ, @NotNull EnumHand hand) {
         if (InteractionUtil.isInAlternateUseMode(player)) {
             Block block = world.getBlockState(pos).getBlock();
             if (block instanceof AEBaseTileBlock<?>) {
@@ -478,7 +480,7 @@ public class MemoryCardItem extends AEBaseItem implements IMemoryCard {
     }
 
     @Override
-    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+    public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World world, @NotNull EntityPlayer player, @NotNull EnumHand hand) {
         if (InteractionUtil.isInAlternateUseMode(player) && shouldClearOnShiftRightClick(rayTrace(world, player, false))
             && !world.isRemote) {
             clearCard(player, hand);
@@ -487,7 +489,7 @@ public class MemoryCardItem extends AEBaseItem implements IMemoryCard {
     }
 
     @Override
-    public boolean doesSneakBypassUse(ItemStack stack, IBlockAccess level, BlockPos pos, EntityPlayer player) {
+    public boolean doesSneakBypassUse(@NotNull ItemStack stack, @NotNull IBlockAccess level, @NotNull BlockPos pos, @NotNull EntityPlayer player) {
         return true;
     }
 

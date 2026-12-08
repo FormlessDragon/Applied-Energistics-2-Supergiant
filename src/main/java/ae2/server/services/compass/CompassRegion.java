@@ -7,6 +7,7 @@ import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.storage.WorldSavedData;
 import net.minecraftforge.common.util.Constants.NBT;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.BitSet;
 
@@ -89,7 +90,7 @@ public final class CompassRegion extends WorldSavedData {
     }
 
     @Override
-    public NBTTagCompound writeToNBT(NBTTagCompound compound) {
+    public @NotNull NBTTagCompound writeToNBT(NBTTagCompound compound) {
         compound.setInteger(TAG_VERSION, DATA_VERSION);
         if (!checkedChunks.isEmpty()) {
             compound.setByteArray(TAG_CHECKED, checkedChunks.toByteArray());

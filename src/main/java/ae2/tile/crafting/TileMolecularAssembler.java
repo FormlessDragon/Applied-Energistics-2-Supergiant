@@ -109,10 +109,11 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         1,
         new PatternFilter());
     private final InternalInventory terminalPatternInventory = new ActivePatternInventory();
-    private long terminalContentsVersion;
     private final CraftOutputBuffer outputBuffer = new CraftOutputBuffer();
-    private int indexedPatternSlots = -1;
     private final IUpgradeInventory upgrades = new MolecularAssemblerUpgradeInventory(this);
+    private final IActionSource actionSource = new MachineSource(this::getGridNode);
+    private long terminalContentsVersion;
+    private int indexedPatternSlots = -1;
     private Object patternGeneration = new Object();
     private ObjectList<GenericStack> cachedOutputs = new ObjectArrayList<>();
     private ObjectList<GenericStack> cachedInputs = new ObjectArrayList<>();
@@ -125,7 +126,6 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     private long blockedOutputRevision;
     @Nullable
     private NBTBase unresolvedCompletedOutputs;
-    private final IActionSource actionSource = new MachineSource(this::getGridNode);
     private int priority;
     @Nullable
     private IAssemblerPattern currentPattern;
@@ -752,7 +752,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     }
 
     private void updatePatterns() {
-        if (!CraftingService.deferPatternRebuild(getMainNode().getGrid(), this, this::rebuildPatterns)) rebuildPatterns();
+        if (!CraftingService.deferPatternRebuild(getMainNode().getGrid(), this, this::rebuildPatterns))
+            rebuildPatterns();
     }
 
     private void rebuildPatterns() {
@@ -1264,9 +1265,6 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         }
     }
 
-    private record PreparedOutputs(GenericStackInv buffer, ArrayDeque<GenericStack> remaining, boolean moved) {
-    }
-
     public IGridNode getGridNode() {
         return this.getMainNode().getNode();
     }
@@ -1289,6 +1287,9 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         }
 
         return false;
+    }
+
+    private record PreparedOutputs(GenericStackInv buffer, ArrayDeque<GenericStack> remaining, boolean moved) {
     }
 
     private final class CraftOutputBuffer extends GenericStackInv {

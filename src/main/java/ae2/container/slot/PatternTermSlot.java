@@ -2,6 +2,7 @@ package ae2.container.slot;
 
 import ae2.client.gui.me.common.ClientReadOnlySlot;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 public class PatternTermSlot extends ClientReadOnlySlot {
     private ItemStack resultItem = ItemStack.EMPTY;
@@ -15,7 +16,7 @@ public class PatternTermSlot extends ClientReadOnlySlot {
     }
 
     @Override
-    public ItemStack getStack() {
+    public @NotNull ItemStack getStack() {
         return this.resultItem;
     }
 

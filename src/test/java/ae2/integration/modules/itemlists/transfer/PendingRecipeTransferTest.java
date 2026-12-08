@@ -1,11 +1,12 @@
 package ae2.integration.modules.itemlists.transfer;
 
 import ae2.api.stacks.AEItemKey;
+
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
-import org.jspecify.annotations.NonNull;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
@@ -101,7 +102,7 @@ class PendingRecipeTransferTest {
         }
 
         @Override
-        public @NonNull UUID getUniqueID() {
+        public @NotNull UUID getUniqueID() {
             return uuid;
         }
     }

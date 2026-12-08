@@ -26,25 +26,6 @@ public class ContainerODFilterBus<T extends IUpgradeableObject & ODFilterHost> e
         registerClientAction(ACTION_SET_BLACK, String.class, this::setBlackExpression);
     }
 
-    @Override
-    protected void setupConfig() {
-        super.setupConfig();
-    }
-
-    @Override
-    public boolean isSlotEnabled(int idx) {
-        return false;
-    }
-
-    @Override
-    public void broadcastChanges() {
-        if (isServerSide()) {
-            this.whiteExpression = getHost().getODFilter(true);
-            this.blackExpression = getHost().getODFilter(false);
-        }
-        super.broadcastChanges();
-    }
-
     private static boolean isODExpressionAllowed(String expression) {
         return expression == null
             || expression.length() <= MAX_OD_EXPRESSION_LENGTH
@@ -74,6 +55,25 @@ public class ContainerODFilterBus<T extends IUpgradeableObject & ODFilterHost> e
     private static boolean isODTagChar(char c) {
         return c == ':' || c == '*' || c == '_' || c == '-' || c == '/' || c == '.'
             || Character.isLetterOrDigit(c);
+    }
+
+    @Override
+    protected void setupConfig() {
+        super.setupConfig();
+    }
+
+    @Override
+    public boolean isSlotEnabled(int idx) {
+        return false;
+    }
+
+    @Override
+    public void broadcastChanges() {
+        if (isServerSide()) {
+            this.whiteExpression = getHost().getODFilter(true);
+            this.blackExpression = getHost().getODFilter(false);
+        }
+        super.broadcastChanges();
     }
 
     public void setWhiteExpression(String expression) {

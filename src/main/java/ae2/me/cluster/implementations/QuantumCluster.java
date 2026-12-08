@@ -243,6 +243,11 @@ public class QuantumCluster implements IAECluster, IActionHost {
         return this.center;
     }
 
+    void setCenter(TileQuantumBridge center) {
+        this.registered = true;
+        this.center = center;
+    }
+
     @Nullable
     public TileQuantumBridge getLinkedCenter() {
         if (this.center == null || this.otherSide == 0) {
@@ -254,11 +259,6 @@ public class QuantumCluster implements IAECluster, IActionHost {
             return otherCluster.center;
         }
         return null;
-    }
-
-    void setCenter(TileQuantumBridge center) {
-        this.registered = true;
-        this.center = center;
     }
 
     boolean isUpdateStatus() {

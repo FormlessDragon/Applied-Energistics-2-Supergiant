@@ -16,6 +16,7 @@ import net.minecraft.util.ResourceLocation;
 
 import org.jetbrains.annotations.NotNull;
 
+
 import java.util.List;
 
 class CrystalFixerRecipeCategory implements IRecipeCategory<CrystalFixerRecipeWrapper> {
@@ -31,22 +32,22 @@ class CrystalFixerRecipeCategory implements IRecipeCategory<CrystalFixerRecipeWr
     }
 
     @Override
-    public String getUid() {
+    public @NotNull String getUid() {
         return UID;
     }
 
     @Override
-    public String getTitle() {
+    public @NotNull String getTitle() {
         return AEBlocks.CRYSTAL_FIXER.stack().getDisplayName();
     }
 
     @Override
-    public String getModName() {
+    public @NotNull String getModName() {
         return AppEng.MOD_NAME;
     }
 
     @Override
-    public IDrawable getBackground() {
+    public @NotNull IDrawable getBackground() {
         return this.background;
     }
 

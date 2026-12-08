@@ -146,7 +146,7 @@ public final class WrenchHook {
             TileEntity tile = world.getTileEntity(pos);
             if (tile instanceof TileCableBus cableBus) {
                 var part = cableBus.selectPartLocal(localHit);
-                if (part.part instanceof BeamFormerEndpoint beamFormer) {
+                if (part.part() instanceof BeamFormerEndpoint beamFormer) {
                     if (!world.isRemote) {
                         toggleBeamPairVisibility(beamFormer);
                     }

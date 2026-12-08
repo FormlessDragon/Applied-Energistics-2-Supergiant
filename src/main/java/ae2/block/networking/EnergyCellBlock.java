@@ -33,6 +33,7 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.NotNull;
 
 public class EnergyCellBlock extends AEBaseTileBlock<TileEnergyCell> {
     public static final int MAX_FULLNESS = 4;
@@ -63,7 +64,7 @@ public class EnergyCellBlock extends AEBaseTileBlock<TileEnergyCell> {
     }
 
     @Override
-    protected BlockStateContainer createBlockState() {
+    protected @NotNull BlockStateContainer createBlockState() {
         return createBlockState(ENERGY_STORAGE);
     }
 
@@ -73,7 +74,7 @@ public class EnergyCellBlock extends AEBaseTileBlock<TileEnergyCell> {
     }
 
     @Override
-    public IBlockState getStateFromMeta(int meta) {
+    public @NotNull IBlockState getStateFromMeta(int meta) {
         int safe = Math.clamp(meta, 0, MAX_FULLNESS);
         return this.getDefaultState().withProperty(ENERGY_STORAGE, safe);
     }

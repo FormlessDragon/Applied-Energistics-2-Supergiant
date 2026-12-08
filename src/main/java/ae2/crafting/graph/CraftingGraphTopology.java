@@ -159,6 +159,21 @@ public final class CraftingGraphTopology {
         return result;
     }
 
+    private static boolean hasSelfLoop(CraftingGraphNode node) {
+        for (var edge : node.getInputs()) {
+            if (edge.producer() == node) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Reference2IntMap<CraftingGraphNode> emptyComponentIds() {
+        var result = new Reference2IntOpenHashMap<CraftingGraphNode>();
+        result.defaultReturnValue(-1);
+        return result;
+    }
+
     /**
      * Returns parent-before-dependency order. Nodes in a recursive component are adjacent, in stable component-local
      * order. Callers that execute producers first can traverse this list in reverse.
@@ -195,21 +210,6 @@ public final class CraftingGraphTopology {
 
     int edgeCount() {
         return edgeCount;
-    }
-
-    private static boolean hasSelfLoop(CraftingGraphNode node) {
-        for (var edge : node.getInputs()) {
-            if (edge.producer() == node) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Reference2IntMap<CraftingGraphNode> emptyComponentIds() {
-        var result = new Reference2IntOpenHashMap<CraftingGraphNode>();
-        result.defaultReturnValue(-1);
-        return result;
     }
 
     public record Component(int id, List<CraftingGraphNode> nodes, boolean cyclic) {

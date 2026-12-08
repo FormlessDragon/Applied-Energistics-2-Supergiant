@@ -85,6 +85,8 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
      * Passive generators available on this energy grid.
      */
     private final ReferenceSet<IPassiveEnergyGenerator> passiveGenerators = new ReferenceOpenHashSet<>();
+    private final ObjectArrayList<EnergyThreshold> thresholdDispatch =
+        new ObjectArrayList<>();
     /**
      * The overlay grid containing all the energy services of grids that may be connected by parts like
      * {@linkplain ae2.parts.networking.QuartzFiberPart quartz fibers}.
@@ -104,8 +106,7 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
     private long ticksSinceHasPowerChange = 900;
     private double lastStoredPower = -1;
     private int creativeEnergyCellCount;
-    private final ObjectArrayList<EnergyThreshold> thresholdDispatch =
-        new ObjectArrayList<>();
+    private boolean localStorageStructureUpdateInProgress;
 
     public EnergyService(IGrid g, IPathingService pgc) {
         this.grid = (Grid) g;
@@ -170,7 +171,6 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
             }
         }
     }
-    private boolean localStorageStructureUpdateInProgress;
 
     @Override
     public double getIdlePowerUsage() {

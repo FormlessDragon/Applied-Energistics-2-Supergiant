@@ -36,6 +36,20 @@ public class FlowLocationsPacket extends ClientboundPacket {
         this.what = what;
     }
 
+    private static byte[] compress(List<FlowSearchDTO> locations) {
+        var tag = new NBTTagCompound();
+        FlowSearchDTO.writeListToNBT(tag, locations);
+
+        try (var bytes = new ByteArrayOutputStream();
+             var output = new DataOutputStream(bytes)) {
+            CompressedStreamTools.write(tag, output);
+            output.flush();
+            return bytes.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to encode item flow locations", e);
+        }
+    }
+
     @Override
     protected void read(ByteBuf buf) {
         var data = new PacketBuffer(buf);
@@ -71,20 +85,6 @@ public class FlowLocationsPacket extends ClientboundPacket {
 
         data.writeInt(compressed.length);
         data.writeBytes(compressed);
-    }
-
-    private static byte[] compress(List<FlowSearchDTO> locations) {
-        var tag = new NBTTagCompound();
-        FlowSearchDTO.writeListToNBT(tag, locations);
-
-        try (var bytes = new ByteArrayOutputStream();
-             var output = new DataOutputStream(bytes)) {
-            CompressedStreamTools.write(tag, output);
-            output.flush();
-            return bytes.toByteArray();
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to encode item flow locations", e);
-        }
     }
 
     @Override

@@ -11,12 +11,12 @@ public class ColorArea extends DrawableArea {
         super(x, y, width, height, parent, job);
     }
 
-    public void setColor(ColorData color) {
-        this.color = color;
-    }
-
     public ColorData getColor() {
         return this.color;
+    }
+
+    public void setColor(ColorData color) {
+        this.color = color;
     }
 
     @Override

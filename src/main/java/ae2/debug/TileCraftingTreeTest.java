@@ -63,55 +63,6 @@ public final class TileCraftingTreeTest extends AENetworkedTile implements ICraf
         this.getMainNode().addService(ICraftingProvider.class, this);
     }
 
-    @Override
-    public ItemStack getItemFromTile() {
-        return AEBlocks.CRAFTING_TREE_TEST.stack();
-    }
-
-    @Override
-    public EnumSet<EnumFacing> getGridConnectableSides(BlockOrientation orientation) {
-        return EnumSet.allOf(EnumFacing.class);
-    }
-
-    @Override
-    public void onReady() {
-        super.onReady();
-        if (this.world == null || this.world.isRemote) {
-            return;
-        }
-
-        if (!this.generated || this.patterns.isEmpty()) {
-            if (!this.seedLoaded) {
-                this.seed = new Random().nextLong();
-                this.seedLoaded = true;
-            }
-            this.generateTree();
-        }
-        ICraftingProvider.requestUpdate(this.getMainNode());
-    }
-
-    @Override
-    public void loadTag(NBTTagCompound data) {
-        super.loadTag(data);
-        if (data.hasKey(SEED_TAG, Constants.NBT.TAG_LONG)) {
-            this.seed = data.getLong(SEED_TAG);
-            this.seedLoaded = true;
-        }
-        this.generated = data.getBoolean(GENERATED_TAG);
-    }
-
-    @Override
-    public void saveAdditional(NBTTagCompound data) {
-        super.saveAdditional(data);
-        data.setLong(SEED_TAG, this.seed);
-        data.setBoolean(GENERATED_TAG, this.generated);
-    }
-
-    @Override
-    public List<? extends IPatternDetails> getAvailablePatterns() {
-        return this.patterns;
-    }
-
     public static boolean isCraftingTreeTestPattern(IPatternDetails patternDetails) {
         if (patternDetails == null || !(patternDetails.getDefinition() instanceof AEItemKey definition)) {
             return false;
@@ -129,17 +80,6 @@ public final class TileCraftingTreeTest extends AENetworkedTile implements ICraf
             && tag.getInteger("node") >= 0
             && tag.getInteger("node") < PATTERN_COUNT
             && tag.getByte("output") == 0;
-    }
-
-    @Override
-    public boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
-        AELog.debug("Crafting tree test rejected pattern push: %s", patternDetails.getDefinition());
-        return false;
-    }
-
-    @Override
-    public boolean isBusy() {
-        return false;
     }
 
     private static ItemStack markerStack(int node, boolean output) {
@@ -191,6 +131,66 @@ public final class TileCraftingTreeTest extends AENetworkedTile implements ICraf
             outputs[node] = outputKey;
         }
 
+    }
+
+    @Override
+    public ItemStack getItemFromTile() {
+        return AEBlocks.CRAFTING_TREE_TEST.stack();
+    }
+
+    @Override
+    public EnumSet<EnumFacing> getGridConnectableSides(BlockOrientation orientation) {
+        return EnumSet.allOf(EnumFacing.class);
+    }
+
+    @Override
+    public void onReady() {
+        super.onReady();
+        if (this.world == null || this.world.isRemote) {
+            return;
+        }
+
+        if (!this.generated || this.patterns.isEmpty()) {
+            if (!this.seedLoaded) {
+                this.seed = new Random().nextLong();
+                this.seedLoaded = true;
+            }
+            this.generateTree();
+        }
+        ICraftingProvider.requestUpdate(this.getMainNode());
+    }
+
+    @Override
+    public void loadTag(NBTTagCompound data) {
+        super.loadTag(data);
+        if (data.hasKey(SEED_TAG, Constants.NBT.TAG_LONG)) {
+            this.seed = data.getLong(SEED_TAG);
+            this.seedLoaded = true;
+        }
+        this.generated = data.getBoolean(GENERATED_TAG);
+    }
+
+    @Override
+    public void saveAdditional(NBTTagCompound data) {
+        super.saveAdditional(data);
+        data.setLong(SEED_TAG, this.seed);
+        data.setBoolean(GENERATED_TAG, this.generated);
+    }
+
+    @Override
+    public List<? extends IPatternDetails> getAvailablePatterns() {
+        return this.patterns;
+    }
+
+    @Override
+    public boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
+        AELog.debug("Crafting tree test rejected pattern push: %s", patternDetails.getDefinition());
+        return false;
+    }
+
+    @Override
+    public boolean isBusy() {
+        return false;
     }
 
     private void generateTree() {

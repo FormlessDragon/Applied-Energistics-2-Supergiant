@@ -35,6 +35,7 @@ import net.minecraftforge.client.IRenderHandler;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
 
@@ -59,12 +60,12 @@ public class WorldProviderSpatial extends WorldProvider {
     }
 
     @Override
-    public IChunkGenerator createChunkGenerator() {
+    public @NotNull IChunkGenerator createChunkGenerator() {
         return new SpatialStorageChunkGenerator(this.world);
     }
 
     @Override
-    public DimensionType getDimensionType() {
+    public @NotNull DimensionType getDimensionType() {
         return SpatialStorageDimensionIds.getDimensionType();
     }
 
@@ -95,7 +96,7 @@ public class WorldProviderSpatial extends WorldProvider {
     }
 
     @Override
-    public Vec3d getFogColor(float p1, float p2) {
+    public @NotNull Vec3d getFogColor(float p1, float p2) {
         return new Vec3d(0, 0, 0);
     }
 
@@ -111,7 +112,7 @@ public class WorldProviderSpatial extends WorldProvider {
     }
 
     @Override
-    public Vec3d getSkyColor(Entity cameraEntity, float partialTicks) {
+    public @NotNull Vec3d getSkyColor(@NotNull Entity cameraEntity, float partialTicks) {
         return new Vec3d(0, 0, 0);
     }
 
@@ -121,7 +122,7 @@ public class WorldProviderSpatial extends WorldProvider {
     }
 
     @Override
-    public boolean canSnowAt(BlockPos pos, boolean checkLight) {
+    public boolean canSnowAt(@NotNull BlockPos pos, boolean checkLight) {
         return false;
     }
 
@@ -131,17 +132,17 @@ public class WorldProviderSpatial extends WorldProvider {
     }
 
     @Override
-    public boolean isBlockHighHumidity(BlockPos pos) {
+    public boolean isBlockHighHumidity(@NotNull BlockPos pos) {
         return false;
     }
 
     @Override
-    public boolean canDoLightning(Chunk chunk) {
+    public boolean canDoLightning(@NotNull Chunk chunk) {
         return false;
     }
 
     @Override
-    public Biome getBiomeForCoords(BlockPos pos) {
+    public @NotNull Biome getBiomeForCoords(@NotNull BlockPos pos) {
         return this.biome;
     }
 

@@ -1,7 +1,5 @@
 package ae2.crafting;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.ICraftingProvider;
@@ -9,6 +7,8 @@ import ae2.api.networking.crafting.ICraftingService;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
+import ae2.util.CollectionLoops;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -16,8 +16,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.List;
 import java.util.Set;
 
-import static ae2.crafting.CraftingTestNetwork.*;
-import static org.junit.jupiter.api.Assertions.*;
+import static ae2.crafting.CraftingTestNetwork.crafts;
+import static ae2.crafting.CraftingTestNetwork.key;
+import static ae2.crafting.CraftingTestNetwork.of;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingPlanningAdditionalCoverageTest extends CraftingPlanningTestSupport {
     @ParameterizedTest
@@ -44,7 +49,7 @@ class CraftingPlanningAdditionalCoverageTest extends CraftingPlanningTestSupport
             new CraftingAdversarialFixtures.Step(f.patterns.get("c_from_x"), 1),
             new CraftingAdversarialFixtures.Step(f.patterns.get("root"), 1))).verifyWitness();
         var plans = List.of(f.net.plan(f.key("result"), 1), f.net.plan(f.key("result"), 1));
-        assertAll(CollectionLoops.map(plans, plan -> (org.junit.jupiter.api.function.Executable) () -> complete(f.net, plan, f.key("result"), 1)));
+        assertAll(CollectionLoops.map(plans, plan -> (Executable) () -> complete(f.net, plan, f.key("result"), 1)));
     }
 
     @ParameterizedTest
@@ -108,10 +113,21 @@ class CraftingPlanningAdditionalCoverageTest extends CraftingPlanningTestSupport
         net.store("x", 1);
         var service = net.grid().getService(ICraftingService.class);
         var provider = new ICraftingProvider() {
-            public List<IPatternDetails> getAvailablePatterns() { return List.of(); }
-            public Set<AEKey> getEmitableItems() { return Set.of(key("x")); }
-            public boolean isBusy() { return false; }
-            public boolean pushPattern(IPatternDetails p, KeyCounter[] in, int n) { return false; }
+            public List<IPatternDetails> getAvailablePatterns() {
+                return List.of();
+            }
+
+            public Set<AEKey> getEmitableItems() {
+                return Set.of(key("x"));
+            }
+
+            public boolean isBusy() {
+                return false;
+            }
+
+            public boolean pushPattern(IPatternDetails p, KeyCounter[] in, int n) {
+                return false;
+            }
         };
         service.addGlobalCraftingProvider(provider);
         var plan = net.plan("result", 3);

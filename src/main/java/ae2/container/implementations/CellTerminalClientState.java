@@ -1,7 +1,5 @@
 package ae2.container.implementations;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.cellterminal.CellTerminalBusPartitionMode;
 import ae2.api.cellterminal.CellTerminalBusTarget;
 import ae2.api.cellterminal.CellTerminalBusTextPartitionSnapshot;
@@ -30,6 +28,7 @@ import ae2.cellterminal.server.CellTerminalSubnetLedger;
 import ae2.cellterminal.server.CellTerminalSubnetNameData;
 import ae2.core.AELog;
 import ae2.me.cells.BasicCellInventory;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.item.ItemStack;
@@ -759,7 +758,7 @@ public record CellTerminalClientState(String contextId,
                 target.getCellSlotCount(),
                 target.getMountedCellCount(),
                 CollectionLoops.mapImmutable(target.getCellSlots(), slot -> CellSlotEntry.fromTarget(slot, tab, selectedTargetId, selectedTargetLocator,
-                          selectedSlotIndex, target.stableTargetId(), target.locator())),
+                    selectedSlotIndex, target.stableTargetId(), target.locator())),
                 content == null ? List.of() : displayContentEntries(content.entries()),
                 content == null ? UNLOADED_COUNT : content.entries().size(),
                 content != null && content.entries().size() > MAX_DISPLAY_CONTENT_ENTRIES,

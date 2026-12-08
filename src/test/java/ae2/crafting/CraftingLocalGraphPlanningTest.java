@@ -5,10 +5,12 @@ import ae2.util.CollectionLoops;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.util.ArrayList;
+
 import static ae2.crafting.CraftingTestNetwork.of;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class CraftingLocalGraphPlanningTest extends CraftingPlanningTestSupport {
     @Test
@@ -29,7 +31,7 @@ class CraftingLocalGraphPlanningTest extends CraftingPlanningTestSupport {
     @Timeout(20)
     void independentReturningComponentsKeepTheirSeedsAndBatchTheirConsumers() {
         var net = new CraftingTestNetwork();
-        var finish = new java.util.ArrayList<Object>();
+        var finish = new ArrayList<Object>();
         for (int component = 0; component < 16; component++) {
             String a = "a-" + component, b = "b-" + component, part = "part-" + component;
             net.pattern("exchange-" + component, of(a, 4), of(b, 1, "slag", 1));

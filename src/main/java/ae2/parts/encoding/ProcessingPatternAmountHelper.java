@@ -34,10 +34,7 @@ public final class ProcessingPatternAmountHelper {
         if (operation.divisor > 1 && amount % operation.divisor != 0) {
             return false;
         }
-        if (operation.multiplier > 1 && amount > Long.MAX_VALUE / operation.multiplier) {
-            return false;
-        }
-        return true;
+        return operation.multiplier <= 1 || amount <= Long.MAX_VALUE / operation.multiplier;
     }
 
     static long applyAmount(long amount, Operation operation) {

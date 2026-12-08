@@ -18,8 +18,6 @@
 
 package ae2.helpers.patternprovider;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.AECapabilities;
 import ae2.api.config.Actionable;
 import ae2.api.config.BlockingMode;
@@ -79,10 +77,12 @@ import ae2.helpers.patternprovider.PatternProviderMergeHelper.TargetMatch;
 import ae2.me.helpers.MachineSource;
 import ae2.me.service.CraftingService;
 import ae2.parts.p2p.PatternProviderP2PTunnelPart;
+import ae2.util.CollectionLoops;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.InternalInventoryHost;
 import ae2.util.inv.PlayerInternalInventory;
 import ae2.util.inv.filter.IAEItemFilter;
+
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -111,8 +111,8 @@ import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.util.Constants;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jspecify.annotations.NonNull;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -143,7 +143,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     private final IConfigManager configManager;
     private final AppEngInternalInventory patternInventory;
     private final InternalInventory terminalPatternInventory = new ActivePatternInventory();
-    private long terminalContentsVersion;
     private final IUpgradeInventory upgrades;
     private final List<GridLogicExtension> extensions;
     private final ObjectList<IPatternDetails> patterns = new ObjectArrayList<>();
@@ -152,7 +151,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     private final ObjectList<PendingSend> pendingSendList = new ObjectArrayList<>();
     private final PatternProviderReturnInventory returnInv;
     private final PatternProviderTargetCache[] targetCaches = new PatternProviderTargetCache[6];
-
+    private long terminalContentsVersion;
     private int priority;
     private YesNo redstoneState = YesNo.UNDECIDED;
     private UnlockCraftingEvent unlockEvent;
@@ -232,6 +231,51 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         return result;
     }
 
+    @Nullable
+    private static EnumFacing readDirection(byte ordinal) {
+        return ordinal >= 0 && ordinal < EnumFacing.VALUES.length ? EnumFacing.VALUES[ordinal] : null;
+    }
+
+    private static @Nullable IPatternProviderBatchTarget getBatchTarget(World level, BlockPos pos, EnumFacing side,
+                                                                        @Nullable IPatternProviderBatchTarget fallback) {
+        TileEntity blockEntity = level.getTileEntity(pos);
+        if (blockEntity instanceof IPatternProviderBatchTarget direct) {
+            return direct;
+        }
+        if (blockEntity != null && blockEntity.hasCapability(AECapabilities.PATTERN_PROVIDER_BATCH_TARGET, side)) {
+            IPatternProviderBatchTarget batchTarget = blockEntity.getCapability(
+                AECapabilities.PATTERN_PROVIDER_BATCH_TARGET, side);
+            if (batchTarget != null) {
+                return batchTarget;
+            }
+        }
+        return fallback;
+    }
+
+    private static void returnToPlayer(EntityPlayer player, ItemStack stack) {
+        if (stack.isEmpty()) {
+            return;
+        }
+        ItemStack remainder = stack.copy();
+        if (!player.inventory.addItemStackToInventory(remainder) && !remainder.isEmpty()) {
+            AELog.warn("Failed to return %s after %s; dropping it at the player", remainder, "memory card pattern restore");
+            player.dropItem(remainder, false);
+        }
+    }
+
+    @Nullable
+    private static PatternContainerGroup getAdjacentTerminalGroup(World level, BlockPos pos, EnumFacing side) {
+        TileEntity adjacent = level.getTileEntity(pos);
+        if (adjacent instanceof IPartHost partHost) {
+            IPart part = partHost.getPart(side);
+            if (part instanceof PatternProviderP2PTunnelPart tunnel && !tunnel.isOutput()) {
+                return tunnel.getCraftingMachineInfo();
+            }
+        }
+
+        return PatternContainerGroup.fromMachine(level, pos, side);
+    }
+
     public int getPriority() {
         return this.priority;
     }
@@ -300,11 +344,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         tag.removeTag(NBT_SEND_DIRECTION);
 
         tag.setTag(NBT_RETURN_INV, this.returnInv.writeToTag());
-    }
-
-    @Nullable
-    private static EnumFacing readDirection(byte ordinal) {
-        return ordinal >= 0 && ordinal < EnumFacing.VALUES.length ? EnumFacing.VALUES[ordinal] : null;
     }
 
     public void readFromNBT(NBTTagCompound tag) {
@@ -560,7 +599,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         return getInsertionMode() != PatternProviderInsertionMode.EMPTY_ONLY;
     }
 
-    private @NonNull PushTargetSet collectPushTargets() {
+    private @NotNull PushTargetSet collectPushTargets() {
         ObjectList<MachinePushTarget> machineTargets = new ObjectArrayList<>();
         ObjectList<ExternalTarget> externalTargets = new ObjectArrayList<>();
         TileEntity blockEntity = this.host.getTileEntity();
@@ -592,22 +631,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
         rearrangeRoundRobin(externalTargets);
         return new PushTargetSet(machineTargets, externalTargets);
-    }
-
-    private static @Nullable IPatternProviderBatchTarget getBatchTarget(World level, BlockPos pos, EnumFacing side,
-                                                                        @Nullable IPatternProviderBatchTarget fallback) {
-        TileEntity blockEntity = level.getTileEntity(pos);
-        if (blockEntity instanceof IPatternProviderBatchTarget direct) {
-            return direct;
-        }
-        if (blockEntity != null && blockEntity.hasCapability(AECapabilities.PATTERN_PROVIDER_BATCH_TARGET, side)) {
-            IPatternProviderBatchTarget batchTarget = blockEntity.getCapability(
-                AECapabilities.PATTERN_PROVIDER_BATCH_TARGET, side);
-            if (batchTarget != null) {
-                return batchTarget;
-            }
-        }
-        return fallback;
     }
 
     private boolean pushPatternSingleSide(IPatternDetails patternDetails, KeyCounter[] inputHolder,
@@ -1185,17 +1208,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         this.patternInventory.writeToNBT(output, MEMORY_CARD_PATTERNS);
     }
 
-    private static void returnToPlayer(EntityPlayer player, ItemStack stack) {
-        if (stack.isEmpty()) {
-            return;
-        }
-        ItemStack remainder = stack.copy();
-        if (!player.inventory.addItemStackToInventory(remainder) && !remainder.isEmpty()) {
-            AELog.warn("Failed to return %s after %s; dropping it at the player", remainder, "memory card pattern restore");
-            player.dropItem(remainder, false);
-        }
-    }
-
     public void importSettings(NBTTagCompound input, @Nullable EntityPlayer player) {
         if (input.hasKey(MEMORY_CARD_SETTINGS, Constants.NBT.TAG_COMPOUND)) {
             var settings = readSettings(input.getCompoundTag(MEMORY_CARD_SETTINGS));
@@ -1334,19 +1346,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
         AEItemKey hostIcon = this.host.getTerminalIcon();
         return new PatternContainerGroup(hostIcon, hostIcon.getDisplayName(), tooltip);
-    }
-
-    @Nullable
-    private static PatternContainerGroup getAdjacentTerminalGroup(World level, BlockPos pos, EnumFacing side) {
-        TileEntity adjacent = level.getTileEntity(pos);
-        if (adjacent instanceof IPartHost partHost) {
-            IPart part = partHost.getPart(side);
-            if (part instanceof PatternProviderP2PTunnelPart tunnel && !tunnel.isOutput()) {
-                return tunnel.getCraftingMachineInfo();
-            }
-        }
-
-        return PatternContainerGroup.fromMachine(level, pos, side);
     }
 
     public long getSortValue() {

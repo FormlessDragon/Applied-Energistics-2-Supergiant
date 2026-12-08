@@ -18,8 +18,6 @@
 
 package ae2.container.me.common;
 
-import ae2.util.CollectionLoops;
-
 import ae2.api.config.Actionable;
 import ae2.api.config.Setting;
 import ae2.api.config.Settings;
@@ -78,6 +76,7 @@ import ae2.items.misc.GenericResourcePackageItem;
 import ae2.items.misc.PackageInsertResult;
 import ae2.me.helpers.ActionHostEnergySource;
 import ae2.me.service.IngredientFlowService;
+import ae2.util.CollectionLoops;
 import com.google.common.base.Preconditions;
 import com.google.common.primitives.Ints;
 import it.unimi.dsi.fastutil.longs.LongLongPair;
@@ -153,6 +152,8 @@ public class ContainerMEStorage extends AEBaseContainer
     public int activeCraftingJobs = -1;
     @GuiSync(SEARCH_KEY_TYPES_ID)
     public SyncedKeyTypes searchKeyTypes = new SyncedKeyTypes();
+    @GuiSync(102)
+    public boolean flowTrackingActive = false;
     private long recursiveIngredientReserveAmount = 1;
     private long lastSentRecursiveIngredientReserveAmount = Long.MIN_VALUE;
     private ILinkStatus linkStatus = ILinkStatus.ofDisconnected(null);
@@ -165,7 +166,6 @@ public class ContainerMEStorage extends AEBaseContainer
      */
     @Nullable
     private IClientRepo clientRepo;
-
     /**
      * The last set of craftables sent to the client.
      */
@@ -183,8 +183,6 @@ public class ContainerMEStorage extends AEBaseContainer
     @Nullable
     private ICraftingService previousCraftingService;
     private long previousCraftablesVersion = Long.MIN_VALUE;
-    @GuiSync(102)
-    public boolean flowTrackingActive = false;
     private int flowRateSyncCounter = 0;
     private boolean lastFlowRatesEmpty = true;
     @Nullable
@@ -259,6 +257,10 @@ public class ContainerMEStorage extends AEBaseContainer
                 consumer.accept(element);
             }
         }
+    }
+
+    static boolean canSyncSetting(IConfigManager serverConfig, IConfigManager clientConfig, Setting<?> setting) {
+        return serverConfig.hasSetting(setting) && clientConfig.hasSetting(setting);
     }
 
     private void setupWirelessSingularity(ITerminalHost host) {
@@ -527,10 +529,6 @@ public class ContainerMEStorage extends AEBaseContainer
         if (this.getGui() != null) {
             this.getGui().run();
         }
-    }
-
-    static boolean canSyncSetting(IConfigManager serverConfig, IConfigManager clientConfig, Setting<?> setting) {
-        return serverConfig.hasSetting(setting) && clientConfig.hasSetting(setting);
     }
 
     @Override

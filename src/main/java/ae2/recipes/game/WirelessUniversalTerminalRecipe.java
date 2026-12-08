@@ -11,6 +11,7 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.world.World;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.registries.IForgeRegistryEntry;
+import org.jetbrains.annotations.NotNull;
 
 
 public final class WirelessUniversalTerminalRecipe extends IForgeRegistryEntry.Impl<IRecipe> implements IRecipe {
@@ -22,12 +23,12 @@ public final class WirelessUniversalTerminalRecipe extends IForgeRegistryEntry.I
     }
 
     @Override
-    public boolean matches(InventoryCrafting inv, World worldIn) {
+    public boolean matches(@NotNull InventoryCrafting inv, @NotNull World worldIn) {
         return !getCraftingResult(inv).isEmpty();
     }
 
     @Override
-    public ItemStack getCraftingResult(InventoryCrafting inv) {
+    public @NotNull ItemStack getCraftingResult(InventoryCrafting inv) {
         ItemStack universal = ItemStack.EMPTY;
         boolean hasTerminal = false;
         var terminals = new ObjectOpenHashSet<WirelessTerminalItem>();
@@ -83,12 +84,12 @@ public final class WirelessUniversalTerminalRecipe extends IForgeRegistryEntry.I
     }
 
     @Override
-    public ItemStack getRecipeOutput() {
+    public @NotNull ItemStack getRecipeOutput() {
         return new ItemStack(this.universalTerminal);
     }
 
     @Override
-    public NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
+    public @NotNull NonNullList<ItemStack> getRemainingItems(@NotNull InventoryCrafting inv) {
         return ForgeHooks.defaultRecipeGetRemainingItems(inv);
     }
 }

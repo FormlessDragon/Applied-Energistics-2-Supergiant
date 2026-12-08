@@ -18,6 +18,7 @@ import net.minecraft.item.crafting.Ingredient;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraftforge.fluids.Fluid;
 import net.minecraftforge.fluids.FluidStack;
+import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.Arrays;
@@ -70,7 +71,7 @@ class TransformRecipeWrapper implements IRecipeWrapper {
     }
 
     @Override
-    public List<String> getTooltipStrings(int mouseX, int mouseY) {
+    public @NotNull List<String> getTooltipStrings(int mouseX, int mouseY) {
         Fluid fluid = this.recipe.getCircumstance().getFluidForRendering();
         if (fluid == null || !isHoveringFluid(mouseX, mouseY)) {
             return Collections.emptyList();

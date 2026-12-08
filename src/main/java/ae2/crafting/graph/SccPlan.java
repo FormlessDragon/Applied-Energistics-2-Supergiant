@@ -1,8 +1,8 @@
 package ae2.crafting.graph;
 
 import ae2.api.stacks.AEKey;
-import ae2.api.stacks.KeyCounter;
 import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2LongMap;
@@ -19,14 +19,6 @@ import java.util.List;
  * Immutable SCC planning result. A local plan is intentionally component scoped.
  */
 public final class SccPlan {
-    public record SeedLedger(long required, long allocated, long missing, long reserve) {
-        public SeedLedger {
-            if (required < 0 || allocated < 0 || missing < 0 || reserve < 0) {
-                throw new IllegalArgumentException("SCC seed ledger values must be non-negative");
-            }
-        }
-    }
-
     private final int componentId;
     private final boolean local;
     private final boolean ring;
@@ -36,7 +28,6 @@ public final class SccPlan {
     private final Reference2LongMap<CraftingGraphNode> plannedOutput;
     private final Reference2ObjectMap<CraftingGraphEdge, SeedLedger> seeds;
     private final KeyCounter boundaryDemands;
-
     private SccPlan(int componentId, boolean local, List<CraftingGraphNode> nodes,
                     Reference2LongMap<CraftingGraphNode> craftTimes,
                     Reference2LongMap<CraftingGraphNode> plannedOutput,
@@ -166,6 +157,14 @@ public final class SccPlan {
                 edge.markCycleCut(seed.required());
                 edge.recordSeedResult(seed.allocated(), seed.missing());
                 edge.setReserveDemand(seed.reserve());
+            }
+        }
+    }
+
+    public record SeedLedger(long required, long allocated, long missing, long reserve) {
+        public SeedLedger {
+            if (required < 0 || allocated < 0 || missing < 0 || reserve < 0) {
+                throw new IllegalArgumentException("SCC seed ledger values must be non-negative");
             }
         }
     }

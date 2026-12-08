@@ -1,12 +1,11 @@
 package ae2.crafting;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-
 import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.init.Items;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,10 +17,22 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
-import static ae2.crafting.CraftingRemainderFixtures.*;
-import static org.junit.jupiter.api.Assertions.*;
+import static ae2.crafting.CraftingRemainderFixtures.Fixture;
+import static ae2.crafting.CraftingRemainderFixtures.Slot;
+import static ae2.crafting.CraftingRemainderFixtures.at;
+import static ae2.crafting.CraftingRemainderFixtures.charge;
+import static ae2.crafting.CraftingRemainderFixtures.damage;
+import static ae2.crafting.CraftingRemainderFixtures.exact;
+import static ae2.crafting.CraftingRemainderFixtures.item;
+import static ae2.crafting.CraftingRemainderFixtures.remaining;
+import static ae2.crafting.CraftingRemainderFixtures.tool;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Finite-state completeness checks against full-grid BFS, including both reachable and unreachable inventories. */
+/**
+ * Finite-state completeness checks against full-grid BFS, including both reachable and unreachable inventories.
+ */
 class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
     private static List<Arguments> toolTransitions() {
         var cases = new ArrayList<Arguments>();
@@ -33,6 +44,56 @@ class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
             }
         }
         return cases;
+    }
+
+    private static int minimumExtraEncodedTools(Fixture f, AEItemKey target, int requested, int limit) {
+        for (int extra = 0; extra <= limit; extra++) {
+            var supplied = new KeyCounter();
+            supplied.addAll(f.net.stock);
+            supplied.add(damage(0), extra);
+            if (f.reachableExhaustively(supplied, target, requested)) return extra;
+        }
+        throw new AssertionError("fresh tools for every occupied slot must make this finite fixture feasible");
+    }
+
+    private static List<Arguments> siblingOrders() {
+        var cases = new ObjectArrayList<Arguments>(12);
+        for (var order : new String[]{"012", "021", "102", "120", "201", "210"}) {
+            cases.add(Arguments.of(order, false));
+            cases.add(Arguments.of(order, true));
+        }
+        return cases;
+    }
+
+    private static void agreesWithOracle(Fixture f, ICraftingPlan plan, AEItemKey target, int requested,
+                                         boolean reachable) {
+        assertAll(
+            () -> assertEquals(target, plan.finalOutput().what()),
+            () -> assertEquals(requested, plan.finalOutput().amount()),
+            () -> assertEquals(reachable, !plan.simulation() && amounts(plan.missingItems()).isEmpty(),
+                "submit feasibility disagrees with exhaustive complete-grid execution; missing="
+                    + amounts(plan.missingItems())),
+            () -> withinStock(f.net, plan),
+            () -> materials(plan.emittedItems()),
+            () -> f.assertExecutable(plan),
+            () -> f.assertTree(plan),
+            () -> physicalRawStockLeavesMatchThePlan(plan));
+    }
+
+    private static void physicalRawStockLeavesMatchThePlan(ICraftingPlan plan) throws Exception {
+        var primaryOutputs = new HashSet<AEKey>();
+        plan.patternTimes().keySet().forEach(pattern -> pattern.getOutputs()
+                                                               .forEach(output -> primaryOutputs.add(output.what())));
+        var expected = amounts(plan.usedItems());
+        expected.keySet().removeAll(primaryOutputs);
+        var raw = new KeyCounter();
+        CraftingTreeAudit.walk(CraftingTreeCyclesTest.tree(plan), node -> {
+            if (node.inputs().isEmpty() && node.feedback() < 0 && !primaryOutputs.contains(node.output().what())) {
+                raw.add(node.output().what(), node.output().amount() - node.missing());
+            }
+        }, process -> {
+        });
+        assertEquals(expected, amounts(raw), "physical raw stock leaves must match planned withdrawals");
     }
 
     @ParameterizedTest(name = "two-state returns 0->{0}, 1->{1}, slots={2}, memo={3}")
@@ -90,16 +151,6 @@ class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
         audit.finish();
     }
 
-    private static int minimumExtraEncodedTools(Fixture f, AEItemKey target, int requested, int limit) {
-        for (int extra = 0; extra <= limit; extra++) {
-            var supplied = new KeyCounter();
-            supplied.addAll(f.net.stock);
-            supplied.add(damage(0), extra);
-            if (f.reachableExhaustively(supplied, target, requested)) return extra;
-        }
-        throw new AssertionError("fresh tools for every occupied slot must make this finite fixture feasible");
-    }
-
     @ParameterizedTest(name = "staggered two-use tools, initially stored={0}")
     @CsvSource({"0", "3"})
     void threeTwoUseToolsAreEnoughForThreeCraftsWithTwoSimultaneousSlots(int stored) {
@@ -151,7 +202,7 @@ class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
     @CsvSource({"false,false,0", "false,true,0", "true,false,0", "true,true,0",
         "false,false,10000", "false,true,10000", "true,false,10000", "true,true,10000"})
     void locallyFeasibleProducersMustNotConsumeAnotherBranchesOnlyTool(boolean safeFirst, boolean reversed,
-                                                                    int cache) throws Exception {
+                                                                       int cache) throws Exception {
         memo(cache);
         var f = new Fixture();
         var apple = item(Items.APPLE);
@@ -175,15 +226,6 @@ class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
         f.stock(damage(0), 1);
         assertTrue(f.reachableExhaustively(f.net.stock, gold, 1));
         agreesWithOracle(f, f.net.plan(gold, 1), gold, 1, true);
-    }
-
-    private static List<Arguments> siblingOrders() {
-        var cases = new ObjectArrayList<Arguments>(12);
-        for (var order : new String[]{"012", "021", "102", "120", "201", "210"}) {
-            cases.add(Arguments.of(order, false));
-            cases.add(Arguments.of(order, true));
-        }
-        return cases;
     }
 
     @ParameterizedTest(name = "shared-return order={0}, seeded={1}")
@@ -215,36 +257,6 @@ class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
         agreesWithOracle(f, f.net.plan(gold, 2), gold, 2, true);
     }
 
-    private static void agreesWithOracle(Fixture f, ICraftingPlan plan, AEItemKey target, int requested,
-                                         boolean reachable) {
-        assertAll(
-            () -> assertEquals(target, plan.finalOutput().what()),
-            () -> assertEquals(requested, plan.finalOutput().amount()),
-            () -> assertEquals(reachable, !plan.simulation() && amounts(plan.missingItems()).isEmpty(),
-                "submit feasibility disagrees with exhaustive complete-grid execution; missing="
-                    + amounts(plan.missingItems())),
-            () -> withinStock(f.net, plan),
-            () -> materials(plan.emittedItems()),
-            () -> f.assertExecutable(plan),
-            () -> f.assertTree(plan),
-            () -> physicalRawStockLeavesMatchThePlan(plan));
-    }
-
-    private static void physicalRawStockLeavesMatchThePlan(ICraftingPlan plan) throws Exception {
-        var primaryOutputs = new HashSet<AEKey>();
-        plan.patternTimes().keySet().forEach(pattern -> pattern.getOutputs()
-            .forEach(output -> primaryOutputs.add(output.what())));
-        var expected = amounts(plan.usedItems());
-        expected.keySet().removeAll(primaryOutputs);
-        var raw = new KeyCounter();
-        CraftingTreeAudit.walk(CraftingTreeCyclesTest.tree(plan), node -> {
-            if (node.inputs().isEmpty() && node.feedback() < 0 && !primaryOutputs.contains(node.output().what())) {
-                raw.add(node.output().what(), node.output().amount() - node.missing());
-            }
-        }, process -> {});
-        assertEquals(expected, amounts(raw), "physical raw stock leaves must match planned withdrawals");
-    }
-
     private static final class Audit {
         private final String family;
         private final List<String> examples = new ArrayList<>();
@@ -253,7 +265,9 @@ class CraftingRemainderCompletenessTest extends CraftingRecipeTestSupport {
         private int reportFailures;
         private int craftLessFailures;
 
-        Audit(String family) { this.family = family; }
+        Audit(String family) {
+            this.family = family;
+        }
 
         void check(String context, Executable test) {
             checked++;

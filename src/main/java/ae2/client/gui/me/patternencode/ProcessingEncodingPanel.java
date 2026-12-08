@@ -49,13 +49,13 @@ public class ProcessingEncodingPanel extends EncodingModePanel {
             ButtonToolTips.CycleProcessingOutput.text(),
             () -> GuiScreen.isShiftKeyDown()
                 ? List.of(
-                    ButtonToolTips.ClearProcessingSecondaryOutputs.text(),
-                    ButtonToolTips.ClearProcessingSecondaryOutputsDescription.text(),
-                    ButtonToolTips.ClearProcessingSecondaryOutputsReleaseShiftHint.text())
+                ButtonToolTips.ClearProcessingSecondaryOutputs.text(),
+                ButtonToolTips.ClearProcessingSecondaryOutputsDescription.text(),
+                ButtonToolTips.ClearProcessingSecondaryOutputsReleaseShiftHint.text())
                 : List.of(
-                    ButtonToolTips.CycleProcessingOutput.text(),
-                    ButtonToolTips.CycleProcessingOutputDescription.text(),
-                    ButtonToolTips.CycleProcessingOutputShiftHint.text()),
+                ButtonToolTips.CycleProcessingOutput.text(),
+                ButtonToolTips.CycleProcessingOutputDescription.text(),
+                ButtonToolTips.CycleProcessingOutputShiftHint.text()),
             () -> {
                 if (GuiScreen.isShiftKeyDown()) {
                     this.container.clearProcessingSecondaryOutputs();
@@ -91,6 +91,36 @@ public class ProcessingEncodingPanel extends EncodingModePanel {
         for (int index = 0; index < this.amountButtons.length; index++) {
             widgets.add("processingAmountButton" + index, this.amountButtons[index]);
         }
+    }
+
+    public static SmallTextTooltipButton[] createAmountButtons(Consumer<ProcessingPatternAmountHelper.Operation> action) {
+        return new SmallTextTooltipButton[]{
+            amountButton(action, "/2", ProcessingPatternAmountHelper.Operation.DIVIDE_2, GuiText.ProcessingPatternDivideDescription),
+            amountButton(action, "x2", ProcessingPatternAmountHelper.Operation.MULTIPLY_2,
+                GuiText.ProcessingPatternMultiplyDescription),
+            amountButton(action, "/3", ProcessingPatternAmountHelper.Operation.DIVIDE_3, GuiText.ProcessingPatternDivideDescription),
+            amountButton(action, "x3", ProcessingPatternAmountHelper.Operation.MULTIPLY_3,
+                GuiText.ProcessingPatternMultiplyDescription),
+            amountButton(action, "/5", ProcessingPatternAmountHelper.Operation.DIVIDE_5, GuiText.ProcessingPatternDivideDescription),
+            amountButton(action, "x5", ProcessingPatternAmountHelper.Operation.MULTIPLY_5,
+                GuiText.ProcessingPatternMultiplyDescription)
+        };
+    }
+
+    private static SmallTextTooltipButton amountButton(Consumer<ProcessingPatternAmountHelper.Operation> action, String label, ProcessingPatternAmountHelper.Operation operation,
+                                                       GuiText tooltip) {
+        return new SmallTextTooltipButton(8, 8, label,
+            () -> List.of(tooltip.text(amountForOperation(operation))),
+            () -> action.accept(operation),
+            SmallTextTooltipButton.BackgroundStyle.TOOLBAR);
+    }
+
+    private static int amountForOperation(ProcessingPatternAmountHelper.Operation operation) {
+        return switch (operation) {
+            case MULTIPLY_2, DIVIDE_2 -> 2;
+            case MULTIPLY_3, DIVIDE_3 -> 3;
+            case MULTIPLY_5, DIVIDE_5 -> 5;
+        };
     }
 
     @Override
@@ -191,35 +221,5 @@ public class ProcessingEncodingPanel extends EncodingModePanel {
         this.screen.setSlotsHidden(SlotSemantics.PROCESSING_INPUTS, !visible);
         this.screen.setSlotsHidden(SlotSemantics.PROCESSING_OUTPUTS, !visible);
         updateTooltipVisibility();
-    }
-
-    public static SmallTextTooltipButton[] createAmountButtons(Consumer<ProcessingPatternAmountHelper.Operation> action) {
-        return new SmallTextTooltipButton[]{
-            amountButton(action, "/2", ProcessingPatternAmountHelper.Operation.DIVIDE_2, GuiText.ProcessingPatternDivideDescription),
-            amountButton(action, "x2", ProcessingPatternAmountHelper.Operation.MULTIPLY_2,
-                GuiText.ProcessingPatternMultiplyDescription),
-            amountButton(action, "/3", ProcessingPatternAmountHelper.Operation.DIVIDE_3, GuiText.ProcessingPatternDivideDescription),
-            amountButton(action, "x3", ProcessingPatternAmountHelper.Operation.MULTIPLY_3,
-                GuiText.ProcessingPatternMultiplyDescription),
-            amountButton(action, "/5", ProcessingPatternAmountHelper.Operation.DIVIDE_5, GuiText.ProcessingPatternDivideDescription),
-            amountButton(action, "x5", ProcessingPatternAmountHelper.Operation.MULTIPLY_5,
-                GuiText.ProcessingPatternMultiplyDescription)
-        };
-    }
-
-    private static SmallTextTooltipButton amountButton(Consumer<ProcessingPatternAmountHelper.Operation> action, String label, ProcessingPatternAmountHelper.Operation operation,
-                                                GuiText tooltip) {
-        return new SmallTextTooltipButton(8, 8, label,
-            () -> List.of(tooltip.text(amountForOperation(operation))),
-            () -> action.accept(operation),
-            SmallTextTooltipButton.BackgroundStyle.TOOLBAR);
-    }
-
-    private static int amountForOperation(ProcessingPatternAmountHelper.Operation operation) {
-        return switch (operation) {
-            case MULTIPLY_2, DIVIDE_2 -> 2;
-            case MULTIPLY_3, DIVIDE_3 -> 3;
-            case MULTIPLY_5, DIVIDE_5 -> 5;
-        };
     }
 }

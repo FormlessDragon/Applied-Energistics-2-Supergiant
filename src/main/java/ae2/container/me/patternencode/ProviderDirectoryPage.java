@@ -63,7 +63,7 @@ public record ProviderDirectoryPage(int windowId, long nonce, long directoryRevi
     /**
      * Immutable display and action identity for one provider directory row.
      *
-     * @param providerEntryId                current server-side provider directory identifier
+     * @param providerEntryId           current server-side provider directory identifier
      * @param icon                      optional provider icon
      * @param providerName              bounded provider name used for display and search
      * @param emptySlots                number of currently empty pattern slots

@@ -1,8 +1,8 @@
 package ae2.crafting.graph;
 
-import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.config.FuzzyMode;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.KeyCounter;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -64,31 +64,13 @@ public final class MaterialClosure {
             graph.requiresLegacyFallback() || graph.hasAlternatives(), graph.hasRecursion());
     }
 
-    /**
-     * Material structure of one key. {@code inputs} is the union over {@code candidates}, used to walk the inventory
-     * subset; {@code candidates} keeps the per-pattern grouping the verdict needs, because the inputs of different
-     * patterns are alternatives rather than a combined requirement.
-     */
-    public record Node(boolean emittable, @Nullable AEKey substitute, List<Input> inputs, List<Candidate> candidates) {
-        public static final Node EMITTER = new Node(true, null, List.of(), List.of());
-    }
-
-    public record Candidate(long outputPerCraft, List<Input> inputs) {
-    }
-
-    public record Input(AEKey key, long amount) {
-    }
-
-    public record CheckResult(Set<AEKey> subset, boolean guaranteedMissing) {
-    }
-
     public AEKey output() {
         return this.output;
     }
 
     /**
      * @return the subset of the given keys whose whole fuzzy group the tree can consume, i.e. inputs of pattern slots
-     *         with ingredient substitution, an assembler-pattern feature. Every other key is only ever extracted exactly.
+     * with ingredient substitution, an assembler-pattern feature. Every other key is only ever extracted exactly.
      */
     public Set<AEKey> fuzzyKeysOf(Collection<AEKey> wanted) {
         if (this.fuzzyKeys.isEmpty()) {
@@ -123,7 +105,7 @@ public final class MaterialClosure {
         var subset = new Walk(inventory, required).run();
         // The verdict can revisit shared subtrees, so budget it by the structure instead of a flat limit.
         boolean guaranteedMissing = !this.recursive && !satisfiable(this.output, required, inventory,
-            new ObjectOpenHashSet<>(), new int[] { Math.max(64, this.nodes.size() * 8) });
+            new ObjectOpenHashSet<>(), new int[]{Math.max(64, this.nodes.size() * 8)});
         return new CheckResult(ObjectSets.unmodifiable(subset), guaranteedMissing);
     }
 
@@ -197,6 +179,24 @@ public final class MaterialClosure {
             stock += Math.max(0, entry.getLongValue());
         }
         return stock;
+    }
+
+    /**
+     * Material structure of one key. {@code inputs} is the union over {@code candidates}, used to walk the inventory
+     * subset; {@code candidates} keeps the per-pattern grouping the verdict needs, because the inputs of different
+     * patterns are alternatives rather than a combined requirement.
+     */
+    public record Node(boolean emittable, @Nullable AEKey substitute, List<Input> inputs, List<Candidate> candidates) {
+        public static final Node EMITTER = new Node(true, null, List.of(), List.of());
+    }
+
+    public record Candidate(long outputPerCraft, List<Input> inputs) {
+    }
+
+    public record Input(AEKey key, long amount) {
+    }
+
+    public record CheckResult(Set<AEKey> subset, boolean guaranteedMissing) {
     }
 
     private final class Walk {

@@ -22,6 +22,7 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.Slot;
 import net.minecraft.item.ItemStack;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -32,8 +33,6 @@ public class ContainerMolecularAssembler extends AEBaseContainer
     private final TileMolecularAssembler host;
     private final List<AppEngSlot> patternSlots = new ObjectArrayList<>();
     private final PatternModifierPanel patternModifierPanel;
-    private boolean patternModifierPanelVisible;
-
     @GuiSync(5)
     public YesNo showInAccessTerminal = YesNo.YES;
     @GuiSync(6)
@@ -44,6 +43,7 @@ public class ContainerMolecularAssembler extends AEBaseContainer
     public int pageCount = 1;
     @GuiSync(9)
     public boolean patternModifierPanelAvailable;
+    private boolean patternModifierPanelVisible;
 
     public ContainerMolecularAssembler(InventoryPlayer playerInventory, TileMolecularAssembler host) {
         super(playerInventory, host);
@@ -65,15 +65,15 @@ public class ContainerMolecularAssembler extends AEBaseContainer
         this.updatePatternSlotState();
     }
 
-    public TileMolecularAssembler getAssemblerHost() {
-        return this.host;
-    }
-
     private static int clampPage(int page, int pageCount) {
         if (pageCount <= 0) {
             return 0;
         }
         return Math.clamp(page, 0, pageCount - 1);
+    }
+
+    public TileMolecularAssembler getAssemblerHost() {
+        return this.host;
     }
 
     @Override
@@ -93,7 +93,7 @@ public class ContainerMolecularAssembler extends AEBaseContainer
     }
 
     @Override
-    public ItemStack transferStackInSlot(EntityPlayer player, int index) {
+    public @NotNull ItemStack transferStackInSlot(@NotNull EntityPlayer player, int index) {
         if (!isClientSide() && index >= 0 && index < this.inventorySlots.size()) {
             Slot sourceSlot = this.inventorySlots.get(index);
             if (isValidQuickMoveSource(sourceSlot, player)

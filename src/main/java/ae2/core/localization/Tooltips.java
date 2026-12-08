@@ -39,6 +39,8 @@ public enum Tooltips implements LocalizationEnum {
     Singularity,
     QuantumKey;
 
+    public static final TextFormatting RED = TextFormatting.RED;
+    public static final TextFormatting GREEN = TextFormatting.GREEN;
     private static final char DECIMAL_SEPARATOR;
     private static final String[] DECIMAL_UNITS = new String[]{"k", "M", "G", "T", "P", "E"};
     private static final long[] DECIMAL_NUMS = new long[]{1_000L, 1_000_000L, 1_000_000_000L,
@@ -49,8 +51,6 @@ public enum Tooltips implements LocalizationEnum {
         DECIMAL_SEPARATOR = format.getDecimalFormatSymbols().getDecimalSeparator();
     }
 
-    public static final TextFormatting RED = TextFormatting.RED;
-    public static final TextFormatting GREEN = TextFormatting.GREEN;
     private final String translationKey;
 
     Tooltips() {
@@ -238,11 +238,11 @@ public enum Tooltips implements LocalizationEnum {
         return new Style().setColor(TextFormatting.LIGHT_PURPLE).setItalic(false);
     }
 
-    private record MaxedAmount(String digit, String maxDigit, String unit) {
-    }
-
     @Override
     public String getTranslationKey() {
         return this.translationKey;
+    }
+
+    private record MaxedAmount(String digit, String maxDigit, String unit) {
     }
 }
