@@ -28,7 +28,7 @@ import org.lwjgl.input.Mouse;
 import java.util.function.Consumer;
 
 @SideOnly(Side.CLIENT)
-final class HeiClientFeatures {
+public final class HeiClientFeatures {
     private static final HeiClientFeatures INSTANCE = new HeiClientFeatures();
     private static boolean registered;
 
@@ -42,6 +42,21 @@ final class HeiClientFeatures {
 
         registered = true;
         MinecraftForge.EVENT_BUS.register(INSTANCE);
+    }
+
+    public static boolean claimsCurrentMouseEvent() {
+        int button = Mouse.getEventButton();
+        if (button < 0 || !Mouse.getEventButtonState()) {
+            return false;
+        }
+
+        int keyCode = button - 100;
+        if (!ActionKey.HEI_RETRIEVE_INGREDIENT.isActiveAndMatches(keyCode)
+            && !ActionKey.HEI_CRAFT_INGREDIENT.isActiveAndMatches(keyCode)) {
+            return false;
+        }
+
+        return GenericIngredientHelper.getHoveredInBookmark() != null;
     }
 
     static void appendIngredientActionTooltip(ItemTooltipEvent event) {
@@ -114,7 +129,7 @@ final class HeiClientFeatures {
         event.getToolTip().add(line);
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(receiveCanceled = true)
     public void onKeyboardInput(GuiScreenEvent.KeyboardInputEvent.Pre event) {
         if (!Keyboard.getEventKeyState()) {
             return;
@@ -123,7 +138,7 @@ final class HeiClientFeatures {
         handleInput(Keyboard.getEventKey(), event::setCanceled);
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(receiveCanceled = true)
     public void onMouseInput(GuiScreenEvent.MouseInputEvent.Pre event) {
         int button = Mouse.getEventButton();
         if (button < 0 || !Mouse.getEventButtonState()) {

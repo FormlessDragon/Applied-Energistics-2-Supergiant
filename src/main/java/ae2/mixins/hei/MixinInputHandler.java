@@ -1,6 +1,7 @@
 package ae2.mixins.hei;
 
 import ae2.client.gui.starmap.GuiStarmap;
+import ae2.integration.modules.hei.HeiClientFeatures;
 import ae2.integration.modules.hei.PatternIngredientLookup;
 import mezz.jei.input.InputHandler;
 import net.minecraft.client.Minecraft;
@@ -30,6 +31,11 @@ public class MixinInputHandler {
     // dispatches to search, ghost dragging or an ingredient click, without changing any JEI global settings.
     @Inject(method = "onGuiMouseEvent", at = @At("HEAD"), cancellable = true)
     private void ae2$handleOverlaySwitch(GuiScreenEvent.MouseInputEvent.Pre event, CallbackInfo ci) {
+        if (HeiClientFeatures.claimsCurrentMouseEvent()) {
+            ci.cancel();
+            return;
+        }
+
         if (!(event.getGui() instanceof GuiStarmap screen)) {
             ae2$toggleButtons = 0;
             return;
