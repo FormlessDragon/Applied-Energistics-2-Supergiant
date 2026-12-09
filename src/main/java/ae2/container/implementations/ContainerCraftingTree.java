@@ -1,7 +1,9 @@
 package ae2.container.implementations;
 
 import ae2.api.networking.IGrid;
+import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.ICraftingPlan;
+import ae2.api.stacks.AEKey;
 import ae2.api.storage.ITerminalHost;
 import ae2.container.AEBaseContainer;
 import ae2.container.PendingGridFills;
@@ -19,6 +21,10 @@ public class ContainerCraftingTree extends AEBaseContainer {
     private IGrid calculationGrid;
     @Nullable
     private PendingGridFills.Order pendingFillsOrder;
+    @Nullable
+    private AEKey whatToCraft;
+    private long amount;
+    private CalculationStrategy strategy = CalculationStrategy.REPORT_MISSING_ITEMS;
     private ClientStatus clientStatus = ClientStatus.LOADING;
     private LiteCraftTreeNode clientRoot;
     private String clientError;
@@ -42,14 +48,34 @@ public class ContainerCraftingTree extends AEBaseContainer {
     }
 
     public void setJob(final Future<ICraftingPlan> job, IGrid source, @Nullable PendingGridFills.Order order) {
+        setJob(job, source, order, this.whatToCraft, this.amount, this.strategy);
+    }
+
+    public void setJob(final Future<ICraftingPlan> job, IGrid source, @Nullable PendingGridFills.Order order, @Nullable AEKey whatToCraft, long amount, CalculationStrategy strategy) {
         this.job = job;
         this.calculationGrid = source;
         this.pendingFillsOrder = order;
+        this.whatToCraft = whatToCraft;
+        this.amount = amount;
+        this.strategy = strategy;
     }
 
     @Nullable
     public PendingGridFills.Order getPendingFillsOrder() {
         return this.pendingFillsOrder;
+    }
+
+    @Nullable
+    public AEKey getWhatToCraft() {
+        return this.whatToCraft;
+    }
+
+    public long getAmount() {
+        return this.amount;
+    }
+
+    public CalculationStrategy getStrategy() {
+        return this.strategy;
     }
 
     public IGrid getCalculationGrid() {

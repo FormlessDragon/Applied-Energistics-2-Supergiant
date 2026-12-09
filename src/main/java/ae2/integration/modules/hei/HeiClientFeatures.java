@@ -92,7 +92,7 @@ final class HeiClientFeatures {
         }
 
         if (action == MEIngredientAction.CRAFT) {
-            PreviousExternalGui.capture(Minecraft.getMinecraft().currentScreen);
+            PreviousExternalGui.captureExternal(Minecraft.getMinecraft().currentScreen);
         }
 
         InitNetwork.sendToServer(new HeiIngredientActionPacket(action, stack));

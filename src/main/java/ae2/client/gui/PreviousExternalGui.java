@@ -1,5 +1,6 @@
 package ae2.client.gui;
 
+import ae2.container.AEBaseContainer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.inventory.GuiContainer;
@@ -22,19 +23,34 @@ public final class PreviousExternalGui {
         }
     }
 
-    public static void restore(Minecraft minecraft, int windowId) {
-        GuiScreen screen = previousScreen;
-        previousScreen = null;
-        if (screen == null) {
+    public static void captureExternal(@Nullable GuiScreen screen) {
+        if (screen == null
+            || screen instanceof AEBaseGui<?>
+            || (screen instanceof GuiContainer container && container.inventorySlots instanceof AEBaseContainer)) {
             return;
         }
 
-        if (minecraft.player != null && screen instanceof GuiContainer guiContainer) {
-            Container container = guiContainer.inventorySlots;
-            container.windowId = windowId;
-            minecraft.player.openContainer = container;
+        previousScreen = screen;
+    }
+
+    public static void restore(Minecraft minecraft, int windowId) {
+        GuiScreen screen = previousScreen;
+        previousScreen = null;
+
+        if (minecraft.player != null) {
+            if (screen instanceof GuiContainer guiContainer) {
+                Container container = guiContainer.inventorySlots;
+                container.windowId = windowId;
+                minecraft.player.openContainer = container;
+            } else if (screen == null && minecraft.player.inventoryContainer.windowId == windowId) {
+                minecraft.player.openContainer = minecraft.player.inventoryContainer;
+            }
         }
 
         minecraft.displayGuiScreen(screen);
+    }
+
+    public static void clear() {
+        previousScreen = null;
     }
 }

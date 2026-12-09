@@ -235,7 +235,9 @@ public class OpenGuiPacket extends ClientboundPacket {
         minecraft.player.openContainer = container;
         container.windowId = this.windowId;
         if (capturePreviousExternalGui) {
-            PreviousExternalGui.capture(previousScreen);
+            PreviousExternalGui.captureExternal(previousScreen);
+        } else if (this.externalGuiReturn && previousScreen == null) {
+            PreviousExternalGui.clear();
         }
         minecraft.displayGuiScreen(screen);
     }

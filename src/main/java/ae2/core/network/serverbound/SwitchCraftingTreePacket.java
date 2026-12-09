@@ -38,12 +38,13 @@ public class SwitchCraftingTreePacket extends ServerboundPacket {
         if (job == null || source == null) {
             return;
         }
-        if (!SwitchGuisPacket.openSubGui(player, locator, GuiIds.GuiKey.CRAFT_CONFIRM)) {
+        var returnToContainer = craftingTree.getReturnToContainerOverride();
+        if (!SwitchGuisPacket.openSubGui(player, locator, GuiIds.GuiKey.CRAFT_CONFIRM, returnToContainer)) {
             return;
         }
 
         if (player.openContainer instanceof ContainerCraftConfirm confirm) {
-            confirm.setJob(job, source, order);
+            confirm.setJob(job, source, order, craftingTree.getWhatToCraft(), craftingTree.getAmount(), craftingTree.getStrategy());
             confirm.detectAndSendChanges();
         }
     }
@@ -63,14 +64,20 @@ public class SwitchCraftingTreePacket extends ServerboundPacket {
             return;
         }
 
+        var returnToContainer = confirm.getReturnToContainerOverride();
+        var whatToCraft = confirm.getWhatToCraft();
+        var amount = confirm.getAmount();
+        var strategy = confirm.getStrategy();
+
         player.openGui(AppEngBase.instance(), GuiIds.GuiKey.CRAFTING_TREE.getGuiId(), player.world,
             (int) player.posX, (int) player.posY, (int) player.posZ);
         if (!(player.openContainer instanceof ContainerCraftingTree craftingTree)) {
             return;
         }
 
+        craftingTree.setReturnToContainerOverride(returnToContainer);
         FutureTask<ICraftingPlan> fakeFuture = new FutureTask<>(() -> result);
-        craftingTree.setJob(fakeFuture, source, order);
+        craftingTree.setJob(fakeFuture, source, order, whatToCraft, amount, strategy);
         fakeFuture.run();
         int windowId = craftingTree.windowId;
         int requestId = CraftingTreeDataPacket.nextRequestId();
