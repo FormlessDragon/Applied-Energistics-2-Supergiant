@@ -1049,6 +1049,18 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
 
     public void setJob(@Nullable Future<ICraftingPlan> job, @Nullable IGrid source,
                        @Nullable PendingGridFills.Order order) {
+        setJob(job, source, order, null, 0, this.strategy);
+    }
+
+    public void setJob(@Nullable Future<ICraftingPlan> job, @Nullable IGrid source,
+                       @Nullable PendingGridFills.Order order, @Nullable AEKey whatToCraft, long amount,
+                       CalculationStrategy strategy) {
+        if (whatToCraft != null && amount > 0) {
+            this.whatToCraft = whatToCraft;
+            this.amount = amount;
+            this.strategy = strategy;
+        }
+
         var generation = beginPlan();
         if (generation == null) {
             if (job != null) {
@@ -1074,6 +1086,19 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
     @Nullable
     public PendingGridFills.Order getPendingFillsOrder() {
         return this.pendingFillsOrder;
+    }
+
+    @Nullable
+    public AEKey getWhatToCraft() {
+        return this.whatToCraft;
+    }
+
+    public long getAmount() {
+        return this.amount;
+    }
+
+    public CalculationStrategy getStrategy() {
+        return this.strategy;
     }
 
     @Nullable

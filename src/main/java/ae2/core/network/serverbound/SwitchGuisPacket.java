@@ -392,6 +392,7 @@ public class SwitchGuisPacket extends ServerboundPacket {
         }
 
         if (!(player.openContainer instanceof ISubGui currentSubGui)) {
+            InitNetwork.CHANNEL.sendTo(new RestorePreviousGuiPacket(player.inventoryContainer.windowId), player);
             return;
         }
         currentSubGui.getHost().returnToMainContainer(player, currentSubGui);
