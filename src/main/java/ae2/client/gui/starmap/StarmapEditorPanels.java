@@ -451,12 +451,12 @@ public final class StarmapEditorPanels {
             mc.fontRenderer.drawString(mc.fontRenderer.trimStringToWidth(footerText, statusWidth), 9, 92, 0x404040);
             if (duplicate != null) button(label("locate"), LOCATE, true, mx, my);
             if (!locked()) button(saveLabel(), saveBounds, !preview.isEmpty(), mx, my);
-            screen.drawEditorSlot(blankSlot, !menuCoversSlot && AEBaseGui.isMouseOverSlot(blankSlot, mx, my));
+            screen.drawEditorSlot(blankSlot, !menuCoversSlot && AEBaseGui.isMouseOverSlotR(blankSlot, mx, my));
             uploadButton.x = uploadBounds.x;
             uploadButton.y = uploadBounds.y;
             uploadButton.enabled = canUpload();
             uploadButton.drawButton(mc, mx, my, mc.getRenderPartialTicks());
-            screen.drawEditorSlot(resultSlot, !menuCoversSlot && AEBaseGui.isMouseOverSlot(resultSlot, mx, my));
+            screen.drawEditorSlot(resultSlot, !menuCoversSlot && AEBaseGui.isMouseOverSlotR(resultSlot, mx, my));
             StarmapPanelPaint.icon(
                 Icon.TAB_BUTTON_BACKGROUND, MODE.x, MODE.y, MODE.width, MODE.height);
             var type = StarmapEncoders.get(form.type());
@@ -620,7 +620,7 @@ public final class StarmapEditorPanels {
         else if (uploadBounds.contains(mx, my) && canUpload()) {
             if (button == 1) upload(true);
             else if (button == 0) uploadPressed = uploadButton.mousePressed(mc, mx, my);
-        } else if (AEBaseGui.isMouseOverSlot(resultSlot, mx, my) && button == 0 && blanks > 0 && canCopy())
+        } else if (AEBaseGui.isMouseOverSlotR(resultSlot, mx, my) && button == 0 && blanks > 0 && canCopy())
             command("take");
         return true;
     }
@@ -696,9 +696,9 @@ public final class StarmapEditorPanels {
         int mx = x(vx), my = y(vy);
         if (menu != Menu.NONE && popup().contains(mx, my)) return null;
         if (boardArea().contains(mx, my)) return board.ingredientAt(context, mx - BOARD.x, my - BOARD.y);
-        if (AEBaseGui.isMouseOverSlot(blankSlot, mx, my) && blanks > 0)
+        if (AEBaseGui.isMouseOverSlotR(blankSlot, mx, my) && blanks > 0)
             return new GenericStack(AEItemKey.of(AEItems.BLANK_PATTERN.asItem()), blanks);
-        return AEBaseGui.isMouseOverSlot(resultSlot, mx, my) ? GenericStack.fromItemStack(preview) : null;
+        return AEBaseGui.isMouseOverSlotR(resultSlot, mx, my) ? GenericStack.fromItemStack(preview) : null;
     }
 
     public List<String> tooltip(int vx, int vy) {
@@ -731,7 +731,7 @@ public final class StarmapEditorPanels {
             for (var line : uploadButton.getTooltipMessage()) lines.add(line.getFormattedText());
             if ("live".equals(origin) && needsConfirm()) lines.add(label("uploadCopy"));
             return lines;
-        } else if (AEBaseGui.isMouseOverSlot(resultSlot, mx, my)) {
+        } else if (AEBaseGui.isMouseOverSlotR(resultSlot, mx, my)) {
             var lines = new ObjectArrayList<String>();
             if (!preview.isEmpty())
                 for (var c : AEKeyRendering.getTooltip(AEItemKey.of(preview)))

@@ -200,7 +200,7 @@ final class StarmapModifierPanel {
             REPLACE_ROW.dest(85, 42).blit();
             INVENTORY.dest(42, 69).blit();
             for (var slot : replaceSlots) {
-                screen.drawEditorSlot(slot, AEBaseGui.isMouseOverSlot(slot, mx - x, my - y));
+                screen.drawEditorSlot(slot, AEBaseGui.isMouseOverSlotR(slot, mx - x, my - y));
             }
             GlStateManager.popMatrix();
             backpack.draw(mx, my, false);

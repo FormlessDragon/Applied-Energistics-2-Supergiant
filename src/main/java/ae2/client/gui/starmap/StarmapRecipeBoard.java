@@ -118,7 +118,7 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     }
 
     private @Nullable FakeSlot slotAt(int x, int y) {
-        for (var slot : slots) if (AEBaseGui.isMouseOverSlot(slot, x, y)) return slot;
+        for (var slot : slots) if (AEBaseGui.isMouseOverSlotR(slot, x, y)) return slot;
         return null;
     }
 

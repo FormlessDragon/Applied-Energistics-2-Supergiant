@@ -266,7 +266,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     /**
      * Mouse and slot coordinates are relative to the same GUI surface.
      */
-    public static boolean isMouseOverSlot(Slot slot, int x, int y) {
+    public static boolean isMouseOverSlotR(Slot slot, int x, int y) {
         int width = 16;
         int height = 16;
         if (slot instanceof ResizableSlot resizableSlot) {
@@ -1488,7 +1488,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     }
 
     protected boolean isHovering(Slot slot, int mouseX, int mouseY) {
-        return isMouseOverSlot(slot, mouseX - guiLeft, mouseY - guiTop);
+        return isMouseOverSlotR(slot, mouseX - guiLeft, mouseY - guiTop);
     }
 
     @Override
