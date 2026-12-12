@@ -6,12 +6,10 @@ import ae2.api.config.TerminalStyle;
 import ae2.api.stacks.AEKey;
 import ae2.api.upgrades.IUpgradeableObject;
 import ae2.client.gui.me.common.GuiTerminalSettings;
-import ae2.client.gui.me.items.WirelessUniversalTerminalSelectorWindow;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.widgets.AETextField;
 import ae2.client.gui.widgets.ActionButton;
 import ae2.client.gui.widgets.ITextFieldGui;
-import ae2.client.gui.widgets.ItemStackButton;
 import ae2.client.gui.widgets.SettingToggleButton;
 import ae2.client.gui.widgets.UpgradesPanel;
 import ae2.container.SlotSemantics;
@@ -20,14 +18,12 @@ import ae2.container.me.common.AbstractContainerRequester;
 import ae2.core.AEConfig;
 import ae2.core.localization.GuiText;
 import ae2.helpers.WirelessTerminalGuiHost;
-import ae2.items.tools.powered.WirelessUniversalTerminalItem;
 import ae2.tile.crafting.requester.Request;
 import com.google.common.collect.HashMultimap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.entity.player.InventoryPlayer;
-import net.minecraft.item.ItemStack;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
@@ -225,22 +221,6 @@ public class GuiRequesterTerm extends AbstractGuiRequester<ContainerRequesterTer
         button.set(next);
         AEConfig.instance().setTerminalStyle(next);
         this.setWorldAndResolution(this.mc, this.width, this.height);
-    }
-
-    private void addWirelessUniversalTerminalButton() {
-        if (!(this.container.getItemGuiHost() instanceof WirelessTerminalGuiHost<?> wirelessHost)) {
-            return;
-        }
-        ItemStack stack = wirelessHost.getItemStack();
-        if (!(stack.getItem() instanceof WirelessUniversalTerminalItem)) {
-            return;
-        }
-        WirelessUniversalTerminalSelectorWindow selector = new WirelessUniversalTerminalSelectorWindow(this);
-        this.widgets.add("wirelessUniversalTerminalSelector", selector);
-        this.addToLeftToolbar(new ItemStackButton(
-            () -> wirelessHost.getTerminalItem().getWirelessTerminalDefinition().icon(wirelessHost.getTerminalItem()),
-            GuiText.WirelessTerminalSelector.text(),
-            selector::toggle));
     }
 
     private void addWirelessSettingsButton() {

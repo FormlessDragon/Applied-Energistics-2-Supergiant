@@ -46,15 +46,23 @@ public final class Blitter {
     private int g = 255;
     private int b = 255;
     private int a = 255;
-    private Rectangle srcRect;
-    private Rectangle destRect = new Rectangle(0, 0, 0, 0);
+    private boolean hasSource;
+    private int srcX;
+    private int srcY;
+    private int srcWidth;
+    private int srcHeight;
+    private int destX;
+    private int destY;
+    private int destWidth;
+    private int destHeight;
     private boolean blending = true;
     private TextureTransform transform = TextureTransform.NONE;
     private int zOffset;
-    private Float minU;
-    private Float minV;
-    private Float maxU;
-    private Float maxV;
+    private boolean hasSpriteUv;
+    private float minU;
+    private float minV;
+    private float maxU;
+    private float maxV;
 
     Blitter(ResourceLocation texture, int referenceWidth, int referenceHeight) {
         this.texture = texture;
@@ -106,8 +114,8 @@ public final class Blitter {
 
     public Blitter copy() {
         Blitter result = new Blitter(texture, referenceWidth, referenceHeight);
-        result.srcRect = srcRect;
-        result.destRect = destRect;
+        if (hasSource) result.src(srcX, srcY, srcWidth, srcHeight);
+        result.dest(destX, destY, destWidth, destHeight);
         result.r = r;
         result.g = g;
         result.b = b;
@@ -115,57 +123,44 @@ public final class Blitter {
         result.blending = blending;
         result.transform = transform;
         result.zOffset = zOffset;
-        result.minU = minU;
-        result.minV = minV;
-        result.maxU = maxU;
-        result.maxV = maxV;
+        if (hasSpriteUv) result.uv(minU, minV, maxU, maxV);
         return result;
     }
 
     public int getSrcX() {
-        if (srcRect == null) {
-            return 0;
-        } else {
-            return srcRect.x;
-        }
+        return srcX;
     }
 
     public int getSrcY() {
-        if (srcRect == null) {
-            return 0;
-        } else {
-            return srcRect.y;
-        }
+        return srcY;
     }
 
     public int getSrcWidth() {
-        if (srcRect == null) {
-            return destRect.width;
-        } else {
-            return srcRect.width;
-        }
+        return hasSource ? srcWidth : destWidth;
     }
 
     public int getSrcHeight() {
-        if (srcRect == null) {
-            return destRect.height;
-        } else {
-            return srcRect.height;
-        }
+        return hasSource ? srcHeight : destHeight;
     }
 
     public Blitter src(int x, int y, int w, int h) {
-        this.srcRect = new Rectangle(x, y, w, h);
+        this.hasSource = true;
+        this.srcX = x;
+        this.srcY = y;
+        this.srcWidth = w;
+        this.srcHeight = h;
         return this;
     }
 
     public Blitter srcWidth(int w) {
-        this.srcRect = new Rectangle(srcRect.x, srcRect.y, w, srcRect.height);
+        this.hasSource = true;
+        this.srcWidth = w;
         return this;
     }
 
     public Blitter srcHeight(int h) {
-        this.srcRect = new Rectangle(srcRect.x, srcRect.y, srcRect.width, h);
+        this.hasSource = true;
+        this.srcHeight = h;
         return this;
     }
 
@@ -174,7 +169,10 @@ public final class Blitter {
     }
 
     public Blitter dest(int x, int y, int w, int h) {
-        this.destRect = new Rectangle(x, y, w, h);
+        this.destX = x;
+        this.destY = y;
+        this.destWidth = w;
+        this.destHeight = h;
         return this;
     }
 
@@ -183,24 +181,12 @@ public final class Blitter {
     }
 
     public Blitter dest(Rectangle rect) {
-
         return dest(rect.x, rect.y, rect.width, rect.height);
     }
 
     public Rectangle getDestRect() {
-        int x = destRect.x;
-
-        int y = destRect.y;
-        int w = 0;
-        int h = 0;
-        if (destRect.width != 0 && destRect.height != 0) {
-            w = destRect.width;
-            h = destRect.height;
-        } else if (srcRect != null) {
-            w = srcRect.width;
-            h = srcRect.height;
-        }
-        return new Rectangle(x, y, w, h);
+        boolean sized = destWidth != 0 && destHeight != 0;
+        return new Rectangle(destX, destY, sized ? destWidth : srcWidth, sized ? destHeight : srcHeight);
     }
 
     public Blitter color(float r, float g, float b) {
@@ -251,6 +237,7 @@ public final class Blitter {
     }
 
     private Blitter uv(float minU, float minV, float maxU, float maxV) {
+        this.hasSpriteUv = true;
         this.minU = minU;
         this.minV = minV;
         this.maxU = maxU;
@@ -259,27 +246,43 @@ public final class Blitter {
     }
 
     public void blit() {
-        Minecraft.getMinecraft().getTextureManager().bindTexture(this.texture);
+        appendTo(beginBatch());
+        endBatch();
+    }
 
+    /** Start a group of quads sharing the same texture, color and blend settings. */
+    public BufferBuilder beginBatch() {
+        Minecraft.getMinecraft().getTextureManager().bindTexture(this.texture);
+        if (blending) {
+            GlStateManager.enableBlend();
+            GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
+        } else {
+            GlStateManager.disableBlend();
+        }
+        GlStateManager.color(r / 255.0F, g / 255.0F, b / 255.0F, a / 255.0F);
+        BufferBuilder buffer = Tessellator.getInstance().getBuffer();
+        buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
+        return buffer;
+    }
+
+    public void appendTo(BufferBuilder buffer) {
         float minU;
         float minV;
         float maxU;
         float maxV;
-        if (this.minU != null && this.minV != null && this.maxU != null && this.maxV != null) {
+        if (hasSpriteUv) {
             minU = this.minU;
             minV = this.minV;
             maxU = this.maxU;
             maxV = this.maxV;
-        } else if (srcRect == null) {
+        } else if (!hasSource) {
             minU = minV = 0;
             maxU = maxV = 1;
         } else {
-            minU = srcRect.x / (float) referenceWidth;
-
-            minV = srcRect.y / (float) referenceHeight;
-            maxU = (srcRect.x + srcRect.width) / (float) referenceWidth;
-
-            maxV = (srcRect.y + srcRect.height) / (float) referenceHeight;
+            minU = srcX / (float) referenceWidth;
+            minV = srcY / (float) referenceHeight;
+            maxU = (srcX + srcWidth) / (float) referenceWidth;
+            maxV = (srcY + srcHeight) / (float) referenceHeight;
         }
 
         switch (transform) {
@@ -297,37 +300,20 @@ public final class Blitter {
             }
         }
 
-        float x1 = destRect.x;
+        boolean sized = destWidth != 0 && destHeight != 0;
+        float x1 = destX;
+        float y1 = destY;
+        float x2 = x1 + (sized ? destWidth : srcWidth);
+        float y2 = y1 + (sized ? destHeight : srcHeight);
 
-        float y1 = destRect.y;
-        float x2 = x1;
-        float y2 = y1;
-        if (destRect.width != 0 && destRect.height != 0) {
-            x2 += destRect.width;
-            y2 += destRect.height;
-        } else if (srcRect != null) {
-            x2 += srcRect.width;
-            y2 += srcRect.height;
-        }
+        buffer.pos(x1, y2, zOffset).tex(minU, maxV).color(r, g, b, a).endVertex();
+        buffer.pos(x2, y2, zOffset).tex(maxU, maxV).color(r, g, b, a).endVertex();
+        buffer.pos(x2, y1, zOffset).tex(maxU, minV).color(r, g, b, a).endVertex();
+        buffer.pos(x1, y1, zOffset).tex(minU, minV).color(r, g, b, a).endVertex();
+    }
 
-        if (blending) {
-            GlStateManager.enableBlend();
-            GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
-        } else {
-            GlStateManager.disableBlend();
-        }
-
-        GlStateManager.color(r / 255.0F, g / 255.0F, b / 255.0F, a / 255.0F);
-
-        Tessellator tessellator = Tessellator.getInstance();
-        BufferBuilder bufferbuilder = tessellator.getBuffer();
-        bufferbuilder.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX_COLOR);
-        bufferbuilder.pos(x1, y2, zOffset).tex(minU, maxV).color(r, g, b, a).endVertex();
-        bufferbuilder.pos(x2, y2, zOffset).tex(maxU, maxV).color(r, g, b, a).endVertex();
-        bufferbuilder.pos(x2, y1, zOffset).tex(maxU, minV).color(r, g, b, a).endVertex();
-        bufferbuilder.pos(x1, y1, zOffset).tex(minU, minV).color(r, g, b, a).endVertex();
-        tessellator.draw();
-
+    public static void endBatch() {
+        Tessellator.getInstance().draw();
         GlStateManager.color(1, 1, 1, 1);
     }
 

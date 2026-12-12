@@ -63,7 +63,6 @@ import ae2.client.gui.cellterminal.widget.TerminalLine;
 import ae2.client.gui.cellterminal.widget.WidgetTooltip;
 import ae2.client.gui.me.common.KeyTypeSelectionWindow;
 import ae2.client.gui.me.items.GuiSetProcessingPatternAmount;
-import ae2.client.gui.me.items.WirelessUniversalTerminalSelectorWindow;
 import ae2.client.gui.style.Blitter;
 import ae2.client.gui.style.GuiStyleManager;
 import ae2.client.gui.style.PaletteColor;
@@ -71,7 +70,6 @@ import ae2.client.gui.widgets.AE2Button;
 import ae2.client.gui.widgets.AETextField;
 import ae2.client.gui.widgets.GridSelectionPopup;
 import ae2.client.gui.widgets.ITextFieldGui;
-import ae2.client.gui.widgets.ItemStackButton;
 import ae2.client.gui.widgets.KeyTypeWindowButton;
 import ae2.client.gui.widgets.Scrollbar;
 import ae2.client.gui.widgets.SettingToggleButton;
@@ -92,10 +90,8 @@ import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.GuiText;
 import ae2.core.localization.Tooltips;
 import ae2.core.network.clientbound.CellTerminalSyncChunkPacket;
-import ae2.helpers.WirelessTerminalGuiHost;
 import ae2.integration.modules.hei.GenericIngredientHelper;
 import ae2.integration.modules.hei.target.CellTerminalPartitionTarget;
-import ae2.items.tools.powered.WirelessUniversalTerminalItem;
 import ae2.text.TextComponentItemStack;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -220,7 +216,6 @@ import static ae2.core.localization.GuiText.ModFilterTooltip;
 import static ae2.core.localization.GuiText.ODFilterBlackTooltip;
 import static ae2.core.localization.GuiText.ODFilterWhiteTooltip;
 import static ae2.core.localization.GuiText.Unattached;
-import static ae2.core.localization.GuiText.WirelessTerminalSelector;
 
 public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements ITextFieldGui {
     private static final int WIDTH = 208;
@@ -1097,22 +1092,6 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
             }
         }
         return count;
-    }
-
-    private void addWirelessUniversalTerminalButton() {
-        if (!(this.container.getItemGuiHost() instanceof WirelessTerminalGuiHost<?> wirelessHost)) {
-            return;
-        }
-        ItemStack stack = wirelessHost.getItemStack();
-        if (!(stack.getItem() instanceof WirelessUniversalTerminalItem)) {
-            return;
-        }
-        WirelessUniversalTerminalSelectorWindow selector = new WirelessUniversalTerminalSelectorWindow(this);
-        this.widgets.add("wirelessUniversalTerminalSelector", selector);
-        this.addToLeftToolbar(new ItemStackButton(
-            () -> wirelessHost.getTerminalItem().getWirelessTerminalDefinition().icon(wirelessHost.getTerminalItem()),
-            WirelessTerminalSelector.text(),
-            selector::toggle));
     }
 
     private List<GenericStack> cellContentFor(StorageEntry storage, CellSlotEntry slot) {

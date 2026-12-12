@@ -42,9 +42,9 @@ public class VerticalButtonBar implements ICompositeWidget {
     private static final int VERTICAL_SPACING = 6;
     private static final int MARGIN = 2;
 
-    private final List<GuiButton> buttons = new ObjectArrayList<>();
+    private final ObjectArrayList<GuiButton> buttons = new ObjectArrayList<>();
+    private final Rectangle bounds = new Rectangle();
     private Point screenOrigin = Point.ZERO;
-    private Rectangle bounds = new Rectangle(0, 0, 0, 0);
     private Point position = Point.ZERO;
 
     public void add(GuiButton button) {
@@ -53,7 +53,9 @@ public class VerticalButtonBar implements ICompositeWidget {
 
     public int getMinimumHeight() {
         int height = 0;
-        for (GuiButton button : buttons) {
+        Object[] elements = this.buttons.elements();
+        for (int i = 0, size = this.buttons.size(); i < size; i++) {
+            var button = (GuiButton) elements[i];
             if (button.visible) {
                 height += button.height + VERTICAL_SPACING;
             }
@@ -78,10 +80,16 @@ public class VerticalButtonBar implements ICompositeWidget {
 
     @Override
     public void updateBeforeRender() {
+        layoutButtons();
+    }
+
+    private void layoutButtons() {
         int currentY = position.y() + MARGIN;
         int maxWidth = 0;
 
-        for (GuiButton button : buttons) {
+        Object[] elements = this.buttons.elements();
+        for (int i = 0, size = this.buttons.size(); i < size; i++) {
+            var button = (GuiButton) elements[i];
             if (!button.visible) {
                 continue;
             }
@@ -94,23 +102,27 @@ public class VerticalButtonBar implements ICompositeWidget {
         }
 
         if (maxWidth == 0) {
-            bounds = new Rectangle(0, 0, 0, 0);
+            bounds.setBounds(0, 0, 0, 0);
         } else {
             int boundX = position.x() - maxWidth - 2 * MARGIN;
             int boundY = position.y();
-            bounds = new Rectangle(boundX, boundY, maxWidth + 2 * MARGIN, currentY - boundY);
+            bounds.setBounds(boundX, boundY, maxWidth + 2 * MARGIN, currentY - boundY);
         }
     }
 
     @Override
     public void populateScreen(Consumer<GuiButton> addWidget, Rectangle bounds, AEBaseGui<?> screen) {
         this.screenOrigin = Point.fromTopLeft(bounds);
-        for (var button : this.buttons) {
-            if (button instanceof TabButton tabButton && tabButton.isFocused()) {
+        // Dependent widgets can position themselves against the toolbar during screen initialization.
+        layoutButtons();
+        Object[] elements = this.buttons.elements();
+        for (int i = 0, size = this.buttons.size(); i < size; i++) {
+            var button = (GuiButton) elements[i];
+            if (button instanceof TabButton tabButton) {
                 tabButton.setFocused(false);
-            } else if (button instanceof AECheckbox checkbox && checkbox.isFocused()) {
+            } else if (button instanceof AECheckbox checkbox) {
                 checkbox.setFocused(false);
-            } else if (button instanceof IconButton iconButton && iconButton.isFocused()) {
+            } else if (button instanceof IconButton iconButton) {
                 iconButton.setFocused(false);
             }
             addWidget.accept(button);
@@ -119,41 +131,30 @@ public class VerticalButtonBar implements ICompositeWidget {
 
     @Override
     public void drawBackgroundLayer(Rectangle bounds, Point mouse) {
-        if (this.bounds.width <= 0 || this.bounds.height <= 0) {
-            return;
-        }
+        if (this.bounds.isEmpty()) return;
 
         int x = bounds.x + this.bounds.x - 2;
         int y = bounds.y + this.bounds.y - 1;
         int width = this.bounds.width + 1;
         int height = this.bounds.height + 4;
-        int middleHeight = Math.max(0, height - BACKGROUND_TOP_BORDER - BACKGROUND_BOTTOM_BORDER);
-
-        BACKGROUND.copy()
-                  .src(0, 0, BACKGROUND_WIDTH, BACKGROUND_TOP_BORDER)
+        int middleHeight = height - BACKGROUND_TOP_BORDER - BACKGROUND_BOTTOM_BORDER;
+        var buffer = BACKGROUND.beginBatch();
+        BACKGROUND.src(0, 0, BACKGROUND_WIDTH, BACKGROUND_TOP_BORDER)
                   .dest(x, y, width, BACKGROUND_TOP_BORDER)
-                  .blit();
-
-        if (middleHeight > 0) {
-            BACKGROUND.copy()
-                      .src(0, BACKGROUND_TOP_BORDER, BACKGROUND_WIDTH,
-                          BACKGROUND_HEIGHT - BACKGROUND_TOP_BORDER - BACKGROUND_BOTTOM_BORDER)
-                      .dest(x, y + BACKGROUND_TOP_BORDER, width, middleHeight)
-                      .blit();
-        }
-
-        BACKGROUND.copy()
-                  .src(0, BACKGROUND_HEIGHT - BACKGROUND_BOTTOM_BORDER, BACKGROUND_WIDTH,
-                      BACKGROUND_BOTTOM_BORDER)
+                  .appendTo(buffer);
+        BACKGROUND.src(0, BACKGROUND_TOP_BORDER, BACKGROUND_WIDTH,
+                      BACKGROUND_HEIGHT - BACKGROUND_TOP_BORDER - BACKGROUND_BOTTOM_BORDER)
+                  .dest(x, y + BACKGROUND_TOP_BORDER, width, middleHeight)
+                  .appendTo(buffer);
+        BACKGROUND.src(0, BACKGROUND_HEIGHT - BACKGROUND_BOTTOM_BORDER, BACKGROUND_WIDTH, BACKGROUND_BOTTOM_BORDER)
                   .dest(x, y + height - BACKGROUND_BOTTOM_BORDER, width, BACKGROUND_BOTTOM_BORDER)
-                  .blit();
+                  .appendTo(buffer);
+        Blitter.endBatch();
     }
 
     @Override
     public void addExclusionZones(List<Rectangle> exclusionZones, Rectangle screenBounds) {
-        if (this.bounds.width <= 0 || this.bounds.height <= 0) {
-            return;
-        }
+        if (this.bounds.isEmpty()) return;
 
         exclusionZones.add(new Rectangle(
             screenBounds.x + this.bounds.x - 2,
@@ -165,21 +166,15 @@ public class VerticalButtonBar implements ICompositeWidget {
     @Nullable
     @Override
     public Tooltip getTooltip(int mouseX, int mouseY) {
-        for (GuiButton button : buttons) {
-            if (button instanceof ITooltip tooltip && tooltip.isTooltipAreaVisible()) {
-                Rectangle area = new Rectangle(
-                    button.x - screenOrigin.x(),
-                    button.y - screenOrigin.y(),
-                    tooltip.getTooltipArea().width,
-                    tooltip.getTooltipArea().height);
-                if (mouseX >= area.x) {
-                    if (mouseX < area.x + area.width && mouseY >= area.y) {
-
-                        if (mouseY < area.y + area.height) {
-                            return new Tooltip(tooltip.getTooltipMessage());
-                        }
-                    }
-                }
+        int x = this.screenOrigin.x() + mouseX;
+        int y = this.screenOrigin.y() + mouseY;
+        Object[] elements = this.buttons.elements();
+        for (int i = 0, size = this.buttons.size(); i < size; i++) {
+            var button = (GuiButton) elements[i];
+            if (y >= button.y && y < button.y + button.height
+                && button instanceof ITooltip tooltip && tooltip.isTooltipAreaVisible()
+                && tooltip.getTooltipArea().contains(x, y)) {
+                return new Tooltip(tooltip.getTooltipMessage());
             }
         }
         return null;

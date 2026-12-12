@@ -18,31 +18,13 @@
 
 package ae2.client.gui.style;
 
+import net.minecraft.client.renderer.BufferBuilder;
+
 public final class BackgroundGenerator {
-
     private static final int BORDER = 4;
-
     private static final int SIZE = 256;
     private static final int TILED_SIZE = SIZE - 2 * BORDER;
-    private static final Blitter FULL = Blitter.texture("guis/background.png", SIZE, SIZE);
-
-    private static final Blitter TOP_LEFT = FULL.copy().src(0, 0, BORDER, BORDER);
-
-    private static final Blitter TOP_MIDDLE = FULL.copy().src(BORDER, 0, TILED_SIZE, BORDER);
-
-    private static final Blitter TOP_RIGHT = FULL.copy().src(SIZE - BORDER, 0, BORDER, BORDER);
-
-    private static final Blitter LEFT = FULL.copy().src(0, BORDER, BORDER, TILED_SIZE);
-
-    private static final Blitter MIDDLE = FULL.copy().src(BORDER, BORDER, TILED_SIZE, TILED_SIZE);
-
-    private static final Blitter RIGHT = FULL.copy().src(SIZE - BORDER, BORDER, BORDER, TILED_SIZE);
-
-    private static final Blitter BOTTOM_LEFT = FULL.copy().src(0, SIZE - BORDER, BORDER, BORDER);
-
-    private static final Blitter BOTTOM_MIDDLE = FULL.copy().src(BORDER, SIZE - BORDER, TILED_SIZE, BORDER);
-
-    private static final Blitter BOTTOM_RIGHT = FULL.copy().src(SIZE - BORDER, SIZE - BORDER, BORDER, BORDER);
+    private static final Blitter BACKGROUND = Blitter.texture("guis/background.png", SIZE, SIZE);
 
     private BackgroundGenerator() {
     }
@@ -51,50 +33,26 @@ public final class BackgroundGenerator {
         if (width < 2 * BORDER || height < 2 * BORDER) {
             return;
         }
-
-        var right = x + width;
-        var bottom = y + height;
-
-        TOP_LEFT.dest(x, y).blit();
-        TOP_RIGHT.dest(right - BORDER, y).blit();
-        BOTTOM_LEFT.dest(x, bottom - BORDER).blit();
-        BOTTOM_RIGHT.dest(right - BORDER, bottom - BORDER).blit();
-
-        var innerWidth = width - 2 * BORDER;
-        var innerHeight = height - 2 * BORDER;
-
-        for (var cx = 0; cx < innerWidth; cx += TILED_SIZE) {
-            var tileWidth = Math.min(TILED_SIZE, innerWidth - cx);
-            TOP_MIDDLE.copy()
-                      .srcWidth(tileWidth)
-                      .dest(x + BORDER + cx, y)
-                      .blit();
-            BOTTOM_MIDDLE.copy()
-                         .srcWidth(tileWidth)
-                         .dest(x + BORDER + cx, y + height - BORDER)
-                         .blit();
-
-            for (var cy = 0; cy < innerHeight; cy += TILED_SIZE) {
-                var tileHeight = Math.min(TILED_SIZE, innerHeight - cy);
-                MIDDLE.copy()
-                      .srcWidth(tileWidth)
-                      .srcHeight(tileHeight)
-                      .dest(x + BORDER + cx, y + BORDER + cy)
-                      .blit();
-            }
-        }
-
-        for (var cy = 0; cy < innerHeight; cy += TILED_SIZE) {
-            var tileHeight = Math.min(TILED_SIZE, innerHeight - cy);
-            LEFT.copy()
-                .srcHeight(tileHeight)
-                .dest(x, y + BORDER + cy)
-                .blit();
-            RIGHT.copy()
-                 .srcHeight(tileHeight)
-                 .dest(right - BORDER, y + BORDER + cy)
-                 .blit();
-        }
+        var buffer = BACKGROUND.beginBatch();
+        appendTiles(buffer, width, height, x, y);
+        Blitter.endBatch();
     }
 
+    static void appendTiles(BufferBuilder buffer, int width, int height, int x, int y) {
+        int bottom = y + height - BORDER;
+        appendRow(buffer, x, y, width, 0, BORDER);
+        for (int top = y + BORDER; top < bottom; top += TILED_SIZE) {
+            appendRow(buffer, x, top, width, BORDER, Math.min(TILED_SIZE, bottom - top));
+        }
+        appendRow(buffer, x, bottom, width, SIZE - BORDER, BORDER);
+    }
+
+    private static void appendRow(BufferBuilder buffer, int x, int y, int width, int v, int height) {
+        int right = x + width - BORDER;
+        BACKGROUND.src(0, v, BORDER, height).dest(x, y).appendTo(buffer);
+        for (int left = x + BORDER; left < right; left += TILED_SIZE) {
+            BACKGROUND.src(BORDER, v, Math.min(TILED_SIZE, right - left), height).dest(left, y).appendTo(buffer);
+        }
+        BACKGROUND.src(SIZE - BORDER, v, BORDER, height).dest(right, y).appendTo(buffer);
+    }
 }

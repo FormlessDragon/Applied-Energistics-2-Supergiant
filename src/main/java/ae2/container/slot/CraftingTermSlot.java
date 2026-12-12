@@ -86,10 +86,12 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         this.container = container;
     }
 
-    private static InventoryCrafting createRecipeInput(List<ItemStack> stacks) {
+    private static InventoryCrafting createRecipeInput(ObjectArrayList<ItemStack> stacks) {
         InventoryCrafting recipeInput = new InventoryCrafting(ContainerConstants.EMPTY_CONTAINER, 3, 3);
-        for (int slot = 0; slot < stacks.size(); slot++) {
-            recipeInput.setInventorySlotContents(slot, stacks.get(slot));
+        // Some mod recipes drain or otherwise mutate their input stacks when computing remainders.
+        Object[] elements = stacks.elements();
+        for (int slot = 0, size = stacks.size(); slot < size; slot++) {
+            recipeInput.setInventorySlotContents(slot, ((ItemStack) elements[slot]).copy());
         }
         return recipeInput;
     }
@@ -121,17 +123,8 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         return template.hasTagCompound() || template.isItemStackDamageable();
     }
 
-    private static List<ItemStack> copyInputs(List<ItemStack> inputs) {
-        List<ItemStack> result = new ObjectArrayList<>(inputs.size());
-        for (ItemStack input : inputs) {
-            result.add(input.copy());
-        }
-        return result;
-    }
-
-    private static boolean matchesPlannedInput(ItemStack actual, ItemStack expected, int amount) {
-        return !actual.isEmpty() && actual.getCount() == amount
-            && ItemStack.areItemsEqual(actual, expected)
+    private static boolean matchesPlannedInput(ItemStack actual, ItemStack expected) {
+        return !actual.isEmpty() && ItemStack.areItemsEqual(actual, expected)
             && ItemStack.areItemStackTagsEqual(actual, expected);
     }
 
@@ -249,7 +242,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
     }
 
     private PlanContext createPlanContext(EntityPlayer player) {
-        List<ItemStack> templateInputs = getTemplateInputs();
+        var templateInputs = getTemplateInputs();
         InventoryCrafting recipeInput = createRecipeInput(templateInputs);
         IRecipe recipe = findRecipe(recipeInput, player.world);
         setRecipeUsed(recipe);
@@ -267,8 +260,8 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
             ViewCellItem.createItemFilter(this.container.getViewCells()));
     }
 
-    private List<ItemStack> getTemplateInputs() {
-        List<ItemStack> result = new ObjectArrayList<>(GRID_SIZE);
+    private ObjectArrayList<ItemStack> getTemplateInputs() {
+        var result = new ObjectArrayList<ItemStack>(GRID_SIZE);
         for (int slot = 0; slot < GRID_SIZE; slot++) {
             result.add(this.pattern.getStackInSlot(slot).copy());
         }
@@ -277,7 +270,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
 
     private CraftOperation planSingleOperation(PlanContext ctx) {
         SlotUse[] uses = new SlotUse[GRID_SIZE];
-        List<ItemStack> recipeInputs = copyInputs(ctx.templateInputs);
+        var recipeInputs = new ObjectArrayList<>(ctx.templateInputs);
 
         for (int slot = 0; slot < GRID_SIZE; slot++) {
             ItemStack template = ctx.templateInputs.get(slot);
@@ -322,7 +315,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
 
     private CraftOperation planBatchOperation(PlanContext ctx) {
         SlotUse[] uses = new SlotUse[GRID_SIZE];
-        List<ItemStack> recipeInputs = copyInputs(ctx.templateInputs);
+        var recipeInputs = new ObjectArrayList<>(ctx.templateInputs);
         boolean usedFuzzy = false;
 
         for (int slot = 0; slot < GRID_SIZE; slot++) {
@@ -351,7 +344,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         return new CraftOperation(getRemainders(ctx, uses, recipeInputs));
     }
 
-    private SlotUse planBatchSlot(PlanContext ctx, int slot, ItemStack template, List<ItemStack> recipeInputs) {
+    private SlotUse planBatchSlot(PlanContext ctx, int slot, ItemStack template, ObjectArrayList<ItemStack> recipeInputs) {
         FluidContainerInput fluidInput = getFluidContainerInput(ctx, slot, template);
         if (fluidInput != null) {
             SlotUse fluidUse = tryUseNetworkFluid(ctx, slot, template, fluidInput);
@@ -401,7 +394,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
     }
 
     private SlotUse tryUseFuzzyNetworkItem(PlanContext ctx, int slot, ItemStack template,
-                                           List<ItemStack> recipeInputs, boolean validateOutput, boolean required) {
+                                           ObjectArrayList<ItemStack> recipeInputs, boolean validateOutput, boolean required) {
         AEItemKey requested = AEItemKey.of(template);
         if (requested == null || !shouldCheckFuzzy(template)) {
             return null;
@@ -421,7 +414,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
 
             ItemStack candidate = itemKey.toStack();
             if (validateOutput) {
-                List<ItemStack> adjustedInputs = copyInputs(recipeInputs);
+                var adjustedInputs = new ObjectArrayList<>(recipeInputs);
                 adjustedInputs.set(slot, candidate);
                 if (!isSameRecipeOutput(ctx.recipe, adjustedInputs, ctx.world, ctx.crafted)) {
                     continue;
@@ -493,7 +486,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         return true;
     }
 
-    private NonNullList<ItemStack> getRemainders(PlanContext ctx, SlotUse[] uses, List<ItemStack> recipeInputs) {
+    private NonNullList<ItemStack> getRemainders(PlanContext ctx, SlotUse[] uses, ObjectArrayList<ItemStack> recipeInputs) {
         InventoryCrafting crafting = createRecipeInput(recipeInputs);
         ForgeHooks.setCraftingPlayer(ctx.player);
         NonNullList<ItemStack> remainders;
@@ -511,7 +504,8 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         return remainders;
     }
 
-    private boolean isSameRecipeOutput(IRecipe recipe, List<ItemStack> recipeInputs, World world, ItemStack expected) {
+    private boolean isSameRecipeOutput(IRecipe recipe, ObjectArrayList<ItemStack> recipeInputs, World world,
+                                       ItemStack expected) {
         InventoryCrafting adjustedInput = createRecipeInput(recipeInputs);
         if (!recipe.matches(adjustedInput, world)) {
             return false;
@@ -578,25 +572,37 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
             }
             ItemStack expected = plan.eventInputs.get(slot);
             ItemStack current = this.craftInv.getStackInSlot(slot);
-            if (!matchesPlannedInput(current, expected, amount)) {
+            if (current.getCount() < amount || !matchesPlannedInput(current, expected)) {
                 refundEscrow(player, escrow);
                 return;
             }
         }
 
+        ItemStack[] gridReceipts = null;
         for (int slot = 0; slot < plan.gridConsumes.length; slot++) {
             int amount = plan.gridConsumes[slot];
             if (amount <= 0) {
                 continue;
             }
             ItemStack extracted = this.craftInv.extractItem(slot, amount, false);
-            if (!matchesPlannedInput(extracted, plan.eventInputs.get(slot), amount)) {
+            if (extracted.getCount() != amount || !matchesPlannedInput(extracted, plan.eventInputs.get(slot))) {
                 if (!extracted.isEmpty()) {
                     restoreCraftingInput(player, slot, extracted);
+                }
+                if (gridReceipts != null) {
+                    for (int prior = slot - 1; prior >= 0; prior--) {
+                        if (gridReceipts[prior] != null) {
+                            restoreCraftingInput(player, prior, gridReceipts[prior]);
+                        }
+                    }
                 }
                 refundEscrow(player, escrow);
                 return;
             }
+            if (gridReceipts == null) {
+                gridReceipts = new ItemStack[plan.gridConsumes.length];
+            }
+            gridReceipts[slot] = extracted;
         }
 
         LastCraftingRecipeTracker.remember(player, plan.eventInputs());
@@ -643,7 +649,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         }
     }
 
-    private void onCrafted(EntityPlayer player, ItemStack output, List<ItemStack> eventInputs) {
+    private void onCrafted(EntityPlayer player, ItemStack output, ObjectArrayList<ItemStack> eventInputs) {
         onCrafting(output, output.getCount());
         output.getItem().onCreated(output, player.world, player);
         FMLCommonHandler.instance().firePlayerCraftingEvent(player, output, createRecipeInput(eventInputs));
@@ -722,7 +728,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
     private record CraftOperation(NonNullList<ItemStack> remainders) {
     }
 
-    private record CraftPlan(ItemStack crafted, List<ItemStack> eventInputs, List<CraftOperation> operations,
+    private record CraftPlan(ItemStack crafted, ObjectArrayList<ItemStack> eventInputs, List<CraftOperation> operations,
                              List<Refill> refills, AEKey2LongMap networkRequests,
                              AEKey2LongMap requiredNetworkRequests, int[] gridConsumes) {
         int times() {
@@ -738,7 +744,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         final World world;
         final IRecipe recipe;
         final ItemStack crafted;
-        final List<ItemStack> templateInputs;
+        final ObjectArrayList<ItemStack> templateInputs;
         final NonNullList<ItemStack> templateRemainders;
         final IPartitionList filter;
         final int[] gridRemaining = new int[GRID_SIZE];
@@ -749,7 +755,8 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         final List<Refill> refills = new ObjectArrayList<>();
         KeyCounter availableStacks;
 
-        PlanContext(EntityPlayer player, World world, IRecipe recipe, ItemStack crafted, List<ItemStack> templateInputs,
+        PlanContext(EntityPlayer player, World world, IRecipe recipe, ItemStack crafted,
+                    ObjectArrayList<ItemStack> templateInputs,
                     NonNullList<ItemStack> templateRemainders, IPartitionList filter) {
             this.player = player;
             this.world = world;

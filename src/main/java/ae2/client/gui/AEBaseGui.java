@@ -29,6 +29,7 @@ import ae2.api.storage.cells.IStackTooltipDataProvider;
 import ae2.client.Point;
 import ae2.client.gui.implementations.AESubGui;
 import ae2.client.gui.me.common.StackSizeRenderer;
+import ae2.client.gui.me.items.WirelessUniversalTerminalSelectorWindow;
 import ae2.client.gui.style.BackgroundGenerator;
 import ae2.client.gui.style.Blitter;
 import ae2.client.gui.style.GeneratedBackground;
@@ -62,6 +63,7 @@ import ae2.core.network.serverbound.CycleWirelessTerminalPacket;
 import ae2.core.network.serverbound.InventoryActionPacket;
 import ae2.core.network.serverbound.SwapSlotsPacket;
 import ae2.helpers.InventoryAction;
+import ae2.helpers.WirelessTerminalGuiHost;
 import ae2.integration.Integrations;
 import ae2.integration.modules.hei.target.FakeSlotTarget;
 import ae2.integration.modules.hei.target.HeiGhostTargetSupport;
@@ -285,6 +287,15 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         return button;
     }
 
+    protected final void addWirelessUniversalTerminalButton() {
+        if (this.container.getItemGuiHost() instanceof WirelessTerminalGuiHost<?> host
+            && host.getItem() instanceof WirelessUniversalTerminalItem universal) {
+            var selector = new WirelessUniversalTerminalSelectorWindow(this, host, universal);
+            this.widgets.add("wirelessUniversalTerminalSelector", selector);
+            addToLeftToolbar(selector.getToggleButton());
+        }
+    }
+
     protected final Rectangle getLeftToolbarBounds() {
         return new Rectangle(this.verticalToolbar.getBounds());
     }
@@ -413,7 +424,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
             renderHoveredToolTip(mouseX, mouseY);
         }
         if (!renderSelectionPopupTooltip(mouseX, mouseY) && !modalSelectionPopup) {
-            renderWidgetTooltip(mouseX, mouseY);
+            renderWidgetTooltip(mouseX, mouseY, realMousePos);
         }
         renderDebugGuiOverlays();
     }
@@ -469,17 +480,11 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
         return false;
     }
 
-    private void renderWidgetTooltip(int mouseX, int mouseY) {
-        Point mousePos = getMousePoint(mouseX, mouseY);
+    private void renderWidgetTooltip(int mouseX, int mouseY, Point mousePos) {
+        // drawScreen already excluded widget hits when it resolved the hovered slot.
         if (this.hoveredSlot != null
             && !this.hoveredSlot.getStack().isEmpty()
             && widgets.isInCompositeWidgetBounds(mousePos)) {
-            return;
-        }
-
-        if (widgets.hitTest(mousePos)
-            && this.hoveredSlot != null
-            && !this.hoveredSlot.getStack().isEmpty()) {
             return;
         }
 
@@ -491,7 +496,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
             return;
         }
 
-        Tooltip tooltip = widgets.getTooltip(mouseX - guiLeft, mouseY - guiTop);
+        Tooltip tooltip = widgets.getTooltip(mousePos.x(), mousePos.y());
         if (tooltip != null && !tooltip.content().isEmpty()) {
             drawTooltip(mouseX, mouseY, tooltip.content());
         }
@@ -1194,7 +1199,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
             }
         }
 
-        if (widgets.onMouseDown(getMousePoint(mouseX, mouseY), mouseButton)) {
+        if (widgets.onMouseDown(mousePos, mouseButton)) {
             return;
         }
         super.mouseClicked(mouseX, mouseY, mouseButton);
@@ -1296,13 +1301,12 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     @Override
     protected void mouseClickMove(int mouseX, int mouseY, int clickedMouseButton, long timeSinceLastClick) {
-        Slot slot = findSlot(mouseX, mouseY);
         if (widgets.onMouseDrag(getMousePoint(mouseX, mouseY), clickedMouseButton)) {
             return;
         }
 
         ItemStack carried = this.playerInventory.getItemStack();
-        if (slot instanceof FakeSlot && !carried.isEmpty()) {
+        if (!carried.isEmpty() && findSlot(mouseX, mouseY) instanceof FakeSlot slot) {
             this.drag_click.add(slot);
             if (this.drag_click.size() > 1) {
                 for (Slot draggedSlot : this.drag_click) {

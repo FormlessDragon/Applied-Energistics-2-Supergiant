@@ -7,16 +7,22 @@ import ae2.api.stacks.AEKey;
 import ae2.api.storage.MEStorage;
 import ae2.container.me.items.ContainerCraftingTerm;
 import ae2.core.AEConfig;
+import ae2.helpers.InventoryAction;
 import ae2.me.helpers.BaseActionSource;
 import ae2.util.inv.AppEngInternalInventory;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
+import net.minecraft.inventory.IInventory;
 import net.minecraft.inventory.InventoryCrafting;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.IRecipe;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.stats.StatBase;
 import net.minecraft.util.NonNullList;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
@@ -79,12 +85,24 @@ class DirectCraftingCustodyTest {
     }
 
     private static Fixture fixture(AppEngInternalInventory grid) throws Exception {
+        return fixture(grid, new Recipe());
+    }
+
+    private static Fixture fixture(AppEngInternalInventory grid, IRecipe recipe) throws Exception {
         var player = player();
         var storage = new ControlledStorage();
         var context = (Context) unsafe().allocateInstance(Context.class);
-        context.recipe = new Recipe();
+        context.recipe = recipe;
+        context.playerInventory = player.inventory;
         var slot = new CraftingTermSlot(player, new BaseActionSource(), (amount, mode, multiplier) -> amount,
-            storage, grid, grid, context, 0, 0);
+            storage, grid, grid, context, 0, 0) {
+            @Override
+            protected boolean isRemote() {
+                return false;
+            }
+        };
+        slot.setContainer(context);
+        slot.setDisplayedCraftingOutput(recipe.getRecipeOutput());
         return new Fixture(player, grid, storage, slot, new AppEngInternalInventory(1));
     }
 
@@ -124,17 +142,24 @@ class DirectCraftingCustodyTest {
     }
 
     @Test
-    void refusedGridReceiptPreventsCraftedOutput() throws Exception {
+    void refusedLaterGridReceiptRestoresEarlierInputsAndPreventsCraftedOutput() throws Exception {
+        int[] extractedFromFirstSlot = {0};
         var grid = new AppEngInternalInventory(9) {
             @Override
             public ItemStack extractItem(int slot, int amount, boolean simulate) {
-                return ItemStack.EMPTY;
+                if (slot == 1) return ItemStack.EMPTY;
+                var extracted = super.extractItem(slot, amount, simulate);
+                if (slot == 0 && !simulate) extractedFromFirstSlot[0] += extracted.getCount();
+                return extracted;
             }
         };
-        grid.setItemDirect(0, new ItemStack(Items.APPLE));
+        grid.setItemDirect(0, new ItemStack(Items.APPLE, 4));
+        grid.setItemDirect(1, new ItemStack(Items.CARROT));
         var fixture = fixture(grid);
-        execute(fixture, plan(fixture, 1), new ItemStack(Items.DIAMOND));
-        assertEquals(1, grid.getStackInSlot(0).getCount());
+        execute(fixture, singlePlan(fixture), new ItemStack(Items.DIAMOND));
+        assertEquals(1, extractedFromFirstSlot[0]);
+        assertEquals(4, grid.getStackInSlot(0).getCount());
+        assertEquals(1, grid.getStackInSlot(1).getCount());
         assertTrue(fixture.target.getStackInSlot(0).isEmpty());
     }
 
@@ -153,6 +178,50 @@ class DirectCraftingCustodyTest {
         assertTrue(fixture.target.getStackInSlot(0).isEmpty());
     }
 
+    @Test
+    void leftClickConsumesOneItemFromAStackInTheGrid() throws Exception {
+        var grid = new AppEngInternalInventory(9);
+        grid.setItemDirect(0, new ItemStack(Items.APPLE, 4));
+        var fixture = fixture(grid);
+
+        fixture.slot.doClick(InventoryAction.CRAFT_ITEM, fixture.player);
+
+        assertEquals(3, grid.getStackInSlot(0).getCount());
+        assertSame(Items.DIAMOND, fixture.player.inventory.getItemStack().getItem());
+        assertEquals(1, fixture.player.inventory.getItemStack().getCount());
+    }
+
+    @Test
+    void leftClickReturnsTheTankWithExactlyOneRecipeWorthOfFluidDrained() throws Exception {
+        var grid = new AppEngInternalInventory(9);
+        for (int slot = 0; slot < 9; slot++) {
+            if (slot != TankRecipe.TANK_SLOT) grid.setItemDirect(slot, new ItemStack(Blocks.PLANKS, 4));
+        }
+        var tank = new ItemStack(Items.GLASS_BOTTLE);
+        tank.setTagCompound(new NBTTagCompound());
+        tank.getTagCompound().setInteger("Amount", 3500);
+        grid.setItemDirect(TankRecipe.TANK_SLOT, tank);
+        var fixture = fixture(grid, new TankRecipe());
+
+        for (int crafts = 1; crafts <= 3; crafts++) {
+            fixture.slot.doClick(InventoryAction.CRAFT_ITEM, fixture.player);
+            assertEquals(crafts * 8, fixture.player.inventory.getItemStack().getCount());
+            assertSame(Items.DIAMOND, fixture.player.inventory.getItemStack().getItem());
+            var returned = grid.getStackInSlot(TankRecipe.TANK_SLOT);
+            assertSame(Items.GLASS_BOTTLE, returned.getItem());
+            assertEquals(1, returned.getCount());
+            assertNotNull(returned.getTagCompound());
+            assertEquals(3500 - crafts * 1000, returned.getTagCompound().getInteger("Amount"));
+            for (int slot = 0; slot < 9; slot++) {
+                if (slot != TankRecipe.TANK_SLOT) assertEquals(4 - crafts, grid.getStackInSlot(slot).getCount());
+            }
+        }
+        fixture.slot.doClick(InventoryAction.CRAFT_ITEM, fixture.player);
+        assertEquals(24, fixture.player.inventory.getItemStack().getCount());
+        assertEquals(500, grid.getStackInSlot(TankRecipe.TANK_SLOT).getTagCompound().getInteger("Amount"));
+        assertEquals(0, fixture.storage.extracted);
+    }
+
     private record Fixture(ProbePlayer player, AppEngInternalInventory grid, ControlledStorage storage,
                            CraftingTermSlot slot, AppEngInternalInventory target) {
     }
@@ -168,10 +237,15 @@ class DirectCraftingCustodyTest {
         public UUID getUniqueID() {
             return uuid;
         }
+
+        @Override
+        public void addStat(StatBase stat, int amount) {
+        }
     }
 
     private static final class Context extends ContainerCraftingTerm {
         IRecipe recipe;
+        InventoryPlayer playerInventory;
 
         private Context() {
             super(null, null);
@@ -186,9 +260,18 @@ class DirectCraftingCustodyTest {
         public List<ItemStack> getViewCells() {
             return List.of();
         }
+
+        @Override
+        public InventoryPlayer getPlayerInventory() {
+            return playerInventory;
+        }
+
+        @Override
+        public void onCraftMatrixChanged(IInventory inventory) {
+        }
     }
 
-    private static final class Recipe extends IForgeRegistryEntry.Impl<IRecipe> implements IRecipe {
+    private static class Recipe extends IForgeRegistryEntry.Impl<IRecipe> implements IRecipe {
         @Override
         public boolean matches(InventoryCrafting inv, World world) {
             return inv.getStackInSlot(0).getItem() == Items.APPLE
@@ -213,6 +296,46 @@ class DirectCraftingCustodyTest {
         @Override
         public NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
             return NonNullList.withSize(9, ItemStack.EMPTY);
+        }
+    }
+
+    private static final class TankRecipe extends Recipe {
+        private static final int TANK_SLOT = 4;
+
+        @Override
+        public boolean matches(InventoryCrafting inv, World world) {
+            var tank = inv.getStackInSlot(TANK_SLOT);
+            var tag = tank.getTagCompound();
+            if (tank.getItem() != Items.GLASS_BOTTLE || tag == null || tag.getInteger("Amount") < 1000) {
+                return false;
+            }
+            for (int slot = 0; slot < 9; slot++) {
+                if (slot != TANK_SLOT && inv.getStackInSlot(slot).getItem() != Item.getItemFromBlock(Blocks.PLANKS)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        @Override
+        public ItemStack getCraftingResult(InventoryCrafting inv) {
+            return getRecipeOutput();
+        }
+
+        @Override
+        public ItemStack getRecipeOutput() {
+            return new ItemStack(Items.DIAMOND, 8);
+        }
+
+        @Override
+        public NonNullList<ItemStack> getRemainingItems(InventoryCrafting inv) {
+            // IE drains the stack supplied to the recipe and returns the resulting container.
+            var tank = inv.getStackInSlot(TANK_SLOT);
+            var tag = tank.getTagCompound();
+            tag.setInteger("Amount", tag.getInteger("Amount") - 1000);
+            var remainders = super.getRemainingItems(inv);
+            remainders.set(TANK_SLOT, tank.copy());
+            return remainders;
         }
     }
 

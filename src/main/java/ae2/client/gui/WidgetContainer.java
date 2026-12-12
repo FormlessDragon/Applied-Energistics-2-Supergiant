@@ -42,8 +42,8 @@ import ae2.core.network.ServerboundPacket;
 import ae2.core.network.serverbound.SwitchGuisPacket;
 import com.google.common.base.Preconditions;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import net.minecraft.client.Minecraft;
@@ -76,7 +76,7 @@ public class WidgetContainer {
     private final Object2ObjectLinkedOpenHashMap<String, ICompositeWidget> compositeWidgets = new Object2ObjectLinkedOpenHashMap<>();
     private final Object2ObjectLinkedOpenHashMap<String, Point> manualWidgetPositions = new Object2ObjectLinkedOpenHashMap<>();
     private final Object2ObjectLinkedOpenHashMap<String, Point> manualTextFieldPositions = new Object2ObjectLinkedOpenHashMap<>();
-    private final ObjectList<ICompositeWidget> compositeWidgetOrder = new ObjectArrayList<>();
+    private final ObjectArrayList<ICompositeWidget> compositeWidgetOrder = new ObjectArrayList<>();
     private final Object2ObjectLinkedOpenHashMap<String, ResolvedTooltipArea> tooltips = new Object2ObjectLinkedOpenHashMap<>();
     private Rectangle currentBounds = Rects.ZERO;
     private long layoutVersion;
@@ -279,7 +279,8 @@ public class WidgetContainer {
     public void populateScreen(Consumer<GuiButton> addWidget, Rectangle bounds, AEBaseGui<?> screen) {
         this.currentBounds = bounds;
 
-        for (Map.Entry<String, GuiButton> entry : widgets.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(widgets); it.hasNext(); ) {
+            var entry = it.next();
             GuiButton widget = entry.getValue();
             if (widget instanceof TabButton tabButton && tabButton.isFocused()) {
                 tabButton.setFocused(false);
@@ -305,7 +306,8 @@ public class WidgetContainer {
             addWidget.accept(widget);
         }
 
-        for (Map.Entry<String, AETextField> entry : textFields.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var entry = it.next();
             AETextField widget = entry.getValue();
             if (widget.isFocused()) {
                 widget.setFocused(false);
@@ -321,7 +323,8 @@ public class WidgetContainer {
         }
 
         Rectangle relativeBounds = new Rectangle(0, 0, bounds.width, bounds.height);
-        for (Map.Entry<String, ICompositeWidget> entry : compositeWidgets.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(compositeWidgets); it.hasNext(); ) {
+            var entry = it.next();
             ICompositeWidget widget = entry.getValue();
             if (this.style != null) {
                 WidgetStyle widgetStyle = this.style.getWidget(entry.getKey());
@@ -353,18 +356,22 @@ public class WidgetContainer {
      * Tick {@link ICompositeWidget} instances that are not automatically ticked as part of being a normal widget.
      */
     public void tick() {
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()) {
                 widget.tick();
             }
         }
 
-        for (GuiButton widget : widgets.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(widgets); it.hasNext(); ) {
+            var widget = it.next().getValue();
             if (widget instanceof ITickingWidget tickingWidget) {
                 tickingWidget.tick();
             }
         }
-        for (AETextField textField : textFields.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var textField = it.next().getValue();
             if (textField.getVisible()) {
                 textField.updateCursorCounter();
                 textField.tickKeyRepeat();
@@ -376,7 +383,9 @@ public class WidgetContainer {
      * @see ICompositeWidget#updateBeforeRender()
      */
     public void updateBeforeRender() {
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()) {
                 widget.updateBeforeRender();
             }
@@ -387,7 +396,9 @@ public class WidgetContainer {
      * @see ICompositeWidget#drawBackgroundLayer(Rectangle, Point)
      */
     public void drawBackgroundLayer(Rectangle bounds, Point mouse) {
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()) {
                 widget.drawBackgroundLayer(bounds, mouse);
             }
@@ -398,7 +409,9 @@ public class WidgetContainer {
      * @see ICompositeWidget#drawForegroundLayer(Rectangle, Point)
      */
     public void drawForegroundLayer(Rectangle bounds, Point mouse) {
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()) {
                 widget.drawForegroundLayer(bounds, mouse);
             }
@@ -406,23 +419,24 @@ public class WidgetContainer {
     }
 
     public void drawTextFields(Point mouse, @Nullable ICompositeWidget mouseInteractionBlocker) {
-        for (AETextField textField : textFields.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var textField = it.next().getValue();
             if (textField.getVisible()) {
                 textField.drawTextBox();
             }
         }
 
-        boolean blockedByLowerWidget = mouseInteractionBlocker != null;
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Point absoluteMouse = mouse.move(currentBounds.x, currentBounds.y);
+        Point widgetMouse = mouseInteractionBlocker == null ? absoluteMouse : OFFSCREEN_MOUSE;
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()) {
                 if (widget == mouseInteractionBlocker) {
-                    blockedByLowerWidget = false;
+                    widgetMouse = absoluteMouse;
                 }
 
-                Point widgetMouse = blockedByLowerWidget ? OFFSCREEN_MOUSE : mouse;
-                widget.drawAbsoluteLayer(currentBounds, new Point(
-                    currentBounds.x + widgetMouse.x(),
-                    currentBounds.y + widgetMouse.y()));
+                widget.drawAbsoluteLayer(currentBounds, widgetMouse);
             }
         }
     }
@@ -431,7 +445,8 @@ public class WidgetContainer {
      * Stores any search term that was typed but not confirmed yet.
      */
     public void commitSearchHistory() {
-        for (AETextField textField : textFields.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var textField = it.next().getValue();
             textField.commitSearchHistoryEntry();
         }
     }
@@ -442,7 +457,8 @@ public class WidgetContainer {
      * Must be called with the GUI layer that uses absolute screen coordinates as its origin.
      */
     public void drawSearchHistory(Rectangle bounds, int mouseX, int mouseY) {
-        for (AETextField textField : textFields.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var textField = it.next().getValue();
             if (textField.getVisible()) {
                 textField.drawSearchHistory(bounds, mouseX, mouseY);
             }
@@ -456,14 +472,16 @@ public class WidgetContainer {
         int mouseX = currentBounds.x + mousePos.x();
         int mouseY = currentBounds.y + mousePos.y();
 
-        for (AETextField textField : textFields.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var textField = it.next().getValue();
             if (!textField.getVisible() || !textField.onSearchHistoryMouseDown(mouseX, mouseY, btn)) {
                 continue;
             }
 
             // The click was consumed before the regular mouse handling, so the other fields have to be
             // unfocused here to keep a single focused field.
-            for (AETextField other : textFields.values()) {
+            for (var fields = Object2ObjectMaps.fastIterator(textFields); fields.hasNext(); ) {
+                var other = fields.next().getValue();
                 if (other != textField) {
                     other.setFocused(false);
                 }
@@ -478,8 +496,9 @@ public class WidgetContainer {
      * @see ICompositeWidget#onMouseDown(Point, int)
      */
     public boolean onMouseDown(Point mousePos, int btn) {
+        Object[] elements = this.compositeWidgetOrder.elements();
         for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            ICompositeWidget widget = this.compositeWidgetOrder.get(i);
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()
                 && (widget.wantsAllMouseDownEvents() || mousePos.isIn(widget.getBounds()))
                 && widget.onMouseDown(mousePos, btn)) {
@@ -487,7 +506,8 @@ public class WidgetContainer {
             }
         }
 
-        for (AETextField textField : textFields.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var textField = it.next().getValue();
 
             if (textField.mouseClicked(currentBounds.x + mousePos.x(), currentBounds.y + mousePos.y(),
                 btn)) {
@@ -499,8 +519,9 @@ public class WidgetContainer {
     }
 
     public boolean onMouseDownBeforeButtons(Point mousePos, int btn) {
+        Object[] elements = this.compositeWidgetOrder.elements();
         for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            ICompositeWidget widget = this.compositeWidgetOrder.get(i);
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()
                 && widget.wantsAllMouseDownEvents()
                 && widget.onMouseDown(mousePos, btn)) {
@@ -517,8 +538,9 @@ public class WidgetContainer {
 
     @Nullable
     public ICompositeWidget getMouseInteractionBlocker(Point mousePos) {
+        Object[] elements = this.compositeWidgetOrder.elements();
         for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            ICompositeWidget widget = this.compositeWidgetOrder.get(i);
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible() && widget.blocksMouseInteraction(mousePos.x(), mousePos.y())) {
                 return widget;
             }
@@ -528,8 +550,9 @@ public class WidgetContainer {
 
     @Nullable
     public ICompositeWidget getHeiTargetBlocker() {
+        Object[] elements = this.compositeWidgetOrder.elements();
         for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            ICompositeWidget widget = this.compositeWidgetOrder.get(i);
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible() && widget.blocksHeiTargets()) {
                 return widget;
             }
@@ -541,8 +564,9 @@ public class WidgetContainer {
      * @see ICompositeWidget#onMouseUp(Point, int)
      */
     public boolean onMouseUp(Point mousePos, int btn) {
+        Object[] elements = this.compositeWidgetOrder.elements();
         for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            ICompositeWidget widget = this.compositeWidgetOrder.get(i);
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()
                 && (widget.wantsAllMouseUpEvents() || mousePos.isIn(widget.getBounds()))
                 && widget.onMouseUp(mousePos, btn)) {
@@ -557,8 +581,9 @@ public class WidgetContainer {
      * @see ICompositeWidget#onMouseDrag(Point, int)
      */
     public boolean onMouseDrag(Point mousePos, int btn) {
+        Object[] elements = this.compositeWidgetOrder.elements();
         for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            ICompositeWidget widget = this.compositeWidgetOrder.get(i);
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible() && widget.onMouseDrag(mousePos, btn)) {
                 return true;
             }
@@ -571,7 +596,10 @@ public class WidgetContainer {
      * @see ICompositeWidget#onMouseWheel(Point, double)
      */
     public boolean onMouseWheel(Point mousePos, double wheelDelta) {
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        int size = this.compositeWidgetOrder.size();
+        for (int i = 0; i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()
                 && mousePos.isIn(widget.getBounds())
                 && widget.onMouseWheel(mousePos, wheelDelta)) {
@@ -579,8 +607,8 @@ public class WidgetContainer {
             }
         }
 
-        for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            var widget = this.compositeWidgetOrder.get(i);
+        for (int i = size - 1; i >= 0; i--) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()
                 && widget.wantsAllMouseWheelEvents()
                 && widget.onMouseWheel(mousePos, wheelDelta)) {
@@ -595,7 +623,8 @@ public class WidgetContainer {
      * @see ICompositeWidget#addExclusionZones(List, Rectangle)
      */
     public void addExclusionZones(List<Rectangle> exclusionZones, Rectangle bounds) {
-        for (GuiButton widget : widgets.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(widgets); it.hasNext(); ) {
+            var widget = it.next().getValue();
             if (!widget.visible) {
                 continue;
             }
@@ -608,7 +637,9 @@ public class WidgetContainer {
             }
         }
 
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible()) {
                 widget.addExclusionZones(exclusionZones, bounds);
             }
@@ -616,19 +647,23 @@ public class WidgetContainer {
     }
 
     public boolean onKeyTyped(char typedChar, int keyCode) {
-        for (AETextField textField : textFields.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var textField = it.next().getValue();
             if (textField.getVisible() && textField.onSearchHistoryKey(keyCode)) {
                 return true;
             }
         }
 
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible() && widget.onKeyTyped(typedChar, keyCode)) {
                 return true;
             }
         }
 
-        for (AETextField textField : textFields.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var textField = it.next().getValue();
             if (textField.textboxKeyTyped(typedChar, keyCode)) {
                 return true;
             }
@@ -648,8 +683,9 @@ public class WidgetContainer {
 
     @Nullable
     public Tooltip getTooltip(int mouseX, int mouseY) {
+        Object[] elements = this.compositeWidgetOrder.elements();
         for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            ICompositeWidget widget = this.compositeWidgetOrder.get(i);
+            var widget = (ICompositeWidget) elements[i];
             if (!widget.isVisible()) {
                 continue;
             }
@@ -666,33 +702,26 @@ public class WidgetContainer {
             }
         }
 
-        for (GuiButton widget : widgets.values()) {
-            if (widget instanceof ITooltip tooltip) {
-                if (tooltip.isTooltipAreaVisible()) {
-                    Rectangle area = toRelative(tooltip.getTooltipArea());
-                    if (contains(area, mouseX, mouseY)) {
-                        var t = tooltip.getTooltipMessage();
-                        if (!t.isEmpty()) {
-                            return new Tooltip(t);
-                        }
-                    }
-                }
+        int x = mouseX + this.currentBounds.x;
+        int y = mouseY + this.currentBounds.y;
+        for (var it = Object2ObjectMaps.fastIterator(widgets); it.hasNext(); ) {
+            if (it.next().getValue() instanceof ITooltip tooltip && tooltip.isTooltipAreaVisible()
+                && contains(tooltip.getTooltipArea(), x, y)) {
+                var message = tooltip.getTooltipMessage();
+                if (!message.isEmpty()) return new Tooltip(message);
             }
         }
 
-        for (AETextField widget : textFields.values()) {
-            if (widget.isTooltipAreaVisible()) {
-                Rectangle area = toRelative(widget.getTooltipArea());
-                if (contains(area, mouseX, mouseY)) {
-                    var t = widget.getTooltipMessage();
-                    if (!t.isEmpty()) {
-                        return new Tooltip(t);
-                    }
-                }
+        for (var it = Object2ObjectMaps.fastIterator(textFields); it.hasNext(); ) {
+            var field = it.next().getValue();
+            if (field.isTooltipAreaVisible() && contains(field.getTooltipArea(), x, y)) {
+                var message = field.getTooltipMessage();
+                if (!message.isEmpty()) return new Tooltip(message);
             }
         }
 
-        for (ResolvedTooltipArea tooltipArea : tooltips.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(tooltips); it.hasNext(); ) {
+            var tooltipArea = it.next().getValue();
             if (tooltipArea.enabled && contains(tooltipArea.area, mouseX, mouseY)) {
                 return tooltipArea.tooltip;
             }
@@ -702,8 +731,9 @@ public class WidgetContainer {
     }
 
     public boolean blocksTooltips(Point mousePos) {
+        Object[] elements = this.compositeWidgetOrder.elements();
         for (int i = this.compositeWidgetOrder.size() - 1; i >= 0; i--) {
-            ICompositeWidget widget = this.compositeWidgetOrder.get(i);
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible() && widget.blocksTooltips(mousePos.x(), mousePos.y())) {
                 return true;
             }
@@ -715,7 +745,9 @@ public class WidgetContainer {
      * Check if there's any content or compound widget at the given screen-relative mouse position.
      */
     public boolean hitTest(Point mousePos) {
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible() && widget.hitTest(mousePos)) {
                 return true;
             }
@@ -724,7 +756,9 @@ public class WidgetContainer {
     }
 
     public boolean isInCompositeWidgetBounds(Point mousePos) {
-        for (ICompositeWidget widget : compositeWidgets.values()) {
+        Object[] elements = this.compositeWidgetOrder.elements();
+        for (int i = 0, size = this.compositeWidgetOrder.size(); i < size; i++) {
+            var widget = (ICompositeWidget) elements[i];
             if (widget.isVisible() && contains(widget.getBounds(), mousePos.x(), mousePos.y())) {
                 return true;
             }
@@ -792,15 +826,6 @@ public class WidgetContainer {
         textField.setVisible(true);
         add(id, textField);
         return textField;
-    }
-
-    private Rectangle toRelative(Rectangle area) {
-
-        return new Rectangle(
-            area.x - currentBounds.x,
-            area.y - currentBounds.y,
-            area.width,
-            area.height);
     }
 
     private GuiStyle requireStyle() {

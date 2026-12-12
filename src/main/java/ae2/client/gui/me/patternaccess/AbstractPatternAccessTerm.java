@@ -15,14 +15,12 @@ import ae2.client.gui.PatternContainerExternalGuiReturnHandler;
 import ae2.client.gui.PreviousExternalGui;
 import ae2.client.gui.Tooltip;
 import ae2.client.gui.me.common.GuiTerminalSettings;
-import ae2.client.gui.me.items.WirelessUniversalTerminalSelectorWindow;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.widgets.AETextField;
 import ae2.client.gui.widgets.ActionButton;
 import ae2.client.gui.widgets.ConfirmableTextField;
 import ae2.client.gui.widgets.ITextFieldGui;
 import ae2.client.gui.widgets.ITooltip;
-import ae2.client.gui.widgets.ItemStackButton;
 import ae2.client.gui.widgets.PatternModifierPanelWidget;
 import ae2.client.gui.widgets.Scrollbar;
 import ae2.client.gui.widgets.ServerSettingToggleButton;
@@ -46,7 +44,6 @@ import ae2.crafting.execution.CraftingSupplierLocator;
 import ae2.helpers.InventoryAction;
 import ae2.helpers.WirelessTerminalGuiHost;
 import ae2.helpers.patternmodifier.PatternModifierToolboxLayout;
-import ae2.items.tools.powered.WirelessUniversalTerminalItem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
@@ -209,22 +206,6 @@ public abstract class AbstractPatternAccessTerm<C extends AEBaseContainer & IPat
     private static void highlightProviderAndClose(PatternAccessDisplaySupport.PatternProviderInfo info) {
         highlightProvider(info);
         Minecraft.getMinecraft().displayGuiScreen(null);
-    }
-
-    private void addWirelessUniversalTerminalButton() {
-        if (!(this.container.getItemGuiHost() instanceof WirelessTerminalGuiHost<?> wirelessHost)) {
-            return;
-        }
-        ItemStack stack = wirelessHost.getItemStack();
-        if (!(stack.getItem() instanceof WirelessUniversalTerminalItem)) {
-            return;
-        }
-        WirelessUniversalTerminalSelectorWindow selector = new WirelessUniversalTerminalSelectorWindow(this);
-        this.widgets.add("wirelessUniversalTerminalSelector", selector);
-        this.addToLeftToolbar(new ItemStackButton(
-            () -> wirelessHost.getTerminalItem().getWirelessTerminalDefinition().icon(wirelessHost.getTerminalItem()),
-            GuiText.WirelessTerminalSelector.text(),
-            selector::toggle));
     }
 
     protected void addSettingsButton() {

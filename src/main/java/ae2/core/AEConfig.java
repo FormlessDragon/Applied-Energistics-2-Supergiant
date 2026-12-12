@@ -431,6 +431,17 @@ public class AEConfig {
         this.save();
     }
 
+    public boolean isWirelessTerminalSelectorExpanded() {
+        return CLIENT.wirelessTerminalSelectorExpanded;
+    }
+
+    public void setWirelessTerminalSelectorExpanded(boolean expanded) {
+        if (CLIENT.wirelessTerminalSelectorExpanded != expanded) {
+            CLIENT.wirelessTerminalSelectorExpanded = expanded;
+            this.save();
+        }
+    }
+
     public TerminalStyle getTerminalStyle() {
         return TERMINALS.terminalStyle == null ? TerminalStyle.SMALL : TERMINALS.terminalStyle;
     }
@@ -1011,6 +1022,10 @@ public class AEConfig {
         @Config.Name("pinAutoCraftedItems")
         @Config.Comment("Pin items that the player auto-crafts to the top of the terminal.")
         public boolean pinAutoCraftedItems = true;
+
+        @Config.Name("wirelessTerminalSelectorExpanded")
+        @Config.Comment("Keep the wireless universal terminal selector open.")
+        public boolean wirelessTerminalSelectorExpanded;
 
         @Config.Name("clearGridOnClose")
         @Config.Comment("Automatically clear the crafting grid when closing the terminal.")

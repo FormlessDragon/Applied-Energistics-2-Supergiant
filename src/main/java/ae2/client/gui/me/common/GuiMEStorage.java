@@ -40,7 +40,6 @@ import ae2.client.Point;
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.Icon;
-import ae2.client.gui.me.items.WirelessUniversalTerminalSelectorWindow;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.style.TerminalStyle;
 import ae2.client.gui.widgets.AETextField;
@@ -48,7 +47,6 @@ import ae2.client.gui.widgets.ActionButton;
 import ae2.client.gui.widgets.ISortSource;
 import ae2.client.gui.widgets.ITextFieldGui;
 import ae2.client.gui.widgets.IconButton;
-import ae2.client.gui.widgets.ItemStackButton;
 import ae2.client.gui.widgets.PortableCellPickupFilterButton;
 import ae2.client.gui.widgets.Scrollbar;
 import ae2.client.gui.widgets.SettingToggleButton;
@@ -71,7 +69,6 @@ import ae2.core.network.serverbound.ConfigValueServerPacket;
 import ae2.core.network.serverbound.InventoryActionPacket;
 import ae2.core.network.serverbound.SwitchGuisPacket;
 import ae2.helpers.InventoryAction;
-import ae2.helpers.WirelessTerminalGuiHost;
 import ae2.integration.Integrations;
 import ae2.integration.abstraction.ItemListMod;
 import ae2.integration.modules.hei.target.HeiGhostTargetSupport;
@@ -79,7 +76,6 @@ import ae2.integration.modules.hei.target.ManualPinTarget;
 import ae2.items.contents.PortableCellGuiHost;
 import ae2.items.storage.ViewCellItem;
 import ae2.items.tools.powered.PortableCellItem;
-import ae2.items.tools.powered.WirelessUniversalTerminalItem;
 import ae2.text.TextComponentItemStack;
 import ae2.util.Platform;
 import ae2.util.prioritylist.IPartitionList;
@@ -428,22 +424,6 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
 
     private void showPortableCellPickupFilter() {
         InitNetwork.sendToServer(SwitchGuisPacket.openSubGui(GuiIds.GuiKey.PORTABLE_CELL_PICKUP_FILTER));
-    }
-
-    private void addWirelessUniversalTerminalButton() {
-        if (!(this.container.getHost() instanceof WirelessTerminalGuiHost<?> wirelessHost)) {
-            return;
-        }
-        ItemStack stack = wirelessHost.getItemStack();
-        if (!(stack.getItem() instanceof WirelessUniversalTerminalItem)) {
-            return;
-        }
-        WirelessUniversalTerminalSelectorWindow selector = new WirelessUniversalTerminalSelectorWindow(this);
-        this.widgets.add("wirelessUniversalTerminalSelector", selector);
-        this.addToLeftToolbar(new ItemStackButton(
-            () -> wirelessHost.getTerminalItem().getWirelessTerminalDefinition().icon(wirelessHost.getTerminalItem()),
-            GuiText.WirelessTerminalSelector.text(),
-            selector::toggle));
     }
 
     private void showCraftingStatus() {
