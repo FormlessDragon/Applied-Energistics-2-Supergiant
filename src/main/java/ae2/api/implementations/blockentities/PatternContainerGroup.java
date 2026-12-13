@@ -43,6 +43,13 @@ public record PatternContainerGroup(
     private static final int MAX_TOOLTIP_LINES = 256;
     private static final Set<Block> PICK_BLOCK_FAILURES = new ReferenceOpenHashSet<>();
 
+    public PatternContainerGroup {
+        if (name == null) {
+            name = icon != null ? icon.getDisplayName() : GuiText.Nothing.text();
+        }
+        tooltip = tooltip != null ? tooltip : Collections.emptyList();
+    }
+
     public static PatternContainerGroup nothing() {
         return NOTHING;
     }
@@ -56,7 +63,10 @@ public record PatternContainerGroup(
         }
         ObjectList<ITextComponent> lines = new ObjectArrayList<>(lineCount);
         for (int i = 0; i < lineCount; i++) {
-            lines.add(TextComponents.readFromPacket(buffer));
+            ITextComponent line = TextComponents.readFromPacket(buffer);
+            if (line != null) {
+                lines.add(line);
+            }
         }
         return new PatternContainerGroup(icon, name, lines);
     }
@@ -95,26 +105,35 @@ public record PatternContainerGroup(
             if (part instanceof AEBasePart aePart) {
                 name = TextComponentItemStack.of(aePart.getPartItem().asItemStack());
             } else if (part instanceof IWorldNameable nameable) {
-                name = nameable.getDisplayName();
+                ITextComponent partName = nameable.getDisplayName();
+                name = partName != null ? partName : icon.getDisplayName();
             } else {
                 name = icon.getDisplayName();
             }
         } else {
             ItemStack targetItem = getTargetDisplayStack(level, pos, side);
             icon = AEItemKey.of(targetItem);
-
-            if (target instanceof IWorldNameable nameable && nameable.hasCustomName()) {
-                name = nameable.getDisplayName();
-            } else {
-                if (!targetItem.isEmpty()) {
-                    name = TextComponentItemStack.of(targetItem);
-                } else {
-                    name = new TextComponentTranslation(target.getBlockType().getTranslationKey() + ".name");
-                }
-            }
+            name = resolveTileEntityName(target, targetItem);
         }
 
         return new PatternContainerGroup(icon, name, tooltip);
+    }
+
+    static ITextComponent resolveTileEntityName(TileEntity target, ItemStack targetItem) {
+        if (target instanceof IWorldNameable nameable && nameable.hasCustomName()) {
+            ITextComponent customName = nameable.getDisplayName();
+            if (customName != null) {
+                return customName;
+            }
+        }
+        if (!targetItem.isEmpty()) {
+            return TextComponentItemStack.of(targetItem);
+        }
+        Block blockType = target.getBlockType();
+        if (blockType != null) {
+            return new TextComponentTranslation(blockType.getTranslationKey() + ".name");
+        }
+        return GuiText.Nothing.text();
     }
 
     private static ItemStack getTargetDisplayStack(World level, BlockPos pos, EnumFacing side) {
