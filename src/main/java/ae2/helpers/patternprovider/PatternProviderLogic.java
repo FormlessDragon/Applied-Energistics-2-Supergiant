@@ -93,6 +93,7 @@ import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -111,7 +112,6 @@ import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.util.Constants;
-import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
@@ -428,9 +428,11 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         this.patternKeys.clear();
         this.patternInputs.clear();
 
-        for (int slot = 0; slot < this.getActivePatternSlots(); slot++) {
+        World level = this.host.getTileEntity().getWorld();
+        for (int slot = 0, size = this.getActivePatternSlots(); slot < size; slot++) {
             ItemStack stack = this.patternInventory.getStackInSlot(slot);
-            IPatternDetails details = PatternDetailsHelper.decodePattern(stack, this.host.getTileEntity().getWorld());
+            if (stack.isEmpty()) continue;
+            IPatternDetails details = PatternDetailsHelper.decodePattern(stack, level);
             if (details == null || details instanceof IAssemblerPattern) {
                 continue;
             }
@@ -440,7 +442,11 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             if (patternKey != null) {
                 this.patternKeys.add(patternKey);
             }
-            this.patternInputs.addAll(getPatternInputs(details));
+            for (IInput input : details.getInputs()) {
+                for (GenericStack candidate : input.possibleInputs()) {
+                    this.patternInputs.add(candidate.what().dropSecondary());
+                }
+            }
         }
 
         if (this.hasLastSuccessfulPatternHash
@@ -467,18 +473,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         return this.priority;
     }
 
-    private <T> void rearrangeRoundRobin(List<T> list) {
-        if (list.isEmpty()) {
-            return;
-        }
-
-        this.roundRobinIndex %= list.size();
-        for (int i = 0; i < this.roundRobinIndex; ++i) {
-            list.add(list.get(i));
-        }
-        list.subList(0, this.roundRobinIndex).clear();
-    }
-
     @Override
     public boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
         var basePatternDetails = PseudoPatternDetails.unwrap(patternDetails);
@@ -502,8 +496,9 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             return false;
         }
 
+        Object[] machines = targetSet.machineTargets.elements();
         for (int i = 0, size = targetSet.machineTargets.size(); i < size; i++) {
-            MachinePushTarget machineTarget = targetSet.machineTargets.get(i);
+            var machineTarget = (MachinePushTarget) machines[i];
             if (machineTarget.machine.pushPattern(basePatternDetails, inputHolder, 1,
                 machineTarget.ejectionDirection)) {
                 onPushPatternSuccess(basePatternDetails);
@@ -529,11 +524,19 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         if (!canMergePatternPushBasic(basePatternDetails)) {
             return false;
         }
+        if (!basePatternDetails.supportsPushInputsToExternalInventory()) {
+            return true;
+        }
+        PushTargetSet targets = collectPushTargets();
+        if (targets == null || targets.externalTargets.isEmpty()) {
+            return true;
+        }
         if (getInsertionMode() == PatternProviderInsertionMode.PREFER_EMPTY
-            && shouldUseSinglePushForPreferEmpty(basePatternDetails)) {
+            && shouldUseSinglePushForPreferEmpty(basePatternDetails, targets)) {
             return false;
         }
-        return !shouldUseSinglePushForPartialExternalTarget(basePatternDetails);
+        return !targets.machineTargets.isEmpty()
+            || !shouldUseSinglePushForPartialExternalTarget(basePatternDetails, targets);
     }
 
     @Override
@@ -549,8 +552,9 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             return 0;
         }
 
-        for (int i = 0; i < targetSet.machineTargets.size(); i++) {
-            MachinePushTarget machineTarget = targetSet.machineTargets.get(i);
+        Object[] machines = targetSet.machineTargets.elements();
+        for (int i = 0, size = targetSet.machineTargets.size(); i < size; i++) {
+            var machineTarget = (MachinePushTarget) machines[i];
             IPatternProviderBatchTarget batchTarget = machineTarget.batchTarget;
             if (batchTarget == null) {
                 continue;
@@ -599,15 +603,15 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         return getInsertionMode() != PatternProviderInsertionMode.EMPTY_ONLY;
     }
 
-    private @NotNull PushTargetSet collectPushTargets() {
-        ObjectList<MachinePushTarget> machineTargets = new ObjectArrayList<>();
-        ObjectList<ExternalTarget> externalTargets = new ObjectArrayList<>();
+    private @Nullable PushTargetSet collectPushTargets() {
         TileEntity blockEntity = this.host.getTileEntity();
         World level = blockEntity.getWorld();
         if (level == null) {
             return null;
         }
 
+        var machineTargets = new ObjectArrayList<MachinePushTarget>();
+        var externalTargets = new ObjectArrayList<ExternalTarget>();
         for (EnumFacing direction : getActiveSides()) {
             BlockPos adjacentPos = blockEntity.getPos().offset(direction);
             EnumFacing adjacentSide = direction.getOpposite();
@@ -629,12 +633,15 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             }
         }
 
-        rearrangeRoundRobin(externalTargets);
+        if (!externalTargets.isEmpty()) {
+            this.roundRobinIndex %= externalTargets.size();
+            Collections.rotate(externalTargets, -this.roundRobinIndex);
+        }
         return new PushTargetSet(machineTargets, externalTargets);
     }
 
     private boolean pushPatternSingleSide(IPatternDetails patternDetails, KeyCounter[] inputHolder,
-                                          ObjectList<ExternalTarget> possibleTargets) {
+                                          ObjectArrayList<ExternalTarget> possibleTargets) {
         TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(possibleTargets, inputHolder,
             getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
         if (match != null) {
@@ -750,27 +757,18 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             && this.lastSuccessfulPatternHash == getPatternHash(patternDetails);
     }
 
-    private Set<AEKey> getPatternInputs(IPatternDetails patternDetails) {
-        ObjectSet<AEKey> result = new ObjectOpenHashSet<>();
-        for (IInput input : patternDetails.getInputs()) {
-            for (GenericStack candidate : input.possibleInputs()) {
-                result.add(candidate.what().dropSecondary());
-            }
-        }
-        return result;
-    }
-
     private int getPatternHash(IPatternDetails patternDetails) {
         return patternDetails.getDefinition().hashCode();
     }
 
     private boolean pushPatternSplitByIngredientsType(IPatternDetails patternDetails, KeyCounter[] inputHolder,
-                                                      ObjectList<ExternalTarget> possibleTargets) {
+                                                      ObjectArrayList<ExternalTarget> possibleTargets) {
         Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitInputsByType(inputHolder);
         Reference2ObjectMap<AEKeyType, ExternalTarget> targetsByType = new Reference2ObjectOpenHashMap<>();
         int highestMatchedTargetIndex = -1;
 
-        for (Entry<AEKeyType, KeyCounter[]> entry : inputsByType.entrySet()) {
+        for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
+            var entry = it.next();
             TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(possibleTargets, entry.getValue(),
                 getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
             if (match == null) {
@@ -796,7 +794,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     @Nullable
     private PendingMergePush prepareSingleSideMergePush(IPatternDetails patternDetails,
-                                                        ObjectList<ExternalTarget> possibleTargets,
+                                                        ObjectArrayList<ExternalTarget> possibleTargets,
                                                         int maxMultiplier) {
         TargetMatch match = PatternProviderMergeHelper.findMergedSinglePushTarget(possibleTargets,
             buildPatternInputHolder(patternDetails), maxMultiplier, getInsertionMode(),
@@ -810,14 +808,15 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     @Nullable
     private PendingMergePush prepareSplitMergePush(IPatternDetails patternDetails,
-                                                   ObjectList<ExternalTarget> possibleTargets,
+                                                   ObjectArrayList<ExternalTarget> possibleTargets,
                                                    int maxMultiplier) {
         Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitPatternInputsByType(patternDetails);
         Reference2ObjectMap<AEKeyType, ExternalTarget> targetsByType = new Reference2ObjectOpenHashMap<>();
         int highestMatchedTargetIndex = -1;
         int multiplier = maxMultiplier;
 
-        for (Entry<AEKeyType, KeyCounter[]> entry : inputsByType.entrySet()) {
+        for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
+            var entry = it.next();
             TargetMatch match = PatternProviderMergeHelper.findMergedSinglePushTarget(possibleTargets, entry.getValue(),
                 multiplier, getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails)
                     || shouldUseSinglePushForInsertionMode(target));
@@ -839,17 +838,13 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         return getInsertionMode() == PatternProviderInsertionMode.PREFER_EMPTY && target.target().hasEmptySlots();
     }
 
-    private boolean shouldUseSinglePushForPreferEmpty(IPatternDetails patternDetails) {
-        PushTargetSet targetSet = collectPushTargets();
-        if (targetSet == null || !patternDetails.supportsPushInputsToExternalInventory()) {
-            return false;
-        }
-
+    private boolean shouldUseSinglePushForPreferEmpty(IPatternDetails patternDetails, PushTargetSet targetSet) {
         if (this.configManager.getSetting(Settings.PATTERN_PROVIDER_OUTPUT_SIDE_MODE)
             == PatternProviderOutputSideMode.SPLIT_BY_INGREDIENTS_TYPE) {
             Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitInputsByType(
                 buildPatternInputHolder(patternDetails));
-            for (KeyCounter[] inputs : inputsByType.values()) {
+            for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
+                var inputs = it.next().getValue();
                 ExternalTarget target = findFirstExternalTarget(patternDetails, inputs, targetSet.externalTargets);
                 if (target != null && target.target().hasEmptySlots()) {
                     return true;
@@ -863,18 +858,13 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         return target != null && target.target().hasEmptySlots();
     }
 
-    private boolean shouldUseSinglePushForPartialExternalTarget(IPatternDetails patternDetails) {
-        PushTargetSet targetSet = collectPushTargets();
-        if (targetSet == null || !patternDetails.supportsPushInputsToExternalInventory()
-            || !targetSet.machineTargets.isEmpty()) {
-            return false;
-        }
-
+    private boolean shouldUseSinglePushForPartialExternalTarget(IPatternDetails patternDetails, PushTargetSet targetSet) {
         if (this.configManager.getSetting(Settings.PATTERN_PROVIDER_OUTPUT_SIDE_MODE)
             == PatternProviderOutputSideMode.SPLIT_BY_INGREDIENTS_TYPE) {
             Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitInputsByType(
                 buildPatternInputHolder(patternDetails));
-            for (KeyCounter[] inputs : inputsByType.values()) {
+            for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
+                var inputs = it.next().getValue();
                 TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(targetSet.externalTargets, inputs,
                     getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
                 if (match == null) {
@@ -897,7 +887,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     @Nullable
     private ExternalTarget findFirstExternalTarget(IPatternDetails patternDetails, KeyCounter[] inputHolder,
-                                                   ObjectList<ExternalTarget> possibleTargets) {
+                                                   ObjectArrayList<ExternalTarget> possibleTargets) {
         TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(possibleTargets, inputHolder,
             getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
         return match == null ? null : match.target();
@@ -972,13 +962,13 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     }
 
     private boolean sendStacksOut() {
+        if (this.pendingSendList.isEmpty()) return false;
         TileEntity blockEntity = this.host.getTileEntity();
         World level = blockEntity.getWorld();
         if (level == null) {
             return false;
         }
 
-        boolean didSomething = false;
         boolean changed = false;
         for (int i = 0; i < this.pendingSendList.size(); i++) {
             PendingSend pendingSend = this.pendingSendList.get(i);
@@ -991,12 +981,10 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             long inserted = adapter.insert(stack.what(), stack.amount(), Actionable.MODULATE, getInsertionMode());
             if (inserted >= stack.amount()) {
                 this.pendingSendList.remove(i--);
-                didSomething = true;
                 changed = true;
             } else if (inserted > 0) {
                 this.pendingSendList.set(i, new PendingSend(new GenericStack(stack.what(), stack.amount() - inserted),
                     pendingSend.direction()));
-                didSomething = true;
                 changed = true;
             }
         }
@@ -1005,7 +993,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             this.saveChanges();
         }
 
-        return didSomething;
+        return changed;
     }
 
     private boolean hasWorkToDo() {
@@ -1108,7 +1096,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         }
 
         var outputs = inputTunnel.getOutputsInAttemptOrder();
-        for (int i = 0; i < outputs.size(); i++) {
+        for (int i = 0, size = outputs.size(); i < size; i++) {
             var outputTunnel = outputs.get(i);
             PatternProviderP2PTunnelPart.RemoteMachineTarget machineTarget = outputTunnel.findRemoteMachineTarget();
             if (machineTarget != null) {
@@ -1118,7 +1106,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
                         maxMultiplier, machineTarget.ejectionDirection());
                 } else {
                     // A non-batch machine can still accept a single push through the P2P tunnel.
-                    multiplier = maxMultiplier > 0 ? 1 : 0;
+                    multiplier = 1;
                 }
                 if (multiplier > 0) {
                     inputTunnel.planOutputForPattern(basePatternDetails, outputTunnel);
@@ -1151,7 +1139,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         var basePatternDetails = PseudoPatternDetails.unwrap(patternDetails);
         PatternProviderP2PTunnelPart plannedOutput = inputTunnel.consumePlannedOutput(basePatternDetails);
         var outputs = inputTunnel.getOutputsInAttemptOrder(plannedOutput);
-        for (int i = 0; i < outputs.size(); i++) {
+        for (int i = 0, size = outputs.size(); i < size; i++) {
             var outputTunnel = outputs.get(i);
             PatternProviderP2PTunnelPart.RemoteMachineTarget machineTarget = outputTunnel.findRemoteMachineTarget();
             if (machineTarget != null) {
@@ -1232,7 +1220,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             ? Integer.MAX_VALUE
             : countItem(player.inventory, AEItems.BLANK_PATTERN.stack());
         int blankPatternsUsed = 0;
-        for (int i = 0; i < desiredPatterns.size(); i++) {
+        for (int i = 0, size = desiredPatterns.size(); i < size; i++) {
             ItemStack desiredPattern = desiredPatterns.getStackInSlot(i);
             if (desiredPattern.isEmpty()) {
                 continue;
@@ -1415,14 +1403,14 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     private void clearPatternInventory(EntityPlayer player) {
         if (player.capabilities.isCreativeMode) {
-            for (int i = 0; i < this.patternInventory.size(); i++) {
+            for (int i = 0, size = this.patternInventory.size(); i < size; i++) {
                 this.patternInventory.setItemDirect(i, ItemStack.EMPTY);
             }
             return;
         }
 
         int blankPatternCount = 0;
-        for (int i = 0; i < this.patternInventory.size(); i++) {
+        for (int i = 0, size = this.patternInventory.size(); i < size; i++) {
             ItemStack pattern = this.patternInventory.getStackInSlot(i);
             if (pattern.isEmpty()) {
                 continue;
@@ -1453,7 +1441,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             return false;
         }
 
-        for (int i = 0; i < inv.size(); i++) {
+        for (int i = 0, size = inv.size(); i < size; i++) {
             if (i == slot) {
                 continue;
             }
@@ -1479,8 +1467,8 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
                                      EnumFacing ejectionDirection) {
     }
 
-    private record PushTargetSet(ObjectList<MachinePushTarget> machineTargets,
-                                 ObjectList<ExternalTarget> externalTargets) {
+    private record PushTargetSet(ObjectArrayList<MachinePushTarget> machineTargets,
+                                 ObjectArrayList<ExternalTarget> externalTargets) {
     }
 
     private record PendingSend(GenericStack stack, EnumFacing direction) {
@@ -1488,11 +1476,11 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     private final class MachineMergePush implements PendingMergePush {
         private final IPatternDetails patternDetails;
-        private final ObjectList<MachinePushTarget> targets;
+        private final ObjectArrayList<MachinePushTarget> targets;
         private final int matchedTargetIndex;
         private final int multiplier;
 
-        private MachineMergePush(IPatternDetails patternDetails, ObjectList<MachinePushTarget> targets,
+        private MachineMergePush(IPatternDetails patternDetails, ObjectArrayList<MachinePushTarget> targets,
                                  int matchedTargetIndex, int multiplier) {
             this.patternDetails = patternDetails;
             this.targets = targets;
@@ -1512,14 +1500,15 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
         @Override
         public boolean push(KeyCounter[] inputHolder, int multiplier) {
-            for (int i = this.matchedTargetIndex; i < this.targets.size(); i++) {
-                if (tryPushToTarget(this.targets.get(i), inputHolder, multiplier)) {
+            Object[] elements = this.targets.elements();
+            for (int i = this.matchedTargetIndex, size = this.targets.size(); i < size; i++) {
+                if (tryPushToTarget((MachinePushTarget) elements[i], inputHolder, multiplier)) {
                     return true;
                 }
             }
 
             for (int i = 0; i < this.matchedTargetIndex; i++) {
-                if (tryPushToTarget(this.targets.get(i), inputHolder, multiplier)) {
+                if (tryPushToTarget((MachinePushTarget) elements[i], inputHolder, multiplier)) {
                     return true;
                 }
             }
@@ -1624,7 +1613,8 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
                 return false;
             }
             Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitInputsByType(inputHolder);
-            for (Entry<AEKeyType, KeyCounter[]> entry : inputsByType.entrySet()) {
+            for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
+                var entry = it.next();
                 ExternalTarget target = this.targetsByType.get(entry.getKey());
                 if (target == null || !PatternProviderMergeHelper.acceptsAllFully(target.target(), entry.getValue(),
                     1, getInsertionMode())) {

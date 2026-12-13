@@ -93,6 +93,7 @@ import ae2.core.network.clientbound.CellTerminalSyncChunkPacket;
 import ae2.integration.modules.hei.GenericIngredientHelper;
 import ae2.integration.modules.hei.target.CellTerminalPartitionTarget;
 import ae2.text.TextComponentItemStack;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -118,7 +119,6 @@ import org.lwjgl.opengl.GL11;
 
 import java.awt.Rectangle;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -294,6 +294,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     private CellTerminalNetworkToolOperation pendingToolConfirm;
     private String lastContextId = "";
     private String lastSearchText = "";
+    private List<AEKeyType> enabledTypes = List.of();
     private CellTerminalSearchQuery searchQuery = CellTerminalSearchQuery.parse("");
     private CellTerminalTab lastTab = CellTerminalTab.OVERVIEW;
     private long lastCacheRevision = Long.MIN_VALUE;
@@ -1423,16 +1424,17 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
 
     private void rebuildIfNeeded() {
         CellTerminalClientState state = this.container.getState();
+        var enabled = this.container.getClientKeyTypeSelection().enabledSet();
         String searchKey = this.searchText.toLowerCase(Locale.ROOT) + "|"
             + AEConfig.instance().getCellTerminalSearchMode() + "|"
             + AEConfig.instance().getCellTerminalContentFilter() + "|"
             + AEConfig.instance().getCellTerminalPartitionFilter() + "|"
             + AEConfig.instance().getCellTerminalSubnetVisibility() + "|"
-            + AEConfig.instance().getCellTerminalSlotLimit() + "|"
-            + this.container.getClientKeyTypeSelection().enabledSet();
+            + AEConfig.instance().getCellTerminalSlotLimit();
         if (this.lastCacheRevision == state.cacheRevision()
             && this.lastTab == state.tab()
             && this.lastContextId.equals(state.contextId())
+            && this.enabledTypes.equals(enabled)
             && this.lastSearchText.equals(searchKey)) {
             return;
         }
@@ -1440,6 +1442,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
         this.lastTab = state.tab();
         this.lastContextId = state.contextId();
         this.lastSearchText = searchKey;
+        this.enabledTypes = enabled;
         rebuildLines(state);
     }
 
@@ -2095,29 +2098,17 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     private boolean passesCellFilters(CellSlotEntry slot) {
         CellTerminalContentFilter cf = AEConfig.instance().getCellTerminalContentFilter();
         CellTerminalContentFilter pf = AEConfig.instance().getCellTerminalPartitionFilter();
-        int partCount = 0;
-        for (GenericStack s : slot.partition()) {
-            if (s != null) {
-                partCount++;
-            }
-        }
-        return cf.matches(slot.contentEntryCount() > 0) && pf.matches(partCount > 0)
+        return cf.matches(slot.contentEntryCount() > 0)
+            && (pf == CellTerminalContentFilter.SHOW_ALL || pf.matches(CollectionLoops.anyMatch(slot.partition(), Objects::nonNull)))
             && passesTypeFilter(slot);
     }
 
     private boolean passesTypeFilter(CellSlotEntry slot) {
-        if (!this.container.canConfigureTypeFilter()) {
-            return true;
-        }
-        List<AEKeyType> enabled = this.container.getClientKeyTypeSelection().enabledSet();
-        if (enabled.isEmpty()) {
+        if (!this.container.canConfigureTypeFilter() || this.enabledTypes.isEmpty()) {
             return true;
         }
         AEKeyType type = cellKeyType(slot);
-        if (type == null) {
-            return true;
-        }
-        return enabled.contains(type);
+        return type == null || this.enabledTypes.contains(type);
     }
 
     private boolean passesSubnetVisibility(CellTerminalClientState.SubnetEntry subnet) {
@@ -2490,7 +2481,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     }
 
     private List<String> subnetOverviewTooltip(CellTerminalClientState.SubnetEntry subnet) {
-        List<String> lines = new ArrayList<>();
+        List<String> lines = new ObjectArrayList<>();
         lines.add(tr("subnet.overview"));
         lines.add("§7" + tr("subnet.overview.desc"));
         appendSubnetIdentity(lines, subnet);
@@ -2505,14 +2496,14 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
     }
 
     private List<String> subnetLoadTooltip(CellTerminalClientState.SubnetEntry subnet) {
-        List<String> lines = new ArrayList<>(subnetOverviewTooltip(subnet));
+        List<String> lines = new ObjectArrayList<>(subnetOverviewTooltip(subnet));
         lines.add("");
         lines.add("§7" + tr("subnet.loadTooltip"));
         return lines;
     }
 
     private List<String> subnetMainTooltip(CellTerminalClientState.SubnetEntry subnet) {
-        List<String> lines = new ArrayList<>();
+        List<String> lines = new ObjectArrayList<>();
         lines.add(tr("subnet.mainNetwork"));
         lines.add(tr("subnet.back"));
         lines.add("§7" + tr("subnet.back.desc"));
@@ -3348,7 +3339,7 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
 
     @Override
     public List<Rectangle> getExclusionZones() {
-        List<Rectangle> zones = new ArrayList<>(super.getExclusionZones());
+        List<Rectangle> zones = new ObjectArrayList<>(super.getExclusionZones());
         ControlsHelpLayout layout = controlsHelpLayoutLocal();
         if (layout != null) {
             Rectangle bounds = layout.bounds();

@@ -8,6 +8,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
+import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
 
 public class TestCompassCommand implements ISubCommand {
     @Override
@@ -30,8 +31,13 @@ public class TestCompassCommand implements ISubCommand {
         }
 
         CompassRegion compassRegion = CompassRegion.get((WorldServer) world, chunkPos);
-        int sections = world.getHeight() >> 4;
-        for (int i = 0; i < sections; i++) {
+        var indices = new IntAVLTreeSet(compassRegion.getTargetSections(chunkPos.x, chunkPos.z));
+        for (var section : world.getChunk(chunkPos.x, chunkPos.z).getBlockStorageArray()) {
+            if (section != null) indices.add(section.getYLocation() >> 4);
+        }
+        indices.add(sender.getPosition().getY() >> 4);
+        for (var it = indices.iterator(); it.hasNext(); ) {
+            int i = it.nextInt();
             boolean hasSkyStone = compassRegion.hasCompassTarget(chunkPos.x, chunkPos.z, i);
             int yMin = i << 4;
             int yMax = yMin + 15;

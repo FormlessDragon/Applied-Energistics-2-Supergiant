@@ -4,21 +4,25 @@ import ae2.core.definitions.AEBlocks;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.clientbound.ClearCompassCachePacket;
 import ae2.util.MeteoriteCompassSearch;
+import ae2.util.ChunkSections;
 import ae2.worldgen.meteorite.MeteoritesWorldData;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.block.Block;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.Optional;
@@ -161,8 +165,19 @@ public final class ServerCompassService {
         boolean changed = false;
         var compassRegion = CompassRegion.get(level, chunk.getPos());
         ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
-        for (var i = 0; i < sections.length; i++) {
-            changed |= updateArea(level, compassRegion, chunk, i);
+        var scanned = new IntOpenHashSet();
+        for (var section : sections) {
+            if (section == null) continue;
+            int index = section.getYLocation() >> 4;
+            changed |= updateArea(level, compassRegion, chunk, index, section);
+            scanned.add(index);
+        }
+        // Targets learned from block changes can belong to sections omitted by a chunk's array view.
+        var known = compassRegion.getTargetSections(chunk.x, chunk.z);
+        int[] indices = known.elements();
+        for (int i = 0, size = known.size(); i < size; i++) {
+            int index = indices[i];
+            if (!scanned.contains(index)) changed |= updateArea(level, compassRegion, chunk, index, null);
         }
         changed |= compassRegion.markChunkChecked(chunk.x, chunk.z);
         return changed;
@@ -176,43 +191,47 @@ public final class ServerCompassService {
 
         var compassRegion = CompassRegion.get(level, chunk.getPos());
         int sectionIndex = pos.getY() >> 4;
-        if (sectionIndex < 0 || sectionIndex >= chunk.getBlockStorageArray().length) {
-            return;
-        }
-
-        boolean changed = updateArea(level, compassRegion, chunk, sectionIndex);
+        boolean changed = updateArea(level, compassRegion, chunk, sectionIndex, ChunkSections.find(chunk, sectionIndex));
         changed |= compassRegion.markChunkChecked(chunk.x, chunk.z);
         if (changed) {
             clearCacheAndNotifyClients(level);
         }
     }
 
-    private static boolean updateArea(WorldServer level, CompassRegion compassRegion, Chunk chunk, int sectionIndex) {
+    private static boolean updateArea(WorldServer level, CompassRegion compassRegion, Chunk chunk, int sectionIndex,
+                                      @Nullable ExtendedBlockStorage section) {
         int cx = chunk.x;
         int cz = chunk.z;
-        var section = chunk.getBlockStorageArray()[sectionIndex];
-        if (section == null || section.isEmpty()) {
+        if (section != null && section.isEmpty()) {
             boolean changed = compassRegion.setHasCompassTarget(cx, cz, sectionIndex, false);
             changed |= MeteoritesWorldData.get(level)
                                           .syncCompassTargetsInSection(cx, cz, sectionIndex, Collections.emptyList());
             return changed;
         }
 
-        var desiredBlock = AEBlocks.MYSTERIOUS_CUBE.block();
-        ObjectList<BlockPos> targets = new ObjectArrayList<>();
-        for (int localX = 0; localX < 16; localX++) {
-            for (int localY = 0; localY < 16; localY++) {
-                for (int localZ = 0; localZ < 16; localZ++) {
-                    if (section.get(localX, localY, localZ).getBlock() == desiredBlock) {
-                        targets.add(new BlockPos((cx << 4) + localX, (sectionIndex << 4) + localY,
-                            (cz << 4) + localZ));
-                    }
-                }
-            }
-        }
+        var targets = findTargets(chunk, sectionIndex, section, AEBlocks.MYSTERIOUS_CUBE.block());
         boolean changed = compassRegion.setHasCompassTarget(cx, cz, sectionIndex, !targets.isEmpty());
         changed |= MeteoritesWorldData.get(level).syncCompassTargetsInSection(cx, cz, sectionIndex, targets);
         return changed;
+    }
+
+    static ObjectArrayList<BlockPos> findTargets(Chunk chunk, int sectionIndex,
+                                                 @Nullable ExtendedBlockStorage section, Block desiredBlock) {
+        var targets = new ObjectArrayList<BlockPos>();
+        var pos = new BlockPos.MutableBlockPos();
+        int baseX = chunk.x << 4;
+        int baseZ = chunk.z << 4;
+        int baseY = sectionIndex << 4;
+        for (int localX = 0; localX < 16; localX++) {
+            for (int localY = 0; localY < 16; localY++) {
+                for (int localZ = 0; localZ < 16; localZ++) {
+                    pos.setPos(baseX + localX, baseY + localY, baseZ + localZ);
+                    var state = section != null ? section.get(localX, localY, localZ) : chunk.getBlockState(pos);
+                    if (state.getBlock() == desiredBlock) targets.add(pos.toImmutable());
+                }
+            }
+        }
+        return targets;
     }
 
     private static void notifyClients(WorldServer level) {

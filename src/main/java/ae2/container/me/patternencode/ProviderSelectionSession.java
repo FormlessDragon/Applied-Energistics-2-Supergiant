@@ -13,6 +13,7 @@ import ae2.helpers.patternprovider.PatternContainer;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderDescriptor;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -25,7 +26,6 @@ import net.minecraft.world.World;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -45,7 +45,7 @@ public final class ProviderSelectionSession {
     private final Reference2LongMap<ProviderKey> entryIdsByProviderKey = new Reference2LongOpenHashMap<>();
     private final ActionRateLimiter actionRateLimiter = new ActionRateLimiter(MAX_ACTIONS_PER_WINDOW,
         ACTION_WINDOW_NANOS);
-    private List<ProviderEntryFingerprint> directoryFingerprint = List.of();
+    private List<List<String>> directoryMappings = List.of();
     private List<ProviderSelectionEntry> directoryEntries = List.of();
     @Nullable
     private IGrid observedGrid;
@@ -67,41 +67,35 @@ public final class ProviderSelectionSession {
         this.monotonicNanos = Objects.requireNonNull(monotonicNanos, "monotonicNanos");
     }
 
-    private static List<ProviderEntryFingerprint> createDirectoryFingerprint(List<ProviderSelectionEntry> entries,
-                                                                             PatternProviderMappingData mappingData) {
-        List<ProviderEntryFingerprint> fingerprint = new ArrayList<>(entries.size());
-        for (ProviderSelectionEntry entry : entries) {
-            fingerprint.add(new ProviderEntryFingerprint(entry, mappingData));
+    private static List<List<String>> snapshotMappings(List<ProviderSelectionEntry> entries,
+                                                       PatternProviderMappingData mappingData) {
+        int size = entries.size();
+        var mappings = new ObjectArrayList<List<String>>(size);
+        for (int i = 0; i < size; i++) {
+            var reference = entries.get(i).reference();
+            mappings.add(reference == null ? List.of() : mappingData.getRecipeTypeSnapshot(reference));
         }
-        return Collections.unmodifiableList(fingerprint);
+        return mappings;
     }
 
-    private static <T> List<T> getPage(List<T> values, int page) {
-        long start = (long) page * ProviderPageLimits.PAGE_SIZE;
-        if (start >= values.size()) {
-            return List.of();
-        }
-        int fromIndex = (int) start;
-        return Collections.unmodifiableList(values.subList(fromIndex,
-            Math.min(values.size(), fromIndex + ProviderPageLimits.PAGE_SIZE)));
-    }
-
-    private static void promoteFocusedProvider(List<ProviderSelectionEntry> entries,
+    private static void promoteFocusedProvider(ObjectArrayList<ProviderSelectionEntry> entries,
                                                @Nullable ProviderDirectoryPageRequest.Focus focus) {
         if (focus == null || entries.isEmpty()) {
             return;
         }
+        int size = entries.size();
+        Object[] elements = entries.elements();
         int focusedIndex = -1;
-        for (int index = 0; index < entries.size(); index++) {
-            if (entries.get(index).id() == focus.providerEntryId()) {
+        for (int index = 0; index < size; index++) {
+            if (((ProviderSelectionEntry) elements[index]).id() == focus.providerEntryId()) {
                 focusedIndex = index;
                 break;
             }
         }
         if (focusedIndex < 0) {
             ProviderReference reference = new ProviderReference(focus.dimension(), focus.position(), focus.side());
-            for (int index = 0; index < entries.size(); index++) {
-                if (Objects.equals(entries.get(index).reference(), reference)) {
+            for (int index = 0; index < size; index++) {
+                if (Objects.equals(((ProviderSelectionEntry) elements[index]).reference(), reference)) {
                     focusedIndex = index;
                     break;
                 }
@@ -177,7 +171,7 @@ public final class ProviderSelectionSession {
     public void close() {
         this.closed = true;
         this.directoryEntries = List.of();
-        this.directoryFingerprint = List.of();
+        this.directoryMappings = List.of();
         this.entriesById.clear();
         this.entryIdsByProviderKey.clear();
     }
@@ -250,7 +244,7 @@ public final class ProviderSelectionSession {
             return;
         }
         if (mappingData.getRecipeTypeCount(reference) >= PatternProviderMappingData.getMappingLimit()
-            && !mappingData.getRecipeTypes(reference).contains(mappingText)) {
+            && !mappingData.hasRecipeType(reference, mappingText)) {
             this.host.getPlayer().sendStatusMessage(
                 PlayerMessages.PatternProviderMappingLimitReached.text(PatternProviderMappingData.getMappingLimit()), false);
             return;
@@ -366,20 +360,29 @@ public final class ProviderSelectionSession {
 
         refreshDirectory(false, false);
         PatternProviderMappingData mappingData = this.host.getProviderMappingData();
-        List<ProviderSelectionEntry> matches = new ObjectArrayList<>();
-        for (ProviderSelectionEntry entry : this.directoryEntries) {
-            if (ActivePatternProviderDirectory.matchesDirectoryQuery(entry.descriptor(), mappingData, query)) {
-                matches.add(entry);
+        List<ProviderSelectionEntry> matches = this.directoryEntries;
+        if (!query.isEmpty() || focus != null) {
+            var filtered = new ObjectArrayList<ProviderSelectionEntry>();
+            for (int i = 0, size = matches.size(); i < size; i++) {
+                var entry = matches.get(i);
+                if (query.isEmpty() || ActivePatternProviderDirectory.matchesDirectoryQuery(entry.descriptor(), mappingData, query)) {
+                    filtered.add(entry);
+                }
             }
+            promoteFocusedProvider(filtered, focus);
+            matches = filtered;
         }
-        promoteFocusedProvider(matches, focus);
-        List<ProviderDirectoryPage.Entry> pageEntries = new ObjectArrayList<>();
-        for (ProviderSelectionEntry entry : getPage(matches, request.page())) {
+        int total = matches.size();
+        int first = request.page() * ProviderPageLimits.PAGE_SIZE;
+        int count = Math.clamp(total - first, 0, ProviderPageLimits.PAGE_SIZE);
+        var pageEntries = new ObjectArrayList<ProviderDirectoryPage.Entry>(count);
+        for (int i = 0; i < count; i++) {
+            var entry = matches.get(first + i);
             pageEntries.add(ActivePatternProviderDirectory.createDirectoryPageEntry(entry.id(), entry.descriptor(),
                 mappingData, query));
         }
         this.host.sendProviderDirectoryPage(new ProviderDirectoryPage(this.host.getWindowId(), request.nonce(),
-            this.directoryRevision, request.page(), matches.size(), pageEntries));
+            this.directoryRevision, request.page(), total, pageEntries));
     }
 
     void requestProviderMappingPage(@Nullable ProviderMappingPageRequest request) {
@@ -508,8 +511,10 @@ public final class ProviderSelectionSession {
         List<ProviderSelectionEntry> currentEntries = scannedProviders
             ? collectDirectoryEntries(grid)
             : this.directoryEntries;
-        List<ProviderEntryFingerprint> currentFingerprint = createDirectoryFingerprint(currentEntries, mappingData);
-        boolean directoryChanged = contextChanged || !this.directoryFingerprint.equals(currentFingerprint);
+        // A scheduled descriptor scan does not change the mapping snapshot on its own.
+        boolean entriesChanged = contextChanged || !this.directoryEntries.equals(currentEntries);
+        var mappings = entriesChanged || mappingChanged ? snapshotMappings(currentEntries, mappingData)
+            : this.directoryMappings;
         this.observedLinkConnected = linkConnected;
         this.observedGrid = grid;
         this.observedMappingRevision = mappingRevision;
@@ -517,13 +522,9 @@ public final class ProviderSelectionSession {
         if (scannedProviders) {
             this.ticksUntilDirectoryScan = DIRECTORY_SCAN_INTERVAL_TICKS;
         }
-        if (!directoryChanged) {
-            return;
-        }
-        if (scannedProviders) {
-            replaceDirectoryEntries(currentEntries);
-        }
-        this.directoryFingerprint = currentFingerprint;
+        if (!entriesChanged && this.directoryMappings.equals(mappings)) return;
+        if (entriesChanged) replaceDirectoryEntries(currentEntries);
+        this.directoryMappings = mappings;
         this.directoryRevision = Math.incrementExact(this.directoryRevision);
         this.host.syncProviderDirectoryRevision(this.directoryRevision);
     }
@@ -538,7 +539,7 @@ public final class ProviderSelectionSession {
         if (!directoryChanged) {
             return;
         }
-        this.directoryFingerprint = List.of();
+        this.directoryMappings = List.of();
         this.directoryEntries = List.of();
         this.entriesById.clear();
         this.entryIdsByProviderKey.clear();
@@ -561,24 +562,23 @@ public final class ProviderSelectionSession {
     private List<ProviderSelectionEntry> collectDirectoryEntries(IGrid grid) {
         var directory = grid.getService(ActivePatternProviderDirectory.class);
         var providers = this.host.selectableProviders(directory, this.assemblerSelection);
-        ReferenceOpenHashSet<ProviderKey> currentProviderKeys = new ReferenceOpenHashSet<>();
-        for (ProviderDescriptor provider : providers) {
-            currentProviderKeys.add(provider.providerKey());
-        }
+        int size = providers.size();
+        var currentProviderKeys = new ReferenceOpenHashSet<ProviderKey>(size);
+        var entries = new ObjectArrayList<ProviderSelectionEntry>(size);
+        CollectionLoops.forEach(providers, provider -> {
+            var key = provider.providerKey();
+            currentProviderKeys.add(key);
+            entries.add(new ProviderSelectionEntry(getOrCreateEntryId(key), key, provider));
+        });
         this.entryIdsByProviderKey.keySet().removeIf(providerKey -> !currentProviderKeys.contains(providerKey));
-
-        List<ProviderSelectionEntry> entries = new ObjectArrayList<>(providers.size());
-        for (ProviderDescriptor provider : providers) {
-            entries.add(new ProviderSelectionEntry(getOrCreateEntryId(provider.providerKey()), provider.providerKey(),
-                provider));
-        }
         return Collections.unmodifiableList(entries);
     }
 
     private void replaceDirectoryEntries(List<ProviderSelectionEntry> entries) {
-        this.directoryEntries = Collections.unmodifiableList(entries);
+        this.directoryEntries = entries;
         this.entriesById.clear();
-        for (ProviderSelectionEntry entry : entries) {
+        for (int i = 0, size = entries.size(); i < size; i++) {
+            var entry = entries.get(i);
             this.entriesById.put(entry.id(), entry);
         }
     }
@@ -735,39 +735,6 @@ public final class ProviderSelectionSession {
         @Nullable
         private ProviderReference reference() {
             return this.descriptor.reference();
-        }
-    }
-
-    private static final class ProviderEntryFingerprint {
-        private final ProviderSelectionEntry entry;
-        private final int recipeTypeCount;
-        private final List<String> recipeTypes;
-
-        private ProviderEntryFingerprint(ProviderSelectionEntry entry, PatternProviderMappingData mappingData) {
-            this.entry = Objects.requireNonNull(entry, "entry");
-            this.recipeTypeCount = entry.reference() == null ? 0 : mappingData.getRecipeTypeCount(entry.reference());
-            this.recipeTypes = entry.reference() == null ? List.of()
-                : List.copyOf(mappingData.getRecipeTypes(entry.reference()));
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            if (this == other) {
-                return true;
-            }
-            if (!(other instanceof ProviderEntryFingerprint that)) {
-                return false;
-            }
-            return this.entry.id() == that.entry.id()
-                && this.entry.providerKey() == that.entry.providerKey()
-                && this.entry.descriptor().equals(that.entry.descriptor())
-                && this.recipeTypeCount == that.recipeTypeCount && this.recipeTypes.equals(that.recipeTypes);
-        }
-
-        @Override
-        public int hashCode() {
-            return Objects.hash(this.entry.id(), System.identityHashCode(this.entry.providerKey()),
-                this.entry.descriptor(), this.recipeTypeCount, this.recipeTypes);
         }
     }
 }

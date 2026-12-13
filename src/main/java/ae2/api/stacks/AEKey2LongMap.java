@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.function.ObjLongConsumer;
 
@@ -72,6 +73,19 @@ public interface AEKey2LongMap extends Object2LongMap<AEKey> {
                 if (keys[position] != null && value[position] > 0) positive++;
             }
             return positive;
+        }
+
+        boolean anyMatch(KeyCounter.EntryPredicate test) {
+            if (containsNullKey && test.test(null, value[n])) return true;
+            Object[] keys = key;
+            for (int position = n; position-- != 0; ) {
+                if (keys[position] != null && test.test((AEKey) keys[position], value[position])) return true;
+            }
+            return false;
+        }
+
+        void resetAmounts() {
+            Arrays.fill(value, 0L);
         }
 
         /**

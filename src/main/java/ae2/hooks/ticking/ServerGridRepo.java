@@ -25,12 +25,16 @@ import java.util.Collections;
 import java.util.Set;
 
 class ServerGridRepo {
+    private static final Grid[] NO_NETWORKS = new Grid[0];
     private final ObjectSet<Grid> networks = new ObjectOpenHashSet<>();
+    private final Set<Grid> networkView = Collections.unmodifiableSet(this.networks);
+    private Grid[] tickOrder = NO_NETWORKS;
     private final ObjectSet<Grid> toAdd = new ObjectOpenHashSet<>();
     private final ObjectSet<Grid> toRemove = new ObjectOpenHashSet<>();
 
     void clear() {
         this.networks.clear();
+        this.tickOrder = NO_NETWORKS;
         this.toAdd.clear();
         this.toRemove.clear();
     }
@@ -46,14 +50,24 @@ class ServerGridRepo {
     }
 
     synchronized void updateNetworks() {
-        this.networks.removeAll(this.toRemove);
-        this.toRemove.clear();
+        if (this.toRemove.isEmpty() && this.toAdd.isEmpty()) return;
+        if (!this.toRemove.isEmpty()) {
+            this.networks.removeAll(this.toRemove);
+            this.toRemove.clear();
+        }
+        if (!this.toAdd.isEmpty()) {
+            this.networks.addAll(this.toAdd);
+            this.toAdd.clear();
+        }
+        // All four tick phases share this order until the next grid change.
+        this.tickOrder = this.networks.toArray(NO_NETWORKS);
+    }
 
-        this.networks.addAll(this.toAdd);
-        this.toAdd.clear();
+    Grid[] tickOrder() {
+        return this.tickOrder;
     }
 
     public Set<Grid> getNetworks() {
-        return Collections.unmodifiableSet(this.networks);
+        return this.networkView;
     }
 }

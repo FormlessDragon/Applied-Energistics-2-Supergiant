@@ -136,7 +136,9 @@ public class CraftingCpuHelper {
             // Extraction can remove the last stack of a key and rehash the backing fuzzy inventory index.
             // Finish traversing that index before mutating it, including unsuccessful partial extractions.
             var templates = new ObjectArrayList<>(getValidItemTemplates(sourceInv, inputs[x], level).iterator());
-            for (var template : templates) {
+            Object[] elements = templates.elements();
+            for (int i = 0, size = templates.size(); i < size; i++) {
+                var template = (InputTemplate) elements[i];
                 long extracted = extractTemplates(sourceInv, template, remainingMultiplier);
                 if (extracted <= 0) {
                     continue;
@@ -325,7 +327,7 @@ public class CraftingCpuHelper {
         if (maxTotal == 0)
             return 0;
         extracted = inv.extract(template.key(), maxTotal, Actionable.MODULATE);
-        if (extracted == 0 || extracted != maxTotal) {
+        if (extracted != maxTotal) {
             throw new IllegalStateException("Failed to correctly extract whole number. Invalid simulation!");
         }
         return multiplier;
@@ -348,8 +350,8 @@ public class CraftingCpuHelper {
         @Override
         public void insert(AEKey what, long amount, Actionable mode) {
             if (mode == Actionable.MODULATE) {
+                // Only point lookups on this counter matter. Zero balances need no global cleanup.
                 reserved.remove(what, amount);
-                reserved.removeZeros();
             }
         }
 

@@ -22,6 +22,7 @@ import ae2.tile.misc.CondenserLogicHost;
 import ae2.util.CellWorkbenchFilter;
 import ae2.util.prioritylist.DefaultPriorityList;
 import ae2.util.prioritylist.IPartitionList;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.item.ItemStack;
@@ -29,7 +30,6 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Objects;
 
 public class VoidCellInventory implements StorageCell, CondenserLogicHost {
@@ -108,7 +108,8 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
-        for (var entry : getCellItems().object2LongEntrySet()) {
+        for (var it = Object2LongMaps.fastIterator(getCellItems()); it.hasNext(); ) {
+            var entry = it.next();
             long amount = entry.getLongValue();
             if (amount > 0) {
                 out.add(entry.getKey(), amount);
@@ -153,11 +154,13 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
             stack.setTagCompound(tag);
         }
 
-        if (getCellItems().isEmpty()) {
+        var cellItems = getCellItems();
+        if (cellItems.isEmpty()) {
             tag.removeTag(STORED_STACKS);
         } else {
-            var stacks = new ArrayList<GenericStack>(getCellItems().size());
-            for (var entry : getCellItems().object2LongEntrySet()) {
+            var stacks = new ObjectArrayList<GenericStack>(cellItems.size());
+            for (var it = Object2LongMaps.fastIterator(cellItems); it.hasNext(); ) {
+                var entry = it.next();
                 if (entry.getLongValue() > 0) {
                     stacks.add(new GenericStack(entry.getKey(), entry.getLongValue()));
                 }
@@ -178,11 +181,11 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
 
     private AEKey2LongMap getCellItems() {
         if (this.storedAmounts == null) {
-            this.storedAmounts = new AEKey2LongMap.OpenHashMap();
+            this.storedAmounts = new AEKey2LongMap.SaturatingOpenHashMap();
             NBTTagCompound tag = stack.getTagCompound();
             if (tag != null && tag.hasKey(STORED_STACKS, 9)) {
                 for (var genericStack : GenericStack.readList(tag.getTagList(STORED_STACKS, 10))) {
-                    if (genericStack != null && genericStack.amount() > 0) {
+                    if (genericStack != null) {
                         addStoredAmount(this.storedAmounts, genericStack.what(), genericStack.amount());
                     }
                 }
@@ -196,12 +199,6 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
             return;
         }
         if (!isValidStoredOutput(what)) {
-            return;
-        }
-        long currentAmount = cellItems.getLong(what);
-        long remaining = Long.MAX_VALUE - currentAmount;
-        if (amount >= remaining) {
-            cellItems.put(what, Long.MAX_VALUE);
             return;
         }
         cellItems.addTo(what, amount);
@@ -270,11 +267,9 @@ public class VoidCellInventory implements StorageCell, CondenserLogicHost {
         long affordable = voidEnergy >= Long.MAX_VALUE * powerPerOutput
             ? Long.MAX_VALUE : (long) (voidEnergy / powerPerOutput);
         // Native map mutation and debit have no listener/save-provider call between them.
-        long current = target.getLong(output);
-        long added = Math.min(Math.min(amount, affordable), Long.MAX_VALUE - current);
-        if (added > 0) {
-            target.put(output, current + added);
-        }
+        long requested = Math.min(amount, affordable);
+        long previous = target.addTo(output, requested);
+        long added = Math.min(requested, Long.MAX_VALUE - previous);
         voidEnergy = Math.max(0, voidEnergy - added * powerPerOutput);
         persisted = false;
         return new OutputCommit(output, this, target, batchId, added, amount - added, 0);

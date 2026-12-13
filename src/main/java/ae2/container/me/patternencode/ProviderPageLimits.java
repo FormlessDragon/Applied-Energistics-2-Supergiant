@@ -27,8 +27,8 @@ public final class ProviderPageLimits {
         if (value.length() > maxUtf16Length) {
             throw new IllegalArgumentException(fieldName + " exceeds " + maxUtf16Length + " UTF-16 characters");
         }
-        int utf8Bytes = value.getBytes(StandardCharsets.UTF_8).length;
-        if (utf8Bytes > maxUtf8Bytes) {
+        // One UTF-16 code unit contributes at most three UTF-8 bytes, a surrogate pair contributes four.
+        if (value.length() > maxUtf8Bytes / 3 && value.getBytes(StandardCharsets.UTF_8).length > maxUtf8Bytes) {
             throw new IllegalArgumentException(fieldName + " exceeds " + maxUtf8Bytes + " UTF-8 bytes");
         }
         return value;

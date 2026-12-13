@@ -106,7 +106,8 @@ public final class GuiHostLocators {
 
     public static RayTraceResult createItemUseHitResult(BlockPos pos, EnumFacing side, float hitX, float hitY,
                                                         float hitZ) {
-        return new RayTraceResult(new Vec3d(pos.getX() + hitX, pos.getY() + hitY, pos.getZ() + hitZ), side, pos);
+        return new RayTraceResult(new Vec3d(pos.getX() + (double) hitX, pos.getY() + (double) hitY,
+            pos.getZ() + (double) hitZ), side, pos);
     }
 
     public static ItemGuiHostLocator forHand(EntityPlayer player, EnumHand hand) {

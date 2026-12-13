@@ -4,6 +4,7 @@ import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
 import it.unimi.dsi.fastutil.objects.Object2BooleanLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
+import it.unimi.dsi.fastutil.objects.Object2BooleanMaps;
 import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.item.ItemStack;
@@ -12,6 +13,7 @@ import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.common.util.Constants;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.List;
 import java.util.Objects;
@@ -62,12 +64,23 @@ public class KeyTypeSelection {
         }
 
         // Disabling all key types is not allowed
-        if (!enabled && enabledSet().size() <= 1) {
+        if (!enabled && !hasMultipleEnabledTypes()) {
             return;
         }
 
         keyTypes.put(type, enabled);
         listener.onKeyTypeSelectionChanged(this);
+    }
+
+    private boolean hasMultipleEnabledTypes() {
+        boolean found = false;
+        for (var it = Object2BooleanMaps.fastIterator(keyTypes); it.hasNext(); ) {
+            if (it.next().getBooleanValue()) {
+                if (found) return true;
+                found = true;
+            }
+        }
+        return false;
     }
 
     public boolean isEnabled(AEKeyType type) {
@@ -82,9 +95,22 @@ public class KeyTypeSelection {
         return new Object2BooleanLinkedOpenHashMap<>(keyTypes);
     }
 
+    /** Compare a detached snapshot without copying the current selection. */
+    @ApiStatus.Internal
+    public boolean matches(Object2BooleanMap<AEKeyType> snapshot) {
+        if (snapshot.size() != keyTypes.size()) return false;
+        for (var it = Object2BooleanMaps.fastIterator(keyTypes); it.hasNext(); ) {
+            var entry = it.next();
+            boolean enabled = entry.getBooleanValue();
+            if (snapshot.getOrDefault(entry.getKey(), !enabled) != enabled) return false;
+        }
+        return true;
+    }
+
     public List<AEKeyType> enabledSet() {
         List<AEKeyType> out = new ObjectArrayList<>(keyTypes.size());
-        for (Object2BooleanMap.Entry<AEKeyType> entry : keyTypes.object2BooleanEntrySet()) {
+        for (var it = Object2BooleanMaps.fastIterator(keyTypes); it.hasNext(); ) {
+            var entry = it.next();
             if (entry.getBooleanValue()) {
                 out.add(entry.getKey());
             }
@@ -93,7 +119,8 @@ public class KeyTypeSelection {
     }
 
     public void setEnabledSet(List<AEKeyType> selected) {
-        for (Object2BooleanMap.Entry<AEKeyType> entry : keyTypes.object2BooleanEntrySet()) {
+        for (var it = Object2BooleanMaps.fastIterator(keyTypes); it.hasNext(); ) {
+            var entry = it.next();
             entry.setValue(selected.contains(entry.getKey()));
         }
     }
@@ -106,17 +133,18 @@ public class KeyTypeSelection {
 
     public void writeToNBT(NBTTagCompound tag) {
         NBTTagList enabledKeyTypesTag = new NBTTagList();
-        for (Object2BooleanMap.Entry<AEKeyType> entry : keyTypes.object2BooleanEntrySet()) {
+        for (var it = Object2BooleanMaps.fastIterator(keyTypes); it.hasNext(); ) {
+            var entry = it.next();
             if (entry.getBooleanValue()) {
                 enabledKeyTypesTag.appendTag(new NBTTagString(entry.getKey().getId().toString()));
             }
         }
-        tag.setTag(ENABLED_KEY_TYPES_TAG, enabledKeyTypesTag.copy());
+        tag.setTag(ENABLED_KEY_TYPES_TAG, enabledKeyTypesTag);
     }
 
     public void readFromNBT(NBTTagCompound tag) {
-        for (Object2BooleanMap.Entry<AEKeyType> entry : keyTypes.object2BooleanEntrySet()) {
-            entry.setValue(false);
+        for (var it = Object2BooleanMaps.fastIterator(keyTypes); it.hasNext(); ) {
+            it.next().setValue(false);
         }
         NBTTagList enabledKeyTypesTag = tag.hasKey(ENABLED_KEY_TYPES_TAG, Constants.NBT.TAG_LIST)
             ? tag.getTagList(ENABLED_KEY_TYPES_TAG, Constants.NBT.TAG_STRING)
@@ -124,7 +152,7 @@ public class KeyTypeSelection {
         if (enabledKeyTypesTag.tagCount() == 0 && tag.hasKey("enabledKeyTypes", 9)) {
             enabledKeyTypesTag = tag.getTagList("enabledKeyTypes", Constants.NBT.TAG_STRING);
         }
-        for (int i = 0; i < enabledKeyTypesTag.tagCount(); i++) {
+        for (int i = 0, size = enabledKeyTypesTag.tagCount(); i < size; i++) {
             try {
                 var keyType = AEKeyTypes.get(new ResourceLocation(enabledKeyTypesTag.getStringTagAt(i)));
                 if (keyTypes.containsKey(keyType)) {
@@ -136,11 +164,8 @@ public class KeyTypeSelection {
         }
 
         // Make sure that one type is always enabled
-        if (enabledSet().isEmpty()) {
-            for (Object2BooleanMap.Entry<AEKeyType> entry : keyTypes.object2BooleanEntrySet()) {
-                entry.setValue(true);
-                break;
-            }
+        if (!keyTypes.isEmpty() && !keyTypes.containsValue(true)) {
+            keyTypes.put(keyTypes.firstKey(), true);
         }
     }
 

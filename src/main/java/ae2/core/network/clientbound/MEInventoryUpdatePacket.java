@@ -9,6 +9,7 @@ import ae2.container.me.common.IClientRepo;
 import ae2.container.me.common.IncrementalUpdateHelper;
 import ae2.core.AELog;
 import ae2.core.network.ClientboundPacket;
+import ae2.util.CollectionLoops;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -86,9 +87,7 @@ public class MEInventoryUpdatePacket extends ClientboundPacket {
         PacketBuffer encoded = new PacketBuffer(Unpooled.buffer(INITIAL_BUFFER_CAPACITY,
             UNCOMPRESSED_PACKET_BYTE_LIMIT));
         try {
-            for (int i = 0; i < entries.size(); i++) {
-                writeEntry(encoded, entries.get(i));
-            }
+            CollectionLoops.forEach(entries, entry -> writeEntry(encoded, entry));
             byte[] payload = new byte[encoded.writerIndex()];
             encoded.getBytes(0, payload);
             return payload;
@@ -96,24 +95,6 @@ public class MEInventoryUpdatePacket extends ClientboundPacket {
             AELog.error(e, "ME inventory update entries exceeded the 512 KiB uncompressed packet limit");
             throw new IllegalArgumentException("ME inventory update entries exceeded the uncompressed packet limit",
                 e);
-        } finally {
-            encoded.release();
-        }
-    }
-
-    private static byte[] encodeEntry(GridInventoryEntry entry) {
-        PacketBuffer encoded = new PacketBuffer(Unpooled.buffer(INITIAL_BUFFER_CAPACITY,
-            UNCOMPRESSED_PACKET_BYTE_LIMIT));
-        try {
-            writeEntry(encoded, entry);
-            byte[] payload = new byte[encoded.writerIndex()];
-            encoded.getBytes(0, payload);
-            return payload;
-        } catch (IndexOutOfBoundsException e) {
-            AELog.error(e, String.format(
-                "Skipping ME inventory update entry serial %d because it exceeds the 512 KiB uncompressed packet limit",
-                entry.serial()));
-            return null;
         } finally {
             encoded.release();
         }
@@ -210,8 +191,10 @@ public class MEInventoryUpdatePacket extends ClientboundPacket {
     }
 
     public static class Builder {
-        private final List<MEInventoryUpdatePacket> packets = new ObjectArrayList<>();
+        private final ObjectArrayList<MEInventoryUpdatePacket> packets = new ObjectArrayList<>();
         private boolean fullUpdate;
+        @Nullable
+        private PacketBuffer entryBuffer;
         @Nullable
         private PacketBuffer encodedEntries;
         private int entryCount;
@@ -239,7 +222,7 @@ public class MEInventoryUpdatePacket extends ClientboundPacket {
                     continue;
                 }
 
-                long serial = updateHelper.getOrAssignSerial(key);
+                long serial = updateHelper.getOrAssignSerialLong(key);
                 if (!addEntry(new GridInventoryEntry(serial, key, networkStorage.get(key), requestables.get(key),
                     craftables.contains(key)))) {
                     updateHelper.removeSerial(key);
@@ -254,12 +237,9 @@ public class MEInventoryUpdatePacket extends ClientboundPacket {
                     continue;
                 }
 
-                Long serial = updateHelper.getSerial(key);
-                boolean hasExistingSerial = serial != null;
-
-                if (serial == null) {
-                    serial = updateHelper.getOrAssignSerial(key);
-                }
+                long serial = updateHelper.getSerialOrZero(key);
+                boolean hasExistingSerial = serial != 0;
+                if (!hasExistingSerial) serial = updateHelper.getOrAssignSerialLong(key);
 
                 long storedAmount = networkStorage.get(key);
                 boolean craftable = craftables.contains(key);
@@ -285,18 +265,27 @@ public class MEInventoryUpdatePacket extends ClientboundPacket {
         }
 
         private boolean addEntry(GridInventoryEntry entry) {
-            byte[] encodedEntry = encodeEntry(entry);
-            if (encodedEntry == null) {
+            // Encode separately so a large key cannot leave a partial record in the current packet.
+            if (this.entryBuffer == null) {
+                this.entryBuffer = new PacketBuffer(Unpooled.buffer(128, UNCOMPRESSED_PACKET_BYTE_LIMIT));
+            }
+            this.entryBuffer.clear();
+            try {
+                writeEntry(this.entryBuffer, entry);
+            } catch (IndexOutOfBoundsException e) {
+                AELog.error(e, String.format(
+                    "Skipping ME inventory update entry serial %d because it exceeds the 512 KiB uncompressed packet limit",
+                    entry.serial()));
                 return false;
             }
 
-            if (this.encodedEntries != null && (this.entryCount == MAX_ENCODED_ENTRY_COUNT
-                || this.encodedEntries.writerIndex() + encodedEntry.length > UNCOMPRESSED_PACKET_BYTE_LIMIT)) {
+            int length = this.entryBuffer.writerIndex();
+            if (this.encodedEntries != null && this.encodedEntries.writerIndex() + length > UNCOMPRESSED_PACKET_BYTE_LIMIT) {
                 flushData();
             }
 
             PacketBuffer data = ensureData();
-            data.writeBytes(encodedEntry);
+            data.writeBytes(this.entryBuffer, 0, length);
             ++this.entryCount;
 
             if (data.writerIndex() == UNCOMPRESSED_PACKET_BYTE_LIMIT || this.entryCount == MAX_ENCODED_ENTRY_COUNT) {
@@ -306,6 +295,10 @@ public class MEInventoryUpdatePacket extends ClientboundPacket {
         }
 
         public List<MEInventoryUpdatePacket> build() {
+            if (this.entryBuffer != null) {
+                this.entryBuffer.release();
+                this.entryBuffer = null;
+            }
             flushData();
             if (this.packets.isEmpty() && this.fullUpdate) {
                 this.packets.add(new MEInventoryUpdatePacket(true, null, 0, new byte[0]));
@@ -315,10 +308,7 @@ public class MEInventoryUpdatePacket extends ClientboundPacket {
         }
 
         public void buildAndSend(Consumer<MEInventoryUpdatePacket> sender) {
-            List<MEInventoryUpdatePacket> builtPackets = build();
-            for (int i = 0; i < builtPackets.size(); i++) {
-                sender.accept(builtPackets.get(i));
-            }
+            CollectionLoops.forEach(build(), sender);
         }
 
         private PacketBuffer ensureData() {

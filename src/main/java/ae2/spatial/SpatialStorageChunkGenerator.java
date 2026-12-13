@@ -26,7 +26,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.chunk.Chunk;
-import net.minecraft.world.chunk.ChunkPrimer;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import net.minecraft.world.gen.IChunkGenerator;
 
 import org.jetbrains.annotations.Nullable;
@@ -38,8 +38,6 @@ import java.util.List;
 
 public class SpatialStorageChunkGenerator implements IChunkGenerator {
 
-    public static final int HEIGHT = 256;
-
     private final World world;
 
     public SpatialStorageChunkGenerator(World world) {
@@ -48,21 +46,39 @@ public class SpatialStorageChunkGenerator implements IChunkGenerator {
 
     @Override
     public @NotNull Chunk generateChunk(int x, int z) {
-        ChunkPrimer primer = new ChunkPrimer();
+        Chunk chunk = new Chunk(this.world, x, z);
         IBlockState matrixFrame = AEBlocks.MATRIX_FRAME.block().getDefaultState();
-        for (int localX = 0; localX < 16; localX++) {
-            for (int localZ = 0; localZ < 16; localZ++) {
-                for (int y = 0; y < HEIGHT; y++) {
-                    primer.setBlockState(localX, y, localZ, matrixFrame);
-                }
-            }
-        }
-        Chunk chunk = new Chunk(this.world, primer, x, z);
+        fillSections(chunk, matrixFrame, this.world.provider.hasSkyLight());
         byte[] biomeArray = chunk.getBiomeArray();
         byte biomeId = (byte) Biome.getIdForBiome(InitBiomes.getSpatialBiome());
         Arrays.fill(biomeArray, biomeId);
         chunk.generateSkylightMap();
         return chunk;
+    }
+
+    static void fillSections(Chunk chunk, IBlockState matrixFrame, boolean hasSkyLight) {
+        var sections = chunk.getBlockStorageArray();
+        int baseY = 0;
+        for (int index = 0, count = sections.length; index < count; index++) {
+            if (sections[index] != null) {
+                baseY = sections[index].getYLocation() - (index << 4);
+                break;
+            }
+        }
+        for (int index = 0, count = sections.length; index < count; index++) {
+            var section = sections[index];
+            if (section == null) {
+                section = new ExtendedBlockStorage(baseY + (index << 4), hasSkyLight);
+                sections[index] = section;
+            }
+            for (int localX = 0; localX < 16; localX++) {
+                for (int localZ = 0; localZ < 16; localZ++) {
+                    for (int localY = 0; localY < 16; localY++) {
+                        section.set(localX, localY, localZ, matrixFrame);
+                    }
+                }
+            }
+        }
     }
 
     @Override

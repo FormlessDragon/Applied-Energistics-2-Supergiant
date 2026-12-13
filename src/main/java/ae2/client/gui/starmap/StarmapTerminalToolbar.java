@@ -50,7 +50,7 @@ final class StarmapTerminalToolbar {
     private final Runnable refreshView;
     private final IConfigManager config;
     private final VerticalButtonBar rail = new VerticalButtonBar();
-    private final ObjectList<IconButton> buttons = new ObjectArrayList<>();
+    private final ObjectArrayList<IconButton> buttons = new ObjectArrayList<>();
     private final SettingToggleButton<SortOrder> sort;
     private final SettingToggleButton<ViewItems> view;
     private final SettingToggleButton<SortDir> direction;
@@ -173,7 +173,10 @@ final class StarmapTerminalToolbar {
         size.set(AEConfig.instance().getTerminalStyle());
         freeze.setState(AEConfig.instance().isTerminalDisplayFrozen());
         var mc = Minecraft.getMinecraft();
-        for (var button : buttons) button.drawButton(mc, mouseX, mouseY, partialTicks);
+        Object[] elements = buttons.elements();
+        for (int i = 0, size = buttons.size(); i < size; i++) {
+            ((IconButton) elements[i]).drawButton(mc, mouseX, mouseY, partialTicks);
+        }
     }
 
     private <T extends Enum<T>> void cycleSetting(SettingToggleButton<T> button, boolean backwards) {
@@ -238,7 +241,9 @@ final class StarmapTerminalToolbar {
         if (!railBounds.contains(mouseX, mouseY)) return false;
         if (mouseButton != 0 && mouseButton != 1) return true;
         var mc = Minecraft.getMinecraft();
-        for (var button : buttons) {
+        Object[] elements = buttons.elements();
+        for (int i = 0, size = buttons.size(); i < size; i++) {
+            var button = (IconButton) elements[i];
             if (!button.getTooltipArea().contains(mouseX, mouseY)) continue;
             if (button instanceof SidebarSetting<?> setting) {
                 if (setting.click(mouseX, mouseY, mouseButton)) pressedButton = button;

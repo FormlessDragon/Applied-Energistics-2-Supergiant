@@ -20,6 +20,7 @@ package ae2.worldgen.meteorite;
 
 import ae2.core.AEConfig;
 import ae2.core.definitions.AEBlocks;
+import ae2.util.ChunkSections;
 import ae2.worldgen.meteorite.fallout.Fallout;
 import ae2.worldgen.meteorite.fallout.FalloutCopy;
 import ae2.worldgen.meteorite.fallout.FalloutMode;
@@ -90,7 +91,7 @@ public final class MeteoritePlacer {
 
         this.type = getFallout(level, new BlockPos(
             (boundingBox.minX + boundingBox.maxX) / 2,
-            (boundingBox.minY + boundingBox.maxY) / 2,
+            this.y,
             (boundingBox.minZ + boundingBox.maxZ) / 2), settings.fallout());
     }
 
@@ -164,7 +165,7 @@ public final class MeteoritePlacer {
     }
 
     private void placeCrater() {
-        int maxY = level.getActualHeight();
+        int maxY = ChunkSections.maxBlockY(level.getChunk(boundingBox.minX >> 4, boundingBox.minZ >> 4), y + 30);
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
         IBlockState filler = craterType.getFiller().getDefaultState();
 

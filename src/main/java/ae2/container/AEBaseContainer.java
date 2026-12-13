@@ -901,10 +901,16 @@ public abstract class AEBaseContainer extends Container {
                 return;
             }
 
-            if (dataSync.hasFields() && dataSync.hasChanges()) {
+            if (dataSync.hasFields()) {
+                GuiDataSyncPacket update = null;
                 for (IContainerListener listener : this.listeners) {
                     if (listener instanceof EntityPlayerMP player) {
-                        sendGuiData(player, false);
+                        if (update == null) {
+                            byte[] payload = dataSync.createUpdate();
+                            if (payload == null) break;
+                            update = new GuiDataSyncPacket(windowId, payload);
+                        }
+                        InitNetwork.CHANNEL.sendTo(update, player);
                     }
                 }
             }
@@ -939,7 +945,7 @@ public abstract class AEBaseContainer extends Container {
     public void addListener(@NotNull IContainerListener listener) {
         super.addListener(listener);
         if (listener instanceof EntityPlayerMP player && dataSync.hasFields()) {
-            sendGuiData(player, true);
+            sendGuiData(player);
         }
     }
 
@@ -1181,17 +1187,16 @@ public abstract class AEBaseContainer extends Container {
         this.guiTitle = guiTitle;
     }
 
-    private void sendGuiData(EntityPlayerMP player, boolean fullUpdate) {
+    private void sendGuiData(EntityPlayerMP player) {
         ByteBuf data = Unpooled.buffer();
-        if (fullUpdate) {
+        try {
             dataSync.writeFull(data);
-        } else {
-            dataSync.writeUpdate(data);
+            byte[] payload = new byte[data.readableBytes()];
+            data.readBytes(payload);
+            InitNetwork.CHANNEL.sendTo(new GuiDataSyncPacket(windowId, payload), player);
+        } finally {
+            data.release();
         }
-        byte[] payload = new byte[data.readableBytes()];
-        data.readBytes(payload);
-        GuiDataSyncPacket packet = new GuiDataSyncPacket(windowId, payload);
-        InitNetwork.CHANNEL.sendTo(packet, player);
     }
 
     protected interface FillingSource {

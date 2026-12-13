@@ -436,8 +436,8 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     public void completeChunk(World world, int chunkX, int chunkZ, Random random) {
-        StructureBoundingBox chunkBounds = new StructureBoundingBox(chunkX << 4, 0, chunkZ << 4, (chunkX << 4) + 15,
-            255, (chunkZ << 4) + 15);
+        StructureBoundingBox chunkBounds = new StructureBoundingBox(chunkX << 4, Integer.MIN_VALUE, chunkZ << 4,
+            (chunkX << 4) + 15, Integer.MAX_VALUE, (chunkZ << 4) + 15);
         for (PlacedMeteoriteSettings settings : getNearByMeteorites(chunkX, chunkZ)) {
             completeChunk(world, settings, chunkX, chunkZ, random, chunkBounds);
         }

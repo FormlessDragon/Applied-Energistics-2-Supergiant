@@ -7,12 +7,12 @@ import ae2.core.network.NetworkPacketHelper;
 import ae2.core.worlddata.PatternProviderMappingData;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -28,11 +28,6 @@ public final class ProviderMappingPagePacket extends ClientboundPacket {
 
     public ProviderMappingPagePacket(ProviderMappingPage page) {
         this.page = Objects.requireNonNull(page, "page");
-    }
-
-    private static String readRecipeTypeUid(PacketBuffer data) {
-        return PatternProviderMappingData.requireRecipeTypeUid(
-            data.readString(PatternProviderMappingData.MAX_RECIPE_TYPE_UID_UTF16_LENGTH));
     }
 
     static void dispatchToReceiver(IProviderSelectionPageReceiver receiver, int openWindowId,
@@ -61,9 +56,9 @@ public final class ProviderMappingPagePacket extends ClientboundPacket {
             if (count < 0 || count > ProviderPageLimits.PAGE_SIZE) {
                 throw new IllegalArgumentException("Invalid provider mapping page entry count: " + count);
             }
-            List<String> recipeTypeUids = new ArrayList<>(count);
+            List<String> recipeTypeUids = new ObjectArrayList<>(count);
             for (int i = 0; i < count; i++) {
-                recipeTypeUids.add(readRecipeTypeUid(data));
+                recipeTypeUids.add(data.readString(PatternProviderMappingData.MAX_RECIPE_TYPE_UID_UTF16_LENGTH));
             }
             if (data.isReadable()) {
                 throw new IllegalArgumentException("Trailing provider mapping page bytes");
@@ -92,10 +87,10 @@ public final class ProviderMappingPagePacket extends ClientboundPacket {
             data.writeVarLong(current.providerEntryId());
             data.writeVarInt(current.page());
             data.writeVarInt(current.total());
-            data.writeVarInt(current.recipeTypeUids().size());
-            for (String uid : current.recipeTypeUids()) {
-                data.writeString(PatternProviderMappingData.requireRecipeTypeUid(uid));
-            }
+            var uids = current.recipeTypeUids();
+            int count = uids.size();
+            data.writeVarInt(count);
+            for (int i = 0; i < count; i++) data.writeString(uids.get(i));
             if (encoded.readableBytes() > ProviderPageLimits.MAX_PACKET_BYTES) {
                 throw new IllegalArgumentException("Provider mapping page packet exceeds size limit");
             }

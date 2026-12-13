@@ -19,6 +19,7 @@
 package ae2.worldgen.meteorite.debug;
 
 import ae2.worldgen.meteorite.CraterType;
+import ae2.util.ChunkSections;
 import ae2.worldgen.meteorite.PlacedMeteoriteSettings;
 import ae2.worldgen.meteorite.fallout.FalloutMode;
 import net.minecraft.block.Block;
@@ -33,7 +34,8 @@ public class MeteoriteSpawner {
     public @Nullable PlacedMeteoriteSettings trySpawnMeteoriteAtSuitableHeight(World level, BlockPos startPos, float coreRadius,
                                                                                CraterType craterType, boolean pureCrater) {
         int stepSize = Math.min(5, (int) Math.ceil(coreRadius) + 1);
-        int minY = 10 + stepSize;
+        int minY = ChunkSections.minBlockY(level.getChunk(startPos.getX() >> 4, startPos.getZ() >> 4),
+            startPos.getY()) + 10 + stepSize;
         BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos(startPos.getX(), startPos.getY(),
             startPos.getZ());
 

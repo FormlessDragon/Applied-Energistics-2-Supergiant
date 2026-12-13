@@ -72,7 +72,7 @@ public class AdvancedIOBusPart extends StockExportBusPart implements KeyTypeSele
             for (int x = 0; x < this.availableSlots() && operationsLeft > 0; x++) {
                 int slotToExport = this.getStartingSlot(schedulingMode, x);
                 GenericStack stack = this.getConfig().getStack(slotToExport);
-                if (stack == null || stack.what() == null) {
+                if (stack == null) {
                     continue;
                 }
                 AEKey what = stack.what();

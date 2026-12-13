@@ -4,12 +4,12 @@ import ae2.client.render.overlay.CraftingSupplierHighlightHandler;
 import ae2.core.network.ClientboundPacket;
 import ae2.crafting.execution.CraftingSupplierLocation;
 import io.netty.buffer.ByteBuf;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public class CraftingSupplierLocationsPacket extends ClientboundPacket {
@@ -35,7 +35,7 @@ public class CraftingSupplierLocationsPacket extends ClientboundPacket {
             return;
         }
 
-        var decoded = new ArrayList<CraftingSupplierLocation>(size);
+        var decoded = new ObjectArrayList<CraftingSupplierLocation>(size);
         for (int i = 0; i < size; i++) {
             decoded.add(CraftingSupplierLocation.read(data));
         }

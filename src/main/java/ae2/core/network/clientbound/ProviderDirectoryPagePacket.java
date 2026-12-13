@@ -8,13 +8,13 @@ import ae2.core.network.NetworkPacketHelper;
 import ae2.core.worlddata.PatternProviderMappingData;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -33,11 +33,7 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
     private static ProviderDirectoryPage.Entry readEntry(PacketBuffer data) {
         long providerEntryId = data.readVarLong();
         AEItemKey icon = readIcon(data);
-        String providerName = readBoundedString(
-            data,
-            "provider directory provider name",
-            ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH,
-            ProviderPageLimits.MAX_PROVIDER_NAME_UTF8_BYTES);
+        String providerName = data.readString(ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH);
         int emptySlots = data.readVarInt();
         int recipeTypeCount = data.readVarInt();
         if (recipeTypeCount < 0) {
@@ -50,9 +46,9 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
             throw new IllegalArgumentException("Invalid provider directory recipe type UID count: "
                 + recipeTypeUidCount);
         }
-        List<String> recipeTypeUids = new ArrayList<>(recipeTypeUidCount);
+        List<String> recipeTypeUids = new ObjectArrayList<>(recipeTypeUidCount);
         for (int i = 0; i < recipeTypeUidCount; i++) {
-            recipeTypeUids.add(readRecipeTypeUid(data));
+            recipeTypeUids.add(data.readString(PatternProviderMappingData.MAX_RECIPE_TYPE_UID_UTF16_LENGTH));
         }
         boolean acceptsProcessingPatterns = data.readBoolean();
         boolean hasLocation = data.readBoolean();
@@ -81,18 +77,13 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
     private static void writeEntry(PacketBuffer data, ProviderDirectoryPage.Entry entry) {
         data.writeVarLong(entry.providerEntryId());
         writeIcon(data, entry.providerEntryId(), entry.icon());
-        writeBoundedString(
-            data,
-            "provider directory provider name",
-            entry.providerName(),
-            ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH,
-            ProviderPageLimits.MAX_PROVIDER_NAME_UTF8_BYTES);
+        data.writeString(entry.providerName());
         data.writeVarInt(entry.emptySlots());
         data.writeVarInt(entry.recipeTypeCount());
-        data.writeVarInt(entry.recipeTypeUids().size());
-        for (String recipeTypeUid : entry.recipeTypeUids()) {
-            data.writeString(PatternProviderMappingData.requireRecipeTypeUid(recipeTypeUid));
-        }
+        var uids = entry.recipeTypeUids();
+        int count = uids.size();
+        data.writeVarInt(count);
+        for (int i = 0; i < count; i++) data.writeString(uids.get(i));
         data.writeBoolean(entry.acceptsProcessingPatterns());
         data.writeBoolean(entry.hasLocation());
         if (entry.hasLocation()) {
@@ -178,26 +169,6 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
             providerEntryId);
     }
 
-    private static String readBoundedString(PacketBuffer data, String fieldName, int maxUtf16Length,
-                                            int maxUtf8Bytes) {
-        return ProviderPageLimits.requireBoundedText(
-            fieldName,
-            data.readString(maxUtf16Length),
-            maxUtf16Length,
-            maxUtf8Bytes);
-    }
-
-    private static String readRecipeTypeUid(PacketBuffer data) {
-        return PatternProviderMappingData.requireRecipeTypeUid(
-            data.readString(PatternProviderMappingData.MAX_RECIPE_TYPE_UID_UTF16_LENGTH));
-    }
-
-    private static void writeBoundedString(PacketBuffer data, String fieldName, String value, int maxUtf16Length,
-                                           int maxUtf8Bytes) {
-        data.writeString(ProviderPageLimits.requireBoundedText(
-            fieldName, value, maxUtf16Length, maxUtf8Bytes));
-    }
-
     static void dispatchToReceiver(IProviderSelectionPageReceiver receiver, int openWindowId,
                                    ProviderDirectoryPage page) {
         if (openWindowId == page.windowId()) {
@@ -226,7 +197,7 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
                 throw new IllegalArgumentException("Invalid provider directory page entry count: " + entryCount);
             }
 
-            List<ProviderDirectoryPage.Entry> entries = new ArrayList<>(entryCount);
+            List<ProviderDirectoryPage.Entry> entries = new ObjectArrayList<>(entryCount);
             for (int i = 0; i < entryCount; i++) {
                 entries.add(readEntry(data));
             }
@@ -253,10 +224,10 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
             data.writeVarLong(currentPage.directoryRevision());
             data.writeVarInt(currentPage.page());
             data.writeVarInt(currentPage.total());
-            data.writeVarInt(currentPage.entries().size());
-            for (ProviderDirectoryPage.Entry entry : currentPage.entries()) {
-                writeEntry(data, entry);
-            }
+            var entries = currentPage.entries();
+            int count = entries.size();
+            data.writeVarInt(count);
+            for (int i = 0; i < count; i++) writeEntry(data, entries.get(i));
 
             int encodedBytes = encoded.readableBytes();
             if (encodedBytes > ProviderPageLimits.MAX_PACKET_BYTES) {

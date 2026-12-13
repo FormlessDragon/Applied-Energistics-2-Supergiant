@@ -45,6 +45,24 @@ public interface IClientRepo {
     Set<GridInventoryEntry> getAllEntries();
 
     /**
+     * Whether getByKey covers every live serial. Different server stacks may share one client-side key.
+     */
+    default boolean hasUniqueKeys() {
+        return false;
+    }
+
+    default boolean isCraftable(AEKey what) {
+        if (hasUniqueKeys()) {
+            var entry = getByKey(what);
+            return entry != null && entry.craftable();
+        }
+        for (var entry : getAllEntries()) {
+            if (entry.craftable() && what.equals(entry.what())) return true;
+        }
+        return false;
+    }
+
+    /**
      * Find all entries that match the given ingredient.
      */
     Collection<GridInventoryEntry> getByIngredient(Ingredient ingredient);

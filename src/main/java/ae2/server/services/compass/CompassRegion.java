@@ -1,7 +1,8 @@
 package ae2.server.services.compass;
 
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
@@ -16,12 +17,10 @@ public final class CompassRegion extends WorldSavedData {
     private static final int CHUNKS_PER_STORAGE_REGION = 1024;
     private static final int BITMAP_LENGTH = CHUNKS_PER_STORAGE_REGION * CHUNKS_PER_STORAGE_REGION;
     private static final int MAX_BITMAP_BYTES = BITMAP_LENGTH / Byte.SIZE;
-    private static final int DATA_VERSION = 1;
+    private static final int DATA_VERSION = 2;
     private static final String TAG_VERSION = "version";
     private static final String TAG_CHECKED = "checked";
     private static final String TAG_SECTION_PREFIX = "section";
-    private static final int MIN_SECTION_INDEX = 0;
-    private static final int MAX_SECTION_INDEX = 15;
 
     private final Int2ObjectOpenHashMap<BitSet> sections = new Int2ObjectOpenHashMap<>();
     private BitSet checkedChunks = new BitSet(BITMAP_LENGTH);
@@ -56,10 +55,6 @@ public final class CompassRegion extends WorldSavedData {
         return BitSet.valueOf(data);
     }
 
-    private static boolean isValidSectionIndex(int sectionIndex) {
-        return sectionIndex >= MIN_SECTION_INDEX && sectionIndex <= MAX_SECTION_INDEX;
-    }
-
     @Override
     public void readFromNBT(NBTTagCompound nbt) {
         sections.clear();
@@ -75,7 +70,7 @@ public final class CompassRegion extends WorldSavedData {
             String suffix = key.substring(TAG_SECTION_PREFIX.length());
             try {
                 int sectionIndex = Integer.parseInt(suffix);
-                if (isValidSectionIndex(sectionIndex) && nbt.hasKey(key, NBT.TAG_BYTE_ARRAY)) {
+                if (nbt.hasKey(key, NBT.TAG_BYTE_ARRAY)) {
                     BitSet section = readBitmap(nbt, key);
                     if (!section.isEmpty()) {
                         sections.put(sectionIndex, section);
@@ -95,7 +90,8 @@ public final class CompassRegion extends WorldSavedData {
         if (!checkedChunks.isEmpty()) {
             compound.setByteArray(TAG_CHECKED, checkedChunks.toByteArray());
         }
-        for (Int2ObjectMap.Entry<BitSet> entry : sections.int2ObjectEntrySet()) {
+        for (var it = Int2ObjectMaps.fastIterator(sections); it.hasNext(); ) {
+            var entry = it.next();
             BitSet section = entry.getValue();
             if (!section.isEmpty()) {
                 compound.setByteArray(TAG_SECTION_PREFIX + entry.getIntKey(), section.toByteArray());
@@ -120,17 +116,11 @@ public final class CompassRegion extends WorldSavedData {
     }
 
     boolean hasCompassTarget(int cx, int cz, int sectionIndex) {
-        if (!isValidSectionIndex(sectionIndex)) {
-            return false;
-        }
         BitSet section = sections.get(sectionIndex);
         return section != null && section.get(getBitmapIndex(cx, cz));
     }
 
     boolean setHasCompassTarget(int cx, int cz, int sectionIndex, boolean hasTarget) {
-        if (!isValidSectionIndex(sectionIndex)) {
-            return false;
-        }
         int bitmapIndex = getBitmapIndex(cx, cz);
         BitSet section = sections.get(sectionIndex);
         if (section == null) {
@@ -157,5 +147,15 @@ public final class CompassRegion extends WorldSavedData {
             markDirty();
         }
         return changed;
+    }
+
+    IntArrayList getTargetSections(int cx, int cz) {
+        int bitmapIndex = getBitmapIndex(cx, cz);
+        var result = new IntArrayList();
+        for (var it = Int2ObjectMaps.fastIterator(sections); it.hasNext(); ) {
+            var entry = it.next();
+            if (entry.getValue().get(bitmapIndex)) result.add(entry.getIntKey());
+        }
+        return result;
     }
 }

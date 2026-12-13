@@ -26,13 +26,13 @@ import ae2.api.storage.MEStorageChangeListener;
 import ae2.api.storage.MEStorageMonitor;
 import ae2.core.AELog;
 import ae2.core.localization.GuiText;
-import com.google.common.base.Preconditions;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import it.unimi.dsi.fastutil.ints.IntComparator;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.util.text.ITextComponent;
@@ -47,11 +47,14 @@ public class NetworkStorage implements MEStorageMonitor {
     private static final IntComparator PRIORITY_SORTER = (first, second) -> Integer.compare(second, first);
     private final Int2ObjectSortedMap<MountBucket> priorityInventory =
         new Int2ObjectRBTreeMap<>(PRIORITY_SORTER);
-    private final Map<MEStorageMonitor, ObjectList<MountedStorage>> mountsByInventory = new Reference2ObjectOpenHashMap<>();
-    private final ObjectList<MEStorageMonitor> secondPassInventories = new ObjectArrayList<>();
+    private final Map<MEStorageMonitor, ObjectArrayList<MountedStorage>> mountsByInventory = new Reference2ObjectOpenHashMap<>();
+    private final ObjectArrayList<MEStorageMonitor> secondPassInventories = new ObjectArrayList<>();
     private final Reference2ObjectLinkedOpenHashMap<MEStorageChangeListener, ListenerRegistration> listeners =
         new Reference2ObjectLinkedOpenHashMap<>();
-    private final ObjectList<ListenerRegistration> listenerDispatchBuffer = new ObjectArrayList<>();
+    @Nullable
+    private MountBucket[] priorityOrder;
+    @Nullable
+    private ListenerRegistration[] listenerOrder;
     private final Supplier<KeyCounter> cachedContents;
     private final Runnable invalidationCallback;
     private final FlowRecorder flowRecorder;
@@ -59,7 +62,7 @@ public class NetworkStorage implements MEStorageMonitor {
     @Nullable
     private MEStorageMonitor enumeratingInventory;
     @Nullable
-    private ObjectList<QueuedOperation> queuedOperations;
+    private ObjectArrayList<QueuedOperation> queuedOperations;
     @Nullable
     private Set<MEStorageMonitor> queuedRemovals;
     private boolean dispatchingListeners;
@@ -86,7 +89,12 @@ public class NetworkStorage implements MEStorageMonitor {
             return;
         }
 
-        var bucket = this.priorityInventory.computeIfAbsent(priority, MountBucket::new);
+        var bucket = this.priorityInventory.get(priority);
+        if (bucket == null) {
+            bucket = new MountBucket(priority);
+            this.priorityInventory.put(priority, bucket);
+            this.priorityOrder = null;
+        }
         if (bucket.shouldCompactBeforeAppend()) {
             bucket.compact();
         }
@@ -113,10 +121,13 @@ public class NetworkStorage implements MEStorageMonitor {
             return;
         }
 
-        for (MountedStorage mountedStorage : mountedStorages) {
+        Object[] elements = mountedStorages.elements();
+        for (int i = 0, size = mountedStorages.size(); i < size; i++) {
+            var mountedStorage = (MountedStorage) elements[i];
             var bucket = mountedStorage.bucket;
             bucket.remove(mountedStorage);
             if (bucket.isEmpty()) {
+                this.priorityOrder = null;
                 var removedBucket = this.priorityInventory.remove(bucket.priority);
                 if (removedBucket != bucket) {
                     throw new IllegalStateException("Storage priority index and mount bucket diverged");
@@ -127,12 +138,22 @@ public class NetworkStorage implements MEStorageMonitor {
         }
     }
 
+    // Mount changes are deferred until traversal ends. Existing buckets keep their identity during compaction.
+    private MountBucket[] priorityOrder() {
+        if (this.priorityOrder == null) {
+            var order = new MountBucket[this.priorityInventory.size()];
+            int i = 0;
+            for (var it = Int2ObjectMaps.fastIterator(this.priorityInventory); it.hasNext(); ) {
+                order[i++] = it.next().getValue();
+            }
+            this.priorityOrder = order;
+        }
+        return this.priorityOrder;
+    }
+
     @Override
     public long insert(AEKey what, long amount, Actionable mode, IActionSource source) {
-        if (amount <= 0) {
-            return 0;
-        }
-        if (this.mountsInUse) {
+        if (amount <= 0 || this.mountsInUse) {
             return 0;
         }
         long remaining = amount;
@@ -140,17 +161,13 @@ public class NetworkStorage implements MEStorageMonitor {
 
         this.mountsInUse = true;
         try {
-            for (var bucket : this.priorityInventory.values()) {
-                if (remaining <= 0) {
-                    break;
-                }
+            var buckets = priorityOrder();
+            sticky:
+            for (var bucket : buckets) {
                 bucket.compact();
-                var mounts = bucket.mounts;
-                for (MountedStorage mount : mounts) {
-                    var inventory = mount.inventory;
-                    if (remaining <= 0) {
-                        break;
-                    }
+                Object[] mounts = bucket.mounts.elements();
+                for (int i = 0, size = bucket.liveMountCount; i < size; i++) {
+                    var inventory = ((MountedStorage) mounts[i]).inventory;
                     if (isQueuedForRemoval(inventory)) {
                         continue;
                     }
@@ -158,43 +175,40 @@ public class NetworkStorage implements MEStorageMonitor {
                         long inserted = inventory.insert(what, remaining, mode, source);
                         remaining -= inserted;
                         stickyStorageFound = true;
+                        if (remaining <= 0) break sticky;
                     }
                 }
             }
 
             if (!stickyStorageFound) {
-                for (var bucket : this.priorityInventory.values()) {
-                    if (remaining <= 0) {
-                        break;
-                    }
-                    bucket.compact();
+                regular:
+                for (var bucket : buckets) {
+                    // The sticky pass visited and compacted every bucket if it found no sticky storage.
                     this.secondPassInventories.clear();
-                    var mounts = bucket.mounts;
-                    for (MountedStorage mount : mounts) {
-                        var inventory = mount.inventory;
-                        if (remaining <= 0) {
-                            break;
-                        }
+                    Object[] mounts = bucket.mounts.elements();
+                    for (int i = 0, size = bucket.liveMountCount; i < size; i++) {
+                        var inventory = ((MountedStorage) mounts[i]).inventory;
                         if (isQueuedForRemoval(inventory)) {
                             continue;
                         }
                         if (inventory.isPreferredStorageFor(what, source)) {
                             long inserted = inventory.insert(what, remaining, mode, source);
                             remaining -= inserted;
+                            if (remaining <= 0) break regular;
                         } else {
                             this.secondPassInventories.add(inventory);
                         }
                     }
 
-                    for (MEStorageMonitor inventory : this.secondPassInventories) {
-                        if (remaining <= 0) {
-                            break;
-                        }
+                    Object[] deferred = this.secondPassInventories.elements();
+                    for (int i = 0, size = this.secondPassInventories.size(); i < size; i++) {
+                        var inventory = (MEStorageMonitor) deferred[i];
                         if (isQueuedForRemoval(inventory)) {
                             continue;
                         }
                         long inserted = inventory.insert(what, remaining, mode, source);
                         remaining -= inserted;
+                        if (remaining <= 0) break regular;
                     }
                 }
             }
@@ -212,32 +226,25 @@ public class NetworkStorage implements MEStorageMonitor {
 
     @Override
     public long extract(AEKey what, long amount, Actionable mode, IActionSource source) {
-        if (amount <= 0) {
-            return 0;
-        }
-        if (this.mountsInUse) {
+        if (amount <= 0 || this.mountsInUse) {
             return 0;
         }
         long extracted = 0;
 
         this.mountsInUse = true;
         try {
-            for (var bucket : this.priorityInventory.values()) {
-                if (extracted >= amount) {
-                    break;
-                }
+            extraction:
+            for (var bucket : priorityOrder()) {
                 bucket.compact();
-                var mounts = bucket.mounts;
-                for (MountedStorage mount : mounts) {
-                    var inventory = mount.inventory;
-                    if (extracted >= amount) {
-                        break;
-                    }
+                Object[] mounts = bucket.mounts.elements();
+                for (int i = 0, size = bucket.liveMountCount; i < size; i++) {
+                    var inventory = ((MountedStorage) mounts[i]).inventory;
                     if (isQueuedForRemoval(inventory)) {
                         continue;
                     }
                     long extractedNow = inventory.extract(what, amount - extracted, mode, source);
                     extracted += extractedNow;
+                    if (extracted >= amount) break extraction;
                 }
             }
         } finally {
@@ -271,11 +278,11 @@ public class NetworkStorage implements MEStorageMonitor {
         }
         this.mountsInUse = true;
         try {
-            for (var bucket : this.priorityInventory.values()) {
+            for (var bucket : priorityOrder()) {
                 bucket.compact();
-                var mounts = bucket.mounts;
-                for (MountedStorage mount : mounts) {
-                    var inventory = mount.inventory;
+                Object[] mounts = bucket.mounts.elements();
+                for (int i = 0, size = bucket.liveMountCount; i < size; i++) {
+                    var inventory = ((MountedStorage) mounts[i]).inventory;
                     if (isQueuedForRemoval(inventory)) {
                         continue;
                     }
@@ -312,6 +319,7 @@ public class NetworkStorage implements MEStorageMonitor {
             throw new IllegalStateException("The storage listener is already registered.");
         }
         this.listeners.put(listener, new ListenerRegistration(listener, verificationToken));
+        this.listenerOrder = null;
     }
 
     @Override
@@ -319,6 +327,7 @@ public class NetworkStorage implements MEStorageMonitor {
         var registration = this.listeners.remove(listener);
         if (registration != null) {
             registration.active = false;
+            this.listenerOrder = null;
         }
     }
 
@@ -348,12 +357,21 @@ public class NetworkStorage implements MEStorageMonitor {
             return;
         }
 
+        if (this.listeners.isEmpty()) return;
+        // Callbacks may invalidate the cached order. This dispatch keeps its original registrations.
+        var order = this.listenerOrder;
+        if (order == null) {
+            order = new ListenerRegistration[this.listeners.size()];
+            int i = 0;
+            for (var it = Reference2ObjectMaps.fastIterator(this.listeners); it.hasNext(); ) {
+                order[i++] = it.next().getValue();
+            }
+            this.listenerOrder = order;
+        }
         this.dispatchingListeners = true;
         this.dispatchingListUpdate = listUpdate;
-        this.listenerDispatchBuffer.clear();
-        this.listenerDispatchBuffer.addAll(this.listeners.values());
         try {
-            for (ListenerRegistration registration : this.listenerDispatchBuffer) {
+            for (ListenerRegistration registration : order) {
                 if (!registration.active) {
                     continue;
                 }
@@ -381,7 +399,6 @@ public class NetworkStorage implements MEStorageMonitor {
                 }
             }
         } finally {
-            this.listenerDispatchBuffer.clear();
             this.dispatchingListUpdate = false;
             this.dispatchingListeners = false;
         }
@@ -394,8 +411,8 @@ public class NetworkStorage implements MEStorageMonitor {
 
     private void removeRegistration(ListenerRegistration registration) {
         registration.active = false;
-        if (this.listeners.get(registration.listener) == registration) {
-            this.listeners.remove(registration.listener);
+        if (this.listeners.remove(registration.listener, registration)) {
+            this.listenerOrder = null;
         }
     }
 
@@ -405,15 +422,16 @@ public class NetworkStorage implements MEStorageMonitor {
     }
 
     private void flushQueued() {
-        Preconditions.checkState(!this.mountsInUse);
         if (this.queuedOperations == null) {
             return;
         }
 
-        ObjectList<QueuedOperation> queued = this.queuedOperations;
+        var queued = this.queuedOperations;
         this.queuedOperations = null;
         this.queuedRemovals = null;
-        for (QueuedOperation operation : queued) {
+        Object[] operations = queued.elements();
+        for (int i = 0, size = queued.size(); i < size; i++) {
+            var operation = (QueuedOperation) operations[i];
             if (operation.mount()) {
                 mount(operation.priority(), operation.inventory());
             } else {
@@ -440,7 +458,7 @@ public class NetworkStorage implements MEStorageMonitor {
 
     private static final class MountBucket {
         private final int priority;
-        private final ObjectList<MountedStorage> mounts = new ObjectArrayList<>();
+        private final ObjectArrayList<MountedStorage> mounts = new ObjectArrayList<>();
         private int liveMountCount;
         private boolean dirty;
 
@@ -482,21 +500,18 @@ public class NetworkStorage implements MEStorageMonitor {
 
             int writeIndex = 0;
             int physicalSize = this.mounts.size();
+            Object[] elements = this.mounts.elements();
             for (int readIndex = 0; readIndex < physicalSize; readIndex++) {
-                var mountedStorage = this.mounts.get(readIndex);
+                var mountedStorage = (MountedStorage) elements[readIndex];
                 if (mountedStorage == null) {
                     continue;
                 }
 
-                if (writeIndex != readIndex) {
-                    this.mounts.set(writeIndex, mountedStorage);
-                }
+                elements[writeIndex] = mountedStorage;
                 mountedStorage.index = writeIndex++;
             }
 
-            if (physicalSize > writeIndex) {
-                this.mounts.subList(writeIndex, physicalSize).clear();
-            }
+            this.mounts.size(writeIndex);
             if (writeIndex != this.liveMountCount) {
                 throw new IllegalStateException("Storage mount bucket live count diverged during compaction");
             }

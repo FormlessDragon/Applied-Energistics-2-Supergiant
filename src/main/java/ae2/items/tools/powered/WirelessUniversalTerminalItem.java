@@ -126,7 +126,7 @@ public class WirelessUniversalTerminalItem extends WirelessTerminalItem {
 
     public boolean hasTerminal(ItemStack stack, WirelessTerminalItem terminal) {
         WirelessTerminalDefinition definition = WirelessTerminalRegistry.ofItem(terminal);
-        return definition != null && getInstalledTerminalIds(stack).contains(definition.id());
+        return definition != null && hasTerminalId(stack.getTagCompound(), definition.id());
     }
 
     public void addTerminal(ItemStack universal, ItemStack terminalStack, WirelessTerminalItem terminal) {
@@ -171,14 +171,22 @@ public class WirelessUniversalTerminalItem extends WirelessTerminalItem {
         }
     }
 
-    public Set<String> getInstalledTerminalIds(ItemStack stack) {
-        Set<String> ids = new ObjectLinkedOpenHashSet<>();
-        NBTTagCompound tag = stack.getTagCompound();
-        if (tag == null || !tag.hasKey(WirelessTerminals.TAG_INSTALLED_TERMINALS, Constants.NBT.TAG_LIST)) {
-            return ids;
+    private static boolean hasTerminalId(@Nullable NBTTagCompound tag, String id) {
+        if (tag == null) return false;
+        var list = tag.getTagList(WirelessTerminals.TAG_INSTALLED_TERMINALS, Constants.NBT.TAG_STRING);
+        for (int i = 0, size = list.tagCount(); i < size; i++) {
+            if (list.getStringTagAt(i).equals(id)) return true;
         }
+        return false;
+    }
+
+    public Set<String> getInstalledTerminalIds(ItemStack stack) {
+        NBTTagCompound tag = stack.getTagCompound();
+        if (tag == null) return new ObjectLinkedOpenHashSet<>();
         NBTTagList list = tag.getTagList(WirelessTerminals.TAG_INSTALLED_TERMINALS, Constants.NBT.TAG_STRING);
-        for (int i = 0; i < list.tagCount(); i++) {
+        int size = list.tagCount();
+        Set<String> ids = new ObjectLinkedOpenHashSet<>(size);
+        for (int i = 0; i < size; i++) {
             ids.add(list.getStringTagAt(i));
         }
         return ids;
@@ -221,7 +229,7 @@ public class WirelessUniversalTerminalItem extends WirelessTerminalItem {
             }
             return null;
         }
-        if (!getInstalledTerminalIds(stack).contains(current)) {
+        if (!hasTerminalId(tag, current)) {
             return null;
         }
         WirelessTerminalDefinition definition = WirelessTerminalRegistry.definitionOfId(current);
@@ -229,7 +237,7 @@ public class WirelessUniversalTerminalItem extends WirelessTerminalItem {
     }
 
     public boolean selectTerminal(ItemStack stack, String terminalId) {
-        if (!getInstalledTerminalIds(stack).contains(terminalId)) {
+        if (!hasTerminalId(stack.getTagCompound(), terminalId)) {
             return false;
         }
         if (WirelessTerminalRegistry.definitionOfId(terminalId) == null) {

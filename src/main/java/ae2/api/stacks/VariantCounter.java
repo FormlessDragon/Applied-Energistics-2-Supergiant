@@ -34,15 +34,22 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public long get(AEKey key) {
-        return this.getRecords().getOrDefault(key, 0);
+        return this.getRecords().getLong(key);
     }
 
     public void add(AEKey key, long amount) {
         var records = getRecords();
-        if (overflowPolicy == KeyCounter.OverflowPolicy.WRAP) {
-            records.addTo(key, amount);
-        } else {
-            records.put(key, sum(key, records.getLong(key), amount));
+        long previous = records.addTo(key, amount);
+        if (overflowPolicy == KeyCounter.OverflowPolicy.WRAP) return;
+        long result = previous + amount;
+        if (((previous ^ result) & (amount ^ result)) < 0) {
+            if (overflowPolicy == KeyCounter.OverflowPolicy.REJECT) {
+                // Only an existing key can overflow. Restore its amount before reporting the failure.
+                records.put(key, previous);
+                KeyAmounts.add(key, previous, amount);
+            } else {
+                records.put(key, amount < 0 ? Long.MIN_VALUE : Long.MAX_VALUE);
+            }
         }
     }
 
@@ -86,6 +93,14 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     public abstract void forEachFuzzy(AEKey filter, FuzzyMode fuzzy, ObjLongConsumer<? super AEKey> action);
 
+    boolean anyMatch(KeyCounter.EntryPredicate test) {
+        for (var it = Object2LongMaps.fastIterator(getRecords()); it.hasNext(); ) {
+            var entry = it.next();
+            if (test.test(entry.getKey(), entry.getLongValue())) return true;
+        }
+        return false;
+    }
+
     public int size() {
         return getRecords().size();
     }
@@ -105,7 +120,9 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
      * Sets all amounts to zero.
      */
     public void reset() {
-        forEachEntry((key, amount) -> set(key, 0L));
+        for (var it = Object2LongMaps.fastIterator(getRecords()); it.hasNext(); ) {
+            it.next().setValue(0L);
+        }
     }
 
     public void clear() {
@@ -126,10 +143,9 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public void removeZeros() {
-        var it = getRecords().values().iterator();
+        var it = Object2LongMaps.fastIterator(getRecords());
         while (it.hasNext()) {
-            var entry = it.nextLong();
-            if (entry == 0) {
+            if (it.next().getLongValue() == 0) {
                 it.remove();
             }
         }
@@ -169,10 +185,7 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
                 singleAmount = amount;
             } else if (singleKey.equals(key)) {
                 singleAmount = sum(key, singleAmount, amount);
-            } else {
-                getRecords();
-                super.add(key, amount);
-            }
+            } else super.add(key, amount);
         }
 
         @Override
@@ -199,6 +212,17 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
             Objects.requireNonNull(action, "action");
             if (records != null) records.forEachEntry(action);
             else if (singleKey != null) action.accept(singleKey, singleAmount);
+        }
+
+        @Override
+        boolean anyMatch(KeyCounter.EntryPredicate test) {
+            return records != null ? records.anyMatch(test) : singleKey != null && test.test(singleKey, singleAmount);
+        }
+
+        @Override
+        public void reset() {
+            if (records != null) records.resetAmounts();
+            else singleAmount = 0;
         }
 
         @Override
@@ -401,9 +425,9 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         @Override
         public @Nullable VariantCounter copyPositive(KeyCounter.OverflowPolicy overflowPolicy) {
             int positive = 0;
-            var iterator = records.values().iterator();
+            var iterator = Object2LongMaps.fastIterator(records);
             while (iterator.hasNext()) {
-                if (iterator.nextLong() > 0) positive++;
+                if (iterator.next().getLongValue() > 0) positive++;
             }
             if (positive == 0) return null;
             if (positive == records.size()) return copy(overflowPolicy);

@@ -38,17 +38,19 @@ import ae2.crafting.inv.ListCraftingInventory;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
 
 import java.math.BigInteger;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 public class ExecutingCraftingJob {
     private static final String NBT_LINK = "link";
@@ -75,13 +77,14 @@ public class ExecutingCraftingJob {
     final CraftingLink link;
     final ListCraftingInventory waitingFor;
     final ListCraftingInventory pseudoInventory;
-    final Map<IPatternDetails, TaskProgress> tasks = new Object2ObjectOpenHashMap<>();
+    final Object2ObjectMap<IPatternDetails, TaskProgress> tasks = new Object2ObjectOpenHashMap<>();
     @Nullable
     final Integer playerId;
-    final Map<AEItemKey, TemporaryPseudoCraftingProvider> temporaryProviders = new Object2ObjectOpenHashMap<>();
+    final Object2ObjectMap<AEItemKey, TemporaryPseudoCraftingProvider> temporaryProviders = new Object2ObjectOpenHashMap<>();
     final ElapsedTimeTracker timeTracker;
     // Owner-thread scheduling state only; a new or restored job starts at the beginning.
     int schedulingCursor;
+    ObjectIterator<Object2ObjectMap.Entry<IPatternDetails, TaskProgress>> schedulingIterator;
     GenericStack finalOutput;
     int schedulingTaskCount;
     long totalFinalOutputAmount;
@@ -119,7 +122,8 @@ public class ExecutingCraftingJob {
             waitingFor.insert(entryKey, entryAmount, Actionable.MODULATE);
             timeTracker.addMaxItems(entryAmount, entryKey.getType());
         });
-        for (Object2LongMap.Entry<IPatternDetails> entry : plan.patternTimes().object2LongEntrySet()) {
+        for (var it = Object2LongMaps.fastIterator(plan.patternTimes()); it.hasNext(); ) {
+            var entry = it.next();
             tasks.computeIfAbsent(entry.getKey(), ignored -> new TaskProgress()).value += entry.getLongValue();
             for (var output : entry.getKey().getOutputs()) {
                 var amount = output.amount() * entry.getLongValue() * output.what().getAmountPerUnit();
@@ -164,8 +168,9 @@ public class ExecutingCraftingJob {
         }
 
         NBTTagList tasksTag = CraftingCpuLogic.savedList(data, NBT_TASKS);
-        var savedPatterns = new ArrayList<IPatternDetails>();
-        for (int i = 0; i < tasksTag.tagCount(); ++i) {
+        int taskCount = tasksTag.tagCount();
+        var savedPatterns = new ObjectArrayList<IPatternDetails>(taskCount);
+        for (int i = 0; i < taskCount; ++i) {
             final NBTTagCompound item = tasksTag.getCompoundTagAt(i);
             var pattern = AEItemKey.fromTag(item);
             var details = pattern != null ? PatternDetailsHelper.decodePattern(pattern, cpu.cluster.getLevel()) : null;
@@ -185,7 +190,7 @@ public class ExecutingCraftingJob {
                 p -> this.tasks.get(p).value);
         }
         NBTTagList temporaryPatternsTag = CraftingCpuLogic.savedList(data, NBT_TEMPORARY_PATTERNS);
-        for (int i = 0; i < temporaryPatternsTag.tagCount(); i++) {
+        for (int i = 0, size = temporaryPatternsTag.tagCount(); i < size; i++) {
             var item = temporaryPatternsTag.getCompoundTagAt(i);
             var pattern = AEItemKey.fromTag(item);
             var details = pattern != null ? PatternDetailsHelper.decodePattern(pattern, cpu.cluster.getLevel()) : null;
@@ -240,21 +245,23 @@ public class ExecutingCraftingJob {
         data.setTag(NBT_TIME_TRACKER, timeTracker.writeToNBT());
 
         final NBTTagList list = new NBTTagList();
-        var patternIndices = new Object2IntOpenHashMap<IPatternDetails>();
-        patternIndices.defaultReturnValue(-1);
-        for (var e : this.tasks.entrySet()) {
-            patternIndices.put(e.getKey(), patternIndices.size());
+        var patternIndices = this.dispatchOrder == null ? null : new Object2IntOpenHashMap<IPatternDetails>(this.tasks.size());
+        if (patternIndices != null) patternIndices.defaultReturnValue(-1);
+        for (var it = Object2ObjectMaps.fastIterator(this.tasks); it.hasNext(); ) {
+            var e = it.next();
+            if (patternIndices != null) patternIndices.put(e.getKey(), list.tagCount());
             var item = e.getKey().getDefinition().toTag();
             item.setLong(NBT_CRAFTING_PROGRESS, e.getValue().value);
             item.setBoolean(NBT_TASK_PSEUDO, PseudoPatternDetails.isPseudo(e.getKey()));
             list.appendTag(item);
         }
         data.setTag(NBT_TASKS, list);
-        if (this.dispatchOrder != null)
+        if (patternIndices != null)
             data.setTag(NBT_DISPATCH_ORDER, this.dispatchOrder.writeToNBT(patternIndices::getInt));
 
         final NBTTagList temporaryPatterns = new NBTTagList();
-        for (var provider : this.temporaryProviders.values()) {
+        for (var it = Object2ObjectMaps.fastIterator(this.temporaryProviders); it.hasNext(); ) {
+            var provider = it.next().getValue();
             temporaryPatterns.appendTag(PseudoPatternDetails.unwrap(provider.pattern()).getDefinition().toTag());
         }
         data.setTag(NBT_TEMPORARY_PATTERNS, temporaryPatterns);
@@ -343,7 +350,8 @@ public class ExecutingCraftingJob {
 
     private void addTasks(ICraftingPlan plan) {
         seedReservations = null;
-        for (Object2LongMap.Entry<IPatternDetails> entry : plan.patternTimes().object2LongEntrySet()) {
+        for (var it = Object2LongMaps.fastIterator(plan.patternTimes()); it.hasNext(); ) {
+            var entry = it.next();
             var progress = tasks.computeIfAbsent(entry.getKey(), ignored -> new TaskProgress());
             progress.value = LongMath.saturatedAdd(progress.value, entry.getLongValue());
             for (var output : entry.getKey().getOutputs()) {

@@ -49,9 +49,7 @@ import ae2.items.parts.PartModels;
 import ae2.parts.PartModel;
 import ae2.util.prioritylist.DefaultPriorityList;
 import com.google.common.collect.ImmutableSet;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.WorldServer;
@@ -85,7 +83,7 @@ public class ExportBusPart extends IOBusPart implements ICraftingForceStartReque
         }
     };
     private final MultiCraftingTracker craftingTracker;
-    private final ObjectList<Object2LongMap.Entry<AEKey>> fuzzyExportCandidates = new ObjectArrayList<>();
+    private final ObjectArrayList<AEKey> fuzzyExportCandidates = new ObjectArrayList<>();
     private int nextSlot = 0;
     @Nullable
     private StackExportStrategy exportStrategy;
@@ -174,23 +172,26 @@ public class ExportBusPart extends IOBusPart implements ICraftingForceStartReque
             var before = context.getOperationsRemaining();
 
             if (isUpgradedWith(AEItems.FUZZY_CARD)) {
-                // When fuzzy exporting, simply attempt export of all items in the set of fuzzy-equals keys
-                this.fuzzyExportCandidates.clear();
-                this.fuzzyExportCandidates.addAll(storageService.getCachedInventory().findFuzzy(what, fzMode));
+                // Transfers can mutate storage or re-enter the bus. Keep each call's keys in its own range.
+                int start = this.fuzzyExportCandidates.size();
                 try {
-                    for (var fuzzyWhat : this.fuzzyExportCandidates) {
+                    storageService.getCachedInventory().forEachFuzzy(what, fzMode,
+                        (key, amount) -> this.fuzzyExportCandidates.add(key));
+                    Object[] candidates = this.fuzzyExportCandidates.elements();
+                    for (int i = start, end = this.fuzzyExportCandidates.size(); i < end; i++) {
+                        var fuzzyWhat = (AEKey) candidates[i];
                         // The max amount exported is scaled by the key-space's transfer factor (think millibuckets vs.
                         // items)
-                        var transferFactory = fuzzyWhat.getKey().getAmountPerOperation();
+                        var transferFactory = fuzzyWhat.getAmountPerOperation();
                         long amount = (long) context.getOperationsRemaining() * transferFactory;
-                        amount = getExportStrategy().transfer(context, fuzzyWhat.getKey(), amount);
+                        amount = getExportStrategy().transfer(context, fuzzyWhat, amount);
                         context.reduceOperationsRemaining(Math.max(1, amount / transferFactory));
                         if (!context.hasOperationsLeft()) {
                             break;
                         }
                     }
                 } finally {
-                    this.fuzzyExportCandidates.clear();
+                    this.fuzzyExportCandidates.size(start);
                 }
             } else {
                 // The max amount exported is scaled by the key-space's transfer factor (think millibuckets vs. items)

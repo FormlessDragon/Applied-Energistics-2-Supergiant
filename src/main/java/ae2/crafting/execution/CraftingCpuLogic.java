@@ -49,6 +49,7 @@ import ae2.me.cluster.implementations.CraftingCPUCluster;
 import ae2.me.service.CraftingService;
 import com.google.common.base.Preconditions;
 import com.google.common.math.LongMath;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
@@ -163,7 +164,8 @@ public class CraftingCpuLogic {
 
     protected static long getRemainingNormalInputDemand(ExecutingCraftingJob job, AEKey what) {
         long demand = 0;
-        for (var task : job.tasks.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(job.tasks); it.hasNext(); ) {
+            var task = it.next();
             if (task.getValue().value <= 0 || PseudoPatternDetails.isPseudo(task.getKey())) {
                 continue;
             }
@@ -189,7 +191,8 @@ public class CraftingCpuLogic {
         if (job == null) return;
         collectInventoryKeys(keys, job.waitingFor.list);
         collectInventoryKeys(keys, job.pseudoInventory.list);
-        for (var details : job.tasks.keySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(job.tasks); it.hasNext(); ) {
+            var details = it.next().getKey();
             try {
                 for (var output : details.getOutputs()) keys.add(output.what());
             } catch (RuntimeException failure) {
@@ -599,28 +602,26 @@ public class CraftingCpuLogic {
                                    Function<IPatternDetails, Iterable<ICraftingProvider>> providersForPattern) {
         var pushedPatterns = 0;
         int taskCount = job.tasks.size();
+        // Tasks are retained at zero progress. Only a merge introducing new patterns changes the
+        // table, so resume its iterator instead of rescanning the entire prefix on each tick.
         if (taskCount != job.schedulingTaskCount) {
             job.schedulingCursor = 0;
             job.schedulingTaskCount = taskCount;
+            job.schedulingIterator = null;
         }
         if (taskCount == 0) {
-            job.schedulingCursor = 0;
             return 0;
         }
         int taskVisitBudget = (int) Math.clamp((long) maxPatterns * 4, 1L, taskCount);
         int providerAttemptBudget = (int) Math.clamp((long) maxPatterns * 8, 1L, Integer.MAX_VALUE);
         int providerAttempts = 0;
-        var it = job.tasks.entrySet().iterator();
-        for (int skipped = 0; skipped < job.schedulingCursor && it.hasNext(); skipped++) {
-            it.next();
-        }
         taskLoop:
         for (int visited = 0; visited < taskVisitBudget && pushedPatterns < maxPatterns; visited++) {
-            if (!it.hasNext()) {
-                it = job.tasks.entrySet().iterator();
+            if (job.schedulingCursor == 0) {
+                job.schedulingIterator = Object2ObjectMaps.fastIterator(job.tasks);
             }
-            var task = it.next();
-            job.schedulingCursor = (job.schedulingCursor + 1) % taskCount;
+            var task = job.schedulingIterator.next();
+            if (++job.schedulingCursor == taskCount) job.schedulingCursor = 0;
             var progress = task.getValue();
             if (progress.value <= 0) {
                 // Keep dispatched patterns in the job after their remaining push count reaches zero. Their outputs may
@@ -931,7 +932,8 @@ public class CraftingCpuLogic {
             // Menus already observe no job. Notify its keys without clearing detached, non-resource counters.
             finished.waitingFor.list.forEach((entryKey, entryAmount) -> postChange(entryKey));
             finished.pseudoInventory.list.forEach((entryKey, entryAmount) -> postChange(entryKey));
-            for (var details : finished.tasks.keySet()) {
+            for (var it = Object2ObjectMaps.fastIterator(finished.tasks); it.hasNext(); ) {
+                var details = it.next().getKey();
                 try {
                     for (var output : details.getOutputs()) {
                         postChange(output.what());
@@ -1039,7 +1041,9 @@ public class CraftingCpuLogic {
             var keys = new ObjectArrayList<AEKey>();
             this.inventory.list.forEach((entryKey, entryAmount) -> keys.add(entryKey));
             InventoryReturn transfer = null;
-            for (var what : keys) {
+            Object[] elements = keys.elements();
+            for (int i = 0, size = keys.size(); i < size; i++) {
+                var what = (AEKey) elements[i];
                 if (this.job != null || this.cluster.isDestroyed() || cluster.getGrid() != grid) {
                     break;
                 }
@@ -1403,7 +1407,8 @@ public class CraftingCpuLogic {
             || this.pendingOutputSnapshotRevision != this.taskRevision
             || this.pendingOutputSnapshot == null) {
             var snapshot = KeyCounter.saturating(currentJob.tasks.size());
-            for (var task : currentJob.tasks.entrySet()) {
+            for (var it = Object2ObjectMaps.fastIterator(currentJob.tasks); it.hasNext(); ) {
+                var task = it.next();
                 long value = task.getValue().value;
                 if (value <= 0) {
                     continue;
@@ -1464,7 +1469,8 @@ public class CraftingCpuLogic {
         if (this.job != null) {
             out.addAll(job.waitingFor.list);
             out.addAll(job.pseudoInventory.list);
-            for (var t : job.tasks.entrySet()) {
+            for (var it = Object2ObjectMaps.fastIterator(job.tasks); it.hasNext(); ) {
+                var t = it.next();
                 for (var output : t.getKey().getOutputs()) {
                     out.add(output.what(), LongMath.saturatedMultiply(output.amount(), t.getValue().value));
                 }
@@ -1517,14 +1523,11 @@ public class CraftingCpuLogic {
             return;
         }
         var server = level.getMinecraftServer();
-        var finalOutput = Objects.requireNonNull(job.finalOutput);
         if (server == null) {
             return;
         }
+        var finalOutput = job.finalOutput;
         var finalOutputKey = finalOutput.what();
-        if (finalOutputKey == null) {
-            return;
-        }
         var finalOutputAmount = finalOutput.amount();
         var connectedPlayer = IPlayerRegistry.getConnected(server, playerId);
         if (connectedPlayer != null) {
@@ -1543,25 +1546,17 @@ public class CraftingCpuLogic {
             return;
         }
 
-        for (var expectedOutput : expectedOutputs) {
-            if (!expectedOutput.getKey().matches(job.finalOutput)) {
-                continue;
-            }
-
-            long completedAmount = Math.min(expectedOutput.getLongValue(), job.remainingAmount);
-            if (completedAmount <= 0) {
-                continue;
-            }
-
-            job.pseudoInventory.extract(expectedOutput.getKey(), completedAmount, Actionable.MODULATE);
-            postChange(expectedOutput.getKey());
-            job.remainingAmount -= completedAmount;
-            if (job.remainingAmount <= 0) {
-                finishJob(true);
-                return;
-            }
-            cluster.updateOutput(new GenericStack(job.finalOutput.what(), job.remainingAmount));
+        var key = job.finalOutput.what();
+        long completedAmount = Math.min(expectedOutputs.get(key), job.remainingAmount);
+        if (completedAmount <= 0) return;
+        job.pseudoInventory.extract(key, completedAmount, Actionable.MODULATE);
+        postChange(key);
+        job.remainingAmount -= completedAmount;
+        if (job.remainingAmount <= 0) {
+            finishJob(true);
+            return;
         }
+        cluster.updateOutput(new GenericStack(key, job.remainingAmount));
     }
 
     protected void returnTemporaryPatternInputs(RealInputTrackingInventory taskInventory) {

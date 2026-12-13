@@ -9,27 +9,23 @@ import ae2.client.gui.widgets.SimpleIconButton;
 import ae2.core.AppEng;
 import ae2.core.localization.GuiText;
 import ae2.util.ColorData;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.util.ResourceLocation;
 
 import java.awt.Rectangle;
-import java.util.Objects;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.Consumer;
 
 public class ColorWindow extends ClickableArea {
     private static final ResourceLocation TEXTURE = AppEng.makeId("textures/guis/color_configer.png");
-    private static final Blitter BACKGROUND = Blitter.texture(TEXTURE, 200, 200).src(0, 0, 110, 95);
+    private final Blitter background = Blitter.texture(TEXTURE, 200, 200).src(0, 0, 110, 95);
 
-    private final List<Element> elements = new ArrayList<>();
+    private final Element[] elements;
     private final DraggableArea red;
     private final DraggableArea green;
     private final DraggableArea blue;
     private final DraggableArea alpha;
     private final ColorArea preview;
-    private final List<GuiButton> buttons = new ObjectArrayList<>(2);
+    private final GuiButton[] buttons;
     private Enum<?> configType;
     private boolean visible;
 
@@ -37,20 +33,20 @@ public class ColorWindow extends ClickableArea {
         super(x, y, width, height, parent, () -> {
         });
 
-        addElement("color_red", this.red = new DraggableArea(0, 0, 0, 0, parent));
-        addElement("color_green", this.green = new DraggableArea(0, 0, 0, 0, parent));
-        addElement("color_blue", this.blue = new DraggableArea(0, 0, 0, 0, parent));
-        addElement("color_alpha", this.alpha = new DraggableArea(0, 0, 0, 0, parent));
-        addElement("color_preview", this.preview = new ColorArea(0, 0, 0, 0, parent, () -> {
-        }));
-        this.buttons.add(new SimpleIconButton(Icon.ENTER,
-            GuiText.Set.text(), apply));
-        this.buttons.add(new SimpleIconButton(Icon.CLEAR,
-            GuiText.Cancel.text(), cancel));
-    }
-
-    private void addElement(String id, ClickableArea area) {
-        this.elements.add(new Element(id, area));
+        this.red = new DraggableArea(0, 0, 0, 0, parent);
+        this.green = new DraggableArea(0, 0, 0, 0, parent);
+        this.blue = new DraggableArea(0, 0, 0, 0, parent);
+        this.alpha = new DraggableArea(0, 0, 0, 0, parent);
+        this.preview = new ColorArea(0, 0, 0, 0, parent, () -> {});
+        this.elements = new Element[]{
+            new Element("color_red", this.red), new Element("color_green", this.green),
+            new Element("color_blue", this.blue), new Element("color_alpha", this.alpha),
+            new Element("color_preview", this.preview)
+        };
+        this.buttons = new GuiButton[]{
+            new SimpleIconButton(Icon.ENTER, GuiText.Set.text(), apply),
+            new SimpleIconButton(Icon.CLEAR, GuiText.Cancel.text(), cancel)
+        };
     }
 
     public Enum<?> getConfigType() {
@@ -66,25 +62,25 @@ public class ColorWindow extends ClickableArea {
         this.green.setValue(color.green());
         this.blue.setValue(color.blue());
         this.alpha.setValue(color.alpha());
-        this.buttons.forEach(button -> {
-            button.visible = true;
-            button.enabled = true;
-        });
         updatePreview();
     }
 
     public void open(Enum<?> configType, ColorData color) {
         this.configType = configType;
         setColor(color);
-        this.visible = true;
+        setOpen(true);
     }
 
     public void close() {
-        this.visible = false;
-        this.buttons.forEach(button -> {
-            button.visible = false;
-            button.enabled = false;
-        });
+        setOpen(false);
+    }
+
+    private void setOpen(boolean open) {
+        this.visible = open;
+        for (var button : this.buttons) {
+            button.visible = open;
+            button.enabled = open;
+        }
     }
 
     @Override
@@ -102,39 +98,30 @@ public class ColorWindow extends ClickableArea {
             return;
         }
 
-        updatePreview();
-        BACKGROUND.copy().dest(bounds.x + this.x, bounds.y + this.y).blit();
+        this.background.dest(bounds.x + this.x, bounds.y + this.y).blit();
         for (Element element : this.elements) {
-            if (element.area instanceof DrawableArea drawable) {
-                drawable.draw();
-            }
+            element.area.draw();
         }
     }
 
     @Override
     public void populateScreen(Consumer<GuiButton> addWidget, Rectangle bounds, AEBaseGui<?> screen) {
-        if (screen.getStyle() == null) {
+        var style = screen.getStyle();
+        if (style == null) {
             return;
         }
 
         Rectangle relativeBounds = new Rectangle(0, 0, bounds.width, bounds.height);
         for (Element element : this.elements) {
-            if (element.id == null) {
-                continue;
-            }
-
-            WidgetStyle widgetStyle = screen.getStyle().getWidget(element.id);
+            WidgetStyle widgetStyle = style.getWidget(element.id);
             element.area.setPosition(widgetStyle.resolve(relativeBounds));
             element.area.setSize(widgetStyle.getWidth(), widgetStyle.getHeight());
         }
 
-        positionButton("color_apply", this.buttons.get(0), relativeBounds, screen);
-        positionButton("color_cancel", this.buttons.get(1), relativeBounds, screen);
-        this.buttons.forEach(button -> {
-            button.visible = this.visible;
-            button.enabled = this.visible;
-        });
-        this.buttons.forEach(addWidget);
+        positionButton(style.getWidget("color_apply"), this.buttons[0], relativeBounds, screen);
+        positionButton(style.getWidget("color_cancel"), this.buttons[1], relativeBounds, screen);
+        setOpen(this.visible);
+        for (var button : this.buttons) addWidget.accept(button);
     }
 
     @Override
@@ -145,6 +132,7 @@ public class ColorWindow extends ClickableArea {
 
         for (Element element : this.elements) {
             if (element.area.clickRelative(x, y)) {
+                updatePreview();
                 return true;
             }
         }
@@ -193,7 +181,9 @@ public class ColorWindow extends ClickableArea {
     public boolean onMouseDrag(Point mousePos, int button) {
         for (Element element : this.elements) {
             if (element.area instanceof DraggableArea draggable) {
+                float before = draggable.getValue();
                 draggable.dragRelative(mousePos.x(), mousePos.y());
+                if (draggable.getValue() != before) updatePreview();
             }
         }
         return this.visible;
@@ -204,8 +194,7 @@ public class ColorWindow extends ClickableArea {
             this.green.getValue(), this.blue.getValue()));
     }
 
-    private void positionButton(String id, GuiButton button, Rectangle bounds, AEBaseGui<?> screen) {
-        WidgetStyle widgetStyle = Objects.requireNonNull(screen.getStyle(), "Color window requires a GUI style").getWidget(id);
+    private void positionButton(WidgetStyle widgetStyle, GuiButton button, Rectangle bounds, AEBaseGui<?> screen) {
         Point position = widgetStyle.resolve(bounds);
         button.x = screen.getGuiLeft() + position.x();
         button.y = screen.getGuiTop() + position.y();
@@ -225,6 +214,6 @@ public class ColorWindow extends ClickableArea {
         return false;
     }
 
-    private record Element(String id, ClickableArea area) {
+    private record Element(String id, DrawableArea area) {
     }
 }

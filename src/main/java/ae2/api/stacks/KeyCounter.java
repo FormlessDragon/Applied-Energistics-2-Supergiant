@@ -31,6 +31,7 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -115,6 +116,22 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         Objects.requireNonNull(action, "action");
         if (lists.isEmpty()) return;
         lists.values().forEach(list -> list.forEachEntry(action));
+    }
+
+    @ApiStatus.Internal
+    @FunctionalInterface
+    public interface EntryPredicate {
+        boolean test(AEKey key, long amount);
+    }
+
+    /** Stops on the first match in iteration order. The predicate must not add or remove keys. */
+    @ApiStatus.Internal
+    public boolean anyMatch(EntryPredicate test) {
+        Objects.requireNonNull(test, "test");
+        for (var it = Reference2ObjectMaps.fastIterator(lists); it.hasNext(); ) {
+            if (it.next().getValue().anyMatch(test)) return true;
+        }
+        return false;
     }
 
     /**

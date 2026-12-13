@@ -8,6 +8,8 @@ import ae2.api.integrations.igtooltip.TooltipContext;
 import ae2.api.integrations.igtooltip.TooltipProvider;
 import ae2.api.integrations.igtooltip.providers.BodyProvider;
 import ae2.api.integrations.igtooltip.providers.ServerDataProvider;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import net.minecraft.block.Block;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
@@ -15,23 +17,20 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Set;
 
 /**
  * Shared matching and stable ordering for the TOP and Waila adapters. Contains no optional mod classes.
  */
 public final class TooltipProviderRegistry {
-    private final List<DataEntry<BlockTooltipTarget>> blockData = new ArrayList<>();
-    private final List<DataEntry<Entity>> entityData = new ArrayList<>();
-    private final List<BodyEntry<BlockTooltipTarget>> blockBodies = new ArrayList<>();
-    private final List<BodyEntry<Entity>> entityBodies = new ArrayList<>();
-    private final Set<Class<?>> blockDataTypes = new LinkedHashSet<>();
-    private final Set<Class<?>> entityDataTypes = new LinkedHashSet<>();
+    private final ObjectArrayList<DataEntry<BlockTooltipTarget>> blockData = new ObjectArrayList<>();
+    private final ObjectArrayList<DataEntry<Entity>> entityData = new ObjectArrayList<>();
+    private final ObjectArrayList<BodyEntry<BlockTooltipTarget>> blockBodies = new ObjectArrayList<>();
+    private final ObjectArrayList<BodyEntry<Entity>> entityBodies = new ObjectArrayList<>();
+    private final Set<Class<?>> blockDataTypes = new ReferenceLinkedOpenHashSet<>();
+    private final Set<Class<?>> entityDataTypes = new ReferenceLinkedOpenHashSet<>();
 
     public TooltipProviderRegistry(boolean loadData, boolean loadBody) {
         if (loadData) {
@@ -135,26 +134,36 @@ public final class TooltipProviderRegistry {
     }
 
     public void collectBlockData(EntityPlayer player, BlockTooltipTarget target, NBTTagCompound data) {
-        for (var entry : blockData) {
-            entry.provider().provideServerData(player, target, data);
-        }
+        collect(blockData, player, target, data);
     }
 
     public void collectEntityData(EntityPlayer player, Entity target, NBTTagCompound data) {
-        for (var entry : entityData) {
-            entry.provider().provideServerData(player, target, data);
-        }
+        collect(entityData, player, target, data);
     }
 
     public void buildBlockBody(BlockTooltipTarget target, TooltipContext context, TooltipBuilder builder) {
-        for (var entry : blockBodies) {
-            entry.provider().buildTooltip(target, context, builder);
-        }
+        build(blockBodies, target, context, builder);
     }
 
     public void buildEntityBody(Entity target, TooltipContext context, TooltipBuilder builder) {
-        for (var entry : entityBodies) {
-            entry.provider().buildTooltip(target, context, builder);
+        build(entityBodies, target, context, builder);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> void collect(ObjectArrayList<DataEntry<T>> entries, EntityPlayer player, T target,
+                                     NBTTagCompound data) {
+        Object[] elements = entries.elements();
+        for (int i = 0, size = entries.size(); i < size; i++) {
+            ((DataEntry<T>) elements[i]).provider().provideServerData(player, target, data);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> void build(ObjectArrayList<BodyEntry<T>> entries, T target, TooltipContext context,
+                                  TooltipBuilder builder) {
+        Object[] elements = entries.elements();
+        for (int i = 0, size = entries.size(); i < size; i++) {
+            ((BodyEntry<T>) elements[i]).provider().buildTooltip(target, context, builder);
         }
     }
 

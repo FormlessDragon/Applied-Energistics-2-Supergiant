@@ -9,6 +9,8 @@ public final class GuiIds {
     @SuppressWarnings("unused")
     public static final int ME_CHEST = GuiKey.ME_CHEST.getGuiId();
     private static final int RETURNED_FROM_SUBSCREEN_FLAG = 1 << 30;
+    // Some GUI keys serve both blocks and parts. This distinguishes packed position parameters from raw XYZ.
+    private static final int PACKED_POSITION_FLAG = 1 << 29;
 
     private GuiIds() {
     }
@@ -21,8 +23,16 @@ public final class GuiIds {
         return (guiId & RETURNED_FROM_SUBSCREEN_FLAG) != 0;
     }
 
+    public static int getPositionedGuiId(GuiKey key, boolean returnedFromSubScreen) {
+        return getGuiId(key, returnedFromSubScreen) | PACKED_POSITION_FLAG;
+    }
+
+    public static boolean hasPackedPosition(int guiId) {
+        return (guiId & PACKED_POSITION_FLAG) != 0;
+    }
+
     private static int getBaseGuiId(int guiId) {
-        return guiId & ~RETURNED_FROM_SUBSCREEN_FLAG;
+        return guiId & ~(RETURNED_FROM_SUBSCREEN_FLAG | PACKED_POSITION_FLAG);
     }
 
     public enum GuiKey {

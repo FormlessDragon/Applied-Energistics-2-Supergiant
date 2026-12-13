@@ -4,6 +4,7 @@ import ae2.core.network.clientbound.RequesterSyncPacket;
 import ae2.tile.crafting.TileRequester;
 import ae2.tile.crafting.requester.Request;
 import ae2.tile.crafting.requester.RequestList;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.text.ITextComponent;
@@ -32,9 +33,10 @@ public final class RequesterServerView {
         this.name = requester.getRequesterName();
         this.requester = requester;
         this.server = requester.getRequests();
-        this.lastSentRevisions = new long[this.server.size()];
-        this.pendingRevisions = new long[this.server.size()];
-        this.lastSentData = new NBTTagCompound[this.server.size()];
+        int size = this.server.size();
+        this.lastSentRevisions = new long[size];
+        this.pendingRevisions = new long[size];
+        this.lastSentData = new NBTTagCompound[size];
     }
 
     public long getId() {
@@ -86,7 +88,8 @@ public final class RequesterServerView {
         boolean sent = false;
         try {
             Int2ObjectOpenHashMap<NBTTagCompound> rows = null;
-            for (int i = 0; i < this.server.size(); i++) {
+            int size = this.server.size();
+            for (int i = 0; i < size; i++) {
                 Request request = this.server.get(i);
                 long revision = request.getSyncRevision();
                 if (sendFull || revision != this.lastSentRevisions[i]) {
@@ -96,7 +99,7 @@ public final class RequesterServerView {
                         continue;
                     }
                     if (rows == null) {
-                        rows = new Int2ObjectOpenHashMap<>(this.server.size());
+                        rows = new Int2ObjectOpenHashMap<>(sendFull ? size : 1);
                     }
                     rows.put(i, data);
                     this.pendingRevisions[i] = revision;
@@ -110,9 +113,10 @@ public final class RequesterServerView {
                 rows = new Int2ObjectOpenHashMap<>();
             }
             sendPacket.accept(sendFull
-                ? RequesterSyncPacket.fullUpdate(this.id, this.name, this.sortBy, this.server.size(), rows)
+                ? RequesterSyncPacket.fullUpdate(this.id, this.name, this.sortBy, size, rows)
                 : RequesterSyncPacket.incrementalUpdate(this.id, rows));
-            for (var row : rows.int2ObjectEntrySet()) {
+            for (var it = Int2ObjectMaps.fastIterator(rows); it.hasNext(); ) {
+                var row = it.next();
                 int index = row.getIntKey();
                 this.lastSentRevisions[index] = this.pendingRevisions[index];
                 this.lastSentData[index] = row.getValue();

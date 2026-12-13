@@ -72,6 +72,7 @@ import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -82,6 +83,7 @@ import it.unimi.dsi.fastutil.objects.Reference2LongMap;
 import it.unimi.dsi.fastutil.objects.Reference2LongMaps;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.NotNull;
@@ -92,7 +94,6 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.RandomAccess;
@@ -117,7 +118,7 @@ public class CraftingCalculation {
     private final ICraftingService craftingService;
     private final NetworkCraftingSimulationState networkInv;
     private final World level;
-    private final Set<CraftingPlan> plansKnownToRun = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<CraftingPlan> plansKnownToRun = new ReferenceOpenHashSet<>();
     private final KeyCounter recursiveMissingSeeds = KeyCounter.checked();
     private final Object monitor = new Object();
     private final CraftingPerformanceListener performanceListener;
@@ -788,7 +789,7 @@ public class CraftingCalculation {
             }
             if (index < candidateCount) for (var entry : inputs) {
                 long capacity = Math.max(parent.getAvailableAmount(entry.getKey()),
-                    boundaryCapacity(entry.getKey(), new ObjectOpenHashSet<>()));
+                    boundaryCapacity(entry.getKey(), null));
                 crafts = Math.min(crafts, Math.max(0, capacity - used.get(entry.getKey())) / entry.getLongValue());
             }
             if (crafts <= 0) continue;
@@ -1474,14 +1475,7 @@ public class CraftingCalculation {
     }
 
     long getCycleNetOutput(AEKey what) {
-        int requestIndex = -1;
-        Object[] requestStackElements = this.requestStack.elements();
-        for (int i = this.requestStack.size() - 1; i >= 0; i--) {
-            if (requestStackElements[i].equals(what)) {
-                requestIndex = i;
-                break;
-            }
-        }
+        int requestIndex = findRecursiveRequestIndex(what);
         if (requestIndex < 0) {
             return 0;
         }
@@ -2140,13 +2134,20 @@ public class CraftingCalculation {
                     plan = planGraphOnce(graph, productionAmount, graphCalculationStart);
                 } catch (LocalBoundaryChanged changed) {
                     boolean progressed = false;
-                    for (var change : changed.changes().entrySet()) {
-                        var demands = boundaryOverrides.computeIfAbsent(change.getKey(), node -> KeyCounter.checked());
+                    for (var it = Object2ObjectMaps.fastIterator(changed.changes()); it.hasNext(); ) {
+                        var change = it.next();
+                        var consumer = change.getKey();
+                        var demands = boundaryOverrides.computeIfAbsent(consumer, node -> KeyCounter.checked());
                         for (var entry : change.getValue()) {
-                            progressed |= entry.getLongValue() > demands.get(entry.getKey())
-                                || CollectionLoops.noneMatch(change.getKey().getInputs(), edge -> edge.inputKey().equals(entry.getKey()));
-                            demands.set(entry.getKey(), Math.max(demands.get(entry.getKey()), entry.getLongValue()));
-                            new GraphBuilder(this).addBoundary(graph, change.getKey(), entry.getKey(), entry.getLongValue());
+                            var key = entry.getKey();
+                            long amount = entry.getLongValue();
+                            long previous = demands.get(key);
+                            progressed |= amount > previous;
+                            demands.set(key, Math.max(previous, amount));
+                            if (CollectionLoops.noneMatch(consumer.getInputs(), edge -> edge.inputKey().equals(key))) {
+                                new GraphBuilder(this).addBoundary(graph, consumer, key, amount);
+                                progressed = true;
+                            }
                         }
                     }
                     if (!progressed) {
@@ -2174,11 +2175,12 @@ public class CraftingCalculation {
                             || node.getWhat().equals(deficit.getKey())) continue;
                         long net = getPatternOutputCount(pattern, deficit.getKey());
                         for (var input : pattern.getInputs()) {
-                            if (input.possibleInputs().length != 1) {
+                            var options = input.possibleInputs();
+                            if (options.length != 1) {
                                 net = 0;
                                 break;
                             }
-                            var first = input.possibleInputs()[0];
+                            var first = options[0];
                             if (first.what().equals(deficit.getKey()))
                                 net = LongMath.saturatedSubtract(net, KeyAmounts.multiply(first.what(), first.amount(), input.getMultiplier()));
                         }
@@ -2209,21 +2211,13 @@ public class CraftingCalculation {
                                        long graphCalculationStart) throws InterruptedException {
         recordPerformanceCount("graphNodes", graph.getNodeCount());
         recordPerformanceCount("graphEdges", graph.getEdgeCount());
-        long sccUnits = 0;
         var topology = graph.getTopology();
-        if (topology.isCondensed()) {
-            for (var component : topology.getComponents()) {
-                if (component.cyclic()) {
-                    sccUnits++;
-                }
-            }
-        }
-        recordPerformanceCount("sccUnits", sccUnits);
-
-        var propagation = new DemandPropagation(this);
+        var components = topology.getComponents();
+        int componentCount = components.size();
         var planningInventory = new ChildCraftingSimulationState(this.networkInv);
         var compiled = graph.compiled();
         var indexed = compiled == null ? null : compiled.newAttempt(this, planningInventory);
+        var propagation = indexed == null ? new DemandPropagation(this) : null;
         timed("propagateDemand", () -> {
             if (indexed == null) propagation.propagate(graph, planningInventory);
             else indexed.propagate();
@@ -2231,15 +2225,31 @@ public class CraftingCalculation {
         });
         boolean hasLocalComponents = false;
         boolean hasLocalUnits = false;
-        long localUnits = indexed == null ? CollectionLoops.count(graph.getAllNodes(), CraftingGraphNode::isLocalUnit) : 0;
-        var componentRequests = new Int2ObjectOpenHashMap<List<Long>>();
+        var nodes = graph.getAllNodes();
+        int nodeCount = nodes.size();
+        Int2ObjectOpenHashMap<long[]> componentRequests = null;
         for (int round = 0; indexed == null && round < MAX_GRAPH_REPLANS; round++) {
             boolean discovered = false;
             var changedBoundaries = new Object2ObjectLinkedOpenHashMap<CraftingGraphNode, KeyCounter>();
-            if (topology.isCondensed()) for (var component : topology.getComponents()) {
+            for (int i = 0; i < componentCount; i++) {
+                var component = components.get(i);
                 if (!component.cyclic() || component.nodes().getFirst().getLocalComponentId() < 0) continue;
-                var requests = CollectionLoops.mapImmutable(component.nodes(), CraftingGraphNode::getDemandAmount);
-                if (requests.equals(componentRequests.get(component.id()))) continue;
+                // Membership and order are fixed for this topology. Reuse one primitive snapshot per local SCC.
+                var members = component.nodes();
+                if (componentRequests == null) componentRequests = new Int2ObjectOpenHashMap<>();
+                var requests = componentRequests.get(component.id());
+                boolean changed = requests == null;
+                int memberCount = members.size();
+                if (changed) {
+                    requests = new long[memberCount];
+                    componentRequests.put(component.id(), requests);
+                }
+                for (int j = 0; j < memberCount; j++) {
+                    long amount = members.get(j).getDemandAmount();
+                    changed |= requests[j] != amount;
+                    requests[j] = amount;
+                }
+                if (!changed) continue;
                 try {
                     var plan = previewLocalComponent(component.nodes(), this.networkInv);
                     graph.setLocalComponentPlan(component.id(), plan);
@@ -2250,14 +2260,14 @@ public class CraftingCalculation {
                             changedBoundaries.computeIfAbsent(component.nodes().getFirst(), node -> KeyCounter.checked())
                                              .set(entry.getKey(), entry.getLongValue());
                     }
-                    componentRequests.put(component.id(), requests);
                     hasLocalComponents = true;
                     discovered = true;
                 } catch (CraftBranchFailure failure) {
                     throw reported(failure);
                 }
             }
-            for (var node : graph.getAllNodes()) {
+            for (int i = 0; i < nodeCount; i++) {
+                var node = nodes.get(i);
                 if (!node.isLocalUnit() || node.getLocalComponentId() >= 0 || node.getProductionDemand() <= 0) continue;
                 if (topology.isCyclic(node)) {
                     var scc = graph.getSccPlan(topology.getComponentId(node));
@@ -2288,46 +2298,54 @@ public class CraftingCalculation {
             if (round == MAX_GRAPH_REPLANS - 1)
                 throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingLocalPlanningLimit,
                     this.output.getDisplayName().createCopy(), Long.toString(productionAmount), Integer.toString(MAX_GRAPH_REPLANS));
-            for (var node : graph.getAllNodes()) node.resetPlanningAmounts();
+            for (int i = 0; i < nodeCount; i++) nodes.get(i).resetPlanningAmounts();
             graph.getRootNode().setDemandAmount(productionAmount);
             propagation.propagate(graph, new ChildCraftingSimulationState(this.networkInv));
         }
-        recordPerformanceCount("localUnits", localUnits);
-        recordPerformanceCount("nativeUnits", graph.getNodeCount() - localUnits);
-
-        if (topology.isCondensed()) {
-            for (var component : topology.getComponents()) {
-                if (!component.cyclic()) continue;
-                var sccPlan = graph.getSccPlan(component.id());
-                if (sccPlan != null && sccPlan.local()) {
-                    this.attemptMetrics.recordLocalScc();
-                } else {
-                    this.attemptMetrics.recordNativeScc();
-                }
-            }
+        if (isPerformanceTrackingEnabled()) {
+            long localUnits = indexed == null ? CollectionLoops.count(nodes, CraftingGraphNode::isLocalUnit) : 0;
+            recordPerformanceCount("localUnits", localUnits);
+            recordPerformanceCount("nativeUnits", nodeCount - localUnits);
         }
 
+        int sccUnits = 0;
+        for (int i = 0; i < componentCount; i++) {
+            var component = components.get(i);
+            if (!component.cyclic()) continue;
+            sccUnits++;
+            var sccPlan = graph.getSccPlan(component.id());
+            if (sccPlan != null && sccPlan.local()) {
+                this.attemptMetrics.recordLocalScc();
+            } else {
+                this.attemptMetrics.recordNativeScc();
+            }
+        }
+        recordPerformanceCount("sccUnits", sccUnits);
+
         var craftingInventory = new ChildCraftingSimulationState(this.networkInv);
-        var executor = new GraphExecutor(this, graph);
-        var displayBuilder = timed("applyGraph", () -> indexed == null ? executor.applyGraph(craftingInventory) : indexed.apply(graph, craftingInventory));
+        var displayBuilder = timed("applyGraph", () -> indexed == null
+            ? new GraphExecutor(this, graph).applyGraph(craftingInventory) : indexed.apply(graph, craftingInventory));
         if (indexed != null) recordPerformanceCount("compiledGraph", 1);
         boolean exactIndexedOutputs = indexed != null && indexed.verifiesOutputAmounts(craftingInventory.getCrafts());
 
         // Producers applied later can supply a byproduct consumed earlier. Reconcile the final ledger;
         // executable CPU replay below still requires a real bootstrap seed for any resulting resource cycle.
+        ReferenceOpenHashSet<Object> assemblerInputs = null;
         if (!exactIndexedOutputs) for (var entry : this.missing) {
             if (entry.getLongValue() <= 0 || entry.getKey().equals(this.output)) continue;
             if (this.recursiveMissingSeeds.get(entry.getKey()) > 0) continue;
-            boolean assemblerInput = false;
-            for (var pattern : craftingInventory.getCrafts().keySet()) {
-                if (!(pattern instanceof IAssemblerPattern)) continue;
-                for (var input : pattern.getInputs()) {
-                    for (var possible : input.possibleInputs()) {
-                        if (possible.what().getPrimaryKey() == entry.getKey().getPrimaryKey()) assemblerInput = true;
+            // Primary keys are compared by identity. Index them once, only if a shortage needs reconciliation.
+            if (assemblerInputs == null) {
+                assemblerInputs = new ReferenceOpenHashSet<>();
+                for (var it = Object2LongMaps.fastIterator(craftingInventory.getCrafts()); it.hasNext(); ) {
+                    var pattern = it.next().getKey();
+                    if (!(pattern instanceof IAssemblerPattern)) continue;
+                    for (var input : pattern.getInputs()) {
+                        for (var possible : input.possibleInputs()) assemblerInputs.add(possible.what().getPrimaryKey());
                     }
                 }
             }
-            if (assemblerInput) continue;
+            if (assemblerInputs.contains(entry.getKey().getPrimaryKey())) continue;
             long supplied = craftingInventory.extract(entry.getKey(), entry.getLongValue(), Actionable.MODULATE);
             if (supplied > 0) entry.setValue(entry.getLongValue() - supplied);
         }
@@ -2572,45 +2590,58 @@ public class CraftingCalculation {
 
     long localBoundaryAvailability(AEKey key, CraftingSimulationState inventory, long wanted, long unit)
         throws InterruptedException {
-        long available = Math.max(inventory.getAvailableAmount(key), boundaryCapacity(key, new ObjectOpenHashSet<>()));
+        long available = Math.max(inventory.getAvailableAmount(key), boundaryCapacity(key, null));
         return Math.min(wanted, available / unit);
     }
 
-    private long boundaryCapacity(AEKey key, Set<AEKey> visiting) throws InterruptedException {
+    private long boundaryCapacity(AEKey key, @Nullable Set<AEKey> visiting) throws InterruptedException {
         long cached = this.boundaryCapacities.getLong(key);
         if (cached != 0 || this.boundaryCapacities.containsKey(key)) return cached;
         handlePausing();
         long stocked = getNetworkAmount(key);
+        if (visiting == null) visiting = new ObjectOpenHashSet<>();
         if (!visiting.add(key)) return stocked;
         long capacity = stocked;
-        if (canEmitFor(key)) capacity = Long.MAX_VALUE;
-        else for (var pattern : getCraftingFor(key)) {
-            if (PseudoPatternDetails.isPseudo(pattern) || !hasFixedAssemblerResult(pattern)) {
-                capacity = Long.MAX_VALUE;
-                break;
-            }
-            long made = getPatternOutputCount(pattern, key);
-            if (made <= 0) continue;
-            long times = Long.MAX_VALUE, feedback = 0;
-            for (var input : pattern.getInputs()) {
-                var options = input.possibleInputs();
-                if (options.length == 1 && options[0].what().equals(key)) {
-                    feedback = KeyAmounts.add(key, feedback,
-                        KeyAmounts.multiply(key, options[0].amount(), input.getMultiplier()));
-                    continue;
+        if (canEmitFor(key)) {
+            capacity = Long.MAX_VALUE;
+        } else {
+            var patterns = getCraftingFor(key);
+            Object[] elements = patterns instanceof ObjectArrayList<?> list ? list.elements() : null;
+            for (int i = 0, size = patterns.size(); i < size; i++) {
+                var pattern = elements == null ? patterns.get(i) : (IPatternDetails) elements[i];
+                if (PseudoPatternDetails.isPseudo(pattern) || !hasFixedAssemblerResult(pattern)) {
+                    capacity = Long.MAX_VALUE;
+                    break;
                 }
-                long templates = 0;
-                var seen = new ObjectOpenHashSet<AEKey>();
-                for (var option : options)
-                    if (seen.add(option.what())) templates = LongMath.saturatedAdd(templates,
-                        boundaryCapacity(option.what(), visiting) / option.amount());
-                times = Math.min(times, templates / input.getMultiplier());
+                long made = getPatternOutputCount(pattern, key);
+                if (made <= 0) continue;
+                long times = Long.MAX_VALUE, feedback = 0;
+                for (var input : pattern.getInputs()) {
+                    var options = input.possibleInputs();
+                    long templates;
+                    if (options.length == 1) {
+                        var option = options[0];
+                        if (option.what().equals(key)) {
+                            feedback = KeyAmounts.add(key, feedback,
+                                KeyAmounts.multiply(key, option.amount(), input.getMultiplier()));
+                            continue;
+                        }
+                        templates = boundaryCapacity(option.what(), visiting) / option.amount();
+                    } else {
+                        templates = 0;
+                        var seen = new ObjectOpenHashSet<AEKey>();
+                        for (var option : options)
+                            if (seen.add(option.what())) templates = LongMath.saturatedAdd(templates,
+                                boundaryCapacity(option.what(), visiting) / option.amount());
+                    }
+                    times = Math.min(times, templates / input.getMultiplier());
+                }
+                if (feedback > 0) {
+                    if (stocked < feedback || made <= feedback) times = 0;
+                    made = Math.max(0, made - feedback);
+                }
+                capacity = LongMath.saturatedAdd(capacity, LongMath.saturatedMultiply(times, made));
             }
-            if (feedback > 0) {
-                if (stocked < feedback || made <= feedback) times = 0;
-                made = Math.max(0, made - feedback);
-            }
-            capacity = LongMath.saturatedAdd(capacity, LongMath.saturatedMultiply(times, made));
         }
         visiting.remove(key);
         this.boundaryCapacities.put(key, capacity);

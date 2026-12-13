@@ -24,12 +24,14 @@ import ae2.integration.modules.itemlists.transfer.PendingRecipeTransferManager;
 import ae2.integration.modules.itemlists.transfer.RecipeTransferCustomizations;
 import ae2.integration.modules.itemlists.transfer.RecipeTransferExecutor;
 import ae2.integration.modules.itemlists.transfer.RecipeTransferSources;
+import ae2.util.CollectionLoops;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.inventory.Container;
@@ -53,7 +55,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
     private static final int MAX_AMOUNT = 1_000_000;
 
     private int windowId;
-    private UUID transferId = UUID.randomUUID();
+    private UUID transferId;
     private boolean maxTransfer;
     private boolean craftMissing;
     private boolean requireCompleteSets;
@@ -61,7 +63,6 @@ public final class RecipeTransferPacket extends ServerboundPacket {
     private ResourceLocation recipeId;
     private List<GenericStack> pseudoOutputs = ObjectLists.emptyList();
     private List<Input> inputs = ObjectLists.emptyList();
-    private boolean invalidRequest;
 
     public RecipeTransferPacket() {
     }
@@ -87,44 +88,36 @@ public final class RecipeTransferPacket extends ServerboundPacket {
 
     private static List<Input> copyInputs(List<Input> inputs) {
         Objects.requireNonNull(inputs, "inputs");
-        if (inputs.isEmpty() || inputs.size() > MAX_INPUTS) {
+        int size = inputs.size();
+        if (size == 0 || size > MAX_INPUTS) {
             throw new IllegalArgumentException("Invalid recipe transfer input count");
         }
-        var result = new ObjectArrayList<Input>(inputs.size());
-        for (int i = 0; i < inputs.size(); i++) {
-            Input input = Objects.requireNonNull(inputs.get(i), "input");
-            if (input.targetSlot() < 0 || input.amount() <= 0 || input.amount() > MAX_AMOUNT
-                || input.candidates().isEmpty() || input.candidates().size() > 256) {
-                throw new IllegalArgumentException("Invalid recipe transfer input");
-            }
-            result.add(input);
-        }
-        return result;
+        // Input validates and snapshots its own candidates. Only the outer list still belongs to the caller.
+        return List.copyOf(inputs);
     }
 
     private static List<GenericStack> copyPseudoOutputs(List<GenericStack> outputs) {
         Objects.requireNonNull(outputs, "pseudoOutputs");
-        if (outputs.size() > AEProcessingPattern.MAX_OUTPUT_SLOTS) {
+        int size = outputs.size();
+        if (size > AEProcessingPattern.MAX_OUTPUT_SLOTS) {
             throw new IllegalArgumentException("Too many pseudo recipe outputs");
         }
-        var result = new ObjectArrayList<GenericStack>(outputs.size());
-        for (int i = 0; i < outputs.size(); i++) {
-            GenericStack output = Objects.requireNonNull(outputs.get(i), "pseudo output");
+        var result = List.copyOf(outputs);
+        for (int i = 0; i < size; i++) {
+            GenericStack output = result.get(i);
             if (output.amount() <= 0) {
                 throw new IllegalArgumentException("Pseudo recipe output amount must be positive");
             }
-            result.add(output);
         }
-        return ObjectLists.unmodifiable(result);
+        return result;
     }
 
     private static void returnUnreturned(EntityPlayerMP player, List<ItemStack> stacks) {
-        for (int i = 0; i < stacks.size(); i++) {
-            ItemStack stack = stacks.get(i);
+        CollectionLoops.forEach(stacks, stack -> {
             if (stack != null && !stack.isEmpty() && !player.inventory.addItemStackToInventory(stack)) {
                 player.dropItem(stack, false);
             }
-        }
+        });
     }
 
     private static boolean validExistingStack(ItemStack existing, AEItemKey key) {
@@ -142,7 +135,8 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                                                 RecipeTransferSource source,
                                                 Predicate<AEItemKey> craftable) {
         int count = inputs.size();
-        var candidates = new ObjectArrayList<ObjectArrayList<AEItemKey>>(count);
+        var candidates = new AEItemKey[count][];
+        int[] candidateCounts = new int[count];
         var availability = new AEKey2LongMap.OpenHashMap();
         int[] missingAmounts = new int[count];
         int[] order = new int[count];
@@ -153,27 +147,34 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                 return null;
             }
             ItemStack existing = slot.getStack();
-            missingAmounts[i] = Math.max(0, input.amount() - (existing.isEmpty() ? 0 : existing.getCount()));
-            var allowed = new ObjectArrayList<AEItemKey>(input.candidates().size());
-            for (int j = 0; j < input.candidates().size(); j++) {
-                AEItemKey candidate = input.candidates().get(j);
-                if (!existing.isEmpty() && !candidate.equals(AEItemKey.of(existing))) {
+            AEItemKey existingKey = AEItemKey.of(existing);
+            int existingCount = existing.getCount();
+            int slotLimit = slot.getSlotStackLimit();
+            missingAmounts[i] = Math.max(0, input.amount() - existingCount);
+            var options = input.candidates();
+            int optionCount = options.size();
+            var allowed = new AEItemKey[optionCount];
+            int allowedCount = 0;
+            for (int j = 0; j < optionCount; j++) {
+                AEItemKey candidate = options.get(j);
+                if (existingKey != null && !candidate.equals(existingKey)) {
                     continue;
                 }
-                int capacity = Math.min(slot.getSlotStackLimit(), candidate.getMaxStackSize());
-                if (capacity <= 0 || input.amount() > capacity || !existing.isEmpty() && existing.getCount() > capacity) {
+                int capacity = Math.min(slotLimit, candidate.getMaxStackSize());
+                if (input.amount() > capacity || existingCount > capacity) {
                     continue;
                 }
-                addCandidate(allowed, candidate);
+                allowed[allowedCount++] = candidate;
                 if (missingAmounts[i] > 0) {
                     availability.computeIfAbsent(candidate,
                         ignored -> Math.max(0, source.available(candidate)));
                 }
             }
-            if (allowed.isEmpty()) {
+            if (allowedCount == 0) {
                 return null;
             }
-            candidates.add(allowed);
+            candidates[i] = allowed;
+            candidateCounts[i] = allowedCount;
             order[i] = i;
         }
 
@@ -181,7 +182,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         for (int i = 1; i < count; i++) {
             int value = order[i];
             int j = i - 1;
-            while (j >= 0 && candidates.get(order[j]).size() > candidates.get(value).size()) {
+            while (j >= 0 && candidateCounts[order[j]] > candidateCounts[value]) {
                 order[j + 1] = order[j];
                 j--;
             }
@@ -194,13 +195,13 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         long[] bestScore = {-1};
         int[] bestCraftable = {-1};
         int[] attempts = {0};
-        selectCandidates(0, order, candidates, availability, missingAmounts, reserved, selected, best, 0,
+        selectCandidates(0, order, candidates, candidateCounts, availability, missingAmounts, reserved, selected, best, 0,
             bestScore, 0, bestCraftable, craftable, attempts);
         return bestScore[0] < 0 ? null : best;
     }
 
     private static void selectCandidates(int depth, int[] order,
-                                         ObjectArrayList<ObjectArrayList<AEItemKey>> candidates,
+                                         AEItemKey[][] candidates, int[] candidateCounts,
                                          AEKey2LongMap availability,
                                          int[] missingAmounts,
                                          AEKey2LongMap reserved,
@@ -220,11 +221,9 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         }
 
         int inputIndex = order[depth];
-        var options = candidates.get(inputIndex);
-        // Try the currently best supplied option first, while still exploring alternatives when it starves a later
-        // constrained slot.
-        for (int optionIndex = 0; optionIndex < options.size(); optionIndex++) {
-            AEItemKey candidate = options.get(optionIndex);
+        var options = candidates[inputIndex];
+        for (int optionIndex = 0, size = candidateCounts[inputIndex]; optionIndex < size; optionIndex++) {
+            AEItemKey candidate = options[optionIndex];
             long available = availability.getLong(candidate);
             long remaining = Math.max(0, available - reserved.getLong(candidate));
             long contribution = Math.min(remaining, missingAmounts[inputIndex]);
@@ -234,7 +233,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
             if (contribution > 0) {
                 reserved.addTo(candidate, contribution);
             }
-            selectCandidates(depth + 1, order, candidates, availability, missingAmounts, reserved, selected, best,
+            selectCandidates(depth + 1, order, candidates, candidateCounts, availability, missingAmounts, reserved, selected, best,
                 score + scoreContribution, bestScore, craftableCount + (canCraft ? 1 : 0), bestCraftable, craftable,
                 attempts);
             if (contribution > 0) {
@@ -247,18 +246,9 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         selected[inputIndex] = null;
     }
 
-    private static void addCandidate(ObjectArrayList<AEItemKey> candidates, AEItemKey candidate) {
-        for (int i = 0; i < candidates.size(); i++) {
-            if (candidate.equals(candidates.get(i))) {
-                return;
-            }
-        }
-        candidates.add(candidate);
-    }
-
     @Nullable
     private static Slot findSlot(Container container, int slotNumber) {
-        for (int i = 0; i < container.inventorySlots.size(); i++) {
+        for (int i = 0, size = container.inventorySlots.size(); i < size; i++) {
             Slot slot = container.inventorySlots.get(i);
             if (slot != null && slot.slotNumber == slotNumber) {
                 return slot;
@@ -317,20 +307,16 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                     if (!(key instanceof AEItemKey itemKey)) {
                         throw new IllegalArgumentException("Recipe transfer candidates must be items");
                     }
-                    addCandidate(candidates, itemKey);
-                }
-                if (candidates.isEmpty()) {
-                    throw new IllegalArgumentException("Recipe transfer input has no candidates");
+                    candidates.add(itemKey);
                 }
                 decoded.add(new Input(targetSlot, amount, candidates));
             }
             if (data.isReadable()) {
                 throw new IllegalArgumentException("Trailing recipe transfer payload");
             }
-            this.inputs = decoded;
+            this.inputs = ObjectLists.unmodifiable(decoded);
         } catch (RuntimeException e) {
             this.inputs = ObjectLists.emptyList();
-            this.invalidRequest = true;
             invalidateMalformed(buf, e);
         }
     }
@@ -347,17 +333,20 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         if (this.recipeId != null) {
             data.writeResourceLocation(this.recipeId);
         }
-        data.writeVarInt(this.pseudoOutputs.size());
-        for (int i = 0; i < this.pseudoOutputs.size(); i++) {
+        int outputCount = this.pseudoOutputs.size();
+        data.writeVarInt(outputCount);
+        for (int i = 0; i < outputCount; i++) {
             GenericStack.writeBuffer(this.pseudoOutputs.get(i), data);
         }
-        data.writeVarInt(this.inputs.size());
-        for (int i = 0; i < this.inputs.size(); i++) {
+        int inputCount = this.inputs.size();
+        data.writeVarInt(inputCount);
+        for (int i = 0; i < inputCount; i++) {
             Input input = this.inputs.get(i);
             data.writeVarInt(input.targetSlot());
             data.writeVarInt(input.amount());
-            data.writeVarInt(input.candidates().size());
-            for (int candidateIndex = 0; candidateIndex < input.candidates().size(); candidateIndex++) {
+            int candidateCount = input.candidates().size();
+            data.writeVarInt(candidateCount);
+            for (int candidateIndex = 0; candidateIndex < candidateCount; candidateIndex++) {
                 AEKey.writeKey(data, input.candidates().get(candidateIndex));
             }
         }
@@ -365,7 +354,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
 
     @Override
     public void handleServer(EntityPlayerMP player) {
-        if (this.invalidRequest || this.isInvalid() || player.openContainer == null
+        if (this.isInvalid() || player.openContainer == null
             || player.openContainer.windowId != this.windowId
             || !player.inventory.getItemStack().isEmpty()) {
             return;
@@ -401,7 +390,8 @@ public final class RecipeTransferPacket extends ServerboundPacket {
             }
         }
 
-        var seenSlots = new IntOpenHashSet(this.inputs.size());
+        int inputCount = this.inputs.size();
+        var seenSlots = new IntOpenHashSet(inputCount);
         Predicate<AEItemKey> craftable;
         if (!this.craftMissing) {
             craftable = ignored -> false;
@@ -416,21 +406,22 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         if (selectedCandidates == null) {
             return;
         }
-        var mapped = new ObjectArrayList<RecipeTransferExecutor.Input>(this.inputs.size());
-        for (int i = 0; i < this.inputs.size(); i++) {
+        var mapped = new ObjectArrayList<RecipeTransferExecutor.Input>(inputCount);
+        for (int i = 0; i < inputCount; i++) {
             Input input = this.inputs.get(i);
             if (!seenSlots.add(input.targetSlot())) {
                 return;
             }
             AEItemKey key = selectedCandidates[i];
-            if (key == null) {
-                return;
-            }
             Slot slot = findSlot(container, input.targetSlot());
-            if (slot == null || !validExistingStack(slot.getStack(), key)) {
+            if (slot == null) {
                 return;
             }
-            int existing = slot.getStack().isEmpty() ? 0 : slot.getStack().getCount();
+            ItemStack stack = slot.getStack();
+            if (!validExistingStack(stack, key)) {
+                return;
+            }
+            int existing = stack.getCount();
             int capacity = Math.min(slot.getSlotStackLimit(), key.getMaxStackSize());
             if (capacity <= 0 || existing > capacity) {
                 return;
@@ -459,8 +450,9 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         if (this.craftMissing && wireless != null && wireless.node() != null && !this.pseudoOutputs.isEmpty()
             && !result.missingForOneSet().isEmpty()) {
             var pendingSlots = new ObjectArrayList<PendingRecipeTransfer.SlotSpec>();
-            for (int i = 0; i < mapped.size(); i++) {
-                RecipeTransferExecutor.Input input = mapped.get(i);
+            Object[] elements = mapped.elements();
+            for (int i = 0, size = mapped.size(); i < size; i++) {
+                var input = (RecipeTransferExecutor.Input) elements[i];
                 if (result.rejectedTargetSlots().contains(input.targetSlot())
                     || result.missingForOneSet().getLong(input.key()) <= 0) {
                     continue;
@@ -511,15 +503,16 @@ public final class RecipeTransferPacket extends ServerboundPacket {
     public record Input(int targetSlot, int amount, List<AEItemKey> candidates) {
         public Input {
             Objects.requireNonNull(candidates, "candidates");
-            if (targetSlot < 0 || amount <= 0 || amount > MAX_AMOUNT || candidates.isEmpty()
-                || candidates.size() > 256) {
+            int size = candidates.size();
+            if (targetSlot < 0 || amount <= 0 || amount > MAX_AMOUNT || size == 0 || size > 256) {
                 throw new IllegalArgumentException("Invalid recipe transfer input");
             }
-            var copy = new ObjectArrayList<AEItemKey>(candidates.size());
-            for (int i = 0; i < candidates.size(); i++) {
-                addCandidate(copy, Objects.requireNonNull(candidates.get(i), "candidate"));
+            if (size == 1) {
+                candidates = List.of(candidates.getFirst());
+            } else {
+                // Deduplicate once for both the local and decoded paths, keeping the caller's tie-break order.
+                candidates = List.copyOf(new ObjectLinkedOpenHashSet<>(candidates));
             }
-            candidates = ObjectLists.unmodifiable(copy);
         }
 
         public Input(int targetSlot, AEKey key, int amount) {

@@ -193,14 +193,17 @@ public class AnnihilationPlanePart extends UpgradeablePart implements IGridTicka
     @Override
     public void addToWorld() {
         super.addToWorld();
+        updateContinuousGeneration();
+    }
 
+    void updateContinuousGeneration() {
         TileEntity host = getTileEntity();
         int buildHeight = host.getWorld().getActualHeight();
 
         this.continuousGenerationTicks = 0;
         this.continuousGeneration = null;
         if (AEConfig.instance().isAnnihilationPlaneSkyDustGenerationEnabled()
-            && host.getPos().getY() + 1 >= buildHeight && getSide() == EnumFacing.UP) {
+            && host.getPos().getY() + 1 == buildHeight && getSide() == EnumFacing.UP) {
             this.continuousGeneration = new ContinuousGeneration(AEItemKey.of(AEItems.SKY_DUST.asItem()), 1, 200);
         }
     }
@@ -408,7 +411,7 @@ public class AnnihilationPlanePart extends UpgradeablePart implements IGridTicka
 
         IGrid grid = node.grid();
 
-        if (this.continuousGeneration != null) {
+        if (this.continuousGeneration != null && isGenerationTargetAir()) {
             this.continuousGenerationTicks += ticksSinceLastCall;
             if (this.continuousGenerationTicks >= this.continuousGeneration.ticks()) {
                 long amount = this.continuousGenerationTicks / this.continuousGeneration.ticks();
@@ -435,6 +438,11 @@ public class AnnihilationPlanePart extends UpgradeablePart implements IGridTicka
         }
 
         return TickRateModulation.SLEEP;
+    }
+
+    private boolean isGenerationTargetAir() {
+        TileEntity host = getTileEntity();
+        return host.getWorld().isAirBlock(host.getPos().offset(getSide()));
     }
 
     @Override

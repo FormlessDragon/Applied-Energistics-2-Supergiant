@@ -118,7 +118,11 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     }
 
     private @Nullable FakeSlot slotAt(int x, int y) {
-        for (var slot : slots) if (AEBaseGui.isMouseOverSlotR(slot, x, y)) return slot;
+        Object[] entries = slots.elements();
+        for (int i = 0, size = slots.size(); i < size; i++) {
+            var slot = (FakeSlot) entries[i];
+            if (AEBaseGui.isMouseOverSlotR(slot, x, y)) return slot;
+        }
         return null;
     }
 
@@ -187,10 +191,14 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     @Override
     public void draw(Context ctx, int mx, int my, float partialTicks) {
         StarmapPanelPaint.board(crafting, 0, 0);
-        var hovered = slotAt(mx, my);
-        for (var slot : slots) {
+        Object[] entries = slots.elements();
+        boolean found = false;
+        for (int i = 0, size = slots.size(); i < size; i++) {
+            var slot = (FakeSlot) entries[i];
+            boolean hovered = !found && AEBaseGui.isMouseOverSlotR(slot, mx, my);
+            found |= hovered;
             syncSlot(ctx, slot);
-            screen.drawEditorSlot(slot, slot == hovered);
+            screen.drawEditorSlot(slot, hovered);
         }
         if (!crafting) StarmapPanelPaint.scrollbar(7, 7, 52, row, maxRow());
         for (int i = 0; i < 3; i++) {
@@ -358,7 +366,11 @@ final class StarmapRecipeBoard implements StarmapEditorPanel {
     public List<Rectangle> ghostAreas(Context ctx, GenericStack ingredient) {
         var areas = new ObjectArrayList<Rectangle>();
         if (crafting && !(ingredient.what() instanceof AEItemKey)) return areas;
-        for (var slot : slots) if (editable(slot, ctx)) areas.add(new Rectangle(slot.xPos, slot.yPos, 16, 16));
+        Object[] entries = slots.elements();
+        for (int i = 0, size = slots.size(); i < size; i++) {
+            var slot = (FakeSlot) entries[i];
+            if (editable(slot, ctx)) areas.add(new Rectangle(slot.xPos, slot.yPos, 16, 16));
+        }
         return areas;
     }
 

@@ -28,6 +28,8 @@ public class GridSelectionPopup<T> {
     private static final int TEXT_COLOR = 0xFFFFFFFF;
 
     private final List<Entry<T>> entries;
+    private final int columns;
+    private final int rows;
     private final ISelectionHandler<T> selectionHandler;
     @Nullable
     private final T selectedValue;
@@ -48,6 +50,8 @@ public class GridSelectionPopup<T> {
         this.x = x;
         this.y = y;
         this.entries = List.copyOf(entries);
+        this.columns = getColumns(this.entries.size());
+        this.rows = Math.ceilDiv(this.entries.size(), this.columns);
         this.selectedValue = selectedValue;
         this.selectionHandler = Objects.requireNonNull(selectionHandler, "selectionHandler");
     }
@@ -101,7 +105,7 @@ public class GridSelectionPopup<T> {
         this.hoveredIndex = hoveredIndex(mouseX, mouseY);
         Gui.drawRect(this.x, this.y, this.x + width(), this.y + height(), BACKGROUND_COLOR);
 
-        for (int i = 0; i < this.entries.size(); i++) {
+        for (int i = 0, size = this.entries.size(); i < size; i++) {
             drawCell(minecraft, i);
         }
     }
@@ -127,15 +131,11 @@ public class GridSelectionPopup<T> {
     }
 
     public @Nullable T valueAt(int mouseX, int mouseY) {
-        if (!contains(mouseX, mouseY)) return null;
         int index = hoveredIndex(mouseX, mouseY);
         return index < 0 ? null : entries.get(index).Value();
     }
 
     public List<ITextComponent> getTooltip(int mouseX, int mouseY) {
-        if (!contains(mouseX, mouseY)) {
-            return Collections.emptyList();
-        }
         int index = hoveredIndex(mouseX, mouseY);
         if (index < 0) {
             return Collections.emptyList();
@@ -192,30 +192,27 @@ public class GridSelectionPopup<T> {
     }
 
     private int hoveredIndex(int mouseX, int mouseY) {
-        for (int i = 0; i < this.entries.size(); i++) {
-            int iconX = iconX(i);
-            int iconY = iconY(i);
-            if (mouseX >= iconX && mouseX < iconX + CELL_SIZE && mouseY >= iconY && mouseY < iconY + CELL_SIZE) {
-                return i;
-            }
-        }
-        return -1;
+        int x = mouseX - this.x - PADDING;
+        int y = mouseY - this.y - PADDING;
+        if (x < 0 || y < 0 || x >= this.columns * CELL_SIZE || y >= this.rows * CELL_SIZE) return -1;
+        int index = y / CELL_SIZE * this.columns + x / CELL_SIZE;
+        return index < this.entries.size() ? index : -1;
     }
 
     private int iconX(int index) {
-        return this.x + PADDING + index % getColumns(this.entries.size()) * CELL_SIZE;
+        return this.x + PADDING + index % this.columns * CELL_SIZE;
     }
 
     private int iconY(int index) {
-        return this.y + PADDING + index / getColumns(this.entries.size()) * CELL_SIZE;
+        return this.y + PADDING + index / this.columns * CELL_SIZE;
     }
 
     private int width() {
-        return getWidth(this.entries.size());
+        return this.columns * CELL_SIZE + PADDING * 2;
     }
 
     private int height() {
-        return getHeight(this.entries.size());
+        return this.rows * CELL_SIZE + PADDING * 2;
     }
 
     @FunctionalInterface

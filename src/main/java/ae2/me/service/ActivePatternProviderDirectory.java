@@ -15,6 +15,7 @@ import ae2.core.worlddata.PatternProviderMappingData.ProviderReference;
 import ae2.helpers.patternprovider.PatternContainer;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.parts.AEBasePart;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -27,8 +28,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -115,9 +114,7 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         Objects.requireNonNull(descriptor, "descriptor");
         Objects.requireNonNull(mappingData, "mappingData");
         ProviderReference reference = descriptor.reference();
-        String providerName = limitPageText("provider-name", descriptor.providerName(), providerEntryId,
-            ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH,
-            ProviderPageLimits.MAX_PROVIDER_NAME_UTF8_BYTES);
+        String providerName = limitProviderName(descriptor.providerName(), providerEntryId);
         int recipeTypeCount = reference == null ? 0 : mappingData.getRecipeTypeCount(reference);
         List<String> recipeTypeUids = reference == null ? List.of()
             : mappingData.getRecipeTypePreview(reference, query.trim().toLowerCase(Locale.ROOT));
@@ -140,14 +137,7 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
             return true;
         }
         ProviderReference reference = descriptor.reference();
-        if (reference != null) {
-            for (String recipeType : mappingData.getRecipeTypes(reference)) {
-                if (recipeType.toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return reference != null && mappingData.matchesRecipeType(reference, normalizedQuery);
     }
 
     private static String formatLocationSearchText(ProviderDescriptor descriptor) {
@@ -163,31 +153,16 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
             + " " + side).toLowerCase(Locale.ROOT);
     }
 
-    @SuppressWarnings("SameParameterValue")
-    private static String limitPageText(String field, String value, Object providerIdentity,
-                                        int maxUtf16Length, int maxUtf8Bytes) {
-        if (value.length() <= maxUtf16Length && value.getBytes(StandardCharsets.UTF_8).length <= maxUtf8Bytes) {
-            return value;
-        }
-
-        StringBuilder result = new StringBuilder(Math.min(value.length(), maxUtf16Length));
-        int utf8Bytes = 0;
-        for (int offset = 0; offset < value.length(); ) {
-            int codePoint = value.codePointAt(offset);
-            String character = new String(Character.toChars(codePoint));
-            int characterBytes = character.getBytes(StandardCharsets.UTF_8).length;
-            if (result.length() + character.length() > maxUtf16Length || utf8Bytes + characterBytes > maxUtf8Bytes) {
-                break;
-            }
-            result.append(character);
-            utf8Bytes += characterBytes;
-            offset += character.length();
-        }
+    static String limitProviderName(String value, long providerEntryId) {
+        // 256 UTF-16 units always fit the 1024-byte limit. Never split a surrogate pair.
+        int end = ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH;
+        if (value.length() <= end) return value;
+        if (Character.isSurrogatePair(value.charAt(end - 1), value.charAt(end))) end--;
         if (shouldLogDirectoryWarning()) {
-            AELog.warn("Truncated provider directory %s for provider entry %s to fit packet bounds", field,
-                providerIdentity);
+            AELog.warn("Truncated provider directory provider-name for provider entry %s to fit packet bounds",
+                providerEntryId);
         }
-        return result.toString();
+        return value.substring(0, end);
     }
 
     private static boolean shouldLogDirectoryWarning() {
@@ -272,7 +247,7 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
     public List<ProviderDescriptor> getSelectableProviderDescriptors(boolean assemblers) {
         refreshActiveProvidersIfNeeded();
 
-        List<ProviderDescriptor> descriptors = new ArrayList<>();
+        var descriptors = new ObjectArrayList<ProviderDescriptor>();
         for (int i = 0, size = this.activeProviders.size(); i < size; i++) {
             var container = this.activeProviders.get(i);
             if (container.isVisibleInTerminal() && container.isAssemblerPatternContainer() == assemblers) {
@@ -291,7 +266,7 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
     }
 
     private void refreshActiveProviders() {
-        List<PatternContainer> providers = new ArrayList<>();
+        var providers = new ObjectArrayList<PatternContainer>();
         Set<PatternContainer> seen = new ReferenceOpenHashSet<>();
         for (var candidate : this.candidates.values()) {
             if (candidate.active && seen.add(candidate.container)) {
@@ -301,8 +276,9 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
 
         this.providerKeysByContainer.keySet().removeIf(container -> !seen.contains(container));
         this.providersByKey.clear();
-        for (int i = 0; i < providers.size(); i++) {
-            PatternContainer provider = providers.get(i);
+        Object[] elements = providers.elements();
+        for (int i = 0, size = providers.size(); i < size; i++) {
+            PatternContainer provider = (PatternContainer) elements[i];
             ProviderKey key = this.providerKeysByContainer.get(provider);
             if (key == null) {
                 key = new ProviderKey(this.nextProviderKey++);

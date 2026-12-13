@@ -11,6 +11,7 @@ import ae2.api.storage.MEStorageMonitor;
 import ae2.me.service.StorageService;
 import ae2.test.EmptyGrid;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
@@ -200,6 +201,29 @@ class NetworkStorageTest {
         network.postChange(KEY, 1);
         assertEquals(List.of("healthy:delta", "healthy:list", "replacement:list"), calls);
         assertEquals(1, invalidations.get());
+    }
+
+    @Test
+    void priorityOrderTracksQueuedChangesAndLaterMountsInAnExistingBucket() {
+        var calls = new ObjectArrayList<String>();
+        var storage = createNetworkStorage();
+        var first = new RecordingStorage("first", calls);
+        var removed = new RecordingStorage("removed", calls);
+        storage.mount(10, first);
+        storage.mount(0, removed);
+        first.onFirstExtract = () -> {
+            storage.unmount(removed);
+            storage.mount(20, new RecordingStorage("high", calls));
+        };
+        storage.extract(KEY, 1, Actionable.MODULATE, SOURCE);
+        assertEquals(List.of("first"), calls);
+        calls.clear();
+        storage.extract(KEY, 1, Actionable.MODULATE, SOURCE);
+        assertEquals(List.of("high", "first"), calls);
+        calls.clear();
+        storage.mount(10, new RecordingStorage("tail", calls));
+        storage.extract(KEY, 1, Actionable.MODULATE, SOURCE);
+        assertEquals(List.of("high", "first", "tail"), calls);
     }
 
     @Test

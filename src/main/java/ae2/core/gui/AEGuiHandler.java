@@ -273,15 +273,16 @@ public class AEGuiHandler implements IGuiHandler {
             || bridge == GuiIds.GuiKey.REQUESTER_TERMINAL;
     }
 
-    private static @Nullable PartLocator partLocator(int x, int y, int z) {
-        int side = y >> 8;
+    static @Nullable PartLocator partLocator(int guiId, int x, int y, int z) {
+        if (!GuiIds.hasPackedPosition(guiId)) return null;
+        int side = y;
         if (side == EnumFacing.VALUES.length) {
-            return new PartLocator(new BlockPos(x, y & 255, z), null);
+            return new PartLocator(GuiOpener.unpackPosition(x, z), null);
         }
         if (side < 0 || side > EnumFacing.VALUES.length) {
             return null;
         }
-        return new PartLocator(new BlockPos(x, y & 255, z), EnumFacing.VALUES[side]);
+        return new PartLocator(GuiOpener.unpackPosition(x, z), EnumFacing.VALUES[side]);
     }
 
     private static <H, C extends AEBaseContainer> @Nullable C createPartContainer(EntityPlayer player, GuiHostLocator locator,
@@ -330,15 +331,15 @@ public class AEGuiHandler implements IGuiHandler {
         return customName == null || customName.isEmpty() ? null : new TextComponentString(customName);
     }
 
-    private static @Nullable RayTraceResult unpackItemUseHitResult(int x, int y, int z) {
-        BlockPos pos = new BlockPos(x, y & 255, z);
-        int sideIndex = (y >> 16) & 0x7;
+    static @Nullable RayTraceResult unpackItemUseHitResult(int x, int y, int z) {
+        BlockPos pos = GuiOpener.unpackPosition(x, z);
+        int sideIndex = (y >> 8) & 0x7;
         if (sideIndex >= EnumFacing.VALUES.length) {
             return null;
         }
-        int hitX = (y >> 19) & 0xF;
-        int hitY = (y >> 23) & 0xF;
-        int hitZ = (y >> 27) & 0xF;
+        int hitX = (y >> 11) & 0xF;
+        int hitY = (y >> 15) & 0xF;
+        int hitZ = (y >> 19) & 0xF;
         return GuiHostLocators.createItemUseHitResult(pos, EnumFacing.VALUES[sideIndex],
             hitX / 15.0f, hitY / 15.0f, hitZ / 15.0f);
     }
@@ -352,7 +353,8 @@ public class AEGuiHandler implements IGuiHandler {
         if (bridge == null) {
             return null;
         }
-        TileEntity te = isItemGui(bridge) || isPartGui(bridge) ? null : world.getTileEntity(new BlockPos(x, y, z));
+        TileEntity te = isItemGui(bridge) || isPartGui(bridge) || GuiIds.hasPackedPosition(ID)
+            ? null : world.getTileEntity(new BlockPos(x, y, z));
 
         switch (bridge) {
             case CONTROLLER_STATUS -> {
@@ -467,7 +469,7 @@ public class AEGuiHandler implements IGuiHandler {
                     return initTileContainer(new ContainerInterface(player.inventory, (TileInterface) te),
                         te, ID);
                 }
-                return createPartContainer(player, partLocator(x, y, z), ID, InterfacePart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, InterfacePart.class,
                     host -> new ContainerInterface(player.inventory, host));
             }
             case PATTERN_PROVIDER -> {
@@ -475,7 +477,7 @@ public class AEGuiHandler implements IGuiHandler {
                     return initTileContainer(new ContainerPatternProvider(player.inventory, (TilePatternProvider) te),
                         te, ID);
                 }
-                return createPartContainer(player, partLocator(x, y, z), ID, PatternProviderPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, PatternProviderPart.class,
                     host -> new ContainerPatternProvider(player.inventory, host));
             }
             case PATTERN_STARMAP_DISPATCHER -> {
@@ -503,7 +505,7 @@ public class AEGuiHandler implements IGuiHandler {
                 }
             }
             case RENAMER -> {
-                ContainerRenamer renamer = createPartContainer(player, partLocator(x, y, z), ID, ICustomName.class,
+                ContainerRenamer renamer = createPartContainer(player, partLocator(ID, x, y, z), ID, ICustomName.class,
                     host -> new ContainerRenamer(player.inventory, host));
                 if (renamer != null) {
                     return renamer;
@@ -513,103 +515,103 @@ public class AEGuiHandler implements IGuiHandler {
                 }
             }
             case IMPORT_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ImportBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ImportBusPart.class,
                     host -> new ContainerIOBus(player.inventory, host));
             }
             case EXPORT_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, IOBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, IOBusPart.class,
                     host -> new ContainerIOBus(player.inventory, host));
             }
             case STORAGE_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, StorageBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, StorageBusPart.class,
                     host -> new ContainerStorageBus(player.inventory, host));
             }
             case OD_EXPORT_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ODExportBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ODExportBusPart.class,
                     host -> new ContainerODFilterBus<>(player.inventory, host));
             }
             case MOD_EXPORT_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ModExportBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ModExportBusPart.class,
                     host -> new ContainerModFilterBus<>(player.inventory, host));
             }
             case PRECISE_EXPORT_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, PreciseExportBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, PreciseExportBusPart.class,
                     host -> new ContainerIOBus(player.inventory, host));
             }
             case THRESHOLD_EXPORT_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ThresholdExportBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ThresholdExportBusPart.class,
                     host -> new ContainerThresholdExportBus(player.inventory, host));
             }
             case STOCK_EXPORT_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, StockExportBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, StockExportBusPart.class,
                     host -> new ContainerStockExportBus(player.inventory, host));
             }
             case IMPORT_EXPORT_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ImportExportBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ImportExportBusPart.class,
                     host -> new ContainerIOBus(player.inventory, host));
             }
             case ADVANCED_IO_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, AdvancedIOBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, AdvancedIOBusPart.class,
                     host -> new ContainerAdvancedIOBus(player.inventory, host));
             }
             case OD_STORAGE_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ODStorageBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ODStorageBusPart.class,
                     host -> new ContainerODStorageBus(player.inventory, host));
             }
             case MOD_STORAGE_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ModStorageBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ModStorageBusPart.class,
                     host -> new ContainerModStorageBus(player.inventory, host));
             }
             case PRECISE_STORAGE_BUS -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, PreciseStorageBusPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, PreciseStorageBusPart.class,
                     host -> new ContainerStorageBus(player.inventory, host));
             }
             case FORMATION_PLANE -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, FormationPlanePart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, FormationPlanePart.class,
                     host -> new ContainerFormationPlane(player.inventory, host));
             }
             case ANNIHILATION_PLANE -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, AnnihilationPlanePart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, AnnihilationPlanePart.class,
                     host -> new ContainerAnnihilationPlane(player.inventory, host));
             }
             case ENERGY_LEVEL_EMITTER -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, EnergyLevelEmitterPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, EnergyLevelEmitterPart.class,
                     host -> new ContainerEnergyLevelEmitter(player.inventory, host));
             }
             case STORAGE_LEVEL_EMITTER -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, StorageLevelEmitterPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, StorageLevelEmitterPart.class,
                     host -> new ContainerStorageLevelEmitter(player.inventory, host));
             }
             case THRESHOLD_LEVEL_EMITTER -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ThresholdLevelEmitterPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ThresholdLevelEmitterPart.class,
                     host -> new ContainerThresholdLevelEmitter(player.inventory, host));
             }
             case ME_STORAGE_TERMINAL -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, ItemTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ItemTerminalPart.class,
                     host -> new ContainerMEStorage(GuiIds.GuiKey.ME_STORAGE_TERMINAL, player.inventory, host));
             }
             case CELL_TERMINAL -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, CellTerminalContainerHost.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, CellTerminalContainerHost.class,
                     host -> new ContainerCellTerminal(player.inventory, host));
             }
             case CRAFTING_TERMINAL -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, CraftingTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, CraftingTerminalPart.class,
                     host -> new ContainerCraftingTerm(player.inventory, host));
             }
             case PATTERN_ENCODING_TERMINAL -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, PatternEncodingTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, PatternEncodingTerminalPart.class,
                     host -> new ContainerPatternEncodingTerm(player.inventory, host));
             }
             case PATTERN_ACCESS_TERMINAL -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, PatternAccessTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, PatternAccessTerminalPart.class,
                     host -> new ContainerPatternAccessTerm(player.inventory, host));
             }
             case PEA_TERMINAL -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, PEATerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, PEATerminalPart.class,
                     host -> new ContainerPEATerm(player.inventory, host));
             }
             case REQUESTER_TERMINAL -> {
-                return createPartContainer(player, partLocator(x, y, z), ID, RequesterTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, RequesterTerminalPart.class,
                     host -> new ContainerRequesterTerm(player.inventory, host));
             }
             case QUARTZ_KNIFE -> {
@@ -637,7 +639,7 @@ public class AEGuiHandler implements IGuiHandler {
                 return createAdvancedMemoryCardContainer(player, x, y, z, ID);
             }
             case NETWORK_STATUS -> {
-                return createNetworkStatusContainer(player, y >> 8, new BlockPos(x, y & 255, z), ID);
+                return createNetworkStatusContainer(player, y, GuiOpener.unpackPosition(x, z), ID);
             }
             case PORTABLE_ITEM_CELL -> {
                 return createPortableItemCellContainer(player, x, y, z, ID);
@@ -734,7 +736,8 @@ public class AEGuiHandler implements IGuiHandler {
         if (bridge == null) {
             return null;
         }
-        TileEntity te = isItemGui(bridge) || isPartGui(bridge) ? null : world.getTileEntity(new BlockPos(x, y, z));
+        TileEntity te = isItemGui(bridge) || isPartGui(bridge) || GuiIds.hasPackedPosition(ID)
+            ? null : world.getTileEntity(new BlockPos(x, y, z));
 
         switch (bridge) {
             case CONTROLLER_STATUS -> {
@@ -910,7 +913,7 @@ public class AEGuiHandler implements IGuiHandler {
                         GuiStyleManager.loadStyleDoc("/screens/interface.json"));
                 }
                 ContainerInterface interfacePartContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     InterfacePart.class, host -> new ContainerInterface(player.inventory, host));
                 if (interfacePartContainer != null) {
                     return new GuiInterface(interfacePartContainer, player.inventory, null,
@@ -926,7 +929,7 @@ public class AEGuiHandler implements IGuiHandler {
                         GuiStyleManager.loadStyleDoc("/screens/pattern_provider.json"));
                 }
                 ContainerPatternProvider patternProviderPartContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     PatternProviderPart.class, host -> new ContainerPatternProvider(player.inventory, host));
                 if (patternProviderPartContainer != null) {
                     return new GuiPatternProvider(patternProviderPartContainer, player.inventory, null,
@@ -966,7 +969,7 @@ public class AEGuiHandler implements IGuiHandler {
                 }
             }
             case RENAMER -> {
-                ContainerRenamer renamer = createPartContainer(player, partLocator(x, y, z), ID, ICustomName.class,
+                ContainerRenamer renamer = createPartContainer(player, partLocator(ID, x, y, z), ID, ICustomName.class,
                     host -> new ContainerRenamer(player.inventory, host));
                 if (renamer == null && te instanceof ICustomName customName) {
                     renamer = initTileContainer(new ContainerRenamer(player.inventory, customName), te, ID);
@@ -976,7 +979,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case IMPORT_BUS -> {
                 ContainerIOBus importBusContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     ImportBusPart.class, host -> new ContainerIOBus(player.inventory, host));
                 if (importBusContainer != null) {
                     return new GuiIOBus(importBusContainer, player.inventory, null,
@@ -986,7 +989,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case EXPORT_BUS -> {
                 ContainerIOBus exportBusContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     IOBusPart.class, host -> new ContainerIOBus(player.inventory, host));
                 if (exportBusContainer != null) {
                     return new GuiIOBus(exportBusContainer, player.inventory, null,
@@ -996,7 +999,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case STORAGE_BUS -> {
                 ContainerStorageBus storageBusContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     StorageBusPart.class, host -> new ContainerStorageBus(player.inventory, host));
                 if (storageBusContainer != null) {
                     return new GuiStorageBus(storageBusContainer, player.inventory, null,
@@ -1005,68 +1008,68 @@ public class AEGuiHandler implements IGuiHandler {
                 return null;
             }
             case OD_EXPORT_BUS -> {
-                ContainerODFilterBus<?> odContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerODFilterBus<?> odContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     ODExportBusPart.class, host -> new ContainerODFilterBus<>(player.inventory, host));
                 return odContainer == null ? null : new GuiODFilterBus(odContainer, player.inventory, null,
                     GuiStyleManager.loadStyleDoc("/screens/od_export_bus.json"));
             }
             case MOD_EXPORT_BUS -> {
-                ContainerModFilterBus<?> modContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerModFilterBus<?> modContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     ModExportBusPart.class, host -> new ContainerModFilterBus<>(player.inventory, host));
                 return modContainer == null ? null : new GuiModFilterBus(modContainer, player.inventory, null,
                     GuiStyleManager.loadStyleDoc("/screens/mod_export_bus.json"));
             }
             case PRECISE_EXPORT_BUS -> {
-                ContainerIOBus preciseContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerIOBus preciseContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     PreciseExportBusPart.class, host -> new ContainerIOBus(player.inventory, host));
                 return preciseContainer == null ? null : new GuiSpecialPreciseExportBus(preciseContainer,
                     player.inventory, null, GuiStyleManager.loadStyleDoc("/screens/precise_export_bus.json"));
             }
             case THRESHOLD_EXPORT_BUS -> {
-                ContainerThresholdExportBus thresholdContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerThresholdExportBus thresholdContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     ThresholdExportBusPart.class, host -> new ContainerThresholdExportBus(player.inventory, host));
                 return thresholdContainer == null ? null : new GuiThresholdExportBus(thresholdContainer,
                     player.inventory, null, GuiStyleManager.loadStyleDoc("/screens/threshold_export_bus.json"));
             }
             case STOCK_EXPORT_BUS -> {
-                ContainerStockExportBus stockContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerStockExportBus stockContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     StockExportBusPart.class, host -> new ContainerStockExportBus(player.inventory, host));
                 return stockContainer == null ? null : new GuiStockExportBus<>(stockContainer, player.inventory, null,
                     GuiStyleManager.loadStyleDoc("/screens/stock_export_bus.json"));
             }
             case IMPORT_EXPORT_BUS -> {
-                ContainerIOBus importExportContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerIOBus importExportContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     ImportExportBusPart.class, host -> new ContainerIOBus(player.inventory, host));
                 return importExportContainer == null ? null : new GuiImportExportBus(importExportContainer, player.inventory,
                     null, GuiStyleManager.loadStyleDoc("/screens/import_export_bus.json"));
             }
             case ADVANCED_IO_BUS -> {
-                ContainerAdvancedIOBus advancedContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerAdvancedIOBus advancedContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     AdvancedIOBusPart.class, host -> new ContainerAdvancedIOBus(player.inventory, host));
                 return advancedContainer == null ? null : new GuiAdvancedIOBus(advancedContainer, player.inventory,
                     null, GuiStyleManager.loadStyleDoc("/screens/advanced_io_bus.json"));
             }
             case OD_STORAGE_BUS -> {
-                ContainerODStorageBus odContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerODStorageBus odContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     ODStorageBusPart.class, host -> new ContainerODStorageBus(player.inventory, host));
                 return odContainer == null ? null : new GuiODStorageBus(odContainer, player.inventory, null,
                     GuiStyleManager.loadStyleDoc("/screens/od_storage_bus.json"));
             }
             case MOD_STORAGE_BUS -> {
-                ContainerModStorageBus modContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerModStorageBus modContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     ModStorageBusPart.class, host -> new ContainerModStorageBus(player.inventory, host));
                 return modContainer == null ? null : new GuiModStorageBus(modContainer, player.inventory, null,
                     GuiStyleManager.loadStyleDoc("/screens/mod_storage_bus.json"));
             }
             case PRECISE_STORAGE_BUS -> {
-                ContainerStorageBus preciseStorageContainer = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerStorageBus preciseStorageContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     PreciseStorageBusPart.class, host -> new ContainerStorageBus(player.inventory, host));
                 return preciseStorageContainer == null ? null : new GuiPreciseStorageBus(preciseStorageContainer,
                     player.inventory, null, GuiStyleManager.loadStyleDoc("/screens/precise_storage_bus.json"));
             }
             case FORMATION_PLANE -> {
                 ContainerFormationPlane formationPlaneContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     FormationPlanePart.class, host -> new ContainerFormationPlane(player.inventory, host));
                 if (formationPlaneContainer != null) {
                     return new GuiFormationPlane(formationPlaneContainer, player.inventory, null,
@@ -1075,14 +1078,14 @@ public class AEGuiHandler implements IGuiHandler {
                 return null;
             }
             case ANNIHILATION_PLANE -> {
-                ContainerAnnihilationPlane container = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerAnnihilationPlane container = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     AnnihilationPlanePart.class, host -> new ContainerAnnihilationPlane(player.inventory, host));
                 return container == null ? null : new GuiAnnihilationPlane(container, player.inventory, null,
                     GuiStyleManager.loadStyleDoc("/screens/annihilation_plane.json"));
             }
             case ENERGY_LEVEL_EMITTER -> {
                 ContainerEnergyLevelEmitter energyLevelEmitterContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     EnergyLevelEmitterPart.class,
                     host -> new ContainerEnergyLevelEmitter(player.inventory, host, host.getReportingValue()));
                 if (energyLevelEmitterContainer != null) {
@@ -1093,7 +1096,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case STORAGE_LEVEL_EMITTER -> {
                 ContainerStorageLevelEmitter storageLevelEmitterContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     StorageLevelEmitterPart.class,
                     host -> new ContainerStorageLevelEmitter(player.inventory, host,
                         host.getConfig().getStack(0), host.getReportingValue()));
@@ -1104,7 +1107,7 @@ public class AEGuiHandler implements IGuiHandler {
                 return null;
             }
             case THRESHOLD_LEVEL_EMITTER -> {
-                ContainerThresholdLevelEmitter container = createPartContainer(player, partLocator(x, y, z), ID,
+                ContainerThresholdLevelEmitter container = createPartContainer(player, partLocator(ID, x, y, z), ID,
                     ThresholdLevelEmitterPart.class,
                     host -> new ContainerThresholdLevelEmitter(player.inventory, host, host.getConfig().getStack(0),
                         host.getUpperValue(), host.getLowerValue()));
@@ -1113,7 +1116,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case ME_STORAGE_TERMINAL -> {
                 ContainerMEStorage storageTerminalContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     ItemTerminalPart.class,
                     host -> new ContainerMEStorage(GuiIds.GuiKey.ME_STORAGE_TERMINAL, player.inventory, host));
                 if (storageTerminalContainer != null) {
@@ -1124,13 +1127,13 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case CELL_TERMINAL -> {
                 ContainerCellTerminal cellTerminalContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     CellTerminalContainerHost.class, host -> new ContainerCellTerminal(player.inventory, host));
                 return cellTerminalContainer == null ? null : new GuiCellTerminal(cellTerminalContainer, player.inventory);
             }
             case CRAFTING_TERMINAL -> {
                 ContainerCraftingTerm craftingTerminalContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     CraftingTerminalPart.class, host -> new ContainerCraftingTerm(player.inventory, host));
                 if (craftingTerminalContainer != null) {
                     return new GuiCraftingTerm(craftingTerminalContainer, player.inventory, null,
@@ -1140,7 +1143,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case PATTERN_ENCODING_TERMINAL -> {
                 ContainerPatternEncodingTerm patternEncodingTerminalContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     PatternEncodingTerminalPart.class,
                     host -> new ContainerPatternEncodingTerm(player.inventory, host));
                 if (patternEncodingTerminalContainer != null) {
@@ -1151,7 +1154,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case PATTERN_ACCESS_TERMINAL -> {
                 ContainerPatternAccessTerm patternAccessTerminalContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     PatternAccessTerminalPart.class,
                     host -> new ContainerPatternAccessTerm(player.inventory, host));
                 if (patternAccessTerminalContainer != null) {
@@ -1162,7 +1165,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case PEA_TERMINAL -> {
                 ContainerPEATerm peaTermContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     PEATerminalPart.class,
                     host -> new ContainerPEATerm(player.inventory, host));
                 if (peaTermContainer != null) {
@@ -1172,7 +1175,7 @@ public class AEGuiHandler implements IGuiHandler {
             }
             case REQUESTER_TERMINAL -> {
                 ContainerRequesterTerm requesterTerminalContainer = createPartContainer(player,
-                    partLocator(x, y, z), ID,
+                    partLocator(ID, x, y, z), ID,
                     RequesterTerminalPart.class,
                     host -> new ContainerRequesterTerm(player.inventory, host));
                 if (requesterTerminalContainer != null) {
@@ -1225,8 +1228,8 @@ public class AEGuiHandler implements IGuiHandler {
                 return container == null ? null : new GuiAdvancedMemoryCard(container, player.inventory);
             }
             case NETWORK_STATUS -> {
-                ContainerNetworkStatus networkStatusContainer = createNetworkStatusContainer(player, y >> 8,
-                    new BlockPos(x, y & 255, z), ID);
+                ContainerNetworkStatus networkStatusContainer = createNetworkStatusContainer(player, y,
+                    GuiOpener.unpackPosition(x, z), ID);
                 if (networkStatusContainer != null) {
                     return new GuiNetworkStatus(networkStatusContainer, player.inventory,
                         GuiStyleManager.loadStyleDoc("/screens/network_status.json"));
@@ -1375,7 +1378,7 @@ public class AEGuiHandler implements IGuiHandler {
 
     private @Nullable ContainerPatternModifier createPatternModifierContainer(EntityPlayer player, int x, int y, int z,
                                                                               int guiId) {
-        int encodedSlot = (y >> 8) & 0xFF;
+        int encodedSlot = y & 0xFF;
         ItemGuiHostLocator locator;
         if (x < 0 && y == 0 && z == 0) {
             locator = GuiHostLocators.forBaubleSlot(-x - 1);
@@ -1409,7 +1412,7 @@ public class AEGuiHandler implements IGuiHandler {
 
     private @Nullable ContainerAdvancedMemoryCard createAdvancedMemoryCardContainer(EntityPlayer player, int x, int y,
                                                                                     int z, int guiId) {
-        int encodedSlot = (y >> 8) & 0xFF;
+        int encodedSlot = y & 0xFF;
         if (encodedSlot == 0) {
             return null;
         }

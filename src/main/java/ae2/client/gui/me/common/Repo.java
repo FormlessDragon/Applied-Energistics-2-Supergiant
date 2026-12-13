@@ -25,26 +25,28 @@ import ae2.api.config.ViewItems;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
+import ae2.api.stacks.AEKeyType;
 import ae2.client.gui.me.search.RepoSearch;
 import ae2.client.gui.widgets.IScrollSource;
 import ae2.client.gui.widgets.ISortSource;
 import ae2.container.me.common.GridInventoryEntry;
 import ae2.container.me.common.IClientRepo;
 import ae2.core.AELog;
+import ae2.util.CollectionLoops;
 import ae2.util.prioritylist.IPartitionList;
 import com.google.common.collect.BiMap;
 import com.google.common.collect.HashBiMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongLongPair;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
-import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.item.Item;
 import net.minecraft.item.crafting.Ingredient;
@@ -54,7 +56,6 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -94,7 +95,7 @@ public class Repo implements IClientRepo {
     /**
      * Entries by item ID to speed up ingredient matching.
      */
-    private final Int2ObjectOpenHashMap<ObjectList<GridInventoryEntry>> entriesByItemId = new Int2ObjectOpenHashMap<>();
+    private final Int2ObjectOpenHashMap<ObjectArrayList<GridInventoryEntry>> entriesByItemId = new Int2ObjectOpenHashMap<>();
     /**
      * Live server entries keyed by AEKey so a frozen view can resolve the current serial.
      */
@@ -140,8 +141,10 @@ public class Repo implements IClientRepo {
     }
 
     @Nullable
-    private static GridInventoryEntry findPinnedEntry(List<GridInventoryEntry> entries, AEKey key) {
-        for (GridInventoryEntry entry : entries) {
+    private static GridInventoryEntry findPinnedEntry(ObjectArrayList<GridInventoryEntry> entries, AEKey key) {
+        Object[] elements = entries.elements();
+        for (int i = 0, size = entries.size(); i < size; i++) {
+            var entry = (GridInventoryEntry) elements[i];
             if (key.equals(entry.what())) {
                 return entry;
             }
@@ -149,11 +152,10 @@ public class Repo implements IClientRepo {
         return null;
     }
 
-    private static void addShownKeys(Set<AEKey> shownKeys, List<GridInventoryEntry> shownEntries) {
-        for (var entry : shownEntries) {
-            if (entry != null && entry.what() != null) {
-                shownKeys.add(entry.what());
-            }
+    private static void addShownKeys(Set<AEKey> shownKeys, ObjectArrayList<GridInventoryEntry> shownEntries) {
+        Object[] elements = shownEntries.elements();
+        for (int i = 0, size = shownEntries.size(); i < size; i++) {
+            shownKeys.add(((GridInventoryEntry) elements[i]).what());
         }
     }
 
@@ -182,9 +184,7 @@ public class Repo implements IClientRepo {
             }
         }
 
-        for (var entry : entries) {
-            handleUpdate(entry);
-        }
+        CollectionLoops.forEach(entries, this::handleUpdate);
 
         updateView();
     }
@@ -207,6 +207,7 @@ public class Repo implements IClientRepo {
         // Update the local entry
         if (!serverEntry.isMeaningful()) {
             entries.remove(serverEntry.serial());
+            this.search.invalidate(serverEntry.serial());
             removeEntryByItemId(localEntry);
         } else if (serverEntry.what() == null) {
             var updatedEntry = new GridInventoryEntry(
@@ -218,51 +219,57 @@ public class Repo implements IClientRepo {
             entries.put(serverEntry.serial(), updatedEntry);
             replaceEntryByItemId(localEntry, updatedEntry);
         } else {
+            if (!serverEntry.what().equals(localEntry.what())) {
+                this.search.invalidate(serverEntry.serial());
+            }
             entries.put(serverEntry.serial(), serverEntry);
             replaceEntryByItemId(localEntry, serverEntry);
         }
     }
 
-    private void addEntriesToView(Collection<GridInventoryEntry> entries) {
-        for (var entry : entries) {
-            if (PinnedKeys.isCraftingPinned(entry.what())) {
-                craftingPinnedEntries.add(entry);
-            }
+    private record ViewFilters(ViewItems mode, Set<AEKeyType> keyTypes, boolean lockedPins) {
+    }
+
+    private void addEntriesToView(Collection<GridInventoryEntry> entries, ViewFilters filters) {
+        if (entries.isEmpty()) return;
+        boolean pinned = !PinnedKeys.isEmpty();
+        // Locked player slots depend on how many rows crafting pins occupy, including later entries.
+        if (pinned && filters.lockedPins()) {
+            CollectionLoops.forEach(entries, entry -> {
+                if (PinnedKeys.isCraftingPinned(entry.what())) craftingPinnedEntries.add(entry);
+            });
         }
-
-        for (var entry : entries) {
-            if (PinnedKeys.isCraftingPinned(entry.what())) {
-                continue;
+        int visiblePinSlots = pinned && filters.lockedPins()
+            ? getVisiblePlayerPinRowsForCurrentView() * this.rowSize : Integer.MAX_VALUE;
+        CollectionLoops.forEach(entries, entry -> {
+            if (pinned && PinnedKeys.isCraftingPinned(entry.what())) {
+                if (!filters.lockedPins()) craftingPinnedEntries.add(entry);
+                return;
             }
-
-            if (PinnedKeys.isPlayerPinned(entry.what())) {
-                if (shouldUsePlayerPinForCurrentView(entry)) {
-                    playerPinnedEntries.add(entry);
-                    continue;
-                }
-            }
-
-            if (passesViewFilters(entry)) {
+            if (!passesViewFilters(entry, filters)) return;
+            int pin = pinned ? PinnedKeys.getPlayerPinSlotIndex(entry.what()) : -1;
+            if (pin >= 0 && pin < visiblePinSlots) {
+                playerPinnedEntries.add(entry);
+            } else {
                 this.view.add(entry);
             }
-        }
+        });
     }
 
     public final void updateView() {
+        // GuiMEStorage materializes its selected key types. Share one snapshot across this refresh only.
+        var filters = new ViewFilters(this.sortSrc.getSortDisplay(), this.sortSrc.getSortKeyTypes(),
+            this.sortSrc.getPinDisplayMode() == PinDisplayMode.LOCKED_GRID);
         // While the view is paused, we try to only append to the view list in order to avoid mis-clicks by the
         // player due to items shifting under their mouse cursor.
         if (isPaused()) {
             // First pass -> detect and update
             var visibleSerials = new LongOpenHashSet(this.view.size());
-            updateEntriesWhilePaused(craftingPinnedEntries, visibleSerials);
-            updateEntriesWhilePaused(playerPinnedEntries, visibleSerials);
-            updateEntriesWhilePaused(view, visibleSerials);
+            var craftingPinnedFreeSlots = updateEntriesWhilePaused(craftingPinnedEntries, visibleSerials);
+            var playerPinnedFreeSlots = updateEntriesWhilePaused(playerPinnedEntries, visibleSerials);
+            var viewFreeSlots = updateEntriesWhilePaused(view, visibleSerials);
 
-            var craftingPinnedFreeSlots = getFreeSlots(craftingPinnedEntries);
-            var playerPinnedFreeSlots = getFreeSlots(playerPinnedEntries);
-            var viewFreeSlots = getFreeSlots(view);
-
-            ObjectList<GridInventoryEntry> newEntries = new ObjectArrayList<>(this.entries.size());
+            var newEntries = new ObjectArrayList<GridInventoryEntry>(this.entries.size() - visibleSerials.size());
 
             // Collect first because HashBiMap does not provide a stable iteration order.
             for (var serverEntry : entries.values()) {
@@ -273,8 +280,9 @@ public class Repo implements IClientRepo {
             newEntries.sort(Comparator.comparingLong(GridInventoryEntry::serial));
 
             int entriesToAppend = 0;
-            for (int i = 0; i < newEntries.size(); i++) {
-                var serverEntry = newEntries.get(i);
+            Object[] elements = newEntries.elements();
+            for (int i = 0, size = newEntries.size(); i < size; i++) {
+                var serverEntry = (GridInventoryEntry) elements[i];
                 // First, try to find an empty/meaningless slot in the view that is visually indistinguishable
                 // and fill it
                 if (takeOverSlotOccupiedByRemovedItem(serverEntry, craftingPinnedFreeSlots, craftingPinnedEntries)
@@ -283,23 +291,19 @@ public class Repo implements IClientRepo {
                     continue;
                 }
 
-                newEntries.set(entriesToAppend++, serverEntry);
+                elements[entriesToAppend++] = serverEntry;
             }
             newEntries.size(entriesToAppend);
 
-            addEntriesToView(newEntries);
-            addFlowOnlyEntriesToView();
+            addEntriesToView(newEntries, filters);
         } else {
             this.view.clear();
             this.craftingPinnedEntries.clear();
             this.playerPinnedEntries.clear();
             this.view.ensureCapacity(this.entries.size());
-            this.craftingPinnedEntries.ensureCapacity(this.entries.size());
-            this.playerPinnedEntries.ensureCapacity(this.entries.size());
-
-            addEntriesToView(this.entries.values());
-            addFlowOnlyEntriesToView();
+            addEntriesToView(this.entries.values(), filters);
         }
+        addFlowOnlyEntriesToView(filters);
 
         // Don't re-sort while being paused
         if (!isPaused()) {
@@ -323,7 +327,7 @@ public class Repo implements IClientRepo {
             }
         }
 
-        rebuildPinnedSlots();
+        rebuildPinnedSlots(filters);
 
         if (this.updateViewListener != null) {
             this.updateViewListener.run();
@@ -335,8 +339,8 @@ public class Repo implements IClientRepo {
      * the tracking window. Show those keys in the flowing view as zero-amount entries so their flow can still be
      * inspected and located. Interactions with them are ignored, see {@link #resolveInteractionEntry}.
      */
-    private void addFlowOnlyEntriesToView() {
-        if (this.sortSrc.getSortDisplay() != ViewItems.FLOWING || this.flowRates.isEmpty()) {
+    private void addFlowOnlyEntriesToView(ViewFilters filters) {
+        if (filters.mode() != ViewItems.FLOWING || this.flowRates.isEmpty()) {
             this.flowOnlySerials.clear();
             return;
         }
@@ -354,20 +358,20 @@ public class Repo implements IClientRepo {
             }
             long serial = this.flowOnlySerials.computeIfAbsent(what, ignored -> this.nextFlowOnlySerial--);
             var entry = new GridInventoryEntry(serial, what, 0, 0, false);
-            if (passesViewFilters(entry)) {
+            if (passesViewFilters(entry, filters)) {
                 this.view.add(entry);
             }
         }
     }
 
-    private boolean passesViewFilters(GridInventoryEntry entry) {
+    private boolean passesViewFilters(GridInventoryEntry entry, ViewFilters filters) {
         AEKey what = Objects.requireNonNull(entry.what());
 
         if (this.partitionList != null && !this.partitionList.isListed(what)) {
             return false;
         }
 
-        var viewMode = this.sortSrc.getSortDisplay();
+        var viewMode = filters.mode();
         if (viewMode == ViewItems.CRAFTABLE && !entry.craftable()) {
             return false;
         }
@@ -380,29 +384,11 @@ public class Repo implements IClientRepo {
             return false;
         }
 
-        if (!this.sortSrc.getSortKeyTypes().contains(what.getType())) {
+        if (!filters.keyTypes().contains(what.getType())) {
             return false;
         }
 
         return search.matches(entry);
-    }
-
-    private boolean shouldUsePlayerPinForCurrentView(GridInventoryEntry entry) {
-        if (!passesViewFilters(entry)) {
-            return false;
-        }
-
-        if (this.sortSrc.getPinDisplayMode() != PinDisplayMode.LOCKED_GRID) {
-            return true;
-        }
-
-        AEKey what = Objects.requireNonNull(entry.what());
-        int slotIndex = PinnedKeys.getPlayerPinSlotIndex(what);
-        if (slotIndex < 0) {
-            return false;
-        }
-
-        return slotIndex / this.rowSize < getVisiblePlayerPinRowsForCurrentView();
     }
 
     private int getVisiblePlayerPinRowsForCurrentView() {
@@ -411,7 +397,7 @@ public class Repo implements IClientRepo {
         return Math.min(PinnedKeys.getPlayerPinRows(), Math.min(PinnedKeys.MAX_PLAYER_PIN_ROWS, maxPlayerRows));
     }
 
-    private void rebuildPinnedSlots() {
+    private void rebuildPinnedSlots(ViewFilters filters) {
         this.pinnedSlots.clear();
         this.pinnedSlotUserSlotIndexes.clear();
         this.scrollableUserPinSlots.clear();
@@ -420,7 +406,7 @@ public class Repo implements IClientRepo {
 
         int craftingRows = getRowsFor(craftingPinnedEntries.size());
         this.configuredPlayerPinRows = PinnedKeys.getPlayerPinRows();
-        boolean lockedGridPins = this.sortSrc.getPinDisplayMode() == PinDisplayMode.LOCKED_GRID;
+        boolean lockedGridPins = filters.lockedPins();
         this.visiblePlayerPinRows = lockedGridPins ? getVisiblePlayerPinRowsForCurrentView() : 0;
         this.pinnedRowCount = craftingRows + this.visiblePlayerPinRows;
         int pinnedSlotCount = this.pinnedRowCount * this.rowSize;
@@ -431,49 +417,29 @@ public class Repo implements IClientRepo {
         this.scrollableUserPinSlots.ensureCapacity(scrollableUserPinSlotCount);
         this.scrollableUserPinSlotIndexes.ensureCapacity(scrollableUserPinSlotCount);
 
-        for (GridInventoryEntry entry : craftingPinnedEntries) {
-            if (pinnedSlots.size() >= craftingRows * rowSize) {
-                break;
-            }
+        Object[] elements = craftingPinnedEntries.elements();
+        for (int i = 0, size = craftingPinnedEntries.size(); i < size; i++) {
+            var entry = (GridInventoryEntry) elements[i];
             pinnedSlots.add(entry);
             pinnedSlotUserSlotIndexes.add(NO_USER_PIN_SLOT);
             pinnedReasons.put(entry.what(), PinnedKeys.PinReason.CRAFTING);
         }
-        while (pinnedSlots.size() < craftingRows * rowSize) {
+        for (int i = pinnedSlots.size(), end = craftingRows * rowSize; i < end; i++) {
             pinnedSlots.add(null);
             pinnedSlotUserSlotIndexes.add(NO_USER_PIN_SLOT);
         }
 
-        if (lockedGridPins) {
-            int visiblePlayerSlotCount = this.visiblePlayerPinRows * this.rowSize;
-            for (int slotIndex = 0; slotIndex < visiblePlayerSlotCount; slotIndex++) {
-                addFixedUserPinSlot(slotIndex);
-            }
-        } else {
-            for (int slotIndex = 0; slotIndex < playerSlotCount; slotIndex++) {
-                addScrollableUserPinSlot(slotIndex);
-            }
+        var slots = lockedGridPins ? pinnedSlots : scrollableUserPinSlots;
+        var indexes = lockedGridPins ? pinnedSlotUserSlotIndexes : scrollableUserPinSlotIndexes;
+        int count = lockedGridPins ? this.visiblePlayerPinRows * this.rowSize : playerSlotCount;
+        for (int slotIndex = 0; slotIndex < count; slotIndex++) {
+            slots.add(getVisibleUserPinEntry(slotIndex, filters));
+            indexes.add(slotIndex);
         }
-
-        while (pinnedSlots.size() < this.pinnedRowCount * rowSize) {
-            pinnedSlots.add(null);
-            pinnedSlotUserSlotIndexes.add(NO_USER_PIN_SLOT);
-        }
-    }
-
-    private void addFixedUserPinSlot(int slotIndex) {
-        GridInventoryEntry entry = getVisibleUserPinEntry(slotIndex);
-        pinnedSlots.add(entry);
-        pinnedSlotUserSlotIndexes.add(slotIndex);
-    }
-
-    private void addScrollableUserPinSlot(int slotIndex) {
-        scrollableUserPinSlots.add(getVisibleUserPinEntry(slotIndex));
-        scrollableUserPinSlotIndexes.add(slotIndex);
     }
 
     @Nullable
-    private GridInventoryEntry getVisibleUserPinEntry(int slotIndex) {
+    private GridInventoryEntry getVisibleUserPinEntry(int slotIndex, ViewFilters filters) {
         PinnedKeys.PlayerPin pin = PinnedKeys.getPlayerPinSlot(slotIndex);
         if (pin == null || PinnedKeys.isCraftingPinned(pin.key())) {
             return null;
@@ -486,7 +452,7 @@ public class Repo implements IClientRepo {
         }
 
         GridInventoryEntry fakeEntry = new GridInventoryEntry(-1, pin.key(), 0, 0, false);
-        if (passesViewFilters(fakeEntry)) {
+        if (passesViewFilters(fakeEntry, filters)) {
             pinnedReasons.put(pin.key(), PinnedKeys.PinReason.PLAYER);
             return fakeEntry;
         }
@@ -500,51 +466,24 @@ public class Repo implements IClientRepo {
         return (entryCount + this.rowSize - 1) / this.rowSize;
     }
 
-    private void updateEntriesWhilePaused(List<GridInventoryEntry> shownEntries, LongSet visibleSerials) {
-        for (int i = 0; i < shownEntries.size(); i++) {
-            var entry = shownEntries.get(i);
-
-            // Update entries with data from server, which doesn't move them
-            var serverEntry = entries.get(entry.serial());
-            if (serverEntry == null || !Objects.equals(entry.what(), serverEntry.what())) {
-                // The server removed the entry or reassigned its serial. Keep the old key in place at amount 0.
-                entry = new GridInventoryEntry(
-                    entry.serial(),
-                    entry.what(),
-                    0,
-                    0,
-                    false);
+    private Map<AEKey, IntList> updateEntriesWhilePaused(ObjectArrayList<GridInventoryEntry> slots,
+                                                           LongSet visibleSerials) {
+        var freeSlots = new Object2ObjectOpenHashMap<AEKey, IntList>();
+        Object[] elements = slots.elements();
+        // Highest index first, so taking the last free slot restores the earliest matching position.
+        for (int i = slots.size() - 1; i >= 0; i--) {
+            var entry = (GridInventoryEntry) elements[i];
+            var live = entries.get(entry.serial());
+            if (live != null && entry.what().equals(live.what())) {
+                elements[i] = live;
+                visibleSerials.add(live.serial());
             } else {
-                entry = serverEntry;
-                visibleSerials.add(entry.serial());
-            }
-
-            shownEntries.set(i, entry);
-        }
-    }
-
-    /**
-     * Computes free slot indices by AEKey. Used to replace removed items by items that are visually indistinguishable.
-     */
-    private Map<AEKey, IntList> getFreeSlots(List<GridInventoryEntry> slots) {
-        Map<AEKey, IntList> freeSlots = new Object2ObjectOpenHashMap<>();
-
-        for (int i = 0; i < slots.size(); ++i) {
-            var entry = slots.get(i);
-            if (entry == null) {
-                continue;
-            }
-            var serverEntry = entries.get(entry.serial());
-            if (serverEntry == null || !Objects.equals(entry.what(), serverEntry.what())) {
-                freeSlots.computeIfAbsent(entry.what(), ignored -> new IntArrayList()).add(i);
+                if (entry.isMeaningful()) {
+                    elements[i] = new GridInventoryEntry(entry.serial(), entry.what(), 0, 0, false);
+                }
+                freeSlots.computeIfAbsent(entry.what(), ignored -> new IntArrayList(1)).add(i);
             }
         }
-
-        // Reverse list, so we can pop from the end of the list
-        for (var list : freeSlots.values()) {
-            Collections.reverse(list);
-        }
-
         return freeSlots;
     }
 
@@ -568,8 +507,11 @@ public class Repo implements IClientRepo {
     }
 
     public List<GridInventoryEntry> getPinnedEntries() {
-        ObjectArrayList<GridInventoryEntry> entries = new ObjectArrayList<>(this.pinnedSlots.size());
-        for (GridInventoryEntry entry : this.pinnedSlots) {
+        int size = this.pinnedSlots.size();
+        ObjectArrayList<GridInventoryEntry> entries = new ObjectArrayList<>(size);
+        Object[] elements = this.pinnedSlots.elements();
+        for (int i = 0; i < size; i++) {
+            var entry = (GridInventoryEntry) elements[i];
             if (entry != null) {
                 entries.add(entry);
             }
@@ -632,7 +574,7 @@ public class Repo implements IClientRepo {
 
     public final void clear() {
         clearEntries();
-        this.flowRates = new HashMap<>();
+        this.flowRates = new Object2ObjectOpenHashMap<>();
         this.view.clear();
         this.pinnedSlots.clear();
         this.pinnedSlotUserSlotIndexes.clear();
@@ -648,6 +590,7 @@ public class Repo implements IClientRepo {
 
     private void clearEntries() {
         this.entries.clear();
+        this.search.clearCache();
         this.entriesByItemId.clear();
         this.liveEntriesByKey.clear();
     }
@@ -810,9 +753,9 @@ public class Repo implements IClientRepo {
             return false;
         }
 
-        var combined = new HashMap<AEKey, LongLongPair>();
-        for (var page : this.flowPages.pages.values()) {
-            combined.putAll(page);
+        var combined = new Object2ObjectOpenHashMap<AEKey, LongLongPair>();
+        for (var it = Int2ObjectMaps.fastIterator(this.flowPages.pages); it.hasNext(); ) {
+            combined.putAll(it.next().getValue());
         }
         this.flowSnapshotId = snapshotId;
         this.flowPages = null;
@@ -834,14 +777,14 @@ public class Repo implements IClientRepo {
         this.flowSnapshotId = snapshotId;
         boolean changed = !this.flowRates.isEmpty() || this.flowPages != null;
         this.flowPages = null;
-        this.flowRates = new HashMap<>();
+        this.flowRates = new Object2ObjectOpenHashMap<>();
         return changed;
     }
 
     public void clearFlowRates() {
         this.flowPages = null;
         if (!this.flowRates.isEmpty()) {
-            this.flowRates = new HashMap<>();
+            this.flowRates = new Object2ObjectOpenHashMap<>();
         }
     }
 
@@ -852,19 +795,34 @@ public class Repo implements IClientRepo {
 
     @Override
     public List<GridInventoryEntry> getByIngredient(Ingredient ingredient) {
-        ObjectList<GridInventoryEntry> entries = new ObjectArrayList<>();
-        for (var stack : ingredient.getMatchingStacks()) {
-            for (var entry : getByItemId(Item.getIdFromItem(stack.getItem()))) {
-                if (entry.what() instanceof AEItemKey itemKey && itemKey.matches(ingredient)) {
-                    entries.add(entry);
-                }
-            }
-        }
-        return entries;
+        var matches = new ObjectArrayList<GridInventoryEntry>();
+        matchIngredient(ingredient, matches);
+        return matches;
     }
 
-    private Collection<GridInventoryEntry> getByItemId(int itemId) {
-        return entriesByItemId.getOrDefault(itemId, ObjectLists.emptyList());
+    public boolean hasCraftableIngredient(Ingredient ingredient) {
+        return matchIngredient(ingredient, null);
+    }
+
+    // A null destination only asks whether a craftable variant exists.
+    private boolean matchIngredient(Ingredient ingredient, @Nullable ObjectArrayList<GridInventoryEntry> matches) {
+        var stacks = ingredient.getMatchingStacks();
+        var visited = stacks.length > 1 ? new IntOpenHashSet() : null;
+        for (var stack : stacks) {
+            int id = Item.getIdFromItem(stack.getItem());
+            if (visited != null && !visited.add(id)) continue;
+            var variants = this.entriesByItemId.get(id);
+            if (variants == null) continue;
+            Object[] elements = variants.elements();
+            for (int i = 0, size = variants.size(); i < size; i++) {
+                var entry = (GridInventoryEntry) elements[i];
+                if (matches == null && !entry.craftable()) continue;
+                if (!((AEItemKey) entry.what()).matches(ingredient)) continue;
+                if (matches == null) return true;
+                matches.add(entry);
+            }
+        }
+        return false;
     }
 
     private void replaceEntryByItemId(GridInventoryEntry oldEntry, GridInventoryEntry newEntry) {
@@ -924,17 +882,9 @@ public class Repo implements IClientRepo {
         this.updateViewListener = updateViewListener;
     }
 
-    /**
-     * Checks if the repo knows that the given key can be crafted.
-     */
-    @SuppressWarnings("unused")
-    public boolean isCraftable(AEKey what) {
-        for (var entry : entries.values()) {
-            if (entry.craftable() && what.equals(entry.what())) {
-                return true;
-            }
-        }
-        return false;
+    @Override
+    public boolean hasUniqueKeys() {
+        return this.liveEntriesByKey.size() == this.entries.size();
     }
 
     private static final class FlowPageAssembly {

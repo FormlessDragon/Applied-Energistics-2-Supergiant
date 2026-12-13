@@ -10,6 +10,7 @@ public class DraggableArea extends DrawableArea {
     private static final ResourceLocation TEXTURE = AppEng.makeId("textures/guis/color_configer.png");
     public static final Blitter SLIDER = Blitter.texture(TEXTURE, 200, 200).src(110, 0, 4, 7);
 
+    private final Blitter slider = SLIDER.copy();
     private double offset;
     private boolean active;
     private float value;
@@ -81,12 +82,12 @@ public class DraggableArea extends DrawableArea {
     public void draw() {
         int x = this.x + this.screen.getGuiLeft();
         int y = this.y + this.screen.getGuiTop();
-        SLIDER.copy().dest((int) (x + this.value * this.w), y).blit();
+        this.slider.dest((int) (x + this.value * this.w), y).blit();
     }
 
     @Override
     public void drawRelative() {
-        SLIDER.copy().dest((int) (this.x + this.value * this.w), this.y).blit();
+        this.slider.dest((int) (this.x + this.value * this.w), this.y).blit();
     }
 
     @Override

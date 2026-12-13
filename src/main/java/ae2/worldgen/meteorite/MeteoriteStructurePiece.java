@@ -82,9 +82,7 @@ public class MeteoriteStructurePiece {
     }
 
     public boolean intersectsChunk(int chunkX, int chunkZ) {
-        StructureBoundingBox chunkBounds = new StructureBoundingBox(chunkX << 4, 0, chunkZ << 4, (chunkX << 4) + 15,
-            255, (chunkZ << 4) + 15);
-        return bounds.intersectsWith(chunkBounds);
+        return bounds.intersectsWith(chunkX << 4, chunkZ << 4, (chunkX << 4) + 15, (chunkZ << 4) + 15);
     }
 
     public void postProcess(World world, Random rand, StructureBoundingBox chunkBounds) {

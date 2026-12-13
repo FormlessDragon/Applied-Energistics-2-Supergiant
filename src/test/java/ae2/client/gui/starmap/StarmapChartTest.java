@@ -249,6 +249,28 @@ class StarmapChartTest {
     }
 
     @Test
+    void deletingSeveralSearchResultsKeepsTheOthersInOrderBeforeNewRows() {
+        var chart = new StarmapChart();
+        var first = row(Items.PAPER, Items.APPLE, false, Items.COAL);
+        var second = row(Items.BOOK, Items.BREAD, false, Items.COAL);
+        var third = row(Items.MAP, Items.STICK, false, Items.COAL);
+        var fourth = row(Items.FEATHER, Items.WHEAT, false, Items.COAL);
+        var added = row(Items.DIAMOND, Items.GOLD_INGOT, false, Items.COAL);
+        chart.setRows(List.of(first, second, third, fourth));
+        chart.setSearch("&coal", "");
+        assertEquals(4, chart.matchCount());
+        var keepA = chart.matchAt(1);
+        var keepB = chart.matchAt(3);
+        chart.jumpToMatch(3);
+        chart.applyChange(new StarmapSessionRows.Change(List.of(first, third), List.of(added)), Long.MAX_VALUE);
+        assertEquals(3, chart.matchCount());
+        assertSame(keepA, chart.matchAt(0));
+        assertSame(keepB, chart.matchAt(1));
+        assertEquals(1, chart.currentMatchIndex());
+        assertSame(chart.find(key(Items.DIAMOND), false), chart.matchAt(2));
+    }
+
+    @Test
     void compactSearchTracksNewProducersAndIgnoresUnrelatedUpdates() {
         var chart = new StarmapChart();
         var recipe = row(Items.BOOK, Items.APPLE, false, Items.COAL);

@@ -42,7 +42,6 @@ import ae2.container.guisync.PacketWritable;
 import ae2.container.implementations.ContainerCraftConfirm;
 import ae2.container.interfaces.ICraftingGridContainer;
 import ae2.container.me.common.ContainerMEStorage;
-import ae2.container.me.common.GridInventoryEntry;
 import ae2.container.me.common.IClientRepo;
 import ae2.container.slot.CraftingMatrixSlot;
 import ae2.container.slot.CraftingTermSlot;
@@ -57,6 +56,7 @@ import ae2.util.inv.PlayerInternalInventory;
 import com.google.common.base.Preconditions;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -573,15 +573,17 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
         IntSet missingSlots = new IntOpenHashSet();
         IntSet craftableSlots = new IntOpenHashSet();
 
-        List<ItemStack> playerItems = getPlayerInventory().mainInventory;
-        int[] reservedPlayerItems = new int[playerItems.size()];
+        var playerItems = getPlayerInventory().mainInventory;
+        int playerSlotCount = playerItems.size();
+        int[] reservedPlayerItems = new int[playerSlotCount];
         Object2IntMap<Object> reservedGridAmounts = new Object2IntOpenHashMap<>();
 
-        for (Int2ObjectMap.Entry<Ingredient> entry : ingredients.int2ObjectEntrySet()) {
+        for (var it = Int2ObjectMaps.fastIterator(ingredients); it.hasNext(); ) {
+            var entry = it.next();
             Ingredient ingredient = entry.getValue();
             boolean found = false;
 
-            for (int i = 0; i < playerItems.size(); i++) {
+            for (int i = 0; i < playerSlotCount; i++) {
                 if (isPlayerInventorySlotLocked(i)) {
                     continue;
                 }
@@ -594,20 +596,13 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
                 }
             }
 
-            if (!found) {
-                if (hasIngredient(ingredient, reservedGridAmounts)) {
-                    reservedGridAmounts.put(ingredient, reservedGridAmounts.getInt(ingredient) + 1);
+            // hasIngredient reserves the matching crafting slot or network entry itself.
+            if (found || hasIngredient(ingredient, reservedGridAmounts)) continue;
+            for (ItemStack stack : ingredient.getMatchingStacks()) {
+                if (isCraftable(stack)) {
+                    craftableSlots.add(entry.getIntKey());
                     found = true;
-                }
-            }
-
-            if (!found) {
-                for (ItemStack stack : ingredient.getMatchingStacks()) {
-                    if (isCraftable(stack)) {
-                        craftableSlots.add(entry.getIntKey());
-                        found = true;
-                        break;
-                    }
+                    break;
                 }
             }
 
@@ -621,15 +616,8 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
 
     protected boolean isCraftable(ItemStack itemStack) {
         IClientRepo clientRepo = getClientRepo();
-        if (clientRepo != null) {
-            for (GridInventoryEntry stack : clientRepo.getAllEntries()) {
-                if (AEItemKey.matches(stack.what(), itemStack) && stack.craftable()) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        if (clientRepo == null || itemStack.isEmpty()) return false;
+        return clientRepo.isCraftable(AEItemKey.of(itemStack));
     }
 
     public void clearToPlayerInventory() {

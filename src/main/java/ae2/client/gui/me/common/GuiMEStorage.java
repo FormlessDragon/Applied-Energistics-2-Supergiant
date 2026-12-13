@@ -132,7 +132,8 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
     private final SettingToggleButton<ViewItems> viewModeToggle;
     private final SettingToggleButton<SortDir> sortDirToggle;
     private final ToggleButton displayFreezeButton;
-    private String searchText = "";
+    private int lastShownCount = -1;
+    private int lastEntryCount = -1;
     private int rows;
     private boolean displayFrozen;
     private boolean needsViewUpdate = false;
@@ -153,10 +154,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         this.scrollbar = widgets.addScrollBar("scrollbar", Scrollbar.BIG);
         this.repo = new Repo(scrollbar, this);
         this.gridInteraction = new TerminalGridInteraction(container, repo, this::canInteractWithRepo,
-            this::isViewOnlyCraftable, () -> {
-            repo.updateView();
-            updateScrollbar();
-        });
+            this::isViewOnlyCraftable, repo::updateView);
         this.repo.setRowSize(this.terminalStyle.getSlotsPerRow());
         this.repo.setTerminalRows(this.rows);
         this.repo.setEnabled(canInteractWithRepo());
@@ -373,7 +371,6 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         if (this.needsViewUpdate) {
             this.needsViewUpdate = false;
             this.repo.updateView();
-            this.updateScrollbar();
         }
 
         super.updateScreen();
@@ -443,7 +440,6 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
     private void setSearchText(String searchText) {
         this.repo.setSearchString(searchText);
         this.repo.updateView();
-        updateScrollbar();
     }
 
     @Override
@@ -461,11 +457,10 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
     }
 
     void onCloseTerminalSettings() {
-        this.repo.updateView();
-        updateScrollbar();
+        String previousSearch = this.repo.getSearchString();
         updateSearch();
-        if (!isExternalSearchActive()) {
-            setSearchText(this.searchField.getText());
+        if (previousSearch.equals(this.repo.getSearchString())) {
+            this.repo.updateView();
         }
     }
 
@@ -481,12 +476,11 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
 
             int allEntries = this.repo.getAllEntries().size();
             int visibleEntries = this.repo.size();
-            if (allEntries != visibleEntries) {
-                setTextHidden(TEXT_ID_ENTRIES_SHOWN, false);
-                setTextContent(TEXT_ID_ENTRIES_SHOWN,
-                    new TextComponentString(visibleEntries + " / " + allEntries));
-            } else {
-                setTextHidden(TEXT_ID_ENTRIES_SHOWN, true);
+            setTextHidden(TEXT_ID_ENTRIES_SHOWN, allEntries == visibleEntries);
+            if (allEntries != visibleEntries && (allEntries != this.lastEntryCount || visibleEntries != this.lastShownCount)) {
+                this.lastEntryCount = allEntries;
+                this.lastShownCount = visibleEntries;
+                setTextContent(TEXT_ID_ENTRIES_SHOWN, new TextComponentString(visibleEntries + " / " + allEntries));
             }
             return;
         }
@@ -495,8 +489,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         setTextHidden(TEXT_ID_ENTRIES_SHOWN, true);
 
         String text = this.searchField.getText();
-        if (!this.searchText.equals(text)) {
-            this.searchText = text;
+        if (!this.repo.getSearchString().equals(text)) {
             setSearchText(text);
         }
 
@@ -507,7 +500,6 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
                 String externalSearchText = ItemListMod.getSearchText();
                 if (!Objects.equals(externalSearchText, this.searchField.getText())) {
                     this.searchField.setText(externalSearchText);
-                    this.searchText = externalSearchText;
                     setSearchText(externalSearchText);
                 }
             }
@@ -575,7 +567,6 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         int slotsPerPage = Math.max(1, normalRows / 6);
         this.scrollbar.setHeight(this.rows * 18);
         this.scrollbar.setRange(0, scrollRows, slotsPerPage);
-        setTextContent(TEXT_ID_ENTRIES_SHOWN, new TextComponentString(Integer.toString(this.repo.size())));
     }
 
     @Override
@@ -968,13 +959,11 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         this.configSrc.putSetting(btn.getSetting(), nextValue);
         InitNetwork.sendToServer(new ConfigValueServerPacket(this.container.windowId, btn.getSetting(), nextValue));
         this.repo.updateView();
-        updateScrollbar();
     }
 
     private void cycleVisibleKeyTypes() {
         cycleVisibleKeyTypes(this.container);
         this.repo.updateView();
-        updateScrollbar();
     }
 
     @Override

@@ -20,6 +20,7 @@ import ae2.parts.AEBasePart;
 import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import ae2.util.ListIteration;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2LongMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -65,7 +66,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> published = new Int2ObjectLinkedOpenHashMap<>();
     private final Reference2IntOpenHashMap<NBTTagCompound> wireSizes = new Reference2IntOpenHashMap<>();
     private final Int2ObjectLinkedOpenHashMap<NBTTagCompound> pendingChanges = new Int2ObjectLinkedOpenHashMap<>();
-    private final Long2ObjectLinkedOpenHashMap<List<NBTTagCompound>> history =
+    private final Long2ObjectLinkedOpenHashMap<ObjectArrayList<NBTTagCompound>> history =
         new Long2ObjectLinkedOpenHashMap<>();
     private final Int2LongOpenHashMap blockVersions = new Int2LongOpenHashMap();
     private long version = Long.MIN_VALUE;
@@ -208,7 +209,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         if (manifest == null) {
             manifest = new int[blockVersions.size() * 3];
             int i = 0;
-            for (var it = blockVersions.int2LongEntrySet().fastIterator(); it.hasNext(); ) {
+            for (var it = Int2LongMaps.fastIterator(blockVersions); it.hasNext(); ) {
                 var entry = it.next();
                 long version = entry.getLongValue();
                 manifest[i++] = entry.getIntKey();
@@ -350,7 +351,10 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         lastPublishedRowId = nextRowId;
         var changes = new ObjectArrayList<>(pendingChanges.values());
         var removedBlocks = new IntOpenHashSet();
-        for (var row : changes) {
+        Object[] rows = changes.elements();
+        int changeCount = changes.size();
+        for (int i = 0; i < changeCount; i++) {
+            var row = (NBTTagCompound) rows[i];
             int block = row.getInteger("id") >>> 7;
             blockVersions.put(block, publishedVersion);
             if (!row.hasKey("definition")) removedBlocks.add(block);
@@ -362,7 +366,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         }
         manifest = null;
         history.put(deltaBase, changes);
-        historyRows += changes.size();
+        historyRows += changeCount;
         while (history.size() > 1 && (history.size() > 32 || historyRows > 8192)) {
             historyRows -= history.removeFirst().size();
         }
@@ -375,7 +379,12 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         if (baseline == deltaBase) return history.get(baseline);
         var changed = new Int2ObjectLinkedOpenHashMap<NBTTagCompound>();
         for (long revision = baseline; revision != publishedVersion; revision++) {
-            for (var row : history.get(revision)) changed.put(row.getInteger("id"), row);
+            var delta = history.get(revision);
+            Object[] rows = delta.elements();
+            for (int i = 0, size = delta.size(); i < size; i++) {
+                var row = (NBTTagCompound) rows[i];
+                changed.put(row.getInteger("id"), row);
+            }
         }
         return new ObjectArrayList<>(changed.values());
     }
@@ -581,12 +590,13 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
 
     private Copies matchingSlots(PatternContainer target, AEItemKey key) {
         var inventory = target.getTerminalPatternInventory();
+        int size = inventory.size();
         if (inventory instanceof VersionedInternalInventory versioned && attachedOwners.containsKey(target)) {
             var cache = sourceInventories.get(target);
             var revision = versioned.getContentsVersion();
-            if (cache == null || cache.inventory() != inventory || cache.revision() != revision || cache.size() != inventory.size()) {
+            if (cache == null || cache.inventory() != inventory || cache.revision() != revision || cache.size() != size) {
                 var definitions = new Object2ObjectOpenHashMap<AEItemKey, Copies>();
-                for (int i = 0; i < inventory.size(); i++) {
+                for (int i = 0; i < size; i++) {
                     var stack = inventory.getStackInSlot(i);
                     if (stack.isEmpty()) continue;
                     var item = AEItemKey.of(stack);
@@ -595,14 +605,14 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
                     slots.add(i);
                     definitions.put(item, new Copies(slots, Math.addExact(existing == null ? 0 : existing.count(), stack.getCount())));
                 }
-                cache = new ProviderSlots(inventory, inventory.size(), revision, definitions);
+                cache = new ProviderSlots(inventory, size, revision, definitions);
                 sourceInventories.put(target, cache);
             }
             return cache.definitions().getOrDefault(key, Copies.EMPTY);
         }
         var slots = new IntArrayList();
         int count = 0;
-        for (int i = 0; i < inventory.size(); i++) {
+        for (int i = 0; i < size; i++) {
             var stack = inventory.getStackInSlot(i);
             if (key.matches(stack)) {
                 slots.add(i);

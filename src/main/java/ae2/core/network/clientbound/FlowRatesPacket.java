@@ -8,12 +8,14 @@ import ae2.core.network.ClientboundPacket;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.LongLongMutablePair;
 import it.unimi.dsi.fastutil.longs.LongLongPair;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
-import java.util.HashMap;
 import java.util.Map;
 
 public class FlowRatesPacket extends ClientboundPacket {
@@ -94,7 +96,7 @@ public class FlowRatesPacket extends ClientboundPacket {
             return;
         }
 
-        final Map<AEKey, LongLongPair> decoded = new HashMap<>(size);
+        var decoded = new Object2ObjectOpenHashMap<AEKey, LongLongPair>(size);
         for (int i = 0; i < size; i++) {
             final AEKey key = AEKey.readKey(packetBuffer);
             final long in = packetBuffer.readLong();
@@ -119,14 +121,14 @@ public class FlowRatesPacket extends ClientboundPacket {
         final int size = Math.min(this.rates.size(), MAX_RATES);
         packetBuffer.writeInt(size);
 
-        int written = 0;
-        for (Map.Entry<AEKey, LongLongPair> entry : this.rates.entrySet()) {
-            if (++written > size) {
-                break;
-            }
+        var iterator = this.rates instanceof Object2ObjectMap<AEKey, LongLongPair> map
+            ? Object2ObjectMaps.fastIterator(map) : this.rates.entrySet().iterator();
+        for (int i = 0; i < size; i++) {
+            var entry = iterator.next();
             AEKey.writeKey(packetBuffer, entry.getKey());
-            packetBuffer.writeLong(entry.getValue().leftLong());
-            packetBuffer.writeLong(entry.getValue().rightLong());
+            var rate = entry.getValue();
+            packetBuffer.writeLong(rate.leftLong());
+            packetBuffer.writeLong(rate.rightLong());
         }
     }
 

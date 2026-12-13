@@ -81,6 +81,8 @@ import com.google.common.base.Preconditions;
 import com.google.common.primitives.Ints;
 import it.unimi.dsi.fastutil.longs.LongLongPair;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -323,8 +325,8 @@ public class ContainerMEStorage extends AEBaseContainer
                 }
             }
 
-            if (host instanceof KeyTypeSelectionHost) {
-                this.searchKeyTypes = new SyncedKeyTypes(((KeyTypeSelectionHost) host).getKeyTypeSelection().enabled());
+            if (host instanceof KeyTypeSelectionHost selectionHost) {
+                this.searchKeyTypes = this.searchKeyTypes.updated(selectionHost.getKeyTypeSelection());
             }
 
             updateGridStorageBinding();
@@ -1082,13 +1084,14 @@ public class ContainerMEStorage extends AEBaseContainer
     private void sendFlowRates(Map<AEKey, LongLongPair> rates) {
         if (this.getPlayer() instanceof EntityPlayerMP player) {
             long snapshotId = ++this.flowSnapshotId;
-            if (rates.size() > FlowRatesPacket.MAX_RATES * FlowRatesPacket.MAX_PAGES) {
+            int size = rates.size();
+            if (size > FlowRatesPacket.MAX_RATES * FlowRatesPacket.MAX_PAGES) {
                 InitNetwork.CHANNEL.sendTo(new FlowRatesPacket(this.windowId, this.flowSourceGeneration,
                     this.flowTrackingActive, snapshotId, 0, 0, false, Map.of()), player);
                 return;
             }
 
-            int pageCount = Math.max(1, (rates.size() + FlowRatesPacket.MAX_RATES - 1)
+            int pageCount = Math.max(1, (size + FlowRatesPacket.MAX_RATES - 1)
                 / FlowRatesPacket.MAX_RATES);
             if (pageCount == 1) {
                 InitNetwork.CHANNEL.sendTo(new FlowRatesPacket(this.windowId, this.flowSourceGeneration,
@@ -1096,10 +1099,11 @@ public class ContainerMEStorage extends AEBaseContainer
                 return;
             }
 
-            var entries = rates.entrySet().iterator();
+            var entries = rates instanceof Object2ObjectMap<AEKey, LongLongPair> map
+                ? Object2ObjectMaps.fastIterator(map) : rates.entrySet().iterator();
             for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
                 int pageSize = Math.min(FlowRatesPacket.MAX_RATES,
-                    rates.size() - pageIndex * FlowRatesPacket.MAX_RATES);
+                    size - pageIndex * FlowRatesPacket.MAX_RATES);
                 Map<AEKey, LongLongPair> page = new Object2ObjectOpenHashMap<>(pageSize);
                 for (int i = 0; i < pageSize; i++) {
                     var entry = entries.next();

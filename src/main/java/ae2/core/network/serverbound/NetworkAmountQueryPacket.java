@@ -1,5 +1,6 @@
 package ae2.core.network.serverbound;
 
+import ae2.api.config.FuzzyMode;
 import ae2.api.implementations.items.WirelessTerminalApi;
 import ae2.api.networking.storage.IStorageService;
 import ae2.api.stacks.AEItemKey;
@@ -14,6 +15,8 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.network.PacketBuffer;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.function.ObjLongConsumer;
 
 /**
  * Asks the server how much of a key the network behind one of the wireless terminals the player carries stores.
@@ -85,15 +88,21 @@ public class NetworkAmountQueryPacket extends ServerboundPacket {
         return null;
     }
 
-    private static long sumIgnoringNbt(KeyCounter inventory, AEKey key) {
+    static long sumIgnoringNbt(KeyCounter inventory, AEKey key) {
         Object primary = key.getPrimaryKey();
         long[] total = {0};
-        inventory.forEach((candidate, stored) -> {
-            if (!primary.equals(candidate.getPrimaryKey()) || !candidate.withoutExMsg().equals(key)) {
-                return;
-            }
+        ObjLongConsumer<AEKey> accumulate = (candidate, stored) -> {
+            if (!candidate.withoutExMsg().equals(key)) return;
             total[0] = total[0] > Long.MAX_VALUE - stored ? Long.MAX_VALUE : total[0] + stored;
-        });
+        };
+        if (key instanceof AEItemKey) {
+            // The item index narrows the search. Metadata still matters after stripping NBT.
+            inventory.forEachFuzzy(key, FuzzyMode.IGNORE_ALL, accumulate);
+        } else {
+            inventory.forEach((candidate, stored) -> {
+                if (primary.equals(candidate.getPrimaryKey())) accumulate.accept(candidate, stored);
+            });
+        }
         return total[0];
     }
 

@@ -1,7 +1,7 @@
 package ae2.integration.modules.hei;
 
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
-import ae2.api.stacks.KeyCounter;
 import ae2.container.me.common.GridInventoryEntry;
 import ae2.container.me.common.IClientRepo;
 import ae2.container.me.items.ContainerCraftingTerm;
@@ -9,6 +9,7 @@ import ae2.core.localization.ItemModText;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.integration.modules.itemlists.CraftingHelper;
 import ae2.mixins.hei.AccessorRecipeLayout;
+import ae2.util.CollectionLoops;
 import ae2.util.EmptyArrays;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -57,15 +58,16 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         return templates;
     }
 
-    private static void addTemplateStack(List<ItemStack> stacks, @Nullable ItemStack stack) {
+    private static void addTemplateStack(ObjectArrayList<ItemStack> stacks, @Nullable ItemStack stack) {
         if (stack == null || stack.isEmpty()) {
             return;
         }
 
         ItemStack template = stack.copy();
         template.setCount(Math.clamp(template.getCount(), 1, 64));
-        for (ItemStack existing : stacks) {
-            if (ItemStack.areItemStacksEqual(existing, template)) {
+        Object[] elements = stacks.elements();
+        for (int i = 0, size = stacks.size(); i < size; i++) {
+            if (ItemStack.areItemStacksEqual((ItemStack) elements[i], template)) {
                 return;
             }
         }
@@ -75,7 +77,7 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
     private static @Nullable ExtractedPseudoRecipe extractTemporaryPseudoRecipe(ContainerCraftingTerm container,
                                                                                 IRecipeLayout recipeLayout) {
         boolean craftingLayout = isCraftingLayout(recipeLayout);
-        List<GenericStack> recipeInputs = selectFirstGenericStackPerSlot(
+        var recipeInputs = selectFirstGenericStackPerSlot(
             GenericIngredientHelper.getIngredients(recipeLayout, true, craftingLayout,
                 craftingLayout ? CRAFTING_GRID_SIZE : AEProcessingPattern.MAX_INPUT_SLOTS),
             AEProcessingPattern.MAX_INPUT_SLOTS);
@@ -94,8 +96,9 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         return new ExtractedPseudoRecipe(missingInputs, outputs);
     }
 
-    private static List<GenericStack> selectFirstGenericStackPerSlot(List<List<GenericStack>> stacksBySlot, int maxSize) {
-        List<GenericStack> result = new ObjectArrayList<>(Math.min(stacksBySlot.size(), maxSize));
+    private static ObjectArrayList<GenericStack> selectFirstGenericStackPerSlot(List<List<GenericStack>> stacksBySlot,
+                                                                               int maxSize) {
+        var result = new ObjectArrayList<GenericStack>(Math.min(stacksBySlot.size(), maxSize));
         for (List<GenericStack> stacks : stacksBySlot) {
             if (!stacks.isEmpty()) {
                 result.add(stacks.getFirst());
@@ -107,40 +110,63 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         return result;
     }
 
-    static List<GenericStack> getMissingInputsOnClient(ContainerCraftingTerm container, List<GenericStack> recipeInputs) {
-        KeyCounter available = new KeyCounter();
-
-        var craftMatrix = container.getCraftingMatrix();
-        for (int i = 0; i < craftMatrix.size(); i++) {
-            addAvailableStack(available, GenericStack.fromItemStack(craftMatrix.getStackInSlot(i)));
+    static AEKey2LongMap networkAvailability(@Nullable IClientRepo repo, ObjectArrayList<GenericStack> recipeInputs) {
+        int size = recipeInputs.size();
+        var available = new AEKey2LongMap.SaturatingOpenHashMap(size);
+        if (repo == null || size == 0) return available;
+        boolean unique = repo.hasUniqueKeys();
+        Object[] elements = recipeInputs.elements();
+        for (int i = 0; i < size; i++) {
+            var input = (GenericStack) elements[i];
+            if (!isValidStack(input) || available.containsKey(input.what())) continue;
+            GridInventoryEntry entry = unique ? repo.getByKey(input.what()) : null;
+            // A repeated ingredient shares the same network stock, including when that stock is zero.
+            available.put(input.what(), entry == null ? 0L : Math.max(0L, entry.storedAmount()));
         }
-
-        IClientRepo clientRepo = container.getClientRepo();
-        if (clientRepo != null && container.getLinkStatus().connected()) {
-            for (GridInventoryEntry entry : clientRepo.getAllEntries()) {
-                if (entry != null && entry.what() != null && entry.storedAmount() > 0) {
-                    available.add(entry.what(), entry.storedAmount());
+        if (!unique) {
+            for (var entry : repo.getAllEntries()) {
+                if (entry != null && entry.storedAmount() > 0 && available.containsKey(entry.what())) {
+                    available.addTo(entry.what(), entry.storedAmount());
                 }
             }
         }
+        return available;
+    }
+
+    private static List<GenericStack> getMissingInputsOnClient(ContainerCraftingTerm container,
+                                                               ObjectArrayList<GenericStack> recipeInputs) {
+        var available = networkAvailability(container.getLinkStatus().connected() ? container.getClientRepo() : null,
+            recipeInputs);
+
+        var craftMatrix = container.getCraftingMatrix();
+        for (int i = 0, size = craftMatrix.size(); i < size; i++) {
+            addAvailableStack(available, GenericStack.fromItemStack(craftMatrix.getStackInSlot(i)));
+        }
 
         var playerItems = container.getPlayerInventory().mainInventory;
-        for (int i = 0; i < playerItems.size(); i++) {
+        for (int i = 0, size = playerItems.size(); i < size; i++) {
             if (container.isPlayerInventorySlotLocked(i)) {
                 continue;
             }
             addAvailableStack(available, GenericStack.fromItemStack(playerItems.get(i)));
         }
 
-        List<GenericStack> missing = new ObjectArrayList<>(recipeInputs.size());
-        for (GenericStack input : recipeInputs) {
+        return missingInputs(recipeInputs, available);
+    }
+
+    static List<GenericStack> missingInputs(ObjectArrayList<GenericStack> recipeInputs, AEKey2LongMap available) {
+        int size = recipeInputs.size();
+        var missing = new ObjectArrayList<GenericStack>(size);
+        Object[] elements = recipeInputs.elements();
+        for (int i = 0; i < size; i++) {
+            var input = (GenericStack) elements[i];
             if (!isValidStack(input)) {
                 continue;
             }
             long remaining = input.amount();
-            long fromAvailable = Math.min(remaining, available.get(input.what()));
+            long fromAvailable = Math.min(remaining, available.getLong(input.what()));
             if (fromAvailable > 0) {
-                available.remove(input.what(), fromAvailable);
+                available.addTo(input.what(), -fromAvailable);
                 remaining -= fromAvailable;
             }
             if (remaining > 0) {
@@ -153,19 +179,17 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         return missing;
     }
 
-    private static void addAvailableStack(KeyCounter available, @Nullable GenericStack stack) {
+    private static void addAvailableStack(AEKey2LongMap available, @Nullable GenericStack stack) {
         if (isValidStack(stack)) {
-            available.add(stack.what(), stack.amount());
+            available.addTo(stack.what(), stack.amount());
         }
     }
 
-    private static void addOrMerge(List<GenericStack> stacks, GenericStack stack) {
-        if (!isValidStack(stack)) {
-            return;
-        }
-        for (int i = 0; i < stacks.size(); i++) {
-            GenericStack existing = stacks.get(i);
-            if (isValidStack(existing) && existing.what().equals(stack.what())) {
+    private static void addOrMerge(ObjectArrayList<GenericStack> stacks, GenericStack stack) {
+        Object[] elements = stacks.elements();
+        for (int i = 0, size = stacks.size(); i < size; i++) {
+            var existing = (GenericStack) elements[i];
+            if (existing.what().equals(stack.what())) {
                 stacks.set(i, GenericStack.sum(existing, stack));
                 return;
             }
@@ -190,7 +214,7 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
     }
 
     private static boolean isValidStack(@Nullable GenericStack stack) {
-        return stack != null && stack.what() != null && stack.amount() > 0;
+        return stack != null && stack.amount() > 0;
     }
 
     @Override
@@ -218,11 +242,8 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
             return this.handlerHelper.createUserErrorWithTooltip(ItemModText.RecipeTooLarge.getLocal());
         }
 
-        if (!doTransfer && pseudoRecipe != null) {
-            return null;
-        }
-
-        if (!doTransfer && extractedRecipe != null) {
+        if (!doTransfer) {
+            if (pseudoRecipe != null) return null;
             ContainerCraftingTerm.MissingIngredientSlots missingSlots =
                 container.findMissingIngredients(extractedRecipe.ingredients);
             CraftingRecipeTransferAnalysis analysis = CraftingRecipeTransferAnalysis.analyze(missingSlots,
@@ -230,10 +251,6 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
             if (analysis.outcome() != CraftingRecipeTransferAnalysis.Outcome.READY) {
                 return CraftingRecipeTransferUserError.create(recipeLayout, analysis);
             }
-            return null;
-        }
-
-        if (!doTransfer) {
             return null;
         }
 
@@ -315,11 +332,9 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
                 continue;
             }
 
-            List<ItemStack> stacks = new ObjectArrayList<>(allIngredients.size());
+            var stacks = new ObjectArrayList<ItemStack>(allIngredients.size());
             addTemplateStack(stacks, guiIngredient.getDisplayedIngredient());
-            for (ItemStack stack : allIngredients) {
-                addTemplateStack(stacks, stack);
-            }
+            CollectionLoops.forEach(allIngredients, stack -> addTemplateStack(stacks, stack));
 
             if (stacks.isEmpty()) {
                 continue;

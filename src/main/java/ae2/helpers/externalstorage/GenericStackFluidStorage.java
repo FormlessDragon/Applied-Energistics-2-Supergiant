@@ -28,13 +28,14 @@ public class GenericStackFluidStorage implements IFluidHandler {
 
         IFluidTankProperties[] properties = new IFluidTankProperties[this.inv.size()];
         int capacity = Ints.saturatedCast(this.inv.getCapacity(AEKeyType.fluids()));
-        for (int i = 0; i < this.inv.size(); i++) {
+        boolean canFill = this.inv.canInsert();
+        boolean canExtract = this.inv.canExtract();
+        for (int i = 0; i < properties.length; i++) {
             FluidStack stack = null;
             boolean canDrain = false;
-            boolean canFill = this.inv.canInsert();
             if (this.inv.getKey(i) instanceof AEFluidKey what) {
                 stack = what.toStack(Ints.saturatedCast(this.inv.getAmount(i)));
-                canDrain = this.inv.canExtract();
+                canDrain = canExtract;
             }
             properties[i] = new FluidTankProperties(stack, capacity, canFill, canDrain);
         }
@@ -49,9 +50,9 @@ public class GenericStackFluidStorage implements IFluidHandler {
         }
 
         int inserted = 0;
-        for (int i = 0; i < this.inv.size() && inserted < resource.amount; i++) {
-            inserted += Ints.saturatedCast(this.inv.insert(i, what, resource.amount - inserted,
-                Actionable.ofSimulate(!doFill)));
+        var mode = Actionable.ofSimulate(!doFill);
+        for (int i = 0, size = this.inv.size(); i < size && inserted < resource.amount; i++) {
+            inserted += Ints.saturatedCast(this.inv.insert(i, what, resource.amount - inserted, mode));
         }
         return inserted;
     }
@@ -64,26 +65,26 @@ public class GenericStackFluidStorage implements IFluidHandler {
             return null;
         }
 
-        return extract(what, resource.amount, doDrain);
+        return extract(what, resource.amount, doDrain, 0, this.inv.size());
     }
 
     @Override
     @Nullable
     public FluidStack drain(int maxDrain, boolean doDrain) {
-        for (int i = 0; i < this.inv.size(); i++) {
+        for (int i = 0, size = this.inv.size(); i < size; i++) {
             if (this.inv.getKey(i) instanceof AEFluidKey what) {
-                return extract(what, maxDrain, doDrain);
+                return extract(what, maxDrain, doDrain, i, size);
             }
         }
         return null;
     }
 
     @Nullable
-    private FluidStack extract(AEFluidKey what, int amount, boolean doDrain) {
+    private FluidStack extract(AEFluidKey what, int amount, boolean doDrain, int firstSlot, int size) {
         int extracted = 0;
-        for (int i = 0; i < this.inv.size() && extracted < amount; i++) {
-            extracted += Ints.saturatedCast(this.inv.extract(i, what, amount - extracted,
-                Actionable.ofSimulate(!doDrain)));
+        var mode = Actionable.ofSimulate(!doDrain);
+        for (int i = firstSlot; i < size && extracted < amount; i++) {
+            extracted += Ints.saturatedCast(this.inv.extract(i, what, amount - extracted, mode));
         }
 
         return extracted > 0 ? what.toStack(extracted) : null;

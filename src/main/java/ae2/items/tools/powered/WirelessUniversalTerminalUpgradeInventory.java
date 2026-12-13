@@ -9,13 +9,14 @@ import ae2.util.Platform;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.InternalInventoryHost;
 import ae2.util.inv.filter.IAEItemFilter;
-import it.unimi.dsi.fastutil.objects.Reference2IntArrayMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntMap;
+import it.unimi.dsi.fastutil.objects.Reference2IntMaps;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 
-import java.util.PrimitiveIterator;
+import java.util.Set;
 
 final class WirelessUniversalTerminalUpgradeInventory extends AppEngInternalInventory
     implements InternalInventoryHost, IUpgradeInventory {
@@ -48,19 +49,6 @@ final class WirelessUniversalTerminalUpgradeInventory extends AppEngInternalInve
         return slots;
     }
 
-    static int combineMaxInstalled(Item upgradeCard, PrimitiveIterator.OfInt terminalMaximums) {
-        int max = 0;
-        while (terminalMaximums.hasNext()) {
-            max += terminalMaximums.nextInt();
-        }
-
-        if (isUniqueWirelessUpgrade(upgradeCard)) {
-            return Math.min(1, max);
-        }
-
-        return max;
-    }
-
     private static boolean isUniqueWirelessUpgrade(Item upgradeCard) {
         return upgradeCard == AEItems.QUANTUM_BRIDGE_CARD.item()
             || upgradeCard == AEItems.MAGNET_CARD.item();
@@ -74,33 +62,37 @@ final class WirelessUniversalTerminalUpgradeInventory extends AppEngInternalInve
     @Override
     public int getInstalledUpgrades(Item upgradeCard) {
         if (installed == null) {
-            installed = new Reference2IntArrayMap<>(size());
-            for (var card : this) {
-                int maxInstalled = getMaxInstalled(card.getItem());
-                if (maxInstalled > 0) {
-                    Item upgrade = card.getItem();
-                    int count = installed.getInt(upgrade);
-                    if (count < maxInstalled) {
-                        installed.put(upgrade, count + 1);
-                    }
+            var counts = new Reference2IntOpenHashMap<Item>(2);
+            for (int i = 0, slots = size(); i < slots; i++) {
+                var card = getStackInSlot(i);
+                if (!card.isEmpty()) counts.addTo(card.getItem(), 1);
+            }
+            if (!counts.isEmpty()) {
+                var ids = item.getInstalledTerminalIds(stack);
+                for (var it = Reference2IntMaps.fastIterator(counts); it.hasNext(); ) {
+                    var entry = it.next();
+                    int limit = getMaxInstalled(entry.getKey(), ids);
+                    if (entry.getIntValue() > limit) entry.setValue(Math.max(0, limit));
                 }
             }
+            installed = counts;
         }
-        return installed.getOrDefault(upgradeCard, 0);
+        return installed.getInt(upgradeCard);
     }
 
     @Override
     public int getMaxInstalled(Item upgradeCard) {
-        int[] perTerminalMax = new int[item.getInstalledTerminalIds(stack).size()];
-        int count = 0;
-        for (String id : item.getInstalledTerminalIds(stack)) {
+        return getMaxInstalled(upgradeCard, item.getInstalledTerminalIds(stack));
+    }
+
+    private static int getMaxInstalled(Item upgradeCard, Set<String> ids) {
+        int max = 0;
+        for (String id : ids) {
             WirelessTerminalDefinition definition = WirelessTerminalRegistry.definitionOfId(id);
             if (definition != null) {
-                perTerminalMax[count++] = Upgrades.getMaxInstallable(upgradeCard, definition.item());
+                max += Upgrades.getMaxInstallable(upgradeCard, definition.item());
             }
         }
-        int max = 0;
-        for (int i = 0; i < count; i++) max += perTerminalMax[i];
         return isUniqueWirelessUpgrade(upgradeCard) ? Math.min(1, max) : max;
     }
 
@@ -132,11 +124,6 @@ final class WirelessUniversalTerminalUpgradeInventory extends AppEngInternalInve
     }
 
     private class UpgradeFilter implements IAEItemFilter {
-        @Override
-        public boolean allowExtract(InternalInventory inv, int slot, int amount) {
-            return IAEItemFilter.super.allowExtract(inv, slot, amount);
-        }
-
         @Override
         public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
             Item cardItem = stack.getItem();

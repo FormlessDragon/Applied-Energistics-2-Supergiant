@@ -298,8 +298,9 @@ public class Grid implements IGrid {
             ITERATION_BUFFER.ensureCapacity(this.machines.size());
             ITERATION_BUFFER.addAll(getNodes());
 
-            for (int i = 0; i < ITERATION_BUFFER.size(); i++) {
-                var node = (GridNode) ITERATION_BUFFER.get(i);
+            Object[] nodes = ITERATION_BUFFER.elements();
+            for (int i = 0, size = ITERATION_BUFFER.size(); i < size; i++) {
+                var node = (GridNode) nodes[i];
                 if (node.isAttachedToGrid(this)) {
                     node.notifyStatusChange(state);
                 }

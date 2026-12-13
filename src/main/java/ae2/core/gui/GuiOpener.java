@@ -40,8 +40,7 @@ public final class GuiOpener {
                                    boolean returnedFromSubScreen) {
         BlockPos pos = part.getHost().getLocation().pos();
         int side = encodePartSide(Objects.requireNonNull(part.getSide(), "Part GUI requires a sided part"));
-        player.openGui(AppEngBase.instance(), GuiIds.getGuiId(key, returnedFromSubScreen), player.world, pos.getX(),
-            (side << 8) | (pos.getY() & 255), pos.getZ());
+        openPositionedGui(player, key, pos, side, returnedFromSubScreen);
     }
 
     public static void openPartGui(EntityPlayer player, GuiIds.GuiKey key, IPartHost host, @Nullable EnumFacing side) {
@@ -51,8 +50,7 @@ public final class GuiOpener {
     public static void openPartGui(EntityPlayer player, GuiIds.GuiKey key, IPartHost host, @Nullable EnumFacing side,
                                    boolean returnedFromSubScreen) {
         BlockPos pos = host.getLocation().pos();
-        player.openGui(AppEngBase.instance(), GuiIds.getGuiId(key, returnedFromSubScreen), player.world, pos.getX(),
-            (encodePartSide(side) << 8) | (pos.getY() & 255), pos.getZ());
+        openPositionedGui(player, key, pos, encodePartSide(side), returnedFromSubScreen);
     }
 
     public static boolean openItemGui(EntityPlayer player, GuiIds.GuiKey key, ItemGuiHostLocator locator) {
@@ -83,8 +81,7 @@ public final class GuiOpener {
             if (hitResult != null && hitResult.getBlockPos() != null) {
                 BlockPos pos = hitResult.getBlockPos();
                 int packedHit = packHitResult(slot, hitResult);
-                player.openGui(AppEngBase.instance(), GuiIds.getGuiId(key, returnedFromSubScreen), player.world,
-                    pos.getX(), packedHit | (pos.getY() & 255), pos.getZ());
+                openPositionedGui(player, key, pos, packedHit, returnedFromSubScreen);
                 return true;
             }
         }
@@ -129,8 +126,18 @@ public final class GuiOpener {
 
     public static void openItemGui(EntityPlayer player, GuiIds.GuiKey key, int slot, BlockPos pos,
                                    boolean returnedFromSubScreen) {
-        player.openGui(AppEngBase.instance(), GuiIds.getGuiId(key, returnedFromSubScreen), player.world, pos.getX(),
-            (slot << 8) | (pos.getY() & 255), pos.getZ());
+        openPositionedGui(player, key, pos, slot, returnedFromSubScreen);
+    }
+
+    private static void openPositionedGui(EntityPlayer player, GuiIds.GuiKey key, BlockPos pos, int metadata,
+                                           boolean returnedFromSubScreen) {
+        long packed = pos.toLong();
+        player.openGui(AppEngBase.instance(), GuiIds.getPositionedGuiId(key, returnedFromSubScreen), player.world,
+            (int) (packed >>> 32), metadata, (int) packed);
+    }
+
+    static BlockPos unpackPosition(int high, int low) {
+        return BlockPos.fromLong(((long) high << 32) | (low & 0xFFFFFFFFL));
     }
 
     private static int packHitResult(int slot, RayTraceResult hitResult) {
@@ -139,11 +146,11 @@ public final class GuiOpener {
         int hitX = packHitCoordinate(hitResult.hitVec.x - pos.getX());
         int hitY = packHitCoordinate(hitResult.hitVec.y - pos.getY());
         int hitZ = packHitCoordinate(hitResult.hitVec.z - pos.getZ());
-        return ((slot + 1) & 0xFF) << 8
-            | (side & 0x7) << 16
-            | (hitX & 0xF) << 19
-            | (hitY & 0xF) << 23
-            | (hitZ & 0xF) << 27;
+        return ((slot + 1) & 0xFF)
+            | (side & 0x7) << 8
+            | (hitX & 0xF) << 11
+            | (hitY & 0xF) << 15
+            | (hitZ & 0xF) << 19;
     }
 
     private static int packHitCoordinate(double coordinate) {

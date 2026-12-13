@@ -53,6 +53,26 @@ class KeyCounterTraversalTest {
         return counter;
     }
 
+    @Test
+    void primitiveSearchShortCircuitsAndResetKeepsAllKeysAndLiveViews() {
+        var counter = mixedCounter();
+        var view = counter.findFuzzy(AEItemKey.of(Items.STICK), FuzzyMode.IGNORE_ALL);
+        var keys = counter.keySet();
+        int[] visits = {0};
+        assertTrue(counter.anyMatch((key, amount) -> ++visits[0] > 0));
+        assertEquals(1, visits[0]);
+        assertFalse(counter.anyMatch((key, amount) -> amount != counter.get(key)));
+        counter.reset();
+        assertEquals(keys, counter.keySet());
+        assertFalse(counter.anyMatch((key, amount) -> amount != 0));
+        assertEquals(32, view.size());
+        for (var entry : view) assertEquals(0, entry.getLongValue());
+        counter.removeZeros();
+        assertTrue(counter.isEmpty());
+        assertTrue(view.isEmpty());
+        assertFalse(counter.anyMatch((key, amount) -> true));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void singleVariantCopiesOverflowAndLiveViewsSurviveAdditionalVariants(boolean saturating) {

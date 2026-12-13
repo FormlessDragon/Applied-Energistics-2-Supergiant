@@ -64,6 +64,7 @@ import ae2.core.network.serverbound.GuiActionPacket;
 import ae2.helpers.WirelessTerminalGuiHost;
 import ae2.util.CollectionLoops;
 import ae2.util.Platform;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -84,7 +85,6 @@ import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -141,7 +141,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     private final KeyTypeSelection fallbackKeyTypeSelection = new KeyTypeSelection(() -> {
     }, keyType -> true);
     private final TargetUpgradeInventory targetUpgradeInventory = new TargetUpgradeInventory();
-    private final List<AppEngSlot> targetUpgradeSlots = new ArrayList<>(MAX_TARGET_UPGRADE_SLOTS);
+    private final ObjectArrayList<AppEngSlot> targetUpgradeSlots = new ObjectArrayList<>(MAX_TARGET_UPGRADE_SLOTS);
     private final ItemStack[] clientTargetUpgradeMirror = new ItemStack[MAX_TARGET_UPGRADE_SLOTS];
     @GuiSync(150)
     public IKeyTypeSelectionContainer.SyncedKeyTypes visibleKeyTypes = new IKeyTypeSelectionContainer.SyncedKeyTypes();
@@ -390,10 +390,8 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     }
 
     private static List<ItemStack> copyUpgradeList(List<ItemStack> upgrades) {
-        List<ItemStack> result = new ArrayList<>(upgrades.size());
-        for (ItemStack stack : upgrades) {
-            result.add(stack.isEmpty() ? ItemStack.EMPTY : stack.copy());
-        }
+        List<ItemStack> result = new ObjectArrayList<>(upgrades.size());
+        CollectionLoops.forEach(upgrades, stack -> result.add(stack.isEmpty() ? ItemStack.EMPTY : stack.copy()));
         return result;
     }
 
@@ -407,10 +405,11 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     }
 
     private static boolean sameUpgradeList(List<ItemStack> left, List<ItemStack> right) {
-        if (left.size() != right.size()) {
+        int size = left.size();
+        if (size != right.size()) {
             return false;
         }
-        for (int slot = 0; slot < left.size(); slot++) {
+        for (int slot = 0; slot < size; slot++) {
             if (!sameItemStack(left.get(slot), right.get(slot))) {
                 return false;
             }
@@ -437,13 +436,13 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         }
     }
 
-    private static List<@Nullable GenericStack> resolvePartitionAction(PartitionWriteMode mode,
-                                                                       List<@Nullable GenericStack> baseline,
-                                                                       int capacity,
-                                                                       @Nullable GenericStack key,
-                                                                       int partitionSlotIndex,
-                                                                       CellTerminalContentSnapshot content,
-                                                                       boolean preserveContentAmounts) {
+    static List<@Nullable GenericStack> resolvePartitionAction(PartitionWriteMode mode,
+                                                               List<@Nullable GenericStack> baseline,
+                                                               int capacity,
+                                                               @Nullable GenericStack key,
+                                                               int partitionSlotIndex,
+                                                               CellTerminalContentSnapshot content,
+                                                               boolean preserveContentAmounts) {
         Objects.requireNonNull(mode, "mode");
         Objects.requireNonNull(baseline, "baseline");
         Objects.requireNonNull(content, "content");
@@ -452,13 +451,11 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         }
         return switch (mode) {
             case SET -> paddedPartition(baseline, capacity);
-            case ADD -> addPartitionKey(baseline, capacity, requirePartitionKey(key, mode));
+            case ADD, REMOVE, TOGGLE -> editPartitionKey(baseline, capacity, requirePartitionKey(key, mode), mode);
             case ADD_AT -> setPartitionSlot(baseline, capacity, partitionSlotIndex,
                 requirePartitionKey(key, mode));
-            case REMOVE -> removePartitionKey(baseline, capacity, requirePartitionKey(key, mode));
             case REMOVE_AT -> setPartitionSlot(baseline, capacity, partitionSlotIndex, null);
-            case TOGGLE -> togglePartitionKey(baseline, capacity, requirePartitionKey(key, mode));
-            case CLEAR -> emptyPartition(capacity);
+            case CLEAR -> paddedPartition(List.of(), capacity);
             case SET_FROM_CONTENT -> firstContentAsPartition(content, capacity, preserveContentAmounts);
         };
     }
@@ -467,14 +464,15 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
                                                                  int capacity,
                                                                  int partitionSlotIndex,
                                                                  @Nullable GenericStack key) {
-        var result = paddedPartition(baseline, capacity);
-        if (partitionSlotIndex < 0 || partitionSlotIndex >= result.size()) {
+        if (partitionSlotIndex < 0 || partitionSlotIndex >= capacity) {
             throw new IllegalArgumentException("Cell Terminal partition slot index out of range: "
                 + partitionSlotIndex);
         }
-        if (key != null && containsPartitionKey(result, key)) {
-            for (int slot = 0; slot < result.size(); slot++) {
-                GenericStack current = result.get(slot);
+        var result = paddedPartition(baseline, capacity);
+        if (key != null) {
+            Object[] elements = result.elements();
+            for (int slot = 0; slot < capacity; slot++) {
+                var current = (GenericStack) elements[slot];
                 if (slot != partitionSlotIndex && current != null && current.what().equals(key.what())) {
                     result.set(slot, null);
                 }
@@ -488,86 +486,50 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         if (key == null) {
             throw new IllegalArgumentException("Cell Terminal partition " + mode + " action requires a key");
         }
-        return new GenericStack(key.what(), Math.max(0, key.amount()));
+        return key.amount() < 0 ? new GenericStack(key.what(), 0) : key;
     }
 
-    private static List<@Nullable GenericStack> paddedPartition(List<@Nullable GenericStack> source, int capacity) {
-        var result = new ArrayList<@Nullable GenericStack>(capacity);
-        for (int slot = 0; slot < capacity; slot++) {
-            GenericStack stack = slot < source.size() ? source.get(slot) : null;
-            result.add(stack == null ? null : new GenericStack(stack.what(), stack.amount()));
-        }
+    private static ObjectArrayList<@Nullable GenericStack> paddedPartition(List<@Nullable GenericStack> source,
+                                                                            int capacity) {
+        // GenericStack is immutable. Only the editable slot array needs a copy.
+        var result = new ObjectArrayList<@Nullable GenericStack>(capacity);
+        result.addAll(source.size() <= capacity ? source : source.subList(0, capacity));
+        result.size(capacity);
         return result;
     }
 
-    private static List<@Nullable GenericStack> addPartitionKey(List<@Nullable GenericStack> baseline,
-                                                                int capacity,
-                                                                GenericStack key) {
+    private static List<@Nullable GenericStack> editPartitionKey(List<@Nullable GenericStack> baseline,
+                                                                 int capacity, GenericStack key,
+                                                                 PartitionWriteMode mode) {
         var result = paddedPartition(baseline, capacity);
-        if (containsPartitionKey(result, key)) {
-            return result;
-        }
-        for (int slot = 0; slot < result.size(); slot++) {
-            if (result.get(slot) == null) {
-                result.set(slot, key);
-                return result;
-            }
-        }
-        throw new IllegalStateException("Cell Terminal partition has no empty slot for " + key.what());
-    }
-
-    private static List<@Nullable GenericStack> removePartitionKey(List<@Nullable GenericStack> baseline,
-                                                                   int capacity,
-                                                                   GenericStack key) {
-        var result = paddedPartition(baseline, capacity);
-        for (int slot = 0; slot < result.size(); slot++) {
-            GenericStack current = result.get(slot);
-            if (current != null && current.what().equals(key.what())) {
-                result.set(slot, null);
-            }
-        }
-        return result;
-    }
-
-    private static List<@Nullable GenericStack> togglePartitionKey(List<@Nullable GenericStack> baseline,
-                                                                   int capacity,
-                                                                   GenericStack key) {
-        var result = paddedPartition(baseline, capacity);
-        if (containsPartitionKey(result, key)) {
-            return removePartitionKey(result, capacity, key);
-        }
-        return addPartitionKey(result, capacity, key);
-    }
-
-    private static boolean containsPartitionKey(List<@Nullable GenericStack> partition, GenericStack key) {
-        for (var current : partition) {
-            if (current != null && current.what().equals(key.what())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static List<@Nullable GenericStack> emptyPartition(int capacity) {
-        var result = new ArrayList<@Nullable GenericStack>(capacity);
+        Object[] elements = result.elements();
+        int emptySlot = -1;
+        boolean removed = false;
         for (int slot = 0; slot < capacity; slot++) {
-            result.add(null);
+            var current = (GenericStack) elements[slot];
+            if (current == null) {
+                if (emptySlot < 0) emptySlot = slot;
+            } else if (current.what().equals(key.what())) {
+                if (mode == PartitionWriteMode.ADD) return result;
+                elements[slot] = null;
+                removed = true;
+            }
         }
+        if (removed || mode == PartitionWriteMode.REMOVE) return result;
+        if (emptySlot < 0) throw new IllegalStateException("Cell Terminal partition has no empty slot for " + key.what());
+        elements[emptySlot] = key;
         return result;
     }
 
     private static List<@Nullable GenericStack> firstContentAsPartition(CellTerminalContentSnapshot content,
-                                                                        int capacity,
-                                                                        boolean preserveAmounts) {
-        var result = new ArrayList<@Nullable GenericStack>(capacity);
-        var stacks = content.firstUniqueStacks(capacity, preserveAmounts);
-        for (int slot = 0; slot < capacity; slot++) {
-            result.add(slot < stacks.size() ? stacks.get(slot) : null);
-        }
-        if (content.uniqueKeyCount() > capacity) {
+                                                                        int capacity, boolean preserveAmounts) {
+        // One extra distinct key is enough to reject overflow, even for a very large network.
+        int limit = (int) Math.min(capacity + 1L, content.entries().size());
+        var stacks = content.firstUniqueStacks(limit, preserveAmounts);
+        if (stacks.size() > capacity) {
             throw new IllegalStateException("Cell Terminal partition content exceeds writable slot capacity");
         }
-        return result;
+        return paddedPartition(stacks, capacity);
     }
 
     private static void requireCapability(CellTerminalTarget target, CellTerminalCapability capability, Object actionTarget) {
@@ -629,7 +591,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
 
     private void addTempCellSlots(InternalInventory tempCells) {
         int columns = 8;
-        for (int slotIndex = 0; slotIndex < tempCells.size(); slotIndex++) {
+        for (int slotIndex = 0, size = tempCells.size(); slotIndex < size; slotIndex++) {
             int x = 24 + (slotIndex % columns) * 18;
             int y = 242 + (slotIndex / columns) * 18;
             addSlot(new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.STORAGE_CELLS,
@@ -1055,8 +1017,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     }
 
     private void updateVisibleKeyTypes() {
-        this.visibleKeyTypes = new IKeyTypeSelectionContainer.SyncedKeyTypes(
-            getServerKeyTypeSelection().enabled());
+        this.visibleKeyTypes = this.visibleKeyTypes.updated(getServerKeyTypeSelection());
     }
 
     public boolean canConfigureTypeFilter() {
@@ -1401,7 +1362,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     }
 
     private CellTerminalSnapshot withTempCellTarget(CellTerminalSnapshot snapshot) {
-        var storages = new ArrayList<CellTerminalStorageTarget>(snapshot.storageTargets().size() + 1);
+        var storages = new ObjectArrayList<CellTerminalStorageTarget>(snapshot.storageTargets().size() + 1);
         storages.add(createTempCellStorageTarget());
         storages.addAll(snapshot.storageTargets());
         return new CellTerminalSnapshot(
@@ -2151,7 +2112,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
             if (snapshotBus.getPartitionMode() != CellTerminalBusPartitionMode.PRECISE_SLOTS) {
                 throw new IllegalStateException("Storage bus is not precise mode: " + action.target.toTargetHandle());
             }
-            List<@Nullable GenericStack> partition = new ArrayList<>(snapshotBus.getPartitionSnapshot().slots());
+            List<@Nullable GenericStack> partition = new ObjectArrayList<>(snapshotBus.getPartitionSnapshot().slots());
             int slot = action.partitionSlotIndex;
             if (slot < 0 || slot >= partition.size()) {
                 throw new IllegalArgumentException("Precise storage bus partition slot out of range: " + slot);
@@ -2617,14 +2578,10 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     }
 
     private List<ItemStack> readLiveTargetUpgrades(SelectedTargetUpgrade target) {
-        List<ItemStack> upgrades = target.cellSlotHandle != null
-            ? new ArrayList<>(this.targetAccess.resolveCellSlot(target.cellSlotHandle).getUpgradeSnapshot().slots())
-            : new ArrayList<>(this.targetAccess.resolveStorageBus(target.targetHandle).getUpgradeSnapshot().slots());
-        List<ItemStack> result = new ArrayList<>(upgrades.size());
-        for (ItemStack stack : upgrades) {
-            result.add(stack.isEmpty() ? ItemStack.EMPTY : stack.copy());
-        }
-        return result;
+        var upgrades = target.cellSlotHandle != null
+            ? this.targetAccess.resolveCellSlot(target.cellSlotHandle).getUpgradeSnapshot()
+            : this.targetAccess.resolveStorageBus(target.targetHandle).getUpgradeSnapshot();
+        return copyUpgradeList(upgrades.slots());
     }
 
     private void setLiveTargetUpgrades(SelectedTargetUpgrade target, List<ItemStack> upgrades) {
@@ -2718,7 +2675,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         }
 
         Reference2IntOpenHashMap<Item> installed = new Reference2IntOpenHashMap<>();
-        for (int slot = 0; slot < upgrades.size(); slot++) {
+        for (int slot = 0, size = upgrades.size(); slot < size; slot++) {
             ItemStack stack = upgrades.get(slot);
             if (stack == null) {
                 return false;
@@ -2837,8 +2794,9 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         int visibleSlots = SERVER_CONFIG.isWriteOperationEnabled(CellTerminalServerConfig.WriteOperation.TARGET_UPGRADE)
             ? getSelectedTargetUpgradeCount()
             : 0;
-        for (int index = 0; index < this.targetUpgradeSlots.size(); index++) {
-            this.targetUpgradeSlots.get(index).setSlotEnabled(index < visibleSlots);
+        Object[] elements = this.targetUpgradeSlots.elements();
+        for (int index = 0, size = this.targetUpgradeSlots.size(); index < size; index++) {
+            ((AppEngSlot) elements[index]).setSlotEnabled(index < visibleSlots);
         }
     }
 
@@ -3054,7 +3012,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
                 }
             }
         }
-        for (int slot = 0; slot < getPlayerInventory().mainInventory.size(); slot++) {
+        for (int slot = 0, size = getPlayerInventory().mainInventory.size(); slot < size; slot++) {
             if (remaining.isEmpty()) {
                 getPlayerInventory().markDirty();
                 return true;
@@ -3074,7 +3032,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         }
     }
 
-    private enum PartitionWriteMode {
+    enum PartitionWriteMode {
         SET,
         ADD,
         ADD_AT,
@@ -3326,7 +3284,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         private static ToolAction fromSelection(CellTerminalNetworkToolOperation operation,
                                                 List<ToolCellSlotSelection> cellSlotSelections,
                                                 List<CellTerminalClientState.BusEntry> buses) {
-            var slots = new ArrayList<SlotAction>(cellSlotSelections.size());
+            var slots = new ObjectArrayList<SlotAction>(cellSlotSelections.size());
             for (var selection : cellSlotSelections) {
                 slots.add(SlotAction.fromStorageSlot(selection.storage(), selection.slot()));
             }
@@ -3337,13 +3295,15 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         private static ToolAction fromPayload(String payload) {
             NBTTagCompound tag = readPayload(payload);
             var slotsTag = tag.getTagList(TAG_CELL_SLOTS, Constants.NBT.TAG_COMPOUND);
-            var slots = new ArrayList<SlotAction>(slotsTag.tagCount());
-            for (int index = 0; index < slotsTag.tagCount(); index++) {
+            int slotsCount = slotsTag.tagCount();
+            var slots = new ObjectArrayList<SlotAction>(slotsCount);
+            for (int index = 0; index < slotsCount; index++) {
                 slots.add(SlotAction.fromTag(slotsTag.getCompoundTagAt(index)));
             }
             var targetsTag = tag.getTagList(TAG_TARGETS, Constants.NBT.TAG_COMPOUND);
-            var targets = new ArrayList<TargetAction>(targetsTag.tagCount());
-            for (int index = 0; index < targetsTag.tagCount(); index++) {
+            int targetsCount = targetsTag.tagCount();
+            var targets = new ObjectArrayList<TargetAction>(targetsCount);
+            for (int index = 0; index < targetsCount; index++) {
                 targets.add(TargetAction.fromTag(targetsTag.getCompoundTagAt(index)));
             }
             return new ToolAction(tag.getString(TAG_OPERATION), slots, targets);
@@ -3651,7 +3611,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         }
 
         private List<@Nullable GenericStack> toPartition() {
-            return new ArrayList<>(this.partition);
+            return new ObjectArrayList<>(this.partition);
         }
 
         private List<@Nullable GenericStack> resolveCellSlotPartition(CellTerminalCellSlotTarget slot) {

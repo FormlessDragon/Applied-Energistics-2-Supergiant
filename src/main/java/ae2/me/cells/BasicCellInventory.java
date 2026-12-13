@@ -37,7 +37,7 @@ import ae2.core.definitions.AEItems;
 import ae2.text.TextComponentItemStack;
 import ae2.util.CellWorkbenchFilter;
 import ae2.util.prioritylist.IPartitionList;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.item.ItemStack;
@@ -62,7 +62,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
     private final ItemStack itemStack;
     private final IBasicCellItem cellType;
     private final ISaveProvider saveProvider;
-    private final AEKey2LongMap cellItems = new AEKey2LongMap.OpenHashMap();
+    private final AEKey2LongMap cellItems = new AEKey2LongMap.SaturatingOpenHashMap();
     private final long totalBytes;
     private final int bytesPerType;
     private final long totalItemTypes;
@@ -152,6 +152,9 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
             return Long.MAX_VALUE;
         }
 
+        if (value <= Long.MAX_VALUE / multiplier) {
+            return divideRoundingUp(value * multiplier, divisor);
+        }
         BigInteger result = BigInteger.valueOf(value)
                                       .multiply(BigInteger.valueOf(multiplier))
                                       .add(BigInteger.valueOf(divisor - 1))
@@ -174,7 +177,8 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         tag.setLong(ITEM_COUNT_TAG, storedItemCount);
         NBTTagList legacyList = new NBTTagList();
         ObjectList<GenericStack> stacks = new ObjectArrayList<>(cellItems.size());
-        for (Object2LongMap.Entry<AEKey> entry : cellItems.object2LongEntrySet()) {
+        for (var it = Object2LongMaps.fastIterator(cellItems); it.hasNext(); ) {
+            var entry = it.next();
             if (entry.getLongValue() <= 0) {
                 continue;
             }
@@ -240,10 +244,9 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
-        for (Object2LongMap.Entry<AEKey> entry : cellItems.object2LongEntrySet()) {
-            if (entry.getKey() != null && entry.getLongValue() > 0) {
-                out.add(entry.getKey(), entry.getLongValue());
-            }
+        for (var it = Object2LongMaps.fastIterator(cellItems); it.hasNext(); ) {
+            var entry = it.next();
+            out.add(entry.getKey(), entry.getLongValue());
         }
     }
 
@@ -263,13 +266,8 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         if (storedItems == 0) {
             return CellState.EMPTY;
         }
-        if (canHoldNewItem()) {
-            return CellState.NOT_EMPTY;
-        }
-        if (getRemainingItemCount() > 0) {
-            return CellState.TYPES_FULL;
-        }
-        return CellState.FULL;
+        if (getRemainingItemCount() == 0) return CellState.FULL;
+        return getStoredItemTypes() < getTotalItemTypes() ? CellState.NOT_EMPTY : CellState.TYPES_FULL;
     }
 
     @Override
@@ -328,7 +326,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         }
         if (tag.hasKey(STORAGE_CELL_INV_TAG, 9)) {
             for (GenericStack stack : GenericStack.readList(tag.getTagList(STORAGE_CELL_INV_TAG, 10))) {
-                if (stack != null && stack.amount() > 0) {
+                if (stack != null) {
                     addLoadedCellItem(stack.what(), stack.amount());
                 }
             }
@@ -341,7 +339,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         }
 
         NBTTagList list = tag.getTagList(ITEM_SLOT_TAG, 10);
-        for (int i = 0; i < list.tagCount(); i++) {
+        for (int i = 0, size = list.tagCount(); i < size; i++) {
             NBTTagCompound entry = list.getCompoundTagAt(i);
             readLegacyCellItem(entry);
         }
@@ -356,9 +354,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
             var keyType = AEKeyTypes.get(new ResourceLocation(entry.getString(ITEM_SLOT_TYPE_TAG)));
             AEKey key = keyType.loadKeyFromTag(entry.getCompoundTag(ITEM_SLOT_KEY_TAG));
             long amount = entry.getLong(ITEM_SLOT_AMOUNT_TAG);
-            if (key != null && amount > 0) {
-                addLoadedCellItem(key, amount);
-            }
+            addLoadedCellItem(key, amount);
         } catch (RuntimeException ignored) {
             // Skip malformed legacy entries instead of making the whole cell unreadable.
         }
@@ -368,9 +364,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         if (key == null || amount <= 0 || !cellType.getKeyType().contains(key)) {
             return;
         }
-        long currentAmount = cellItems.getLong(key);
-        long newAmount = saturatedAdd(currentAmount, amount);
-        cellItems.put(key, newAmount);
+        cellItems.addTo(key, amount);
     }
 
     @Override
@@ -385,7 +379,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         long currentAmount = cellItems.getLong(what);
         long remainingItemCount = getRemainingItemCountByBytes();
         if (currentAmount <= 0) {
-            if (!canHoldNewItem()) {
+            if (getStoredItemTypes() >= getTotalItemTypes()) {
                 return 0;
             }
             remainingItemCount -= saturatedMultiply(getBytesPerType(), this.amountPerByte);
@@ -528,32 +522,18 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
 
     private void recalculateStoredAmounts() {
         this.storedItemCount = 0;
-        this.storedItems = 0;
         this.storedItemCountSaturated = false;
-        ObjectList<AEKey> emptyKeys = new ObjectArrayList<>();
-        for (Object2LongMap.Entry<AEKey> entry : cellItems.object2LongEntrySet()) {
-            if (entry.getKey() == null) {
-                emptyKeys.add(entry.getKey());
-                continue;
+        // Loading and insertion only accept positive amounts, and extraction removes exhausted keys.
+        this.storedItems = cellItems.size();
+        for (var it = Object2LongMaps.fastIterator(cellItems); it.hasNext(); ) {
+            long amount = it.next().getLongValue();
+            if (this.storedItemCount > Long.MAX_VALUE - amount) {
+                this.storedItemCountSaturated = true;
+                this.storedItemCount = Long.MAX_VALUE;
+                return;
             }
-            long amount = entry.getLongValue();
-            if (amount > 0) {
-                if (this.storedItemCount > Long.MAX_VALUE - amount) {
-                    this.storedItemCountSaturated = true;
-                }
-                this.storedItemCount = saturatedAdd(this.storedItemCount, amount);
-                this.storedItems++;
-            } else {
-                emptyKeys.add(entry.getKey());
-            }
+            this.storedItemCount += amount;
         }
-        for (int i = 0; i < emptyKeys.size(); i++) {
-            cellItems.removeLong(emptyKeys.get(i));
-        }
-    }
-
-    private boolean canHoldNewItem() {
-        return getStoredItemTypes() < getTotalItemTypes() && getRemainingItemCount() > 0;
     }
 
     private long calculateMaxItemsPerType() {

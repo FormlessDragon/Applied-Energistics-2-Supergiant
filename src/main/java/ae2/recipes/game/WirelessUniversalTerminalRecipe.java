@@ -12,6 +12,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.registries.IForgeRegistryEntry;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 
 public final class WirelessUniversalTerminalRecipe extends IForgeRegistryEntry.Impl<IRecipe> implements IRecipe {
@@ -24,15 +25,15 @@ public final class WirelessUniversalTerminalRecipe extends IForgeRegistryEntry.I
 
     @Override
     public boolean matches(@NotNull InventoryCrafting inv, @NotNull World worldIn) {
-        return !getCraftingResult(inv).isEmpty();
+        return findBase(inv) != null;
     }
 
-    @Override
-    public @NotNull ItemStack getCraftingResult(InventoryCrafting inv) {
+    // null means invalid. EMPTY means a new universal terminal, otherwise the stack is borrowed.
+    @Nullable
+    private ItemStack findBase(InventoryCrafting inv) {
         ItemStack universal = ItemStack.EMPTY;
-        boolean hasTerminal = false;
-        var terminals = new ObjectOpenHashSet<WirelessTerminalItem>();
-        for (int i = 0; i < inv.getSizeInventory(); i++) {
+        ObjectOpenHashSet<String> terminals = null;
+        for (int i = 0, size = inv.getSizeInventory(); i < size; i++) {
             ItemStack stack = inv.getStackInSlot(i);
             if (stack.isEmpty()) {
                 continue;
@@ -40,37 +41,40 @@ public final class WirelessUniversalTerminalRecipe extends IForgeRegistryEntry.I
 
             if (stack.getItem() == this.universalTerminal) {
                 if (!universal.isEmpty()) {
-                    return ItemStack.EMPTY;
+                    return null;
                 }
-                universal = stack.copy();
-                universal.setCount(1);
+                universal = stack;
                 continue;
             }
 
             if (!(stack.getItem() instanceof WirelessTerminalItem terminal)
-                || stack.getItem() instanceof WirelessUniversalTerminalItem
-                || WirelessTerminalRegistry.ofItem(terminal) == null
-                || this.universalTerminal.hasTerminal(universal, terminal)) {
-                return ItemStack.EMPTY;
+                || terminal instanceof WirelessUniversalTerminalItem) {
+                return null;
             }
-            hasTerminal = true;
-            if (!terminals.add(terminal)) {
-                return ItemStack.EMPTY;
+            var definition = WirelessTerminalRegistry.ofItem(terminal);
+            if (definition == null) return null;
+            if (terminals == null) terminals = new ObjectOpenHashSet<>(size);
+            if (!terminals.add(definition.id())) return null;
+        }
+        if (terminals == null) return null;
+        if (!universal.isEmpty()) {
+            for (String id : this.universalTerminal.getInstalledTerminalIds(universal)) {
+                if (terminals.contains(id)) return null;
             }
         }
+        return universal;
+    }
 
-        if (!hasTerminal) {
-            return ItemStack.EMPTY;
-        }
+    @Override
+    public @NotNull ItemStack getCraftingResult(InventoryCrafting inv) {
+        var base = findBase(inv);
+        if (base == null) return ItemStack.EMPTY;
+        var universal = base.isEmpty() ? new ItemStack(this.universalTerminal) : base.copy();
+        universal.setCount(1);
 
-        if (universal.isEmpty()) {
-            universal = new ItemStack(this.universalTerminal);
-        }
-
-        for (int i = 0; i < inv.getSizeInventory(); i++) {
+        for (int i = 0, size = inv.getSizeInventory(); i < size; i++) {
             ItemStack stack = inv.getStackInSlot(i);
-            if (!stack.isEmpty() && stack.getItem() instanceof WirelessTerminalItem terminal
-                && WirelessTerminalRegistry.ofItem(terminal) != null) {
+            if (stack.getItem() instanceof WirelessTerminalItem terminal && terminal != this.universalTerminal) {
                 this.universalTerminal.addTerminal(universal, stack, terminal);
             }
         }

@@ -232,7 +232,8 @@ public final class StarmapTerminalPanel implements ISortSource {
     public Rectangle bounds() {
         if (!visible) return new Rectangle();
         Rectangle rect = body().union(toolbar.bounds());
-        if (!search.getSearchHistoryBounds().isEmpty()) rect.add(search.getSearchHistoryBounds());
+        var history = search.getSearchHistoryBounds();
+        if (!history.isEmpty()) rect.add(history);
         return StarmapViewport.panelBounds(x, y, rect);
     }
 
@@ -252,19 +253,26 @@ public final class StarmapTerminalPanel implements ISortSource {
             var point = title.getPosition().resolve(body());
             mc.fontRenderer.drawString(title.getText().getFormattedText(), point.x(), point.y(), style.getColor(title.getColor()).toARGB());
         }
-        if (container.getLinkStatus().connected()) {
-            for (int i = 0; i < slots.size(); i++) {
-                if (slots.get(i).getEntry() == null) continue;
+        var status = container.getLinkStatus();
+        if (status.connected()) {
+            Object[] entries = slots.elements();
+            boolean craftable = getSortDisplay() == ViewItems.CRAFTABLE;
+            for (int i = 0, size = slots.size(); i < size; i++) {
+                var slot = (RepoSlot) entries[i];
+                if (slot.getEntry() == null) continue;
                 RenderHelper.enableGUIStandardItemLighting();
                 GlStateManager.enableDepth();
-                TerminalGridRenderer.drawSlot(mc, slots.get(i), getSortDisplay() == ViewItems.CRAFTABLE);
+                TerminalGridRenderer.drawSlot(mc, slot, craftable);
             }
             if (repo.hasPinnedRow())
                 TerminalGridRenderer.drawPinDecorations(repo, slots, TerminalGridRenderer::renderRainbowBorder);
-        } else if (container.getLinkStatus().statusDescription() != null) {
-            var reason = Objects.requireNonNull(container.getLinkStatus().statusDescription()).getFormattedText();
-            mc.fontRenderer.drawStringWithShadow(reason, (bodyWidth - mc.fontRenderer.getStringWidth(reason)) / 2f,
-                body().height / 2f, 0xffffff);
+        } else {
+            var description = status.statusDescription();
+            if (description != null) {
+                var reason = description.getFormattedText();
+                mc.fontRenderer.drawStringWithShadow(reason, (bodyWidth - mc.fontRenderer.getStringWidth(reason)) / 2f,
+                    body().height / 2f, 0xffffff);
+            }
         }
         RenderHelper.disableStandardItemLighting();
         GlStateManager.disableDepth();
@@ -371,10 +379,13 @@ public final class StarmapTerminalPanel implements ISortSource {
     public List<Rectangle> pinAreas() {
         var result = new ObjectArrayList<Rectangle>();
         if (!visible || hasSettingPopup() || toolbar.draggingPopup()) return result;
-        for (var slot : slots)
+        Object[] entries = slots.elements();
+        for (int i = 0, size = slots.size(); i < size; i++) {
+            var slot = (RepoSlot) entries[i];
             if (slot.isEmptyUserPinSlot()) {
                 result.add(StarmapViewport.panelBounds(x, y, new Rectangle(slot.xPos, slot.yPos, 16, 16)));
             }
+        }
         return result;
     }
 

@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -119,6 +120,31 @@ class SynchronizedFieldTest {
         } finally {
             data.release();
         }
+    }
+
+    @Test
+    void incrementalPayloadIsReusableAcrossListenersAndAbsentWhenIdle() {
+        var server = new NumericHost();
+        var sync = new DataSynchronization(server);
+        sync.createUpdate();
+        assertNull(sync.createUpdate());
+        server.largeNumber = Long.MAX_VALUE;
+        server.enabled = true;
+        byte[] payload = sync.createUpdate();
+        for (int i = 0; i < 2; i++) {
+            var client = new NumericHost();
+            var buffer = Unpooled.wrappedBuffer(payload);
+            try {
+                var changed = new DataSynchronization(client).readUpdate(buffer);
+                assertEquals(2, changed.size());
+                assertEquals(Long.MAX_VALUE, client.largeNumber);
+                assertTrue(client.enabled);
+                assertFalse(buffer.isReadable());
+            } finally {
+                buffer.release();
+            }
+        }
+        assertNull(sync.createUpdate());
     }
 
     @Test

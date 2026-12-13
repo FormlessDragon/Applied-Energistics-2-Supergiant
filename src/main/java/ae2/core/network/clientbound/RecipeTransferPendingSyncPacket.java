@@ -9,11 +9,11 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.client.gui.RecipeTransferPendingClientState;
 import ae2.core.network.ClientboundPacket;
+import ae2.util.CollectionLoops;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.Minecraft;
-import net.minecraft.item.ItemStack;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -61,9 +61,6 @@ public final class RecipeTransferPendingSyncPacket extends ClientboundPacket {
             int slotNumber = data.readVarInt();
             int remaining = data.readVarInt();
             AEKey key = AEKey.readKey(data);
-            if (slotNumber < 0 || remaining <= 0 || !(key instanceof AEItemKey)) {
-                throw new IllegalArgumentException("Invalid pending transfer entry");
-            }
             decoded.add(new Entry(slotNumber, key, remaining));
         }
         this.entries = decoded;
@@ -76,12 +73,11 @@ public final class RecipeTransferPendingSyncPacket extends ClientboundPacket {
         data.writeUniqueId(this.requestId);
         data.writeLong(this.version);
         data.writeVarInt(this.entries.size());
-        for (int i = 0; i < this.entries.size(); i++) {
-            Entry entry = this.entries.get(i);
+        CollectionLoops.forEach(this.entries, entry -> {
             data.writeVarInt(entry.slotNumber());
             data.writeVarInt(entry.remaining());
             AEKey.writeKey(data, entry.key());
-        }
+        });
     }
 
     @Override
@@ -92,13 +88,12 @@ public final class RecipeTransferPendingSyncPacket extends ClientboundPacket {
             return;
         }
         var result = new ObjectArrayList<RecipeTransferPendingClientState.Entry>(this.entries.size());
-        for (int i = 0; i < this.entries.size(); i++) {
-            Entry entry = this.entries.get(i);
-            int displayAmount = entry.key() instanceof AEItemKey itemKey
-                ? Math.min(entry.remaining(), itemKey.getMaxStackSize()) : 1;
+        CollectionLoops.forEach(this.entries, entry -> {
+            var itemKey = (AEItemKey) entry.key();
+            int displayAmount = Math.min(entry.remaining(), itemKey.getMaxStackSize());
             result.add(new RecipeTransferPendingClientState.Entry(entry.slotNumber(), entry.key(), entry.remaining(),
-                entry.key() instanceof AEItemKey itemKey ? itemKey.toStack(displayAmount) : ItemStack.EMPTY));
-        }
+                itemKey.toStack(displayAmount)));
+        });
         RecipeTransferPendingClientState.update(this.windowId, this.requestId, this.version, result);
     }
 

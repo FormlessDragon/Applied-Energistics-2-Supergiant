@@ -89,8 +89,11 @@ public record CellTerminalContentSnapshot(List<GenericStack> entries, String con
         byte[] tagBytes = serializedTags.buffer();
         sortableEntries.sort((left, right) -> compare(left, right, tagBytes));
 
-        var entries = new ObjectArrayList<GenericStack>(sortableEntries.size());
-        for (var entry : sortableEntries) {
+        int size = sortableEntries.size();
+        var entries = new ObjectArrayList<GenericStack>(size);
+        Object[] elements = sortableEntries.elements();
+        for (int i = 0; i < size; i++) {
+            var entry = (SortableEntry) elements[i];
             entries.add(new GenericStack(entry.key(), entry.amount()));
         }
         return new CellTerminalContentSnapshot(new OwnedEntries(entries), revision(sortableEntries, tagBytes));
@@ -167,12 +170,14 @@ public record CellTerminalContentSnapshot(List<GenericStack> entries, String con
         }
     }
 
-    private static String revision(List<SortableEntry> entries, byte[] tags) {
+    private static String revision(ObjectArrayList<SortableEntry> entries, byte[] tags) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (var output = new DataOutputStream(new DigestOutputStream(
                 OutputStream.nullOutputStream(), digest))) {
-                for (var entry : entries) {
+                Object[] elements = entries.elements();
+                for (int i = 0, size = entries.size(); i < size; i++) {
+                    var entry = (SortableEntry) elements[i];
                     writeResourceLocation(output, entry.typeId());
                     writeOptionalResourceLocation(output, entry.keyId());
                     output.writeInt(entry.tagLength());
@@ -217,11 +222,13 @@ public record CellTerminalContentSnapshot(List<GenericStack> entries, String con
             return List.of();
         }
 
-        var seenKeys = new ObjectLinkedOpenHashSet<AEKey>(Math.min(limit, entries.size()));
-        var uniqueStacks = new ObjectArrayList<GenericStack>(Math.min(limit, entries.size()));
-        for (var entry : entries) {
+        int size = entries.size();
+        var seenKeys = new ObjectLinkedOpenHashSet<AEKey>(Math.min(limit, size));
+        var uniqueStacks = new ObjectArrayList<GenericStack>(Math.min(limit, size));
+        for (int i = 0; i < size; i++) {
+            var entry = entries.get(i);
             if (seenKeys.add(entry.what())) {
-                uniqueStacks.add(new GenericStack(entry.what(), preserveAmounts ? entry.amount() : 0));
+                uniqueStacks.add(preserveAmounts || entry.amount() == 0 ? entry : new GenericStack(entry.what(), 0));
                 if (uniqueStacks.size() >= limit) {
                     break;
                 }
@@ -236,10 +243,9 @@ public record CellTerminalContentSnapshot(List<GenericStack> entries, String con
      * @return Number of unique keys.
      */
     public int uniqueKeyCount() {
-        var uniqueKeys = new ObjectLinkedOpenHashSet<AEKey>(entries.size());
-        for (var entry : entries) {
-            uniqueKeys.add(entry.what());
-        }
+        int size = entries.size();
+        var uniqueKeys = new ObjectLinkedOpenHashSet<AEKey>(size);
+        for (int i = 0; i < size; i++) uniqueKeys.add(entries.get(i).what());
         return uniqueKeys.size();
     }
 

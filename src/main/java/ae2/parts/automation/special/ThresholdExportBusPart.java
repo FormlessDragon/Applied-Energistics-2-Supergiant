@@ -2,7 +2,6 @@ package ae2.parts.automation.special;
 
 import ae2.api.config.Settings;
 import ae2.api.networking.IGrid;
-import ae2.api.networking.storage.IStorageService;
 import ae2.api.parts.IPartItem;
 import ae2.api.parts.IPartModel;
 import ae2.api.stacks.AEKey;
@@ -54,15 +53,23 @@ public class ThresholdExportBusPart extends PreciseExportBusPart implements Thre
         for (x = 0; x < this.availableSlots() && context.hasOperationsLeft(); x++) {
             int slotToExport = this.getStartingSlot(schedulingMode, x);
             GenericStack stack = getConfig().getStack(slotToExport);
-            if (stack == null || stack.amount() <= 0 || !passesThreshold(stack, storageService)) {
+            if (stack == null || stack.amount() <= 0) {
                 continue;
             }
             AEKey what = stack.what();
-            long amount = Math.min((long) context.getOperationsRemaining() * what.getAmountPerOperation(),
-                getMaxOutput(stack, storageService));
+            long stored = storageService.getCachedInventory().get(what);
+            boolean greater = this.mode == ThresholdMode.GREATER;
+            if (greater != (stored > stack.amount())) {
+                continue;
+            }
+            long transferFactor = what.getAmountPerOperation();
+            long amount = context.getOperationsRemaining() * transferFactor;
+            if (greater) {
+                amount = Math.min(amount, stored - stack.amount());
+            }
             amount = getExportStrategy().transfer(context, what, amount);
             if (amount > 0) {
-                context.reduceOperationsRemaining(Math.max(1, amount / what.getAmountPerOperation()));
+                context.reduceOperationsRemaining(Math.max(1, amount / transferFactor));
             }
         }
 
@@ -70,18 +77,6 @@ public class ThresholdExportBusPart extends PreciseExportBusPart implements Thre
             this.updateSchedulingMode(schedulingMode, x);
         }
         return context.hasDoneWork();
-    }
-
-    private boolean passesThreshold(GenericStack stack, IStorageService storageService) {
-        long stored = storageService.getCachedInventory().get(stack.what());
-        return (this.mode == ThresholdMode.GREATER) == (stored > stack.amount());
-    }
-
-    private long getMaxOutput(GenericStack stack, IStorageService storageService) {
-        if (this.mode == ThresholdMode.GREATER) {
-            return storageService.getCachedInventory().get(stack.what()) - stack.amount();
-        }
-        return Long.MAX_VALUE;
     }
 
     @Override

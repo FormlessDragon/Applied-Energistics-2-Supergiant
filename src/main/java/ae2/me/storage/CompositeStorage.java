@@ -400,17 +400,8 @@ public class CompositeStorage implements MEStorageMonitor, ITickingMonitor {
     }
 
     private boolean hasDifference(KeyCounter previous, KeyCounter replacement) {
-        for (var entry : replacement) {
-            if (entry.getLongValue() != previous.get(entry.getKey())) {
-                return true;
-            }
-        }
-        for (var entry : previous) {
-            if (entry.getLongValue() > 0 && replacement.get(entry.getKey()) == 0) {
-                return true;
-            }
-        }
-        return false;
+        return replacement.anyMatch((key, amount) -> amount != previous.get(key))
+            || previous.anyMatch((key, amount) -> amount > 0 && replacement.get(key) == 0);
     }
 
     private boolean publishDifference(KeyCounter previous, KeyCounter replacement) {

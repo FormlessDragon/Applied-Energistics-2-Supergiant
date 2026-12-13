@@ -19,6 +19,7 @@
 package ae2.worldgen.meteorite;
 
 import ae2.core.AEConfig;
+import ae2.util.ChunkSections;
 import ae2.worldgen.meteorite.fallout.FalloutMode;
 import com.google.common.math.StatsAccumulator;
 import net.minecraft.util.math.BlockPos;
@@ -187,8 +188,8 @@ public class MeteoriteStructure {
             centerY -= (int) Math.round((stats.mean() - stats.min()) * 0.75d);
         }
 
-        centerY -= yOffset;
-        return Math.max(yOffset, centerY);
+        int floorY = ChunkSections.minBlockY(world.getChunk(centerX >> 4, centerZ >> 4), centerY);
+        return Math.max(floorY + yOffset, centerY - yOffset);
     }
 
     private static int findWorldSurface(World world, int x, int z) {
@@ -197,13 +198,14 @@ public class MeteoriteStructure {
 
     private static int findOceanFloor(World world, int x, int z) {
         BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos(x, world.getSeaLevel(), z);
-        while (mutablePos.getY() > 1) {
+        int minY = Math.min(world.getSeaLevel(), ChunkSections.minBlockY(world.getChunk(x >> 4, z >> 4), world.getSeaLevel()));
+        while (mutablePos.getY() > minY) {
             if (world.getBlockState(mutablePos).getMaterial().blocksMovement()) {
                 return mutablePos.getY();
             }
             mutablePos.setPos(mutablePos.getX(), mutablePos.getY() - 1, mutablePos.getZ());
         }
-        return 1;
+        return minY;
     }
 
     private static int[] getMeteoriteDimensionWhitelist() {

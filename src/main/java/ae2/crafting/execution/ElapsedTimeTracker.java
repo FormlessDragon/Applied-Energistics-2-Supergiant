@@ -20,6 +20,7 @@ package ae2.crafting.execution;
 
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
+import it.unimi.dsi.fastutil.objects.Reference2LongMaps;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.MathHelper;
@@ -52,7 +53,8 @@ public class ElapsedTimeTracker {
 
     private static NBTTagCompound writeLongByTypeMap(Reference2LongOpenHashMap<AEKeyType> input) {
         NBTTagCompound result = new NBTTagCompound();
-        for (var entry : input.reference2LongEntrySet()) {
+        for (var it = Reference2LongMaps.fastIterator(input); it.hasNext(); ) {
+            var entry = it.next();
             result.setLong(entry.getKey().getId().toString(), entry.getLongValue());
         }
         return result;

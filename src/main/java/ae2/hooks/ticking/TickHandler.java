@@ -36,6 +36,7 @@ import com.google.common.collect.Multimap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.crash.CrashReport;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ReportedException;
@@ -54,8 +55,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.Collection;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -72,7 +71,7 @@ public final class TickHandler {
     private final Reference2IntOpenHashMap<Queue<ILevelRunnable>> queueSizes = new Reference2IntOpenHashMap<>();
     private final CraftingJobRegistry<CraftingCalculation> craftingJobs = new CraftingJobRegistry<>();
     private final Map<World, Queue<ILevelRunnable>> callQueue = new Reference2ObjectOpenHashMap<>();
-    private final Set<World> closedLevels = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<World> closedLevels = new ReferenceOpenHashSet<>();
     private final ServerBlockEntityRepo blockEntities = new ServerBlockEntityRepo();
     private final ServerGridRepo grids = new ServerGridRepo();
     private final Stopwatch stopWatch;
@@ -109,7 +108,7 @@ public final class TickHandler {
     }
 
     public Collection<Grid> getGridList() {
-        return Collections.unmodifiableSet(this.grids.getNetworks());
+        return this.grids.getNetworks();
     }
 
     public void addCallable(World world, Runnable callable) {
@@ -200,7 +199,7 @@ public final class TickHandler {
         var toDestroy = new ObjectArrayList<GridNode>();
 
         this.grids.updateNetworks();
-        for (Grid grid : this.grids.getNetworks()) {
+        for (Grid grid : this.grids.tickOrder()) {
             for (var node : grid.getNodes()) {
                 if (node instanceof GridNode gridNode && gridNode.getLevel() == level) {
                     toDestroy.add(gridNode);
@@ -208,8 +207,9 @@ public final class TickHandler {
             }
         }
 
-        for (var node : toDestroy) {
-            node.destroy();
+        Object[] nodes = toDestroy.elements();
+        for (int i = 0, size = toDestroy.size(); i < size; i++) {
+            ((GridNode) nodes[i]).destroy();
         }
 
         this.blockEntities.removeLevel(level);
@@ -234,7 +234,7 @@ public final class TickHandler {
         this.craftingJobs.openSessionIfClosed();
 
         this.grids.updateNetworks();
-        for (var grid : this.grids.getNetworks()) {
+        for (var grid : this.grids.tickOrder()) {
             try {
                 grid.onServerStartTick();
             } catch (Throwable t) {
@@ -270,7 +270,7 @@ public final class TickHandler {
         }
 
         this.grids.updateNetworks();
-        for (var grid : this.grids.getNetworks()) {
+        for (var grid : this.grids.tickOrder()) {
             try {
                 grid.onWorldStartTick(level);
             } catch (Throwable t) {
@@ -292,7 +292,7 @@ public final class TickHandler {
         this.simulateCraftingJobs(level);
         this.readyBlockEntities(level);
 
-        for (var grid : this.grids.getNetworks()) {
+        for (var grid : this.grids.tickOrder()) {
             try {
                 grid.onWorldEndTick(level);
             } catch (Throwable t) {
@@ -310,7 +310,7 @@ public final class TickHandler {
             return;
         }
 
-        for (var grid : this.grids.getNetworks()) {
+        for (var grid : this.grids.tickOrder()) {
             try {
                 grid.onServerEndTick();
             } catch (Throwable t) {
@@ -462,17 +462,15 @@ public final class TickHandler {
     }
 
     private void simulateCraftingJobs(World world) {
-        final Collection<CraftingCalculation> jobSet = this.craftingJobs.snapshot(world);
-
-        if (!jobSet.isEmpty()) {
-            final int jobSize = jobSet.size();
-            final int microSecondsPerTick = AEConfig.instance().getCraftingCalculationTimePerTick() * 1000;
-            final int simTime = Math.max(1, microSecondsPerTick / jobSize);
-
-            for (var job : jobSet) {
-                if (!job.simulateFor(simTime)) {
-                    this.craftingJobs.unregister(world, job);
-                }
+        var jobs = this.craftingJobs.snapshot(world);
+        int count = jobs.size();
+        if (count == 0) return;
+        int microSecondsPerTick = AEConfig.instance().getCraftingCalculationTimePerTick() * 1000;
+        int simTime = Math.max(1, microSecondsPerTick / count);
+        for (int i = 0; i < count; i++) {
+            var job = jobs.get(i);
+            if (!job.simulateFor(simTime)) {
+                this.craftingJobs.unregister(world, job);
             }
         }
     }
@@ -508,7 +506,7 @@ public final class TickHandler {
 
     static final class CraftingJobRegistry<T> {
         private final Multimap<World, T> jobs = LinkedListMultimap.create();
-        private final Set<World> closedWorlds = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Set<World> closedWorlds = new ReferenceOpenHashSet<>();
         private boolean accepting = true;
         private long sessionEpoch;
 
@@ -536,8 +534,8 @@ public final class TickHandler {
             this.jobs.remove(world, job);
         }
 
-        synchronized Collection<T> snapshot(World world) {
-            return List.copyOf(this.jobs.get(world));
+        synchronized List<T> snapshot(World world) {
+            return this.jobs.containsKey(world) ? List.copyOf(this.jobs.get(world)) : List.of();
         }
 
         synchronized Collection<T> closeWorld(World world) {

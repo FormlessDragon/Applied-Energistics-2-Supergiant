@@ -5,10 +5,10 @@ import ae2.api.config.PatternProviderInsertionMode;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.util.EnumFacing;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.List;
 import java.util.function.Predicate;
 
 final class PatternProviderMergeHelper {
@@ -16,11 +16,12 @@ final class PatternProviderMergeHelper {
     }
 
     @Nullable
-    static TargetMatch findSinglePushTarget(List<ExternalTarget> targets, KeyCounter[] inputHolder,
+    static TargetMatch findSinglePushTarget(ObjectArrayList<ExternalTarget> targets, KeyCounter[] inputHolder,
                                             PatternProviderInsertionMode insertionMode,
                                             Predicate<ExternalTarget> isUnavailable) {
-        for (int i = 0; i < targets.size(); i++) {
-            ExternalTarget target = targets.get(i);
+        Object[] elements = targets.elements();
+        for (int i = 0, size = targets.size(); i < size; i++) {
+            var target = (ExternalTarget) elements[i];
             if (!isUnavailable.test(target) && acceptsAnyForEveryInput(target.target(), inputHolder, insertionMode)) {
                 return new TargetMatch(target, i, 1);
             }
@@ -29,12 +30,13 @@ final class PatternProviderMergeHelper {
     }
 
     @Nullable
-    static TargetMatch findMergedSinglePushTarget(List<ExternalTarget> targets, KeyCounter[] inputHolder,
+    static TargetMatch findMergedSinglePushTarget(ObjectArrayList<ExternalTarget> targets, KeyCounter[] inputHolder,
                                                   int maxMultiplier,
                                                   PatternProviderInsertionMode insertionMode,
                                                   Predicate<ExternalTarget> isUnavailable) {
-        for (int i = 0; i < targets.size(); i++) {
-            ExternalTarget target = targets.get(i);
+        Object[] elements = targets.elements();
+        for (int i = 0, size = targets.size(); i < size; i++) {
+            var target = (ExternalTarget) elements[i];
             if (isUnavailable.test(target)) {
                 continue;
             }
@@ -87,10 +89,11 @@ final class PatternProviderMergeHelper {
         if (multiplier <= 0) {
             return false;
         }
+        long maxInputAmount = Long.MAX_VALUE / multiplier;
         for (KeyCounter inputList : inputHolder) {
             for (Object2LongMap.Entry<AEKey> input : inputList) {
                 long inputAmount = input.getLongValue();
-                if (inputAmount < 0 || inputAmount > Long.MAX_VALUE / multiplier) {
+                if (inputAmount < 0 || inputAmount > maxInputAmount) {
                     return false;
                 }
                 if (inputAmount == 0) {

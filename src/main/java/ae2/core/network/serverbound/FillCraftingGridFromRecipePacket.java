@@ -9,6 +9,7 @@ import ae2.api.networking.energy.IEnergySource;
 import ae2.api.networking.storage.IStorageService;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.api.storage.MEStorage;
@@ -30,13 +31,13 @@ import com.google.common.primitives.Ints;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
-import it.unimi.dsi.fastutil.objects.AbstractObject2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.CraftingManager;
@@ -55,15 +56,13 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
     private static final int CRAFTING_GRID_SIZE = 9;
     private static final int MAX_PACKET_BYTES = 1024 * 1024;
     private static final int MAX_INGREDIENT_ALTERNATIVES = 256;
-    private static final int MAX_TOTAL_INGREDIENT_ALTERNATIVES = CRAFTING_GRID_SIZE * MAX_INGREDIENT_ALTERNATIVES;
 
     private int windowId;
     private ResourceLocation recipeId;
-    private List<List<ItemStack>> ingredientTemplates = createEmptyIngredientTemplates();
+    private List<List<ItemStack>> ingredientTemplates = List.of();
     private boolean craftMissing;
     private List<GenericStack> temporaryPseudoInputs = List.of();
     private List<GenericStack> temporaryPseudoOutputs = List.of();
-    private boolean invalidRequest;
 
     public FillCraftingGridFromRecipePacket() {
     }
@@ -87,31 +86,23 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         return ingredientTemplates;
     }
 
-    private static List<List<ItemStack>> convertSingleTemplates(NonNullList<ItemStack> ingredientTemplates) {
-        Preconditions.checkArgument(ingredientTemplates.size() == CRAFTING_GRID_SIZE,
-            "Got %s ingredient templates from client, expected %s",
-            ingredientTemplates.size(), CRAFTING_GRID_SIZE);
-        List<List<ItemStack>> result = createEmptyIngredientTemplates();
-        for (int i = 0; i < ingredientTemplates.size(); i++) {
-            ItemStack stack = ingredientTemplates.get(i);
-            if (!stack.isEmpty()) {
-                result.get(i).add(stack.copy());
-            }
-        }
-        return result;
-    }
-
     private static List<List<ItemStack>> copyIngredientTemplates(List<List<ItemStack>> ingredientTemplates) {
-        Preconditions.checkArgument(ingredientTemplates.size() == CRAFTING_GRID_SIZE,
+        int size = ingredientTemplates.size();
+        Preconditions.checkArgument(size == CRAFTING_GRID_SIZE,
             "Got %s ingredient template slots from client, expected %s",
-            ingredientTemplates.size(), CRAFTING_GRID_SIZE);
+            size, CRAFTING_GRID_SIZE);
         List<List<ItemStack>> result = createEmptyIngredientTemplates();
-        for (int i = 0; i < ingredientTemplates.size(); i++) {
+        for (int i = 0; i < size; i++) {
             List<ItemStack> slotTemplates = ingredientTemplates.get(i);
-            if (slotTemplates == null) {
+            if (slotTemplates == null || slotTemplates.isEmpty()) {
                 continue;
             }
             List<ItemStack> copiedSlotTemplates = result.get(i);
+            if (slotTemplates.size() == 1) {
+                var stack = slotTemplates.getFirst();
+                if (stack != null && !stack.isEmpty()) copiedSlotTemplates.add(stack.copy());
+                continue;
+            }
             var seenKeys = new ObjectOpenHashSet<AEItemKey>();
             for (ItemStack stack : slotTemplates) {
                 AEItemKey key = stack != null && !stack.isEmpty() ? AEItemKey.of(stack) : null;
@@ -212,16 +203,10 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
                 return;
             }
             this.ingredientTemplates = createEmptyIngredientTemplates();
-            int totalAlternatives = 0;
             for (int i = 0; i < size; i++) {
                 int alternatives = packetBuffer.readInt();
                 if (alternatives < 0 || alternatives > MAX_INGREDIENT_ALTERNATIVES) {
                     invalidateRequest(buf, new IllegalArgumentException("Invalid recipe transfer alternative count"));
-                    return;
-                }
-                totalAlternatives += alternatives;
-                if (totalAlternatives > MAX_TOTAL_INGREDIENT_ALTERNATIVES) {
-                    invalidateRequest(buf, new IllegalArgumentException("Too many recipe transfer alternatives"));
                     return;
                 }
                 List<ItemStack> slotTemplates = this.ingredientTemplates.get(i);
@@ -254,11 +239,10 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
 
     private void invalidateRequest(ByteBuf buf, Exception exception) {
         this.recipeId = null;
-        this.ingredientTemplates = createEmptyIngredientTemplates();
+        this.ingredientTemplates = List.of();
         this.craftMissing = false;
         this.temporaryPseudoInputs = List.of();
         this.temporaryPseudoOutputs = List.of();
-        this.invalidRequest = true;
         invalidateMalformed(buf, exception instanceof RuntimeException runtimeException
             ? runtimeException
             : new IllegalArgumentException("Could not read recipe transfer packet", exception));
@@ -299,10 +283,9 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
             }
 
             int taken = Math.min(missing, cachedStack.getCount());
-            ItemStack takenStack = cachedStack.copy();
-            takenStack.setCount(taken);
             if (result.isEmpty()) {
-                result = takenStack;
+                result = cachedStack.copy();
+                result.setCount(taken);
             } else {
                 result.grow(taken);
             }
@@ -324,10 +307,12 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
             return currentItem;
         }
 
-        ItemStack result = currentItem.copy();
-        for (AEItemKey what : findBestMatchingItemStack(ingredient, filter, networkAvailable)) {
-            ItemStack candidate = what.toStack();
-            if (!canMergeIntoIngredientStack(result, candidate)) {
+        ItemStack result = currentItem;
+        var matches = findBestMatchingItemStack(ingredient, filter, networkAvailable);
+        Object[] keys = matches.elements();
+        for (int i = 0, size = matches.size(); i < size; i++) {
+            var what = (AEItemKey) keys[i];
+            if (!canMergeIntoIngredientStack(result, what.getReadOnlyStack())) {
                 continue;
             }
 
@@ -335,9 +320,8 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
             if (taken <= 0) {
                 continue;
             }
-            ItemStack extractedStack = what.toStack(taken);
             if (result.isEmpty()) {
-                result = extractedStack;
+                result = what.toStack(taken);
             } else {
                 result.grow(taken);
             }
@@ -355,13 +339,13 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
     private ItemStack growIngredientFromPlayerPlan(ICraftingGridContainer container, EntityPlayerMP player,
                                                    int[] reservedPlayerItems, List<PlayerTake> playerTakes,
                                                    Ingredient ingredient, ItemStack currentItem, int targetAmount) {
-        ItemStack result = currentItem.copy();
+        ItemStack result = currentItem;
         int missing = targetAmount - result.getCount();
         if (missing <= 0) {
             return result;
         }
 
-        for (int i = 0; i < player.inventory.mainInventory.size(); i++) {
+        for (int i = 0, size = reservedPlayerItems.length; i < size; i++) {
             if (container.isPlayerInventorySlotLocked(i)) {
                 continue;
             }
@@ -371,10 +355,9 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
             if (!item.isEmpty() && available > 0 && ingredient.apply(item)
                 && canMergeIntoIngredientStack(result, item)) {
                 int taken = Math.min(missing, available);
-                ItemStack takenStack = item.copy();
-                takenStack.setCount(taken);
                 if (result.isEmpty()) {
-                    result = takenStack;
+                    result = item.copy();
+                    result.setCount(taken);
                 } else {
                     result.grow(taken);
                 }
@@ -407,9 +390,10 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
                                          InternalInventory craftMatrix, KeyCounter cachedStorage,
                                          IPartitionList filter, NonNullList<Ingredient> ingredients,
                                          boolean useTemporaryPseudoCraft, @Nullable ICraftingService craftingService) {
-        NonNullList<ItemStack> plannedGrid = NonNullList.withSize(craftMatrix.size(), ItemStack.EMPTY);
-        List<ItemStack> gridCache = new ObjectArrayList<>(craftMatrix.size());
-        for (int slot = 0; slot < craftMatrix.size(); slot++) {
+        int matrixSize = craftMatrix.size();
+        NonNullList<ItemStack> plannedGrid = NonNullList.withSize(matrixSize, ItemStack.EMPTY);
+        List<ItemStack> gridCache = new ObjectArrayList<>(matrixSize);
+        for (int slot = 0; slot < matrixSize; slot++) {
             ItemStack stack = craftMatrix.getStackInSlot(slot);
             if (!stack.isEmpty()) {
                 gridCache.add(stack.copy());
@@ -424,7 +408,7 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         Object2ObjectMap<AEItemKey, AutoCraftRequest> toAutoCraft = new Object2ObjectLinkedOpenHashMap<>();
         List<ICraftingGridContainer.GridFill> gridFills = new ObjectArrayList<>();
 
-        int slotsToFill = Math.min(craftMatrix.size(), ingredients.size());
+        int slotsToFill = Math.min(matrixSize, ingredients.size());
         for (int slot = 0; slot < slotsToFill; slot++) {
             Ingredient ingredient = ingredients.get(slot);
             if (ingredient == Ingredient.EMPTY) {
@@ -432,8 +416,8 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
             }
 
             int targetAmount = getDesiredAmount(slot);
-            ItemStack plannedItem = ItemStack.EMPTY;
-            plannedItem = growIngredientFromGridCache(gridCache, ingredient, plannedItem, targetAmount);
+            // Each stage owns the planned stack. Only the first contributing inventory needs to copy its item.
+            ItemStack plannedItem = growIngredientFromGridCache(gridCache, ingredient, ItemStack.EMPTY, targetAmount);
             plannedItem = growIngredientFromNetworkPlan(networkAvailable, networkRequests, filter, ingredient,
                 plannedItem, targetAmount);
             plannedItem = growIngredientFromPlayerPlan(container, player, reservedPlayerItems, playerTakes,
@@ -481,10 +465,6 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
      */
     private void addGridFill(List<ICraftingGridContainer.GridFill> fills, int slot, Ingredient ingredient, int amount,
                              @Nullable ICraftingService craftingService) {
-        if (amount <= 0) {
-            return;
-        }
-
         AEItemKey key = null;
         if (craftingService != null) {
             key = findCraftableKey(ingredient, craftingService).orElse(null);
@@ -631,12 +611,12 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         }
 
         applyPlayerTakes(player, plannedTransfer.playerTakes);
-        for (int slot = 0; slot < craftMatrix.size(); slot++) {
+        for (int slot = 0, size = craftMatrix.size(); slot < size; slot++) {
             craftMatrix.setItemDirect(slot, ItemStack.EMPTY);
         }
         boolean recycledToNetwork = recycleGridCache(container, energy, networkStorage, player,
             plannedTransfer.gridCacheRemainders);
-        for (int slot = 0; slot < Math.min(craftMatrix.size(), plannedTransfer.grid.size()); slot++) {
+        for (int slot = 0, size = Math.min(craftMatrix.size(), plannedTransfer.grid.size()); slot < size; slot++) {
             craftMatrix.setItemDirect(slot, plannedTransfer.grid.get(slot).copy());
         }
         return new TransferCommit(true, !plannedTransfer.networkRequests.isEmpty() || recycledToNetwork);
@@ -644,7 +624,7 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
 
     @Override
     public void handleServer(EntityPlayerMP player) {
-        if (this.invalidRequest) {
+        if (isInvalid()) {
             return;
         }
         if (!(player.openContainer instanceof AEBaseContainer baseContainer)) {
@@ -721,7 +701,8 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
 
             List<ICraftingGridContainer.AutoCraftEntry> stacks = new ObjectArrayList<>(
                 plannedTransfer.toAutoCraft.size());
-            for (Object2ObjectMap.Entry<AEItemKey, AutoCraftRequest> entry : plannedTransfer.toAutoCraft.object2ObjectEntrySet()) {
+            for (var it = Object2ObjectMaps.fastIterator(plannedTransfer.toAutoCraft); it.hasNext(); ) {
+                var entry = it.next();
                 AutoCraftRequest request = entry.getValue();
                 stacks.add(new ICraftingGridContainer.AutoCraftEntry(entry.getKey(), request.amount(), request.slots()));
             }
@@ -741,9 +722,11 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         Preconditions.checkArgument(ingredients.size() == this.ingredientTemplates.size(),
             "Got %s ingredient template slots from client, expected %s",
             this.ingredientTemplates.size(), ingredients.size());
-        for (int i = 0; i < ingredients.size(); i++) {
+        for (int i = 0; i < CRAFTING_GRID_SIZE; i++) {
             List<ItemStack> slotTemplates = this.ingredientTemplates.get(i);
-            if (!slotTemplates.isEmpty()) {
+            if (slotTemplates.size() == 1) {
+                ingredients.set(i, Ingredient.fromStacks(slotTemplates.getFirst()));
+            } else if (!slotTemplates.isEmpty()) {
                 List<ItemStack> deduplicated = deduplicateTemplates(slotTemplates);
                 if (!deduplicated.isEmpty()) {
                     ingredients.set(i, Ingredient.fromStacks(deduplicated.toArray(EmptyArrays.EMPTY_ITEM_STACK_ARRAY)));
@@ -753,30 +736,26 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         return ingredients;
     }
 
-    private List<AEItemKey> findBestMatchingItemStack(Ingredient ingredient, IPartitionList filter, KeyCounter storage) {
-        var result = new Object2ObjectOpenHashMap<AEItemKey, Object2LongMap.Entry<AEItemKey>>();
-        for (ItemStack stack : ingredient.getMatchingStacks()) {
+    private ObjectArrayList<AEItemKey> findBestMatchingItemStack(Ingredient ingredient, IPartitionList filter, KeyCounter storage) {
+        var result = new AEKey2LongMap.OpenHashMap();
+        ItemStack[] matching = ingredient.getMatchingStacks();
+        var visited = matching.length > 1 ? new ReferenceOpenHashSet<>() : null;
+        for (ItemStack stack : matching) {
             AEItemKey key = AEItemKey.of(stack);
             if (key == null || filter != null && !filter.isListed(key)) {
                 continue;
             }
+            // IGNORE_ALL visits the entire item group. A different eligible metadata value cannot add more keys.
+            if (visited != null && !visited.add(key.getPrimaryKey())) continue;
             storage.forEachFuzzy(key, FuzzyMode.IGNORE_ALL, (foundKey, amount) -> {
                 if (foundKey instanceof AEItemKey foundItemKey && foundItemKey.matches(ingredient)) {
-                    Object2LongMap.Entry<AEItemKey> current = result.get(foundItemKey);
-                    if (current == null || current.getLongValue() < amount) {
-                        result.put(foundItemKey,
-                            new AbstractObject2LongMap.BasicEntry<>(foundItemKey, amount));
-                    }
+                    result.put(foundItemKey, amount);
                 }
             });
         }
-        List<Object2LongMap.Entry<AEItemKey>> entries = new ObjectArrayList<>(result.values());
-        entries.sort((a, b) -> Long.compare(b.getLongValue(), a.getLongValue()));
-
-        List<AEItemKey> keys = new ObjectArrayList<>(entries.size());
-        for (Object2LongMap.Entry<AEItemKey> entry : entries) {
-            keys.add(entry.getKey());
-        }
+        var keys = new ObjectArrayList<AEItemKey>(result.size());
+        result.forEachEntry((key, amount) -> keys.add((AEItemKey) key));
+        if (keys.size() > 1) keys.sort((a, b) -> Long.compare(result.getLong(b), result.getLong(a)));
         return keys;
     }
 

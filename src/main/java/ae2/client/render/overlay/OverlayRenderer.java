@@ -1,6 +1,7 @@
 package ae2.client.render.overlay;
 
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.util.math.ChunkPos;
@@ -58,21 +59,24 @@ public class OverlayRenderer {
         BufferBuilder buffer = tessellator.getBuffer();
         buffer.begin(renderLines ? GL11.GL_LINES : GL11.GL_QUADS, DefaultVertexFormats.POSITION_COLOR);
 
+        var minecraft = Minecraft.getMinecraft();
+        double cameraY = minecraft.getRenderManager().viewerPosY;
+        double range = (minecraft.gameSettings.renderDistanceChunks + 1) * 16.0D;
         for (ChunkPos pos : this.source.getOverlayChunks()) {
-            addVertices(buffer, pos, alpha, red, green, blue, renderLines);
+            addVertices(buffer, pos, cameraY - range, cameraY + range, alpha, red, green, blue, renderLines);
         }
 
         tessellator.draw();
     }
 
-    private void addVertices(BufferBuilder buffer, ChunkPos pos, int alpha, int red, int green, int blue,
+    private void addVertices(BufferBuilder buffer, ChunkPos pos, double minY, double maxY, int alpha, int red, int green, int blue,
                              boolean renderLines) {
         Set<ChunkPos> chunks = this.source.getOverlayChunks();
 
         double x1 = (pos.x << 4) + INSET;
         double x2 = (pos.x << 4) + 16.0D - INSET;
-        double y1 = 0.0D + INSET;
-        double y2 = 256.0D - INSET;
+        double y1 = minY + INSET;
+        double y2 = maxY - INSET;
         double z1 = (pos.z << 4) + INSET;
         double z2 = (pos.z << 4) + 16.0D - INSET;
 

@@ -20,6 +20,7 @@ import ae2.me.cells.VoidCellInventory;
 import ae2.me.helpers.BaseActionSource;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
@@ -157,20 +158,23 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
         return cell instanceof VoidCellInventory || cell instanceof CreativeCellInventory;
     }
 
-    private static void validateUniqueTypeReallocationInsertCapacity(List<ResolvedCellPlan> livePlans,
+    private static void validateUniqueTypeReallocationInsertCapacity(ObjectArrayList<ResolvedCellPlan> livePlans,
                                                                      Map<CellTerminalCellSlotHandle, ResolvedCellPlan> liveCellByHandle,
                                                                      IActionSource source) {
-        var requirementsByTarget = new Object2ObjectOpenHashMap<CellTerminalCellSlotHandle, List<TargetInsertRequirement>>();
-        for (var sourcePlan : livePlans) {
-            for (var movement : sourcePlan.plan.resourceMovements()) {
-                ResolvedCellPlan targetPlan = liveCellByHandle.get(movement.targetCellSlotHandle());
+        var requirementsByTarget = new Object2ObjectOpenHashMap<CellTerminalCellSlotHandle, ObjectArrayList<TargetInsertRequirement>>();
+        Object[] plans = livePlans.elements();
+        for (int i = 0, size = livePlans.size(); i < size; i++) {
+            var sourcePlan = (ResolvedCellPlan) plans[i];
+            var movements = sourcePlan.plan.resourceMovements();
+            for (int j = 0, count = movements.size(); j < count; j++) {
+                var movement = movements.get(j);
+                var handle = movement.targetCellSlotHandle();
+                ResolvedCellPlan targetPlan = liveCellByHandle.get(handle);
                 if (targetPlan == null) {
                     throw new IllegalStateException("Movement target is not part of the validated plan: "
-                        + movement.targetCellSlotHandle());
+                        + handle);
                 }
-                List<TargetInsertRequirement> requirements = requirementsByTarget.computeIfAbsent(
-                    movement.targetCellSlotHandle(),
-                    ignored -> new ObjectArrayList<>());
+                var requirements = requirementsByTarget.computeIfAbsent(handle, ignored -> new ObjectArrayList<>());
                 TargetInsertRequirement requirement = findRequirement(requirements, movement.what());
                 if (requirement == null) {
                     requirement = new TargetInsertRequirement(targetPlan, movement.what());
@@ -180,13 +184,13 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
             }
         }
 
-        for (var entry : requirementsByTarget.entrySet()) {
-            ResolvedCellPlan target = liveCellByHandle.get(entry.getKey());
-            if (target == null) {
-                throw new IllegalStateException("Movement target is not part of the validated plan: " + entry.getKey());
-            }
+        for (var it = Object2ObjectMaps.fastIterator(requirementsByTarget); it.hasNext(); ) {
+            var requirements = it.next().getValue();
+            ResolvedCellPlan target = requirements.getFirst().target;
             target.slot.simulateWithPartition(target.plan.partitionSlots(), cell -> {
-                for (var requirement : entry.getValue()) {
+                Object[] elements = requirements.elements();
+                for (int i = 0, size = requirements.size(); i < size; i++) {
+                    var requirement = (TargetInsertRequirement) elements[i];
                     long simulated = cell.insert(
                         requirement.what,
                         requirement.amount,
@@ -210,9 +214,11 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
         }
     }
 
-    private static @Nullable TargetInsertRequirement findRequirement(List<TargetInsertRequirement> requirements,
+    private static @Nullable TargetInsertRequirement findRequirement(ObjectArrayList<TargetInsertRequirement> requirements,
                                                                      AEKey what) {
-        for (var requirement : requirements) {
+        Object[] elements = requirements.elements();
+        for (int i = 0, size = requirements.size(); i < size; i++) {
+            var requirement = (TargetInsertRequirement) elements[i];
             if (requirement.what.equals(what)) {
                 return requirement;
             }
@@ -416,19 +422,19 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
         return Collections.unmodifiableList(result);
     }
 
-    private static Map<AEKey, CellTerminalCellSlotHandle> assignUniqueTypeTargets(
-        List<CellTerminalCellSlotHandle> handles,
-        List<CellTerminalCellSlotTarget> slots,
-        List<AEKey> orderedUniqueKeys) {
+    private static Object2ObjectOpenHashMap<AEKey, CellTerminalCellSlotHandle> assignUniqueTypeTargets(
+        CellTerminalCellSlotHandle[] handles, String[] slotTypes, ObjectArrayList<AEKey> orderedUniqueKeys) {
         var nextSlotByType = new Object2IntOpenHashMap<String>();
-        var targetByKey = new Object2ObjectOpenHashMap<AEKey, CellTerminalCellSlotHandle>(orderedUniqueKeys.size());
-        for (AEKey key : orderedUniqueKeys) {
+        int count = orderedUniqueKeys.size();
+        var targetByKey = new Object2ObjectOpenHashMap<AEKey, CellTerminalCellSlotHandle>(count);
+        Object[] keys = orderedUniqueKeys.elements();
+        for (int i = 0; i < count; i++) {
+            var key = (AEKey) keys[i];
             String keyType = keyTypeId(key.getType());
-            int startIndex = nextSlotByType.getOrDefault(keyType, 0);
+            int startIndex = nextSlotByType.getInt(keyType);
             int assignedIndex = -1;
-            for (int index = startIndex; index < slots.size(); index++) {
-                String slotType = cellTypeId(slots.get(index));
-                if (Objects.equals(keyType, slotType)) {
+            for (int index = startIndex; index < slotTypes.length; index++) {
+                if (keyType.equals(slotTypes[index])) {
                     assignedIndex = index;
                     break;
                 }
@@ -436,20 +442,10 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
             if (assignedIndex < 0) {
                 throw new IllegalStateException("No matching target cell for unique key type: " + keyType);
             }
-            targetByKey.put(key, handles.get(assignedIndex));
+            targetByKey.put(key, handles[assignedIndex]);
             nextSlotByType.put(keyType, assignedIndex + 1);
         }
         return targetByKey;
-    }
-
-    private static @Nullable AEKey findAssignedKey(Map<AEKey, CellTerminalCellSlotHandle> targetByKey,
-                                                   CellTerminalCellSlotHandle handle) {
-        for (var entry : targetByKey.entrySet()) {
-            if (entry.getValue().equals(handle)) {
-                return entry.getKey();
-            }
-        }
-        return null;
     }
 
     private static void incrementBreakdown(Object2IntOpenHashMap<String> breakdown, String label) {
@@ -467,18 +463,10 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
         return Collections.unmodifiableList(result);
     }
 
-    private static void recordAvailableCell(Map<String, UniqueTypeStats> typeStatsById, CellTerminalCellSlotTarget slot) {
-        String typeId = cellTypeId(slot);
-        if (typeId == null) {
-            return;
-        }
-        typeStatsById.computeIfAbsent(typeId, ignored -> new UniqueTypeStats()).availableCellCount++;
-    }
-
     private static void recordUniqueType(Map<String, UniqueTypeStats> typeStatsById,
                                          CellTerminalCellSlotTarget slot,
+                                         @Nullable String cellTypeId,
                                          AEKey key) {
-        String cellTypeId = cellTypeId(slot);
         String keyTypeId = keyTypeId(key.getType());
         if (!Objects.equals(cellTypeId, keyTypeId)) {
             AELog.error("Cell Terminal unique type preview type mismatch. cellType=%s, keyType=%s, target=%s, slot=%d",
@@ -766,14 +754,22 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
         Objects.requireNonNull(session, "session");
         Objects.requireNonNull(slots, "slots");
 
-        var resolvedSlots = new ObjectArrayList<CellTerminalCellSlotTarget>(slots.size());
+        var handles = slots.toArray(CellTerminalCellSlotHandle[]::new);
+        int count = handles.length;
+        var resolvedSlots = new ObjectArrayList<CellTerminalCellSlotTarget>(count);
+        String[] slotTypes = new String[count];
         var failures = new ObjectArrayList<CellTerminalActionFailure>();
         var typeStatsById = new Object2ObjectOpenHashMap<String, UniqueTypeStats>();
-        for (var handle : slots) {
+        for (int i = 0; i < count; i++) {
+            var handle = handles[i];
             try {
                 var slot = this.targetAccess.resolveCellSlot(handle);
                 resolvedSlots.add(slot);
-                recordAvailableCell(typeStatsById, slot);
+                String type = cellTypeId(slot);
+                slotTypes[i] = type;
+                if (type != null) {
+                    typeStatsById.computeIfAbsent(type, ignored -> new UniqueTypeStats()).availableCellCount++;
+                }
             } catch (RuntimeException e) {
                 failures.add(cellFailure(handle, "target_resolve_failed", e));
             }
@@ -786,45 +782,47 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
 
         var orderedUniqueKeys = new ObjectArrayList<AEKey>();
         var seenKeys = new ObjectLinkedOpenHashSet<AEKey>();
-        var contentSnapshots = new ObjectArrayList<CellTerminalContentSnapshot>(resolvedSlots.size());
-        var partitionSnapshots = new ObjectArrayList<CellTerminalPartitionSnapshot>(resolvedSlots.size());
-        for (int index = 0; index < resolvedSlots.size(); index++) {
-            var slot = resolvedSlots.get(index);
+        var contentSnapshots = new CellTerminalContentSnapshot[count];
+        var partitionSnapshots = new CellTerminalPartitionSnapshot[count];
+        Object[] resolved = resolvedSlots.elements();
+        for (int index = 0; index < count; index++) {
+            var slot = (CellTerminalCellSlotTarget) resolved[index];
             StorageCell cell = slot.getCellInventory();
             if (cell == null) {
                 failures.add(CellTerminalActionFailure.cellSlot(
-                    slots.get(index),
+                    handles[index],
                     "no_cells",
                     guiKey("networktools.error.no_cells")));
                 continue;
             }
             if (!canPreviewAndWritePartition(slot)) {
                 failures.add(CellTerminalActionFailure.cellSlot(
-                    slots.get(index),
+                    handles[index],
                     "capability_unsupported",
                     guiKey("networktools.failure.content_preview_partition_write_required")));
                 continue;
             }
             if (!slot.supportsCapability(CellTerminalCapability.SAFE_UNIQUE_TYPE_REALLOCATION)) {
                 failures.add(CellTerminalActionFailure.cellSlot(
-                    slots.get(index),
+                    handles[index],
                     "unsafe_cell_type",
                     guiKey("networktools.failure.safe_unique_reallocation_required")));
                 continue;
             }
             if (isUnsafeUniqueTypeReallocationCell(cell)) {
                 failures.add(CellTerminalActionFailure.cellSlot(
-                    slots.get(index),
+                    handles[index],
                     "unsafe_cell_type",
                     guiKey("networktools.failure.unsafe_unique_reallocation_cell")));
                 continue;
             }
             var snapshot = slot.previewContent();
-            var partitionSnapshot = slot.getPartitionSnapshot();
-            contentSnapshots.add(snapshot);
-            partitionSnapshots.add(partitionSnapshot);
-            for (var entry : snapshot.entries()) {
-                recordUniqueType(typeStatsById, slot, entry.what());
+            contentSnapshots[index] = snapshot;
+            partitionSnapshots[index] = slot.getPartitionSnapshot();
+            var entries = snapshot.entries();
+            for (int i = 0, size = entries.size(); i < size; i++) {
+                var entry = entries.get(i);
+                recordUniqueType(typeStatsById, slot, slotTypes[index], entry.what());
                 if (seenKeys.add(entry.what())) {
                     orderedUniqueKeys.add(entry.what());
                 }
@@ -854,28 +852,27 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
                 uniqueTypeSummary(typeStatsById), List.of(), List.of(), capacityFailures);
         }
 
-        var targetByKey = assignUniqueTypeTargets(slots, resolvedSlots, orderedUniqueKeys);
-        var partitionSlotsByCell = new ObjectArrayList<List<@Nullable GenericStack>>(resolvedSlots.size());
-        for (int index = 0; index < resolvedSlots.size(); index++) {
-            var handle = slots.get(index);
-            int capacity = partitionSnapshots.get(index).slots().size();
-            var assignedPartition = new ObjectArrayList<@Nullable GenericStack>(capacity);
-            AEKey assignedKey = findAssignedKey(targetByKey, handle);
-            for (int partitionSlot = 0; partitionSlot < capacity; partitionSlot++) {
-                if (partitionSlot == 0 && assignedKey != null) {
-                    assignedPartition.add(new GenericStack(assignedKey, 0));
-                } else {
-                    assignedPartition.add(null);
-                }
-            }
-            partitionSlotsByCell.add(Collections.unmodifiableList(assignedPartition));
+        var targetByKey = assignUniqueTypeTargets(handles, slotTypes, orderedUniqueKeys);
+        var keyByTarget = new Object2ObjectOpenHashMap<CellTerminalCellSlotHandle, AEKey>(targetByKey.size());
+        for (var it = Object2ObjectMaps.fastIterator(targetByKey); it.hasNext(); ) {
+            var entry = it.next();
+            keyByTarget.putIfAbsent(entry.getValue(), entry.getKey());
         }
-
-        var movementsBySource = new ObjectArrayList<List<CellTerminalPartitionPlan.ResourceMovement>>(resolvedSlots.size());
-        for (int index = 0; index < resolvedSlots.size(); index++) {
-            var sourceHandle = slots.get(index);
+        var plans = new ObjectArrayList<CellTerminalPartitionPlan>(count);
+        for (int index = 0; index < count; index++) {
+            var sourceHandle = handles[index];
+            var baseline = partitionSnapshots[index].slots();
+            int capacity = baseline.size();
+            var assignedPartition = new ObjectArrayList<@Nullable GenericStack>(capacity);
+            assignedPartition.size(capacity);
+            AEKey assignedKey = keyByTarget.get(sourceHandle);
+            if (capacity > 0 && assignedKey != null) {
+                assignedPartition.set(0, new GenericStack(assignedKey, 0));
+            }
             var sourceMovements = new ObjectArrayList<CellTerminalPartitionPlan.ResourceMovement>();
-            for (var entry : contentSnapshots.get(index).entries()) {
+            var entries = contentSnapshots[index].entries();
+            for (int i = 0, size = entries.size(); i < size; i++) {
+                var entry = entries.get(i);
                 if (entry.amount() <= 0) {
                     continue;
                 }
@@ -893,20 +890,10 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
                     entry.what(),
                     entry.amount()));
             }
-            movementsBySource.add(Collections.unmodifiableList(sourceMovements));
-        }
-
-        var plans = new ObjectArrayList<CellTerminalPartitionPlan>(resolvedSlots.size());
-        for (int index = 0; index < resolvedSlots.size(); index++) {
-            var handle = slots.get(index);
             plans.add(cellPlan(
                 CellTerminalNetworkToolOperation.UNIQUE_TYPE_REALLOCATION,
-                handle,
-                contentSnapshots.get(index).contentRevision(),
-                partitionSnapshots.get(index).slots().size(),
-                partitionSnapshots.get(index).slots(),
-                partitionSlotsByCell.get(index),
-                movementsBySource.get(index)));
+                sourceHandle, contentSnapshots[index].contentRevision(), capacity, baseline,
+                assignedPartition, sourceMovements));
         }
 
         return createPreview(session, CellTerminalNetworkToolOperation.UNIQUE_TYPE_REALLOCATION,
@@ -1089,22 +1076,26 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
         validatePreviewToken(session, preview, token, CellTerminalNetworkToolOperation.UNIQUE_TYPE_REALLOCATION);
 
         var validationFailures = new ObjectArrayList<>(preview.failures());
-        var livePlans = new ObjectArrayList<ResolvedCellPlan>(preview.plans().size());
-        var liveCellByHandle = new Object2ObjectOpenHashMap<CellTerminalCellSlotHandle, ResolvedCellPlan>(preview.plans().size());
-        for (var plan : preview.plans()) {
+        var plans = preview.plans();
+        int planCount = plans.size();
+        var livePlans = new ObjectArrayList<ResolvedCellPlan>(planCount);
+        var liveCellByHandle = new Object2ObjectOpenHashMap<CellTerminalCellSlotHandle, ResolvedCellPlan>(planCount);
+        for (int index = 0; index < planCount; index++) {
+            var plan = plans.get(index);
             try {
                 if (!plan.isCellSlotPlan()) {
                     throw new IllegalStateException("Unique type reallocation requires cell-slot plans");
                 }
-                CellTerminalCellSlotTarget slot = this.targetAccess.resolveCellSlot(plan.cellSlotHandle());
-                requirePreviewAndPartitionWrite(plan.cellSlotHandle(), slot);
+                var handle = plan.cellSlotHandle();
+                CellTerminalCellSlotTarget slot = this.targetAccess.resolveCellSlot(handle);
+                requirePreviewAndPartitionWrite(handle, slot);
                 validateSnapshot(plan, slot.previewContent(), slot.getPartitionSnapshot());
-                StorageCell cell = requireMountedCell(plan.cellSlotHandle(), slot);
-                requireSafeUniqueTypeReallocationCapability(plan.cellSlotHandle(), slot);
-                requireSafeUniqueTypeReallocationCell(plan.cellSlotHandle(), cell);
+                StorageCell cell = requireMountedCell(handle, slot);
+                requireSafeUniqueTypeReallocationCapability(handle, slot);
+                requireSafeUniqueTypeReallocationCell(handle, cell);
                 var livePlan = new ResolvedCellPlan(plan, slot, cell);
                 livePlans.add(livePlan);
-                liveCellByHandle.put(plan.cellSlotHandle(), livePlan);
+                liveCellByHandle.put(handle, livePlan);
             } catch (RuntimeException e) {
                 validationFailures.add(planFailure(plan, "live_validation_failed", e));
                 AELog.error(e, "Cell Terminal unique type reallocation plan failed live validation");

@@ -9,7 +9,7 @@ public record TooltipImageLayout(int x, int y, int width) {
     public static final int ROW_HEIGHT = 17;
 
     public static int findImageLine(List<String> lines) {
-        for (int i = 0; i < lines.size(); i++) {
+        for (int i = 0, size = lines.size(); i < size; i++) {
             if (StackTooltipRenderer.isReservedTooltipLine(lines.get(i))) {
                 return i;
             }

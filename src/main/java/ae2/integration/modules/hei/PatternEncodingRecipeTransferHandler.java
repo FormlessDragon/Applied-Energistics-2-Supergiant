@@ -5,10 +5,10 @@ import ae2.api.client.PatternRecipeTransferSlot;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
+import ae2.client.gui.me.common.Repo;
 import ae2.client.patternimport.PatternImportPriorityContextImpl;
 import ae2.client.patternimport.PatternImportPrioritySelector;
 import ae2.client.patternimport.PatternTransferPlan;
-import ae2.container.me.common.GridInventoryEntry;
 import ae2.container.me.common.IClientRepo;
 import ae2.container.me.patternencode.ContainerPatternEncodingTerm;
 import ae2.container.slot.FakeSlot;
@@ -20,6 +20,7 @@ import ae2.parts.encoding.EncodingMode;
 import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
@@ -78,13 +79,8 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
     }
 
     private static boolean isCraftable(IClientRepo repo, Ingredient ingredient) {
-        for (GridInventoryEntry entry : repo.getAllEntries()) {
-            if (entry != null && entry.what() instanceof AEItemKey itemKey && itemKey.matches(ingredient)
-                && entry.craftable()) {
-                return true;
-            }
-        }
-        return false;
+        if (repo instanceof Repo indexed) return indexed.hasCraftableIngredient(ingredient);
+        return CollectionLoops.anyMatch(repo.getByIngredient(ingredient), entry -> entry != null && entry.craftable());
     }
 
     private static Ingredient createIngredient(List<ItemStack> stacks) {
@@ -157,9 +153,6 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
     private static void addOrMergeInput(List<PatternRecipeTransferSlot> slots, GenericStack newStack,
                                         List<GenericStack> possibleInputs) {
         List<AEKey> newCandidates = getCandidateKeys(possibleInputs);
-        if (!isValidStack(newStack)) {
-            return;
-        }
         if (!newCandidates.contains(newStack.what())) {
             newCandidates.add(newStack.what());
         }
@@ -186,9 +179,6 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
     private static void addInput(List<PatternRecipeTransferSlot> slots, GenericStack newStack,
                                  List<GenericStack> possibleInputs) {
         List<AEKey> candidates = getCandidateKeys(possibleInputs);
-        if (!isValidStack(newStack)) {
-            return;
-        }
         if (!candidates.contains(newStack.what())) {
             candidates.add(newStack.what());
         }
@@ -251,7 +241,7 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
     }
 
     private static boolean isValidStack(GenericStack stack) {
-        return stack != null && stack.what() != null && stack.amount() > 0;
+        return stack != null && stack.amount() > 0;
     }
 
     private void encodeProcessingRecipe(C container, IRecipeLayout recipeLayout) {
@@ -294,7 +284,8 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
         }
 
         if (map instanceof Int2ObjectMap<? extends IGuiIngredient<ItemStack>> m) {
-            for (var entry : m.int2ObjectEntrySet()) {
+            for (var it = Int2ObjectMaps.fastIterator(m); it.hasNext(); ) {
+                var entry = it.next();
                 IGuiIngredient<ItemStack> guiIngredient = entry.getValue();
                 if (guiIngredient == null || !guiIngredient.isInput()) {
                     continue;

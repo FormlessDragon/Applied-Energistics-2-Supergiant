@@ -1,0 +1,116 @@
+package ae2.client.gui.me.common;
+
+import ae2.api.config.SortDir;
+import ae2.api.config.SortOrder;
+import ae2.api.config.ViewItems;
+import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKeyType;
+import ae2.client.gui.me.search.RepoSearch;
+import ae2.client.gui.widgets.ISortSource;
+import ae2.container.me.common.GridInventoryEntry;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.crafting.Ingredient;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class RepoRefreshTest {
+    @BeforeAll
+    static void bootstrap() {
+        Bootstrap.register();
+    }
+
+    @Test
+    void missingPinsWithSharedSerialAreSearchedIndividually() {
+        var search = new RepoSearch();
+        search.setSearchString("&minecraft:apple");
+        assertTrue(search.matches(new GridInventoryEntry(-1, AEItemKey.of(Items.APPLE), 0, 0, false)));
+        assertFalse(search.matches(new GridInventoryEntry(-1, AEItemKey.of(Items.STICK), 0, 0, false)));
+    }
+
+    @Test
+    void refreshReadsTypesOnceAndFrozenSlotsFollowKeysWhenSerialsChange() throws Exception {
+        var loaded = PinnedKeys.class.getDeclaredField("playerPinsLoaded");
+        loaded.setAccessible(true);
+        boolean previous = loaded.getBoolean(null);
+        // No Minecraft client or player pin file is needed for this view.
+        loaded.setBoolean(null, true);
+        try {
+            var source = new SortSource();
+            var repo = new Repo(() -> 0, source);
+            var apple = AEItemKey.of(Items.APPLE);
+            var stick = AEItemKey.of(Items.STICK);
+            repo.handleUpdate(true, List.of(new GridInventoryEntry(1, apple, 4, 0, true),
+                new GridInventoryEntry(2, stick, 9, 0, false)));
+            var ingredient = Ingredient.fromStacks(new ItemStack(Items.APPLE), new ItemStack(Items.APPLE, 1, 1));
+            assertEquals(1, repo.getByIngredient(ingredient).size());
+            assertTrue(repo.hasCraftableIngredient(ingredient));
+            assertTrue(repo.hasUniqueKeys());
+            assertEquals(1, source.reads);
+            assertEquals(2, repo.size());
+            repo.setPaused(true);
+            repo.handleUpdate(true, List.of(new GridInventoryEntry(2, apple, 15, 0, false),
+                new GridInventoryEntry(1, stick, 1, 0, false)));
+            assertEquals(2, source.reads);
+            assertFalse(repo.hasCraftableIngredient(ingredient));
+            assertEquals(2, repo.size());
+            assertEquals(apple, repo.get(0).what());
+            assertEquals(15, repo.get(0).storedAmount());
+            assertEquals(2, repo.get(0).serial());
+            assertEquals(stick, repo.get(1).what());
+            repo.setPaused(false);
+            assertEquals(stick, repo.get(0).what());
+            repo.setSearchString("&minecraft:apple");
+            repo.updateView();
+            assertEquals(1, repo.size());
+            repo.handleUpdate(false, List.of(new GridInventoryEntry(2, stick, 5, 0, false),
+                new GridInventoryEntry(1, apple, 2, 0, false)));
+            assertEquals(1, repo.size());
+            assertEquals(apple, repo.get(0).what());
+            assertEquals(1, repo.get(0).serial());
+            source.types = Set.of();
+            repo.updateView();
+            assertEquals(0, repo.size());
+            repo.handleUpdate(true, List.of(new GridInventoryEntry(1, apple, 4, 0, true),
+                new GridInventoryEntry(2, apple, 9, 0, false)));
+            assertFalse(repo.hasUniqueKeys());
+            assertTrue(repo.isCraftable(apple));
+        } finally {
+            loaded.setBoolean(null, previous);
+        }
+    }
+
+    private static final class SortSource implements ISortSource {
+        int reads;
+        Set<AEKeyType> types = Set.of(AEKeyType.items());
+
+        @Override
+        public SortOrder getSortBy() {
+            return SortOrder.AMOUNT;
+        }
+
+        @Override
+        public SortDir getSortDir() {
+            return SortDir.ASCENDING;
+        }
+
+        @Override
+        public ViewItems getSortDisplay() {
+            return ViewItems.ALL;
+        }
+
+        @Override
+        public Set<AEKeyType> getSortKeyTypes() {
+            this.reads++;
+            return this.types;
+        }
+    }
+}

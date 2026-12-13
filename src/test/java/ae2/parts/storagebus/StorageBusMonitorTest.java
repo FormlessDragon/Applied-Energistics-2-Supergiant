@@ -6,6 +6,7 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
 import ae2.api.storage.IStorageProvider;
+import ae2.api.storage.MEStorage;
 import ae2.api.storage.MEStorageChangeListener;
 import ae2.api.storage.MEStorageMonitor;
 import ae2.hooks.ticking.TickHandler;
@@ -56,6 +57,50 @@ class StorageBusMonitorTest {
             }
         }, 0));
         return child;
+    }
+
+    @Test
+    void pollingOnlyPublishesActualChangesIncludingTheLastRemoval() {
+        var key = AEItemKey.of(Items.APPLE);
+        var amount = new AtomicInteger(10);
+        var target = new MEStorage() {
+            public void getAvailableStacks(KeyCounter out) {
+                if (amount.get() > 0) out.add(key, amount.get());
+            }
+
+            public ITextComponent getDescription() {
+                return new TextComponentString("test");
+            }
+        };
+        var bus = new StorageBusPart.StorageBusInventory(target);
+        var changes = new AtomicInteger();
+        var balance = new AtomicInteger();
+        bus.addListener(new MEStorageChangeListener() {
+            public boolean isValid(Object token) {
+                return true;
+            }
+
+            public void onStackChange(AEKey what, long delta) {
+                assertEquals(key, what);
+                changes.incrementAndGet();
+                balance.addAndGet(Math.toIntExact(delta));
+            }
+
+            public void onListUpdate() {
+                throw new AssertionError("Unexpected full refresh");
+            }
+        }, null);
+        assertEquals(10, bus.getAvailableStacks().get(key));
+        assertSame(TickRateModulation.SLOWER, bus.onTick());
+        assertEquals(0, changes.get());
+        amount.set(17);
+        assertSame(TickRateModulation.URGENT, bus.onTick());
+        assertEquals(7, balance.get());
+        amount.set(0);
+        assertSame(TickRateModulation.URGENT, bus.onTick());
+        assertEquals(-10, balance.get());
+        assertSame(TickRateModulation.SLOWER, bus.onTick());
+        assertEquals(2, changes.get());
     }
 
     @Test

@@ -13,6 +13,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2IntMaps;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -106,8 +107,9 @@ final class StarmapLayout {
             if (old.rowId != 0) anchors.put(old.rowId, old);
             if (old.layoutId != 0) anchors.put(old.layoutId, old);
         }
-        for (int i = 0; i < added.size(); i++) {
-            var node = added.get(i);
+        Object[] additions = added.elements();
+        for (int i = 0, size = added.size(); i < size; i++) {
+            var node = (StarmapChart.Node) additions[i];
             if (node.layoutId == 0) continue;
             var anchor = anchors.get(node.layoutId);
             if (anchor != null) {
@@ -123,19 +125,20 @@ final class StarmapLayout {
         int n = group.topology.nodes;
         double[] x = new double[n], y = new double[n];
         Arrays.fill(x, Double.NaN);
-        var queue = new IntArrayList(n);
+        int[] queue = new int[n];
+        int tail = 0;
         for (int i = 0; i < n; i++) {
             int member = group.members[i];
             if (retained[member]) {
                 var node = ordered[member];
                 x[i] = node.x;
                 y[i] = node.y;
-                queue.add(i);
+                queue[tail++] = i;
             }
         }
         int[][] neighbors = group.topology.neighbors();
-        for (int head = 0; head < queue.size(); head++) {
-            for (int i : neighbors[queue.getInt(head)]) {
+        for (int head = 0; head < tail; head++) {
+            for (int i : neighbors[queue[head]]) {
                 if (!Double.isNaN(x[i])) continue;
                 double cx = 0, cy = 0;
                 int anchors = 0;
@@ -167,7 +170,7 @@ final class StarmapLayout {
                 x[i] = node.x;
                 y[i] = node.y;
                 occupied.add(node);
-                queue.add(i);
+                queue[tail++] = i;
             }
         }
     }
@@ -780,7 +783,8 @@ final class StarmapLayout {
         var frontier = new ObjectArrayFIFOQueue<StarmapChart.Node>();
         for (var it = pending.iterator(); it.hasNext(); ) {
             var node = it.next();
-            for (var neighbor : node.adjacent.keySet()) {
+            for (var neighbors = Reference2IntMaps.fastIterator(node.adjacent); neighbors.hasNext(); ) {
+                var neighbor = neighbors.next().getKey();
                 if (previous.containsKey(neighbor.id)) {
                     frontier.enqueue(node);
                     it.remove();
@@ -793,7 +797,8 @@ final class StarmapLayout {
             var node = frontier.isEmpty() ? pending.removeFirst() : frontier.dequeue();
             double x = 0, y = 0;
             int count = 0;
-            for (var neighbor : node.adjacent.keySet()) {
+            for (var neighbors = Reference2IntMaps.fastIterator(node.adjacent); neighbors.hasNext(); ) {
+                var neighbor = neighbors.next().getKey();
                 if (pending.remove(neighbor)) frontier.enqueue(neighbor);
                 else if (previous.containsKey(neighbor.id)) {
                     x += neighbor.x;
@@ -826,7 +831,7 @@ final class StarmapLayout {
         var ordered = nodes.toArray(StarmapChart.Node[]::new);
         Arrays.sort(ordered, Comparator.<StarmapChart.Node, String>comparing(n -> n.layoutName)
                                        .thenComparingInt(n -> n.id.kind()).thenComparingInt(n -> n.id.occurrence()));
-        var rank = new Reference2IntOpenHashMap<StarmapChart.Node>();
+        var rank = new Reference2IntOpenHashMap<StarmapChart.Node>(ordered.length);
         for (int i = 0; i < ordered.length; i++) rank.put(ordered[i], i);
 
         boolean[] visited = new boolean[ordered.length];
@@ -837,34 +842,34 @@ final class StarmapLayout {
             var members = new IntArrayList();
             members.add(i);
             visited[i] = true;
-            for (int cursor = 0; cursor < members.size(); cursor++) {
-                for (var neighbor : ordered[members.getInt(cursor)].adjacent.keySet()) {
+            int memberCount = 1;
+            for (int cursor = 0; cursor < memberCount; cursor++) {
+                var adjacent = ordered[members.getInt(cursor)].adjacent;
+                for (var it = Reference2IntMaps.fastIterator(adjacent); it.hasNext(); ) {
+                    var neighbor = it.next().getKey();
                     int j = rank.getInt(neighbor);
                     if (!visited[j]) {
                         members.add(j);
+                        memberCount++;
                         visited[j] = true;
                     }
                 }
             }
             members.sort(null);
             int[] memberIds = members.elements();
-            for (int j = 0; j < members.size(); j++) localIndex[memberIds[j]] = j;
+            for (int j = 0; j < memberCount; j++) localIndex[memberIds[j]] = j;
             var links = new LongArrayList();
-            for (int j = 0; j < members.size(); j++) {
-                for (var neighbor : ordered[memberIds[j]].adjacent.keySet()) {
+            for (int j = 0; j < memberCount; j++) {
+                var node = ordered[memberIds[j]];
+                for (var it = Reference2IntMaps.fastIterator(node.adjacent); it.hasNext(); ) {
+                    var neighbor = it.next().getKey();
                     int other = localIndex[rank.getInt(neighbor)];
-                    if (j < other)
-                        links.add(ordered[memberIds[j]].usesInput(neighbor) ? pair(other, j) : pair(j, other));
+                    // Adjacency counts repeated dependencies under a single key. Visit each pair only once.
+                    if (j < other) links.add(node.usesInput(neighbor) ? pair(other, j) : pair(j, other));
                 }
             }
             links.sort(null);
-            long[] edgeIds = links.elements();
-            int count = 0;
-            for (int j = 0; j < links.size(); j++) {
-                long link = edgeIds[j];
-                if (count == 0 || edgeIds[count - 1] != link) edgeIds[count++] = link;
-            }
-            var topology = new Topology(members.size(), Arrays.copyOf(edgeIds, count));
+            var topology = new Topology(memberCount, links.toLongArray());
             groups.add(new Cluster(memberIds, topology));
         }
 
@@ -991,8 +996,9 @@ final class StarmapLayout {
             var cached = GEOMETRIES.getAndMoveToLast(topology);
             if (cached != null) return cached;
         }
-        var result = pathGeometry(topology);
-        if (result == null) result = solve(topology);
+        var neighbors = topology.neighbors();
+        var result = pathGeometry(topology, neighbors);
+        if (result == null) result = solve(topology, neighbors);
         int weight = topology.weight();
         if (weight <= CACHE_BUDGET) {
             synchronized (GEOMETRIES) {
@@ -1007,10 +1013,9 @@ final class StarmapLayout {
         return result;
     }
 
-    private Geometry pathGeometry(Topology topology) {
+    private Geometry pathGeometry(Topology topology, int[][] neighbors) {
         int n = topology.nodes;
         if (n < 4 || topology.links.length != n - 1) return null;
-        var neighbors = topology.neighbors();
         int start = -1;
         for (int i = 0; i < n; i++) {
             if (neighbors[i].length > 2) return null;
@@ -1041,35 +1046,47 @@ final class StarmapLayout {
         var checked = new ReferenceOpenHashSet<StarmapChart.Node>();
         boolean changed = false;
         for (var seed : remote) {
-            if (checked.contains(seed)) continue;
+            if (!checked.add(seed)) continue;
             var component = new ObjectArrayList<StarmapChart.Node>();
             component.add(seed);
-            checked.add(seed);
-            for (int cursor = 0; cursor < component.size(); cursor++) {
-                for (var other : component.get(cursor).adjacent.keySet()) {
-                    if (checked.add(other)) component.add(other);
+            int n = 1;
+            for (int cursor = 0; cursor < n; cursor++) {
+                var adjacent = component.get(cursor).adjacent;
+                for (var it = Reference2IntMaps.fastIterator(adjacent); it.hasNext(); ) {
+                    var other = it.next().getKey();
+                    if (checked.add(other)) {
+                        component.add(other);
+                        n++;
+                    }
                 }
             }
-            component.sort(Comparator.comparing(n -> n.layoutName));
-            int n = component.size();
+            component.sort(Comparator.comparing(node -> node.layoutName));
+            Object[] members = component.elements();
             var rank = new Reference2IntOpenHashMap<StarmapChart.Node>(n);
             double[] x = new double[n], y = new double[n];
             for (int i = 0; i < n; i++) {
-                var node = component.get(i);
+                var node = (StarmapChart.Node) members[i];
                 rank.put(node, i);
                 x[i] = node.x;
                 y[i] = node.y;
             }
             var edges = new LongArrayList();
             for (int i = 0; i < n; i++) {
-                for (var other : component.get(i).adjacent.keySet()) {
+                var node = (StarmapChart.Node) members[i];
+                for (var it = Reference2IntMaps.fastIterator(node.adjacent); it.hasNext(); ) {
+                    var other = it.next().getKey();
                     int j = rank.getInt(other);
                     if (i < j) edges.add(pair(i, j));
                 }
             }
             if (!compactRemoteGroups(edges.toLongArray(), x, y)) continue;
             var moving = new IntArrayList();
-            for (int i = 0; i < n; i++) if (component.get(i).x != x[i] || component.get(i).y != y[i]) moving.add(i);
+            for (int i = 0; i < n; i++) {
+                var node = (StarmapChart.Node) members[i];
+                if (node.x != x[i] || node.y != y[i]) moving.add(i);
+            }
+            int size = moving.size();
+            int[] moves = moving.elements();
             double offsetX, offsetY;
             for (int step = 0; ; step++) {
                 double distance = step == 0 ? 0 : ((double) (step - 1) / 16 + 1) * (double) LINK_LENGTH;
@@ -1077,8 +1094,8 @@ final class StarmapLayout {
                 offsetX = distance * Math.cos(angle);
                 offsetY = distance * Math.sin(angle);
                 boolean room = true;
-                for (int k = 0; k < moving.size(); k++) {
-                    int i = moving.getInt(k);
+                for (int k = 0; k < size; k++) {
+                    int i = moves[k];
                     if (!occupied.hasRoom(x[i] + offsetX, y[i] + offsetY)) {
                         room = false;
                         break;
@@ -1086,16 +1103,16 @@ final class StarmapLayout {
                 }
                 if (room) break;
             }
-            for (int k = 0; k < moving.size(); k++) {
-                var node = component.get(moving.getInt(k));
+            for (int k = 0; k < size; k++) {
+                var node = (StarmapChart.Node) members[moves[k]];
                 occupied.remove(node);
                 sumX -= node.x;
                 sumY -= node.y;
                 signature -= positionHash(node);
             }
-            for (int k = 0; k < moving.size(); k++) {
-                int i = moving.getInt(k);
-                var node = component.get(i);
+            for (int k = 0; k < size; k++) {
+                int i = moves[k];
+                var node = (StarmapChart.Node) members[i];
                 node.x = x[i] + offsetX;
                 node.y = y[i] + offsetY;
                 remember(node);
@@ -1105,11 +1122,10 @@ final class StarmapLayout {
         return changed;
     }
 
-    private Geometry solve(Topology topology) {
+    private Geometry solve(Topology topology, int[][] neighbors) {
         int n = topology.nodes;
         double[] x = new double[n], y = new double[n];
         if (n == 1) return new Geometry(topology, x, y, 0, 0);
-        int[][] neighbors = topology.neighbors();
 
         if (n > 96) {
             arrangeFamilies(neighbors, x, y);
@@ -1184,11 +1200,11 @@ final class StarmapLayout {
             }
             int[][] neighbors = new int[nodes][];
             for (int i = 0; i < nodes; i++) neighbors[i] = new int[degree[i]];
-            int[] cursor = new int[nodes];
+            Arrays.fill(degree, 0);
             for (long link : links) {
                 int a = (int) (link >> 32), b = (int) link;
-                neighbors[a][cursor[a]++] = b;
-                neighbors[b][cursor[b]++] = a;
+                neighbors[a][degree[a]++] = b;
+                neighbors[b][degree[b]++] = a;
             }
             return neighbors;
         }
@@ -1248,7 +1264,7 @@ final class StarmapLayout {
                     var bucket = cells.get(pair(u, v));
                     if (bucket == null) continue;
                     Object[] occupants = bucket.elements();
-                    for (int i = 0; i < bucket.size(); i++) {
+                    for (int i = 0, size = bucket.size(); i < size; i++) {
                         var other = (StarmapChart.Node) occupants[i];
                         double distance = Math.hypot(node.x - other.x, node.y - other.y);
                         node.clearance = Math.min(node.clearance, distance);

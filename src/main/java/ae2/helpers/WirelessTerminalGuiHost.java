@@ -35,7 +35,6 @@ import ae2.core.localization.PlayerMessages;
 import ae2.items.contents.StackDependentSupplier;
 import ae2.items.tools.powered.WirelessTerminalItem;
 import ae2.items.tools.powered.WirelessTerminals;
-import ae2.me.cluster.implementations.QuantumCluster;
 import ae2.me.helpers.PlayerSource;
 import ae2.me.storage.NullInventory;
 import ae2.tile.networking.TileWirelessAccessPoint;
@@ -61,6 +60,7 @@ public class WirelessTerminalGuiHost<T extends WirelessTerminalItem> extends Ite
     private static final String ENTANGLED_SINGULARITY_ID = "entangled_singularity_id";
     private static final double QUANTUM_BRIDGE_DRAIN_PER_TICK = 22.5;
     private static final long ACTION_CONNECTION_REFRESH_TICKS = 1;
+    private static final AccessPointSignal OUT_OF_RANGE = new AccessPointSignal(Double.MAX_VALUE, Double.MIN_VALUE);
 
     private final BiConsumer<EntityPlayer, ISubGui> returnToMainContainer;
     private final WirelessTerminalItem terminalItem;
@@ -177,9 +177,6 @@ public class WirelessTerminalGuiHost<T extends WirelessTerminalItem> extends Ite
     }
 
     private static long getEntangledSingularityFrequency(ItemStack singularity) {
-        if (!singularity.hasTagCompound()) {
-            return 0;
-        }
         NBTTagCompound compound = singularity.getTagCompound();
         if (compound == null) {
             return 0;
@@ -312,7 +309,7 @@ public class WirelessTerminalGuiHost<T extends WirelessTerminalItem> extends Ite
             }
         }
 
-        return new AccessPointSignal(Double.MAX_VALUE, Double.MIN_VALUE);
+        return OUT_OF_RANGE;
     }
 
     public final void refreshConnectionState() {
@@ -503,28 +500,11 @@ public class WirelessTerminalGuiHost<T extends WirelessTerminalItem> extends Ite
 
     @Nullable
     private IActionHost findQuantumBridge(long frequency) {
-        if (isCurrentQuantumBridgeValid(frequency)) {
-            return this.currentQuantumBridge;
-        }
-
         IActionHost quantumBridge = Locatables.quantumNetworkBridges().get(getPlayer().world, frequency);
         if (quantumBridge == null) {
             quantumBridge = Locatables.quantumNetworkBridges().get(getPlayer().world, -frequency);
         }
         return quantumBridge;
-    }
-
-    private boolean isCurrentQuantumBridgeValid(long frequency) {
-        if (this.currentQuantumBridge == null) {
-            return false;
-        }
-        if (this.currentQuantumBridge instanceof QuantumCluster quantumCluster) {
-            TileQuantumBridge center = quantumCluster.getCenter();
-            return center != null
-                && (center.getQEFrequency() == frequency || center.getQEFrequency() == -frequency);
-        }
-        IGridNode node = this.currentQuantumBridge.getActionableNode();
-        return node != null && node.isActive();
     }
 
     private void rechargeFromQuantumBridge() {

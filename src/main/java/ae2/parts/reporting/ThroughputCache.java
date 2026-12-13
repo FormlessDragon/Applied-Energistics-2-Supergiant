@@ -1,65 +1,71 @@
 package ae2.parts.reporting;
 
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
-
-import java.util.LinkedList;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 final class ThroughputCache {
     private static final int MAX_SIZE = 600;
-    private final LinkedList<CacheEntry> cache = new LinkedList<>();
+    private final LongArrayList timestamps = new LongArrayList();
+    private final DoubleArrayList rates = new DoubleArrayList();
+    private int newest = -1;
+    private long lastAmount;
 
     public int size() {
-        return cache.size();
+        return timestamps.size();
     }
 
     public void push(long amount, long timestamp) {
         if (timestamp == 0) {
             return;
         }
-        if (!cache.isEmpty() && cache.getFirst().timestamp == timestamp) {
-            return;
+        if (newest >= 0) {
+            long previous = timestamps.getLong(newest);
+            if (previous == timestamp) return;
+            // Each interval is stored on its older endpoint, so overwriting the oldest sample
+            // also discards exactly the interval that just left the history.
+            rates.set(newest, (amount - lastAmount) / (double) (timestamp - previous));
         }
-        cache.addFirst(new CacheEntry(amount, timestamp));
-        if (cache.size() > MAX_SIZE) {
-            cache.removeLast();
+        lastAmount = amount;
+        newest = newest == MAX_SIZE - 1 ? 0 : newest + 1;
+        if (newest == timestamps.size()) {
+            timestamps.add(timestamp);
+            rates.add(0);
+        } else {
+            timestamps.set(newest, timestamp);
         }
     }
 
     public void clear() {
-        cache.clear();
+        timestamps.clear();
+        rates.clear();
+        newest = -1;
     }
 
     public double averagePerTick(long now, int timeLimitSeconds) {
         long timeLimit = now - timeLimitSeconds * 20L;
-        long lastAmount = -1;
-        long lastTimestamp = -1;
-        var averages = new DoubleArrayList();
-
-        for (var entry : cache) {
-            if (entry.timestamp < timeLimit) {
-                break;
-            }
-            if (lastTimestamp != -1) {
-                long timestampDelta = lastTimestamp - entry.timestamp;
-                long amountDelta = lastAmount - entry.amount;
-                if (timestampDelta != 0) {
-                    averages.add(amountDelta / (double) timestampDelta);
-                }
-            }
-            lastAmount = entry.amount;
-            lastTimestamp = entry.timestamp;
+        long[] ticks = timestamps.elements();
+        int size = timestamps.size();
+        if (size < 2 || ticks[newest] < timeLimit) return 0;
+        int index = newest;
+        int intervals = 0;
+        int count = 0;
+        while (intervals < size - 1) {
+            int older = index == 0 ? MAX_SIZE - 1 : index - 1;
+            if (ticks[older] < timeLimit) break;
+            if (ticks[index] != -1) count++;
+            index = older;
+            intervals++;
         }
-
-        if (averages.isEmpty()) {
-            return 0;
-        }
+        if (count == 0) return 0;
+        // Divide each rate before adding it, in newest-first order, to preserve rounding.
+        double[] values = rates.elements();
         double average = 0;
-        for (double value : averages) {
-            average += value / averages.size();
+        index = newest;
+        for (int i = 0; i < intervals; i++) {
+            int older = index == 0 ? MAX_SIZE - 1 : index - 1;
+            if (ticks[index] != -1) average += values[older] / count;
+            index = older;
         }
         return average;
-    }
-
-    private record CacheEntry(long amount, long timestamp) {
     }
 }

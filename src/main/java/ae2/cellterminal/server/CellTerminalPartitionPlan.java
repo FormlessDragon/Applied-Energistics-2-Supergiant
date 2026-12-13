@@ -3,9 +3,9 @@ package ae2.cellterminal.server;
 import ae2.api.cellterminal.CellTerminalTargetLocator;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -68,7 +68,7 @@ public record CellTerminalPartitionPlan(CellTerminalNetworkToolOperation operati
 
     private static List<@Nullable GenericStack> immutableNullableCopy(List<@Nullable GenericStack> slots, String name) {
         Objects.requireNonNull(slots, name);
-        return Collections.unmodifiableList(new ArrayList<>(slots));
+        return Collections.unmodifiableList(new ObjectArrayList<>(slots));
     }
 
     /**

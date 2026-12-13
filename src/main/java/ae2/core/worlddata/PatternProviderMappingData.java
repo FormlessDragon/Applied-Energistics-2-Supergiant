@@ -5,6 +5,9 @@ import ae2.core.AELog;
 import ae2.integration.Integrations;
 
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
@@ -18,7 +21,6 @@ import org.jetbrains.annotations.NotNull;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -62,8 +64,8 @@ public class PatternProviderMappingData extends AESavedData {
         }
     }
 
-    private final Map<ProviderReference, Set<String>> recipeTypesByProvider = new Object2ObjectLinkedOpenHashMap<>();
-    private final Map<String, Set<ProviderReference>> providersByRecipeType = new Object2ObjectLinkedOpenHashMap<>();
+    private final Object2ObjectMap<ProviderReference, Set<String>> recipeTypesByProvider = new Object2ObjectLinkedOpenHashMap<>();
+    private final Object2ObjectMap<String, Set<ProviderReference>> providersByRecipeType = new Object2ObjectLinkedOpenHashMap<>();
     private long revision;
 
     public PatternProviderMappingData() {
@@ -87,8 +89,8 @@ public class PatternProviderMappingData extends AESavedData {
             throw new IllegalArgumentException("Recipe type UID exceeds " + MAX_RECIPE_TYPE_UID_UTF16_LENGTH
                 + " UTF-16 characters");
         }
-        int utf8Bytes = recipeTypeUid.getBytes(StandardCharsets.UTF_8).length;
-        if (utf8Bytes > MAX_RECIPE_TYPE_UID_UTF8_BYTES) {
+        if (recipeTypeUid.length() > MAX_RECIPE_TYPE_UID_UTF8_BYTES / 3
+            && recipeTypeUid.getBytes(StandardCharsets.UTF_8).length > MAX_RECIPE_TYPE_UID_UTF8_BYTES) {
             throw new IllegalArgumentException("Recipe type UID exceeds " + MAX_RECIPE_TYPE_UID_UTF8_BYTES
                 + " UTF-8 bytes");
         }
@@ -275,6 +277,25 @@ public class PatternProviderMappingData extends AESavedData {
             : Collections.unmodifiableSet(new ObjectLinkedOpenHashSet<>(recipeTypes));
     }
 
+    public List<String> getRecipeTypeSnapshot(ProviderReference reference) {
+        var types = this.recipeTypesByProvider.get(reference);
+        return types == null ? List.of() : List.copyOf(types);
+    }
+
+    public boolean hasRecipeType(ProviderReference reference, String uid) {
+        var types = this.recipeTypesByProvider.get(reference);
+        return types != null && types.contains(uid);
+    }
+
+    public boolean matchesRecipeType(ProviderReference reference, String normalizedQuery) {
+        var types = this.recipeTypesByProvider.get(reference);
+        if (types == null) return false;
+        for (var type : types) {
+            if (type.toLowerCase(Locale.ROOT).contains(normalizedQuery)) return true;
+        }
+        return false;
+    }
+
     /**
      * Returns a bounded preview, promoting UIDs that match the normalized query while retaining bind order.
      */
@@ -285,7 +306,7 @@ public class PatternProviderMappingData extends AESavedData {
         if (recipeTypes == null || recipeTypes.isEmpty()) {
             return List.of();
         }
-        List<String> preview = new ArrayList<>(DIRECTORY_RECIPE_TYPE_PREVIEW_SIZE);
+        var preview = new ObjectArrayList<String>(DIRECTORY_RECIPE_TYPE_PREVIEW_SIZE);
         if (!normalizedQuery.isEmpty()) {
             for (String uid : recipeTypes) {
                 if (uid.toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
@@ -328,15 +349,17 @@ public class PatternProviderMappingData extends AESavedData {
             throw new IllegalArgumentException("Invalid recipe type mapping page");
         }
         Set<String> recipeTypes = this.recipeTypesByProvider.get(reference);
-        if (recipeTypes == null || recipeTypes.isEmpty()) {
-            return List.of();
-        }
         int from = page * pageSize;
-        if (from >= recipeTypes.size()) {
+        int size = recipeTypes == null ? 0 : recipeTypes.size();
+        if (from >= size) {
             return List.of();
         }
-        int to = Math.min(recipeTypes.size(), from + pageSize);
-        return Collections.unmodifiableList(new ArrayList<>(recipeTypes).subList(from, to));
+        int count = Math.min(size - from, pageSize);
+        var entries = new ObjectArrayList<String>(count);
+        var iterator = recipeTypes.iterator();
+        for (int i = 0; i < from; i++) iterator.next();
+        for (int i = 0; i < count; i++) entries.add(iterator.next());
+        return Collections.unmodifiableList(entries);
     }
 
     private void validateProviderMappings(ProviderReference reference, Set<String> recipeTypes) {
@@ -394,7 +417,7 @@ public class PatternProviderMappingData extends AESavedData {
         NBTTagList mappingTags = nbt.getTagList(TAG_MAPPINGS, NBT.TAG_COMPOUND);
         int invalidRecipeTypeCount = 0;
         int cappedMappingCount = 0;
-        for (int i = 0; i < mappingTags.tagCount(); i++) {
+        for (int i = 0, count = mappingTags.tagCount(); i < count; i++) {
             NBTTagCompound mappingTag = mappingTags.getCompoundTagAt(i);
             if (!mappingTag.hasKey(TAG_RECIPE_TYPE, NBT.TAG_STRING)) {
                 invalidRecipeTypeCount++;
@@ -411,7 +434,7 @@ public class PatternProviderMappingData extends AESavedData {
             }
 
             NBTTagList providerTags = mappingTag.getTagList(TAG_PROVIDERS, NBT.TAG_COMPOUND);
-            for (int j = 0; j < providerTags.tagCount(); j++) {
+            for (int j = 0, providerCount = providerTags.tagCount(); j < providerCount; j++) {
                 ProviderReference reference = ProviderReference.read(providerTags.getCompoundTagAt(j));
                 Set<String> loadedRecipeTypes = loadedRecipeTypesByProvider.get(reference);
                 if (getMappingLimit() > 0
@@ -445,9 +468,10 @@ public class PatternProviderMappingData extends AESavedData {
 
     @Override
     public @NotNull NBTTagCompound writeToNBT(@NotNull NBTTagCompound compound) {
-        Map<String, Set<ProviderReference>> mappings = sanitizeIndexesForWrite();
+        var mappings = sanitizeIndexesForWrite();
         NBTTagList mappingTags = new NBTTagList();
-        for (Map.Entry<String, Set<ProviderReference>> entry : mappings.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(mappings); it.hasNext(); ) {
+            var entry = it.next();
             String recipeType = entry.getKey();
 
             NBTTagCompound mappingTag = new NBTTagCompound();
@@ -464,10 +488,11 @@ public class PatternProviderMappingData extends AESavedData {
         return compound;
     }
 
-    private Map<String, Set<ProviderReference>> sanitizeIndexesForWrite() {
-        Map<String, Set<ProviderReference>> validMappings = new Object2ObjectLinkedOpenHashMap<>();
+    private Object2ObjectMap<String, Set<ProviderReference>> sanitizeIndexesForWrite() {
+        var validMappings = new Object2ObjectLinkedOpenHashMap<String, Set<ProviderReference>>(this.providersByRecipeType.size());
         int skippedMappingCount = 0;
-        for (Map.Entry<String, Set<ProviderReference>> entry : this.providersByRecipeType.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(this.providersByRecipeType); it.hasNext(); ) {
+            var entry = it.next();
             String recipeType = entry.getKey();
             Set<ProviderReference> references = entry.getValue();
             if (recipeType == null || references == null || references.isEmpty()) {
@@ -497,7 +522,8 @@ public class PatternProviderMappingData extends AESavedData {
             }
         }
 
-        for (Map.Entry<ProviderReference, Set<String>> entry : this.recipeTypesByProvider.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(this.recipeTypesByProvider); it.hasNext(); ) {
+            var entry = it.next();
             ProviderReference reference = entry.getKey();
             Set<String> recipeTypes = entry.getValue();
             if (reference == null || recipeTypes == null || recipeTypes.isEmpty()) {
@@ -523,12 +549,13 @@ public class PatternProviderMappingData extends AESavedData {
 
         this.providersByRecipeType.clear();
         this.recipeTypesByProvider.clear();
-        for (Map.Entry<String, Set<ProviderReference>> entry : validMappings.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(validMappings); it.hasNext(); ) {
+            var entry = it.next();
             for (ProviderReference reference : entry.getValue()) {
                 addMapping(this.recipeTypesByProvider, this.providersByRecipeType, entry.getKey(), reference);
             }
         }
-        markDirty();
+        recordChange();
         return validMappings;
     }
 

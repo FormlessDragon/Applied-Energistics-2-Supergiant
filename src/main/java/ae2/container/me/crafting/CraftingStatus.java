@@ -70,14 +70,10 @@ public record CraftingStatus(boolean fullStatus, long elapsedTime, long remainin
             long activeCount = logic.getWaitingFor(what);
             long pendingCount = logic.getPendingOutputs(what);
 
-            var sentStack = what;
-            if (!full && changes.getSerial(what) != null) {
-                sentStack = null;
-            }
-
+            long serial = changes.getSerialOrZero(what);
             var entry = new CraftingStatusEntry(
-                changes.getOrAssignSerial(what),
-                sentStack,
+                serial != 0 ? serial : changes.getOrAssignSerialLong(what),
+                full || serial == 0 ? what : null,
                 storedCount,
                 activeCount,
                 pendingCount);

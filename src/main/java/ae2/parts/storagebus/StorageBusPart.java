@@ -60,8 +60,8 @@ import ae2.util.prioritylist.FuzzyPriorityList;
 import ae2.util.prioritylist.IPartitionList;
 import ae2.util.prioritylist.PrecisePriorityList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -365,7 +365,7 @@ public class StorageBusPart extends UpgradeablePart
         boolean wasRegistered = this.hasRegisteredCellToNetwork();
 
         MEStorage foundMonitor = null;
-        Reference2ObjectMap<AEKeyType, MEStorage> foundExternalApi = new Reference2ObjectOpenHashMap<>(0);
+        Reference2ObjectMap<AEKeyType, MEStorage> foundExternalApi = Reference2ObjectMaps.emptyMap();
 
         EnumFacing side = getSide();
         if (side != null && Platform.areBlockEntitiesTicking(getLevel(), getTileEntity().getPos().offset(side))) {
@@ -473,7 +473,7 @@ public class StorageBusPart extends UpgradeablePart
             : null;
 
         int slotsToUse = 18 + getInstalledUpgrades(AEItems.CAPACITY_CARD) * 9;
-        for (int x = 0; x < this.config.size() && x < slotsToUse; x++) {
+        for (int x = 0, size = Math.min(this.config.size(), slotsToUse); x < size; x++) {
             var key = this.config.getKey(x);
             if (key != null) {
                 filterKeys.add(key, 1);
@@ -599,8 +599,8 @@ public class StorageBusPart extends UpgradeablePart
     }
 
     protected static class StorageBusInventory extends MEInventoryHandler implements MEStorageMonitor, ITickingMonitor {
-        private final ObjectList<ListenerRegistration> listeners = new ObjectArrayList<>();
-        private final ObjectList<ListenerRegistration> listenerDispatchBuffer = new ObjectArrayList<>();
+        private final ObjectArrayList<ListenerRegistration> listeners = new ObjectArrayList<>();
+        private final ObjectArrayList<ListenerRegistration> listenerDispatchBuffer = new ObjectArrayList<>();
         @Nullable
         private DelegateListener delegateListener;
         private KeyCounter targetCache = KeyCounter.saturating();
@@ -688,14 +688,19 @@ public class StorageBusPart extends UpgradeablePart
             }
 
             boolean publishChanges = this.cacheInitialized && !this.cacheDirty && !this.listeners.isEmpty();
-            boolean changed = refreshTarget(publishChanges);
+            var previous = refreshTarget();
+            boolean changed = hasDifference(previous, this.targetCache);
+            if (changed && publishChanges) {
+                publishReplacement(previous, this.targetCache);
+            }
             return changed ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
         }
 
         @Override
         public void addListener(MEStorageChangeListener listener, Object verificationToken) {
-            for (int i = 0; i < this.listeners.size(); i++) {
-                var registration = this.listeners.get(i);
+            Object[] elements = this.listeners.elements();
+            for (int i = 0, size = this.listeners.size(); i < size; i++) {
+                var registration = (ListenerRegistration) elements[i];
                 if (registration.listener == listener) {
                     throw new IllegalStateException("The storage listener is already registered.");
                 }
@@ -711,11 +716,13 @@ public class StorageBusPart extends UpgradeablePart
 
         @Override
         public void removeListener(MEStorageChangeListener listener) {
+            Object[] elements = this.listeners.elements();
             for (int i = this.listeners.size() - 1; i >= 0; i--) {
-                var registration = this.listeners.get(i);
+                var registration = (ListenerRegistration) elements[i];
                 if (registration.listener == listener) {
                     registration.active = false;
                     this.listeners.remove(i);
+                    break;
                 }
             }
             if (this.listeners.isEmpty()) {
@@ -724,8 +731,9 @@ public class StorageBusPart extends UpgradeablePart
         }
 
         private void removeAllListeners() {
-            for (int i = 0; i < this.listeners.size(); i++) {
-                this.listeners.get(i).active = false;
+            Object[] elements = this.listeners.elements();
+            for (int i = 0, size = this.listeners.size(); i < size; i++) {
+                ((ListenerRegistration) elements[i]).active = false;
             }
             this.listeners.clear();
             unbindDelegateMonitor();
@@ -760,55 +768,38 @@ public class StorageBusPart extends UpgradeablePart
 
         private void ensureCache() {
             if (!this.cacheInitialized || this.cacheDirty) {
-                refreshTarget(false);
+                refreshTarget();
             }
         }
 
-        private boolean refreshTarget(boolean publishChanges) {
+        private KeyCounter refreshTarget() {
             this.targetScratch.reset();
             getDelegate().getAvailableStacks(this.targetScratch);
             this.targetScratch.removeZeros();
-            boolean changed = hasDifference(this.targetCache, this.targetScratch);
             var previous = this.targetCache;
             this.targetCache = this.targetScratch;
             this.targetScratch = previous;
             this.cacheInitialized = true;
             this.cacheDirty = false;
-            if (publishChanges) {
-                publishReplacement(previous, this.targetCache);
-            }
-            return changed;
+            return previous;
         }
 
         private boolean hasDifference(KeyCounter previous, KeyCounter replacement) {
-            for (var entry : replacement) {
-                if (entry.getLongValue() != previous.get(entry.getKey())) {
-                    return true;
-                }
-            }
-            for (var entry : previous) {
-                if (entry.getLongValue() > 0 && replacement.get(entry.getKey()) == 0) {
-                    return true;
-                }
-            }
-            return false;
+            return replacement.anyMatch((key, amount) -> amount != previous.get(key))
+                || previous.anyMatch((key, amount) -> amount > 0 && replacement.get(key) == 0);
         }
 
         private void publishReplacement(KeyCounter previous, KeyCounter replacement) {
             replacement.forEach((entryKey, entryAmount) -> {
                 long oldAmount = Math.max(0, previous.get(entryKey));
                 long delta = entryAmount - oldAmount;
-                if (delta != 0) {
-                    if (isVisibleInAvailableStacks(entryKey)) {
-                        notifyDelta(entryKey, delta);
-                    }
+                if (delta != 0 && isVisibleInAvailableStacks(entryKey)) {
+                    notifyDelta(entryKey, delta);
                 }
             });
             previous.forEach((entryKey, entryAmount) -> {
-                if (entryAmount > 0 && replacement.get(entryKey) == 0) {
-                    if (isVisibleInAvailableStacks(entryKey)) {
-                        notifyDelta(entryKey, -entryAmount);
-                    }
+                if (entryAmount > 0 && replacement.get(entryKey) == 0 && isVisibleInAvailableStacks(entryKey)) {
+                    notifyDelta(entryKey, -entryAmount);
                 }
             });
         }
@@ -892,11 +883,11 @@ public class StorageBusPart extends UpgradeablePart
 
             this.dispatchingListeners = true;
             this.dispatchingListUpdate = listUpdate;
-            this.listenerDispatchBuffer.clear();
             this.listenerDispatchBuffer.addAll(this.listeners);
             try {
-                for (int i = 0; i < this.listenerDispatchBuffer.size(); i++) {
-                    var registration = this.listenerDispatchBuffer.get(i);
+                Object[] elements = this.listenerDispatchBuffer.elements();
+                for (int i = 0, size = this.listenerDispatchBuffer.size(); i < size; i++) {
+                    var registration = (ListenerRegistration) elements[i];
                     if (!registration.active) {
                         continue;
                     }
@@ -928,8 +919,9 @@ public class StorageBusPart extends UpgradeablePart
         }
 
         private void removeInactiveListeners() {
+            Object[] elements = this.listeners.elements();
             for (int i = this.listeners.size() - 1; i >= 0; i--) {
-                if (!this.listeners.get(i).active) {
+                if (!((ListenerRegistration) elements[i]).active) {
                     this.listeners.remove(i);
                 }
             }

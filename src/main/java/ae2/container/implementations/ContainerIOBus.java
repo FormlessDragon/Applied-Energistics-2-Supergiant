@@ -73,9 +73,7 @@ public class ContainerIOBus extends UpgradeableContainer<IOBusPart> implements I
 
     private void updateImportKeyTypes() {
         if (getHost() instanceof KeyTypeSelectionHost selectionHost) {
-            importKeyTypes = new SyncedKeyTypes(selectionHost.getKeyTypeSelection().enabled());
-        } else {
-            importKeyTypes = new SyncedKeyTypes();
+            importKeyTypes = importKeyTypes.updated(selectionHost.getKeyTypeSelection());
         }
     }
 }

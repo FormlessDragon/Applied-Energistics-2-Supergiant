@@ -6,17 +6,17 @@ import ae2.core.gui.locator.GuiHostLocator;
 import ae2.core.gui.locator.ItemGuiHostLocator;
 import ae2.core.localization.GuiText;
 import ae2.core.network.ServerboundPacket;
-import ae2.items.tools.powered.WirelessTerminalItem;
 import ae2.items.tools.powered.WirelessTerminalRegistry;
 import ae2.items.tools.powered.WirelessUniversalTerminalItem;
+import ae2.util.CollectionLoops;
 import io.netty.buffer.ByteBuf;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.util.EnumHand;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 
 public class CycleWirelessTerminalPacket extends ServerboundPacket {
@@ -66,13 +66,9 @@ public class CycleWirelessTerminalPacket extends ServerboundPacket {
         if (!(stack.getItem() instanceof WirelessUniversalTerminalItem universalTerminal)) {
             return;
         }
-        if (!cycleStack(universalTerminal, stack)) {
-            return;
-        }
-
-        WirelessTerminalItem selected = universalTerminal.getCurrentTerminal(stack);
+        var selected = cycleStack(universalTerminal, stack);
         if (selected != null) {
-            selected.getWirelessTerminalDefinition().open(player, itemLocator, stack, true);
+            selected.open(player, itemLocator, stack, true);
         }
     }
 
@@ -81,40 +77,30 @@ public class CycleWirelessTerminalPacket extends ServerboundPacket {
         if (!(stack.getItem() instanceof WirelessUniversalTerminalItem universalTerminal)) {
             return false;
         }
-        if (!cycleStack(universalTerminal, stack)) {
+        var selected = cycleStack(universalTerminal, stack);
+        if (selected == null) {
             return false;
         }
-
-        WirelessTerminalItem selected = universalTerminal.getCurrentTerminal(stack);
-        if (selected != null) {
-            player.sendStatusMessage(
-                GuiText.WirelessTerminalCurrent.text(selected.getWirelessTerminalDefinition().displayName()),
-                true);
-        }
+        player.sendStatusMessage(GuiText.WirelessTerminalCurrent.text(selected.displayName()), true);
         return true;
     }
 
-    private boolean cycleStack(WirelessUniversalTerminalItem universalTerminal, ItemStack stack) {
+    @Nullable
+    private WirelessTerminalDefinition cycleStack(WirelessUniversalTerminalItem universalTerminal, ItemStack stack) {
         Set<String> installedIds = universalTerminal.getInstalledTerminalIds(stack);
-        List<String> installed = new ArrayList<>();
-        for (WirelessTerminalDefinition definition : WirelessTerminalRegistry.allDefinitions()) {
+        if (installedIds.size() < 2) return null;
+        var installed = new ObjectArrayList<WirelessTerminalDefinition>();
+        CollectionLoops.forEach(WirelessTerminalRegistry.allDefinitions(), definition -> {
             if (installedIds.contains(definition.id())) {
-                installed.add(definition.id());
+                installed.add(definition);
             }
-        }
-        if (installed.size() < 2) {
-            return false;
-        }
+        });
+        int size = installed.size();
+        if (size < 2) return null;
 
-        WirelessTerminalItem current = universalTerminal.getCurrentTerminal(stack);
-        String currentId = current == null ? installed.getFirst() : current.getWirelessTerminalDefinition().id();
-        int index = installed.indexOf(currentId);
-        if (index < 0) {
-            index = 0;
-        }
-        int nextIndex = this.reverse
-            ? (index + installed.size() - 1) % installed.size()
-            : (index + 1) % installed.size();
-        return universalTerminal.selectTerminal(stack, installed.get(nextIndex));
+        var current = universalTerminal.getCurrentTerminal(stack);
+        int index = current == null ? 0 : Math.max(0, installed.indexOf(current.getWirelessTerminalDefinition()));
+        var next = installed.get((index + (this.reverse ? size - 1 : 1)) % size);
+        return universalTerminal.selectTerminal(stack, next.id()) ? next : null;
     }
 }

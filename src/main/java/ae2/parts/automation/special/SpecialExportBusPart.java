@@ -51,14 +51,18 @@ abstract class SpecialExportBusPart extends ExportBusPart {
         var context = createTransferContext(storageService, grid.getEnergyService());
         var filter = getSpecialFilter();
 
-        for (AEKey what : snapshotKeys(storageService.getCachedInventory())) {
+        var keys = snapshotKeys(storageService.getCachedInventory());
+        Object[] elements = keys.elements();
+        for (int i = 0, size = keys.size(); i < size; i++) {
+            var what = (AEKey) elements[i];
             if (!filter.isListed(what)) {
                 continue;
             }
-            long amount = (long) context.getOperationsRemaining() * what.getAmountPerOperation();
+            long transferFactor = what.getAmountPerOperation();
+            long amount = context.getOperationsRemaining() * transferFactor;
             amount = getExportStrategy().transfer(context, what, amount);
             if (amount > 0) {
-                context.reduceOperationsRemaining(Math.max(1, amount / what.getAmountPerOperation()));
+                context.reduceOperationsRemaining(Math.max(1, amount / transferFactor));
             }
             if (!context.hasOperationsLeft()) {
                 break;

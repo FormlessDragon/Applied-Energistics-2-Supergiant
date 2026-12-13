@@ -19,7 +19,8 @@
 package ae2.container.guisync;
 
 import io.netty.buffer.ByteBuf;
-import it.unimi.dsi.fastutil.shorts.Short2ObjectMap;
+import io.netty.buffer.Unpooled;
+import it.unimi.dsi.fastutil.shorts.Short2ObjectMaps;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.shorts.ShortOpenHashSet;
 import it.unimi.dsi.fastutil.shorts.ShortSet;
@@ -29,61 +30,73 @@ import java.lang.reflect.Field;
 
 public class DataSynchronization {
     private final Short2ObjectOpenHashMap<SynchronizedField> fields = new Short2ObjectOpenHashMap<>();
+    private final short[] ids;
+    private final SynchronizedField[] orderedFields;
 
     public DataSynchronization(Object host) {
-        collectFields(host, host.getClass());
-    }
-
-    private static @Nullable Short getSyncId(Field field) {
-        var guiSync = field.getAnnotation(GuiSync.class);
-        if (guiSync != null) {
-            return guiSync.value();
-        }
-
-        return null;
-    }
-
-    private void collectFields(Object host, Class<?> clazz) {
-        for (Field field : clazz.getDeclaredFields()) {
-            Short key = getSyncId(field);
-            if (key != null) {
-                short shortKey = key;
-                if (this.fields.containsKey(shortKey)) {
-                    throw new IllegalStateException(
-                        "Class " + host.getClass() + " declares the same sync id twice: " + key);
+        for (Class<?> type = host.getClass(); type != Object.class; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                var sync = field.getAnnotation(GuiSync.class);
+                if (sync == null) continue;
+                short id = sync.value();
+                if (this.fields.containsKey(id)) {
+                    throw new IllegalStateException("Class " + host.getClass() + " declares the same sync id twice: " + id);
                 }
-                this.fields.put(shortKey, SynchronizedField.create(host, field));
+                this.fields.put(id, SynchronizedField.create(host, field));
             }
         }
 
-        Class<?> superclass = clazz.getSuperclass();
-        if (superclass != null && superclass != Object.class) {
-            collectFields(host, superclass);
+        // The set of fields is fixed. Preserve wire order without traversing the hash table every tick.
+        this.ids = new short[this.fields.size()];
+        this.orderedFields = new SynchronizedField[this.ids.length];
+        int index = 0;
+        for (var it = Short2ObjectMaps.fastIterator(this.fields); it.hasNext(); ) {
+            var entry = it.next();
+            this.ids[index] = entry.getShortKey();
+            this.orderedFields[index++] = entry.getValue();
         }
     }
 
     public boolean hasChanges() {
-        for (SynchronizedField value : this.fields.values()) {
-            if (value.hasChanges()) {
-                return true;
-            }
+        return firstChange() < this.orderedFields.length;
+    }
+
+    private int firstChange() {
+        for (int i = 0; i < this.orderedFields.length; i++) {
+            if (this.orderedFields[i].hasChanges()) return i;
         }
-        return false;
+        return this.orderedFields.length;
+    }
+
+    /** Encode once for all listeners. An idle tick needs neither a buffer nor a packet. */
+    public byte @Nullable [] createUpdate() {
+        int first = firstChange();
+        if (first == this.orderedFields.length) return null;
+        ByteBuf data = Unpooled.buffer();
+        try {
+            writeFields(data, false, first);
+            byte[] payload = new byte[data.readableBytes()];
+            data.readBytes(payload);
+            return payload;
+        } finally {
+            data.release();
+        }
     }
 
     public void writeFull(ByteBuf data) {
-        writeFields(data, true);
+        writeFields(data, true, 0);
     }
 
     public void writeUpdate(ByteBuf data) {
-        writeFields(data, false);
+        writeFields(data, false, firstChange());
     }
 
-    private void writeFields(ByteBuf data, boolean includeUnchanged) {
-        for (Short2ObjectMap.Entry<SynchronizedField> entry : this.fields.short2ObjectEntrySet()) {
-            if (includeUnchanged || entry.getValue().hasChanges()) {
-                data.writeShort(entry.getShortKey());
-                entry.getValue().write(data);
+    private void writeFields(ByteBuf data, boolean includeUnchanged, int first) {
+        for (int i = first; i < this.orderedFields.length; i++) {
+            var field = this.orderedFields[i];
+            if (includeUnchanged || i == first || field.hasChanges()) {
+                data.writeShort(this.ids[i]);
+                field.write(data);
             }
         }
         data.writeShort(-1);
@@ -108,6 +121,6 @@ public class DataSynchronization {
     }
 
     public boolean hasFields() {
-        return !this.fields.isEmpty();
+        return this.orderedFields.length != 0;
     }
 }

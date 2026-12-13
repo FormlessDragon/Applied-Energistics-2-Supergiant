@@ -19,14 +19,13 @@
 package ae2.container.me.common;
 
 import ae2.api.stacks.AEKey;
-import com.google.common.collect.BiMap;
-import com.google.common.collect.HashBiMap;
+import ae2.api.stacks.AEKey2LongMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Iterator;
-import java.util.Set;
 import java.util.Spliterator;
 import java.util.function.Consumer;
 
@@ -41,28 +40,37 @@ public class IncrementalUpdateHelper implements Iterable<AEKey> {
      * Maps stacks to serial numbers. This relies on the fact that these stacks are equal iff their type is equal, and
      * two stacks with different counts are still equal.
      */
-    private final BiMap<AEKey, Long> mapping;
-
-    private final Set<AEKey> changes = new ObjectLinkedOpenHashSet<>();
+    private final AEKey2LongMap mapping = new AEKey2LongMap.OpenHashMap();
+    private final Long2ObjectOpenHashMap<AEKey> bySerial = new Long2ObjectOpenHashMap<>();
+    private final ObjectLinkedOpenHashSet<AEKey> changes = new ObjectLinkedOpenHashSet<>();
     private long serial;
     private boolean fullUpdate = true;
 
-    public IncrementalUpdateHelper() {
-        this.mapping = HashBiMap.create();
+    /** Serials start at one. Zero never identifies a live entry. */
+    public long getSerialOrZero(AEKey stack) {
+        return this.mapping.getLong(stack);
     }
 
     @Nullable
     public Long getSerial(AEKey stack) {
-        return this.mapping.get(stack);
+        long value = getSerialOrZero(stack);
+        return value == 0 ? null : value;
     }
 
     public Long getOrAssignSerial(AEKey key) {
-        return this.mapping.computeIfAbsent(key, ignored -> ++this.serial);
+        return getOrAssignSerialLong(key);
+    }
+
+    public long getOrAssignSerialLong(AEKey key) {
+        long existing = this.mapping.putIfAbsent(key, this.serial + 1);
+        if (existing != 0) return existing;
+        this.bySerial.put(++this.serial, key);
+        return this.serial;
     }
 
     @Nullable
     public AEKey getBySerial(Long serial) {
-        return this.mapping.inverse().get(serial);
+        return this.bySerial.get(serial.longValue());
     }
 
     public void clear() {
@@ -74,17 +82,16 @@ public class IncrementalUpdateHelper implements Iterable<AEKey> {
         clear();
         this.serial = 0;
         this.mapping.clear();
+        this.bySerial.clear();
     }
 
     public void addChange(AEKey entry) {
-        if (!this.changes.add(entry)) {
-            this.changes.remove(entry);
-            this.changes.add(entry);
-        }
+        this.changes.addAndMoveToLast(entry);
     }
 
     public void removeSerial(AEKey what) {
-        this.mapping.remove(what);
+        long removed = this.mapping.removeLong(what);
+        if (removed != 0) this.bySerial.remove(removed);
     }
 
     public void commitChanges() {

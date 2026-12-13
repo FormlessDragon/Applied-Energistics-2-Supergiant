@@ -71,7 +71,6 @@ import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -115,8 +114,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     private long terminalContentsVersion;
     private int indexedPatternSlots = -1;
     private Object patternGeneration = new Object();
-    private ObjectList<GenericStack> cachedOutputs = new ObjectArrayList<>();
-    private ObjectList<GenericStack> cachedInputs = new ObjectArrayList<>();
+    private ObjectArrayList<GenericStack> cachedOutputs = new ObjectArrayList<>();
+    private ObjectArrayList<GenericStack> cachedInputs = new ObjectArrayList<>();
     private ObjectList<IAssemblerPattern> patterns = new ObjectArrayList<>();
     private ObjectOpenHashSet<AEItemKey> patternKeys = new ObjectOpenHashSet<>();
     private ArrayDeque<GenericStack> completedOutputs = new ArrayDeque<>();
@@ -158,8 +157,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
             .addService(ICraftingProvider.class, this);
     }
 
-    private static ObjectList<GenericStack> readCraftStacks(NBTTagCompound data, String key) {
-        ObjectList<GenericStack> result = new ObjectArrayList<>();
+    private static ObjectArrayList<GenericStack> readCraftStacks(NBTTagCompound data, String key) {
+        var result = new ObjectArrayList<GenericStack>();
         if (!data.hasKey(key)) {
             return result;
         }
@@ -168,7 +167,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
             throw new IllegalArgumentException("Invalid craft list " + key);
         }
         // This is durable custody, so every saved entry must be read or the entire batch retained as unresolved.
-        for (int index = 0; index < list.tagCount(); index++) {
+        for (int index = 0, size = list.tagCount(); index < size; index++) {
             var tag = list.getCompoundTagAt(index);
             result.add(readCraftStack(tag));
         }
@@ -266,7 +265,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         if (this.unresolvedCompletedOutputs != null) {
             data.setTag(NBT_COMPLETED_OUTPUTS, this.unresolvedCompletedOutputs.copy());
         } else if (!this.completedOutputs.isEmpty()) {
-            data.setTag(NBT_COMPLETED_OUTPUTS, GenericStack.writeList(new ArrayList<>(this.completedOutputs)));
+            data.setTag(NBT_COMPLETED_OUTPUTS, GenericStack.writeList(new ObjectArrayList<>(this.completedOutputs)));
         }
         data.removeTag(NBT_OUTPUT_TRANSFER);
         if (this.outputTransfer != null) {
@@ -534,18 +533,20 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         KeyCounter[] representativeInput = copyInputHolder(inputHolder);
         ItemStack[] sparseInputs = new ItemStack[BASE_INPUT_BUFFER_SLOTS];
         assemblerPattern.fillCraftingGrid(representativeInput, (slot, stack) -> sparseInputs[slot] = stack);
-        ObjectList<GenericStack> newOutputs = collectOutputs(assemblerPattern, sparseInputs, inputHolder, multiplier);
-        ObjectList<GenericStack> newInputs = collectInputs(inputHolder);
-        GenericStack newMainOutput = newOutputs.isEmpty() ? null : newOutputs.getFirst();
+        var newOutputs = collectOutputs(assemblerPattern, sparseInputs, inputHolder, multiplier);
         if (newOutputs.isEmpty()) {
             return false;
         }
+        GenericStack newMainOutput = newOutputs.getFirst();
         if (this.currentPattern != null && !canMergePattern(assemblerPattern, newMainOutput, multiplier)) {
             return false;
         }
-        var preparedInputs = prepareCombinedStacks(this.cachedInputs, newInputs);
+        var preparedInputs = prepareCombinedStacks(this.cachedInputs, collectInputs(inputHolder));
+        if (preparedInputs == null) {
+            return false;
+        }
         var preparedOutputs = prepareCombinedStacks(this.cachedOutputs, newOutputs);
-        if (preparedInputs == null || preparedOutputs == null) {
+        if (preparedOutputs == null) {
             return false;
         }
         boolean startingCraft = this.currentPattern == null;
@@ -856,8 +857,9 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     private PreparedOutputs prepareOutputs(Iterable<GenericStack> results) {
         this.preparingOutputs = true;
         try {
-            GenericStackInv simulated = new GenericStackInv(null, this.outputBuffer.size());
-            for (int slot = 0; slot < this.outputBuffer.size(); slot++) {
+            int size = this.outputBuffer.size();
+            GenericStackInv simulated = new GenericStackInv(null, size);
+            for (int slot = 0; slot < size; slot++) {
                 simulated.setStack(slot, this.outputBuffer.getStack(slot));
             }
             var remaining = new ArrayDeque<GenericStack>();
@@ -1038,7 +1040,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         if (this.currentPattern == null || this.pendingCrafts >= this.getParallelLimit()) {
             return false;
         }
-        if (this.currentMainOutput == null || newMainOutput == null) {
+        if (this.currentMainOutput == null) {
             return false;
         }
         if (!this.currentPattern.getDefinition().equals(assemblerPattern.getDefinition())) {
@@ -1066,8 +1068,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         return 1;
     }
 
-    private ObjectList<GenericStack> collectOutputs(IAssemblerPattern assemblerPattern, ItemStack[] sparseInputs,
-                                                    KeyCounter[] inputHolder, int multiplier) {
+    private ObjectArrayList<GenericStack> collectOutputs(IAssemblerPattern assemblerPattern, ItemStack[] sparseInputs,
+                                                         KeyCounter[] inputHolder, int multiplier) {
         for (int slot = 0; slot < sparseInputs.length; slot++) {
             this.craftingInv.setInventorySlotContents(slot,
                 sparseInputs[slot] == null ? ItemStack.EMPTY : sparseInputs[slot]);
@@ -1077,13 +1079,13 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         if (outputStack == null) {
             return new ObjectArrayList<>();
         }
-        ObjectList<GenericStack> result = new ObjectArrayList<>();
+        var result = new ObjectArrayList<GenericStack>();
         if (outputStack.amount() <= 0 || outputStack.amount() > Long.MAX_VALUE / multiplier) {
             return result;
         }
         result.add(new GenericStack(outputStack.what(), outputStack.amount() * multiplier));
         var inputs = assemblerPattern.getInputs();
-        for (int i = 0; i < Math.min(inputs.length, inputHolder.length); i++) {
+        for (int i = 0, size = Math.min(inputs.length, inputHolder.length); i < size; i++) {
             var input = inputs[i];
             inputHolder[i].forEach((key, amount) -> {
                 var remainder = input.getRemainingKey(key);
@@ -1103,26 +1105,31 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     }
 
     @Nullable
-    private ObjectList<GenericStack> prepareCombinedStacks(List<GenericStack> existing,
-                                                           List<GenericStack> additions) {
+    private static ObjectArrayList<GenericStack> prepareCombinedStacks(ObjectArrayList<GenericStack> existing,
+                                                                      ObjectArrayList<GenericStack> additions) {
+        // Both collectors produce fresh lists. A single new stack needs no aggregation or copy.
+        if (existing.isEmpty() && additions.size() <= 1) {
+            return additions.isEmpty() || additions.getFirst().amount() > 0 ? additions : null;
+        }
         var amounts = new AEKey2LongMap.OpenHashMap();
-        for (var stacks : List.of(existing, additions)) {
-            for (var stack : stacks) {
-                long amount = stack.amount();
-                if (amount <= 0) {
-                    return null;
-                }
-                long previous = amounts.addTo(stack.what(), amount);
-                if (previous > Long.MAX_VALUE - amount) {
-                    return null;
-                }
+        if (!accumulate(amounts, existing) || !accumulate(amounts, additions)) {
+            return null;
+        }
+        var result = new ObjectArrayList<GenericStack>(amounts.size());
+        amounts.forEachEntry((key, amount) -> result.add(new GenericStack(key, amount)));
+        return result;
+    }
+
+    private static boolean accumulate(AEKey2LongMap amounts, ObjectArrayList<GenericStack> stacks) {
+        Object[] elements = stacks.elements();
+        for (int i = 0, size = stacks.size(); i < size; i++) {
+            var stack = (GenericStack) elements[i];
+            long amount = stack.amount();
+            if (amount <= 0 || amounts.addTo(stack.what(), amount) > Long.MAX_VALUE - amount) {
+                return false;
             }
         }
-        ObjectList<GenericStack> result = new ObjectArrayList<>(amounts.size());
-        for (var entry : amounts.object2LongEntrySet()) {
-            result.add(new GenericStack(entry.getKey(), entry.getLongValue()));
-        }
-        return result;
+        return true;
     }
 
     private KeyCounter[] copyInputHolder(KeyCounter[] inputHolder) {
@@ -1143,8 +1150,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         data.setTag(NBT_CACHED_OUTPUTS, GenericStack.writeList(this.cachedOutputs));
     }
 
-    private ObjectList<GenericStack> collectInputs(KeyCounter[] inputHolder) {
-        ObjectList<GenericStack> result = new ObjectArrayList<>();
+    private ObjectArrayList<GenericStack> collectInputs(KeyCounter[] inputHolder) {
+        var result = new ObjectArrayList<GenericStack>();
         for (var counter : inputHolder) {
             counter.forEach((entryKey, entryAmount) -> {
                 if (entryAmount > 0) {
@@ -1180,7 +1187,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         boolean didSomething = false;
         try {
             var generation = this.outputGeneration;
-            for (int slot = 0; slot < this.outputBuffer.size(); slot++) {
+            for (int slot = 0, size = this.outputBuffer.size(); slot < size; slot++) {
                 GenericStack stack = this.outputBuffer.getStack(slot);
                 if (stack == null) {
                     continue;
@@ -1257,7 +1264,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     }
 
     private void addGenericStackDrops(GenericStackInv inv, List<ItemStack> drops) {
-        for (int i = 0; i < inv.size(); i++) {
+        for (int i = 0, size = inv.size(); i < size; i++) {
             GenericStack stack = inv.getStack(i);
             if (stack != null && this.world != null) {
                 stack.what().addDrops(stack.amount(), drops, this.world, this.pos);
@@ -1275,7 +1282,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
             return false;
         }
 
-        for (int i = 0; i < inv.size(); i++) {
+        for (int i = 0, size = inv.size(); i < size; i++) {
             if (i == slot) {
                 continue;
             }

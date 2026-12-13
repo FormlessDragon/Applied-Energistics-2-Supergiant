@@ -23,6 +23,7 @@ import ae2.text.TextComponents;
 import com.google.common.base.Preconditions;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.util.ResourceLocation;
@@ -51,7 +52,7 @@ public abstract class SynchronizedField {
     private static final int MAX_STRING_BYTES = 4096;
     private static final int MAX_CUSTOM_FIELD_BYTES = 1024 * 1024;
 
-    private static final Map<Class<?>, Factory> FACTORIES = new Reference2ObjectOpenHashMap<>();
+    private static final Reference2ObjectOpenHashMap<Class<?>, Factory> FACTORIES = new Reference2ObjectOpenHashMap<>();
 
     static {
         register(String.class, StringField::new);
@@ -145,7 +146,8 @@ public abstract class SynchronizedField {
             return exact;
         }
 
-        for (var entry : FACTORIES.entrySet()) {
+        for (var it = Reference2ObjectMaps.fastIterator(FACTORIES); it.hasNext(); ) {
+            var entry = it.next();
             if (entry.getKey().isAssignableFrom(fieldType)) {
                 return entry.getValue();
             }

@@ -102,15 +102,17 @@ public class StackTooltipRenderer {
 
     private static void renderContentRow(Minecraft minecraft, FontRenderer font, TooltipImageLayout layout,
                                          StorageCellTooltipComponent data) {
-        for (int i = 0; i < data.content().size(); i++) {
-            AEKeyRendering.drawInGui(minecraft, layout.cellX(i), layout.cellY(i), data.content().get(i).what());
+        var content = data.content();
+        int size = content.size();
+        for (int i = 0; i < size; i++) {
+            AEKeyRendering.drawInGui(minecraft, layout.cellX(i), layout.cellY(i), content.get(i).what());
         }
 
         GlStateManager.pushMatrix();
         try {
             GlStateManager.translate(0.0F, 0.0F, TOOLTIP_CONTENT_TEXT_Z_LEVEL - TOOLTIP_IMAGE_Z_LEVEL);
             if (data.hasMoreContent()) {
-                int index = data.content().size();
+                int index = size;
                 int moreWidth = getEllipsisWidth(font);
                 font.drawStringWithShadow("...", layout.moreX(index, moreWidth) + 2,
                     layout.moreY(index, moreWidth) + 2, 0xFFFFFF);
@@ -119,8 +121,8 @@ public class StackTooltipRenderer {
             if (data.showAmounts()) {
                 boolean useLargeFonts = AEConfig.instance().isUseLargeFonts();
                 AmountFormat format = useLargeFonts ? AmountFormat.SLOT_LARGE_FONT : AmountFormat.SLOT;
-                for (int i = 0; i < data.content().size(); i++) {
-                    var stack = data.content().get(i);
+                for (int i = 0; i < size; i++) {
+                    var stack = content.get(i);
                     var amount = stack.what().formatAmount(stack.amount(), format);
                     StackSizeRenderer.renderSizeLabel(font, layout.cellX(i), layout.cellY(i), amount, useLargeFonts);
                 }
