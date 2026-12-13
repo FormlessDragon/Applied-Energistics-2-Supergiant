@@ -3,7 +3,6 @@ package ae2.crafting;
 import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.core.AEConfig;
-import ae2.core.localization.PlayerMessages;
 import org.junit.jupiter.api.Test;
 
 import static ae2.crafting.CraftingTestNetwork.crafts;
@@ -15,7 +14,6 @@ import static ae2.crafting.CraftingTestNetwork.total;
 import static ae2.crafting.CraftingTestNetwork.used;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -292,14 +290,102 @@ class CraftingCalculationBehaviorTest {
     }
 
     @Test
-    void requestOnlyMadeByACycleWithoutNetOutputFails() {
+    void requestOnlyMadeByACycleWithoutNetOutputIsMissing() {
         var net = new CraftingTestNetwork();
         net.pattern("p2q", of("p", 1), of("q", 1));
         net.pattern("q2p", of("q", 1), of("p", 1));
 
-        var failure = assertThrows(CraftingCalculationFailure.class, () -> net.plan("q", 3));
+        var plan = net.plan("q", 3);
+        assertTrue(plan.simulation());
+        assertEquals(3, missing(plan, "q"));
+        assertEquals(3, total(plan.missingItems()));
+        assertTrue(plan.patternTimes().isEmpty());
+        assertRuns(plan);
+    }
 
-        assertEquals(PlayerMessages.CraftingNoNetOutput, failure.getMessageKey());
+    @Test
+    void cycleRejectsOnlyTheBadProducerEvenWhenTheAlternativeNeedsSupplies() {
+        var net = new CraftingTestNetwork();
+        var invalid = net.pattern("cycle", 10, of("loop", 1, "waste", 4), of("goal", 1));
+        var feedback = net.pattern("feedback", of("goal", 2), of("loop", 1));
+        var useful = net.pattern("direct", 1, of("raw", 2), of("goal", 1));
+        net.store("waste", 12);
+        net.store("raw", 3);
+        for (int run = 0; run < 2; run++) {
+            var plan = net.plan("goal", 3);
+            assertEquals(0, crafts(plan, invalid));
+            assertEquals(0, crafts(plan, feedback));
+            assertEquals(3, crafts(plan, useful));
+            assertEquals(3, used(plan, "raw"));
+            assertEquals(0, used(plan, "waste"));
+            assertEquals(3, missing(plan, "raw"));
+            assertEquals(3, total(plan.missingItems()));
+            assertRuns(plan);
+        }
+    }
+
+    @Test
+    void unproductiveIntermediatePreservesOtherBranchesAndPartialStock() {
+        var net = new CraftingTestNetwork();
+        var root = net.pattern("top", of("a", 2, "part", 1), of("top", 1));
+        var part = net.pattern("part", of("ore", 2), of("part", 1));
+        var a = net.pattern("a", of("b", 1), of("a", 1));
+        var b = net.pattern("b", of("a", 2), of("b", 1));
+        net.store("a", 1);
+        net.store("b", 2);
+        net.store("ore", 5);
+        var plan = net.plan("top", 3);
+        assertEquals(3, crafts(plan, root));
+        assertEquals(3, crafts(plan, part));
+        assertEquals(2, crafts(plan, a));
+        assertEquals(0, crafts(plan, b));
+        assertEquals(1, used(plan, "a"));
+        assertEquals(2, used(plan, "b"));
+        assertEquals(5, used(plan, "ore"));
+        assertEquals(3, missing(plan, "a"));
+        assertEquals(1, missing(plan, "ore"));
+        assertEquals(4, total(plan.missingItems()));
+        assertRuns(plan);
+    }
+
+    @Test
+    void stockedTargetDoesNotTurnALosingCycleIntoAProducer() {
+        for (int mode = 0; mode < 3; mode++) {
+            var net = new CraftingTestNetwork();
+            var forward = net.pattern("forward", of("b", 1), of("a", 1));
+            var backward = net.pattern("loss", of("a", 2), of("b", 1));
+            if (mode == 1) net.pattern("other", of("a", 1), of("a", 1));
+            if (mode == 2) net.pattern("alternative", of("ore", 1), of("b", 1));
+            net.store("a", 10);
+            for (int run = 0; run < 2; run++) {
+                var plan = net.plan("a", 3);
+                assertEquals(0, used(plan, "a"));
+                assertEquals(0, crafts(plan, backward));
+                assertEquals(mode == 2 ? 3 : 0, crafts(plan, forward));
+                assertEquals(3, missing(plan, mode == 2 ? "ore" : "a"));
+                assertEquals(3, total(plan.missingItems()));
+                assertRuns(plan);
+            }
+        }
+    }
+
+    @Test
+    void aPartiallySuppliedCycleOnlyReportsTheOutstandingTarget() {
+        var net = new CraftingTestNetwork();
+        var forward = net.pattern("p2q", of("p", 1), of("q", 1));
+        var reverse = net.pattern("q2p", of("q", 1), of("p", 1));
+        net.store("p", 2);
+        var plan = net.plan("q", 5);
+        assertEquals(2, crafts(plan, forward));
+        assertEquals(0, crafts(plan, reverse));
+        assertEquals(2, used(plan, "p"));
+        assertEquals(3, missing(plan, "q"));
+        assertEquals(3, total(plan.missingItems()));
+        assertRuns(plan);
+        var less = net.plan("q", 5, CalculationStrategy.CRAFT_LESS);
+        assertEquals(2, less.finalOutput().amount());
+        assertTrue(less.missingItems().isEmpty());
+        assertRuns(less);
     }
 
     // Each pattern is used as far as it goes before the next one, in the order of their priorities

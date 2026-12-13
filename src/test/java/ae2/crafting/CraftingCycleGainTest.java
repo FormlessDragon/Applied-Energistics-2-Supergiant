@@ -15,7 +15,6 @@ import static ae2.crafting.CraftingTestNetwork.used;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -169,9 +168,14 @@ class CraftingCycleGainTest {
         net.pattern("stone2brick", of("stone", 4), of("brick", 3));
         net.pattern("brick2stone", of("brick", 1), of("stone", 1));
 
-        var failure = assertThrows(CraftingCalculationFailure.class, () -> net.plan("stone", 10));
-
-        assertEquals(PlayerMessages.CraftingNoNetOutput, failure.getMessageKey());
+        var plan = (CraftingPlan) net.plan("stone", 10);
+        assertTrue(plan.simulation());
+        assertEquals(10, missing(plan, "stone"));
+        assertTrue(plan.patternTimes().isEmpty());
+        assertTrue(plan.usedItems().isEmpty());
+        var failure = plan.unavailableReason(key("stone"));
+        assertNotNull(failure);
+        assertEquals(PlayerMessages.CraftingNoNetOutput, failure.getLocalizedMessageKey());
         assertNotNull(failure.getCycle());
         assertTrue(failure.getCycle().items().contains(key("brick")), failure.getCycle().items().toString());
     }
@@ -183,8 +187,13 @@ class CraftingCycleGainTest {
         net.pattern("stone2brick", of("stone", 2), of("brick", 1));
         net.pattern("brick2stone", of("brick", 1), of("stone", 2));
 
-        var failure = assertThrows(CraftingCalculationFailure.class, () -> net.plan("stone", 10));
-
-        assertEquals(PlayerMessages.CraftingNoNetOutput, failure.getMessageKey());
+        var plan = (CraftingPlan) net.plan("stone", 10);
+        assertTrue(plan.simulation());
+        assertEquals(10, missing(plan, "stone"));
+        assertTrue(plan.patternTimes().isEmpty());
+        assertTrue(plan.usedItems().isEmpty());
+        var failure = plan.unavailableReason(key("stone"));
+        assertNotNull(failure);
+        assertEquals(PlayerMessages.CraftingNoNetOutput, failure.getLocalizedMessageKey());
     }
 }

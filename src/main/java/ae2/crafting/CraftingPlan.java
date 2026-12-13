@@ -62,6 +62,10 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     private List<CraftingDispatchOrder.Batch> dispatchOrder = List.of();
     private @Nullable CompiledCraftingGraph.Attempt indexedOutputAmounts;
 
+    @Nullable CraftBranchFailure unavailableReason(AEKey what) {
+        return calculation == null || missingItems.get(what) == 0 ? null : calculation.unavailableReason(what);
+    }
+
     public CraftingPlan(GenericStack finalOutput, long bytes, boolean simulation, boolean multiplePaths,
                         KeyCounter usedItems, KeyCounter emittedItems, KeyCounter missingItems,
                         long intermediateFinalOutputAmount, Object2LongMap<IPatternDetails> patternTimes,

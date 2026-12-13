@@ -1,8 +1,10 @@
 package ae2.crafting.graph;
 
+import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
+import ae2.crafting.CraftingCalculation;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -41,6 +43,7 @@ public class CraftingGraph {
     private boolean hasRecursion;
     private boolean hasAlternatives;
     private int patternNodeCount;
+    private @Nullable ObjectArrayList<IAssemblerPattern> fixedAssemblers;
     private boolean multiplePaths;
     private Object verifiedDefinitionsOwner;
     private long verifiedDefinitionsRevision;
@@ -60,6 +63,10 @@ public class CraftingGraph {
         nodes.put(key, node);
         nodesInCreationOrder.add(node);
         if (node.getPattern() != null) patternNodeCount++;
+        if (!node.isLocalUnit() && node.getPattern() instanceof IAssemblerPattern assembler) {
+            if (fixedAssemblers == null) fixedAssemblers = new ObjectArrayList<>();
+            fixedAssemblers.add(assembler);
+        }
         if (node.getPatternCandidates().size() > 1) multiplePaths = true;
         topology = null;
         compiled = null;
@@ -78,6 +85,17 @@ public class CraftingGraph {
 
     public int getPatternNodeCount() {
         return patternNodeCount;
+    }
+
+    /** A recipe callback can change without a provider revision, invalidating a native node's fixed flow. */
+    public boolean fixedAssemblersStillValid(CraftingCalculation calculation) throws InterruptedException {
+        if (fixedAssemblers == null) return true;
+        Object[] patterns = fixedAssemblers.elements();
+        for (int i = 0, size = fixedAssemblers.size(); i < size; i++) {
+            calculation.handlePausing();
+            if (!calculation.hasFixedAssemblerResult((IAssemblerPattern) patterns[i])) return false;
+        }
+        return true;
     }
 
     public boolean hasMultiplePaths() {

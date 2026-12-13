@@ -27,7 +27,6 @@ import static ae2.crafting.CraftingTestNetwork.of;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -297,15 +296,19 @@ class CraftingTreeCyclesTest {
     }
 
     @Test
-    void aCycleWithoutNetOutputIsReportedWithItsPatterns() {
+    void aCycleWithoutNetOutputKeepsItsDiagnosticsAndDisplaysTheMissingTarget() throws Exception {
         var net = new CraftingTestNetwork();
         net.pattern("p2q", of("p", 1), of("q", 1));
         net.pattern("q2p", of("q", 1), of("p", 1));
 
-        var failure = assertThrows(CraftingCalculationFailure.class, () -> net.plan("q", 3));
-
-        assertEquals(PlayerMessages.CraftingNoNetOutput, failure.getMessageKey());
-        var cycle = failure.getCycle();
+        var plan = (CraftingPlan) net.plan("q", 3);
+        var root = tree(plan);
+        assertEquals(3, root.missing());
+        assertTrue(root.inputs().isEmpty());
+        var reason = plan.unavailableReason(key("q"));
+        assertNotNull(reason);
+        assertEquals(PlayerMessages.CraftingNoNetOutput, reason.getLocalizedMessageKey());
+        var cycle = reason.getCycle();
         assertNotNull(cycle, "the cycle is told");
         assertEquals(cycle.items().getFirst(), cycle.items().getLast(), "around and back: " + cycle.items());
         assertTrue(cycle.items().contains(key("p")) && cycle.items().contains(key("q")), cycle.items().toString());

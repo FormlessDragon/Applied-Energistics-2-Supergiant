@@ -123,9 +123,10 @@ public class GraphExecutor {
         if (!discovery.canApplyTo(inv)) {
             calc.recordLocalReplan();
             try {
+                var planned = graph.getSccPlan(componentId).boundaryDemands();
                 var actual = calc.previewLocalComponent(component.nodes(), inv);
                 for (var entry : actual.boundaryDemands())
-                    if (entry.getLongValue() > discovery.boundaryDemands().get(entry.getKey()))
+                    if (entry.getLongValue() > planned.get(entry.getKey()))
                         throw new LocalBoundaryChanged(component.nodes().getFirst(), actual.boundaryDemands());
                 discovery = actual;
             } catch (CraftBranchFailure failure) {

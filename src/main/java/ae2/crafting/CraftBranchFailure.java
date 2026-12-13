@@ -30,13 +30,33 @@ public class CraftBranchFailure extends Exception {
     private final PlayerMessages messageKey;
     @Nullable
     private final NoNetOutputCycle cycle;
+    @Nullable
+    private final PlayerMessages diagnosticReason;
+    @Nullable
+    private final String diagnosticDetails;
+
+    public static CraftBranchFailure diagnosed(AEKey what, long howMany, PlayerMessages reason, String details) {
+        return new CraftBranchFailure(what, howMany, null, null, reason, details);
+    }
+
+    @Nullable
+    public PlayerMessages getDiagnosticReason() {
+        return diagnosticReason;
+    }
+
+    @Nullable
+    public String getDiagnosticDetails() {
+        return diagnosticDetails;
+    }
+
+    @Override
+    public String getMessage() {
+        return diagnosticReason == null ? super.getMessage()
+            : super.getMessage() + " [" + diagnosticReason.getTranslationKey() + "] " + diagnosticDetails;
+    }
 
     public CraftBranchFailure(AEKey what, long howMany) {
-        super("Failed: " + what + " x " + howMany);
-        this.what = what;
-        this.howMany = howMany;
-        this.messageKey = null;
-        this.cycle = null;
+        this(what, howMany, null, null, null, null);
     }
 
     public CraftBranchFailure(AEKey what, long howMany, PlayerMessages messageKey) {
@@ -44,11 +64,19 @@ public class CraftBranchFailure extends Exception {
     }
 
     public CraftBranchFailure(AEKey what, long howMany, PlayerMessages messageKey, @Nullable NoNetOutputCycle cycle) {
-        super("Failed: " + what + " x " + howMany + " (" + messageKey.getTranslationKey() + ")");
+        this(what, howMany, messageKey, cycle, null, null);
+    }
+
+    private CraftBranchFailure(AEKey what, long howMany, @Nullable PlayerMessages messageKey,
+                               @Nullable NoNetOutputCycle cycle, @Nullable PlayerMessages diagnosticReason,
+                               @Nullable String diagnosticDetails) {
+        super("Failed: " + what + " x " + howMany + (messageKey == null ? "" : " (" + messageKey.getTranslationKey() + ")"));
         this.what = what;
         this.howMany = howMany;
         this.messageKey = messageKey;
         this.cycle = cycle;
+        this.diagnosticReason = diagnosticReason;
+        this.diagnosticDetails = diagnosticDetails;
     }
 
     @Nullable

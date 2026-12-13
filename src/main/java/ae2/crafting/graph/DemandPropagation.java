@@ -451,7 +451,9 @@ public class DemandPropagation {
                         if (edge.producer() == null || topology.getComponentId(edge.producer()) != component.id())
                             continue;
                         int producer = indexes.getInt(edge.producer());
-                        consumed[producer] = LongMath.saturatedAdd(consumed[producer],
+                        // Saturating a diverging cycle would make consecutive rounds appear equal
+                        // at Long.MAX_VALUE. Reject the speculative flow before it reaches execution.
+                        consumed[producer] = KeyAmounts.add(edge.inputKey(), consumed[producer],
                             edge.requiredForCrafts(runs[i]));
                     }
                 }
@@ -459,9 +461,8 @@ public class DemandPropagation {
                 for (int i = 0; i < count; i++) {
                     var node = nodes.get(i);
                     long needed = node == graph.getRootNode()
-                        ? LongMath.saturatedAdd(node.getDemandAmount(), Math.max(0, consumed[i] - stock[i]))
-                        : Math.max(0, LongMath.saturatedSubtract(
-                        LongMath.saturatedAdd(node.getDemandAmount(), consumed[i]), stock[i]));
+                        ? KeyAmounts.add(node.getWhat(), node.getDemandAmount(), Math.max(0, consumed[i] - stock[i]))
+                        : Math.max(0, KeyAmounts.add(node.getWhat(), node.getDemandAmount(), consumed[i]) - stock[i]);
                     long times = Math.max(calculation.minimumCrafts(node.getPattern()), divideCeil(needed, node.getOutputPerCraft()));
                     if (times > Long.MAX_VALUE / node.getOutputPerCraft()) return false;
                     if (times != runs[i]) {
@@ -480,6 +481,12 @@ public class DemandPropagation {
             return false;
         }
         if (!settled) return false;
+        var root = graph.getRootNode();
+        if (indexes.containsKey(root)) {
+            int index = indexes.getInt(root);
+            // Stored output can start a cycle, but it cannot make a zero-gain or losing batch productive.
+            if (consumed[index] > 0 && consumed[index] >= runs[index] * root.getOutputPerCraft()) return false;
+        }
         var craftTimes = new Reference2LongOpenHashMap<CraftingGraphNode>(count);
         var output = new Reference2LongOpenHashMap<CraftingGraphNode>(count);
         var taken = new Reference2LongOpenHashMap<CraftingGraphNode>(count);

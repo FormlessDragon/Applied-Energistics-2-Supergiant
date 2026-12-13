@@ -12,6 +12,7 @@ import ae2.api.stacks.KeyCounter;
 import ae2.container.ContainerConstants;
 import ae2.core.definitions.AEItems;
 import ae2.core.localization.GuiText;
+import ae2.core.localization.PlayerMessages;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.CraftingEventSimulation;
 import ae2.util.CollectionLoops;
@@ -37,6 +38,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 public class AECraftingPattern implements IAssemblerPattern {
     public static final int CRAFTING_GRID_DIMENSION = 3;
@@ -398,34 +400,67 @@ public class AECraftingPattern implements IAssemblerPattern {
         if (CraftingCalculation.isCalculationThread()) {
             return CraftingCalculation.runOnMainThread(() -> assemble(input, level));
         }
+        return assembleObserved(input, level, null);
+    }
+
+    /** Captures the observed rejection without evaluating a recipe or crafting event a second time. */
+    public ItemStack assemble(InventoryCrafting input, World level, @Nullable Consumer<AssemblyFailure> diagnostics) {
+        if (CraftingCalculation.isCalculationThread()) {
+            return CraftingCalculation.runOnMainThread(() -> assemble(input, level, diagnostics));
+        }
+        return assembleObserved(input, level, diagnostics);
+    }
+
+    private ItemStack assembleObserved(InventoryCrafting input, World level, @Nullable Consumer<AssemblyFailure> diagnostics) {
         if (input.getWidth() != CRAFTING_GRID_DIMENSION || input.getHeight() != CRAFTING_GRID_DIMENSION) {
-            return ItemStack.EMPTY;
+            return rejectAssembly(diagnostics, PlayerMessages.CraftingGridShapeInvalid, input, ItemStack.EMPTY, null);
         }
 
         var adjustedInput = copyCraftingInventory(input);
         normalizeFluidInputs(adjustedInput);
         if (!canSubstitute && !matchesFixedPatternInputs(input)) {
-            return ItemStack.EMPTY;
+            return rejectAssembly(diagnostics, PlayerMessages.CraftingFixedInputsMismatch, input, ItemStack.EMPTY, null);
         }
         if (!recipe.matches(adjustedInput, level)) {
-            return ItemStack.EMPTY;
+            return rejectAssembly(diagnostics, PlayerMessages.CraftingRecipeRejectedGrid, adjustedInput, ItemStack.EMPTY, null);
         }
 
         var result = recipe.getCraftingResult(adjustedInput);
         try {
             CraftingEventSimulation.processCraftingResult(result, adjustedInput, level);
         } catch (RuntimeException e) {
-            return ItemStack.EMPTY;
+            return rejectAssembly(diagnostics, PlayerMessages.CraftingCraftingEventFailed, adjustedInput, result, e);
         }
 
         if (canSubstitute && recipe.isDynamic()) {
+            if (result.isEmpty()) rejectAssembly(diagnostics, PlayerMessages.CraftingRecipeEmptyOutput, adjustedInput, result, null);
             return result;
         }
-        if (result.isEmpty() || !ItemStack.areItemStacksEqual(output, result)) {
-            return ItemStack.EMPTY;
+        if (result.isEmpty()) {
+            return rejectAssembly(diagnostics, PlayerMessages.CraftingRecipeEmptyOutput, adjustedInput, result, null);
+        }
+        if (!ItemStack.areItemStacksEqual(output, result)) {
+            return rejectAssembly(diagnostics, PlayerMessages.CraftingGridOutputMismatch, adjustedInput, result, null);
         }
 
         return output.copy();
+    }
+
+    private ItemStack rejectAssembly(@Nullable Consumer<AssemblyFailure> diagnostics, PlayerMessages reason,
+                                     InventoryCrafting grid, ItemStack actualOutput, @Nullable RuntimeException cause) {
+        if (diagnostics != null) {
+            var observedGrid = new GenericStack[grid.getSizeInventory()];
+            for (int slot = 0, size = observedGrid.length; slot < size; slot++)
+                observedGrid[slot] = GenericStack.fromItemStack(grid.getStackInSlot(slot));
+            diagnostics.accept(new AssemblyFailure(reason, recipe.getRegistryName(), recipe.getClass().getName(),
+                GenericStack.fromItemStack(actualOutput), observedGrid, grid.getWidth(), grid.getHeight(), cause));
+        }
+        return ItemStack.EMPTY;
+    }
+
+    public record AssemblyFailure(PlayerMessages reason, ResourceLocation recipeId, String recipeClass,
+                                  @Nullable GenericStack actualOutput, GenericStack[] grid, int width, int height,
+                                  @Nullable RuntimeException cause) {
     }
 
     private void normalizeFluidInputs(InventoryCrafting input) {

@@ -2,6 +2,8 @@ package ae2.crafting;
 
 import ae2.core.AEConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -10,11 +12,13 @@ import java.util.Random;
 
 import static ae2.crafting.CraftingTestNetwork.names;
 import static ae2.crafting.CraftingTestNetwork.replay;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Random small networks with cycles, byproducts, alternative patterns, input variants and catalysts: every plan the
- * calculation returns must run on a crafting CPU, and nothing but a reported failure may come out.
+ * calculation must produce a plan that runs on a crafting CPU once its missing inputs are supplied.
  */
 class CraftingCalculationFuzzTest {
     private static final int RUNS = 1500;
@@ -45,8 +49,9 @@ class CraftingCalculationFuzzTest {
                     problems.add("seed " + seed + ": " + verdict + ", crafts " + plan.patternTimes() + ", used "
                         + names(plan.usedItems()) + ", missing " + names(plan.missingItems()));
                 }
-            } catch (CraftingCalculationFailure expected) {
+            } catch (CraftingCalculationFailure refused) {
                 failures++;
+                problems.add("seed " + seed + " refused: " + refused.getMessageKey());
             } catch (RuntimeException e) {
                 problems.add("seed " + seed + " threw " + e);
             }
@@ -110,6 +115,33 @@ class CraftingCalculationFuzzTest {
     @Test
     void everyPlanRuns() {
         check("memo cache on");
+    }
+
+    // These networks have a route that does not require any of the requested output as a missing input.
+    @ParameterizedTest
+    @ValueSource(ints = {54, 83, 207, 325, 425, 502, 542, 543, 781, 1101, 1146, 1164, 1179, 1191, 1202, 1231, 1370, 2808})
+    void aFailedProducerDoesNotDiscardAnExecutableRoute(int seed) {
+        var sample = network(seed);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var plan = sample.net().plan(sample.target(), sample.amount());
+            assertEquals(CraftingTestNetwork.key(sample.target()), plan.finalOutput().what());
+            assertEquals(sample.amount(), plan.finalOutput().amount());
+            assertEquals(0, CraftingTestNetwork.missing(plan, sample.target()));
+            assertNull(replay(plan), sample.net()::describe);
+            if (seed == 1179) {
+                // Making more of item 7 returns one item 1 but costs 1.5 of it upstream.
+                assertEquals(43, CraftingTestNetwork.missing(plan, "f1179_1"));
+                assertEquals(93, CraftingTestNetwork.missing(plan, "f1179_0"));
+            }
+        }
+    }
+
+    @Test
+    void divergentComponentCannotSettleBySaturatingTheConsumedAmount() {
+        var sample = network(2490);
+        var plan = sample.net().plan(sample.target(), sample.amount());
+        assertTrue(CraftingTestNetwork.missing(plan, sample.target()) < sample.amount());
+        assertNull(replay(plan), sample.net()::describe);
     }
 
     @Test

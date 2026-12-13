@@ -46,7 +46,6 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
@@ -498,8 +497,10 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
         if (warm) complete(net, net.plan(carrot, 2), carrot, 2);
         enabled.set(false);
         var before = amounts(net.stock);
-        assertThrows(CraftingCalculationFailure.class, () -> net.plan(carrot, 2),
-            "balanced fixed inputs must not hide a recipe that no longer accepts them");
+        var rejected = net.plan(carrot, 2);
+        materials(rejected.missingItems(), carrot, 2);
+        materials(rejected.usedItems());
+        assertEquals(0, crafts(rejected, pattern));
         assertEquals(before, amounts(net.stock), "rejected planning mutated storage");
         enabled.set(true);
         var recovered = net.plan(carrot, 2);
