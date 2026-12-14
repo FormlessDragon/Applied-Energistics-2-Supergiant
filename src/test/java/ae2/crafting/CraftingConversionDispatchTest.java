@@ -177,7 +177,7 @@ class CraftingConversionDispatchTest extends CraftingPlanningTestSupport {
         var times = new Object2LongOpenHashMap<IPatternDetails>();
         times.put(root, 1);
         var ordinary = new CraftingPlan(new GenericStack(f.key("result"), 1), 128, false, false,
-            stock, new KeyCounter(), new KeyCounter(), 0, times, null, List.of(), null, new CraftingAttemptMetrics(), null);
+            stock, new KeyCounter(), new KeyCounter(), 0, times, List.of(), null, new CraftingAttemptMetrics(), null);
         if (mode == 3) {
             var batch = BatchCraftingPlan.combine(new GenericStack(f.key("result"), 4), List.of(conversion, ordinary), List.of());
             drive(f, batch, 13, true, reload, 1, null);

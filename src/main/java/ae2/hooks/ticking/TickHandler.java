@@ -21,7 +21,6 @@ package ae2.hooks.ticking;
 import ae2.container.PendingGridFills;
 import ae2.core.AEConfig;
 import ae2.core.AELog;
-import ae2.crafting.CraftingCalculation;
 import ae2.me.Grid;
 import ae2.me.GridNode;
 import ae2.server.services.compass.ServerCompassService;
@@ -69,7 +68,7 @@ public final class TickHandler {
     private final Queue<ILevelRunnable> serverQueue = new ConcurrentLinkedQueue<>();
     private final Object queueSizeLock = new Object();
     private final Reference2IntOpenHashMap<Queue<ILevelRunnable>> queueSizes = new Reference2IntOpenHashMap<>();
-    private final CraftingJobRegistry<CraftingCalculation> craftingJobs = new CraftingJobRegistry<>();
+    private final CraftingJobRegistry<CraftingJob> craftingJobs = new CraftingJobRegistry<>();
     private final Map<World, Queue<ILevelRunnable>> callQueue = new Reference2ObjectOpenHashMap<>();
     private final Set<World> closedLevels = new ReferenceOpenHashSet<>();
     private final ServerBlockEntityRepo blockEntities = new ServerBlockEntityRepo();
@@ -339,15 +338,20 @@ public final class TickHandler {
         return this.blockEntities.getReport();
     }
 
+    public interface CraftingJob {
+        boolean simulateFor(int micros);
+        void cancel();
+    }
+
     public long getCraftingSessionEpoch() {
         return this.craftingJobs.getSessionEpoch();
     }
 
-    public void registerCraftingSimulation(World world, CraftingCalculation craftingCalculation) {
+    public void registerCraftingSimulation(World world, CraftingJob craftingCalculation) {
         registerCraftingSimulation(world, craftingCalculation, this.getCraftingSessionEpoch());
     }
 
-    public boolean registerCraftingSimulation(World world, CraftingCalculation craftingCalculation, long sessionEpoch) {
+    public boolean registerCraftingSimulation(World world, CraftingJob craftingCalculation, long sessionEpoch) {
         Preconditions.checkArgument(!world.isRemote, "Trying to register a crafting job for a client-level");
 
         if (!this.craftingJobs.register(world, craftingCalculation, sessionEpoch)) {
@@ -357,7 +361,7 @@ public final class TickHandler {
         return true;
     }
 
-    public void unregisterCraftingSimulation(World world, CraftingCalculation craftingCalculation) {
+    public void unregisterCraftingSimulation(World world, CraftingJob craftingCalculation) {
         this.craftingJobs.unregister(world, craftingCalculation);
     }
 

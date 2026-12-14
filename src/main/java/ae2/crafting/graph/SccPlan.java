@@ -62,7 +62,7 @@ public final class SccPlan {
     }
 
     /**
-     * A ring planned natively, see DemandPropagation#solveRing.
+     * A ring planned natively, see DemandPropagation.
      *
      * @param takenByCycle of each node, how much of its output a node of the ring applied before it takes
      */
@@ -150,14 +150,13 @@ public final class SccPlan {
     }
 
     public void restorePlanning() {
-        for (var node : nodes) {
-            for (var edge : node.getInputs()) {
-                var seed = seeds.get(edge);
-                if (seed == null) continue;
-                edge.markCycleCut(seed.required());
-                edge.recordSeedResult(seed.allocated(), seed.missing());
-                edge.setReserveDemand(seed.reserve());
-            }
+        for (var it = Reference2ObjectMaps.fastIterator(seeds); it.hasNext(); ) {
+            var entry = it.next();
+            var edge = entry.getKey();
+            var seed = entry.getValue();
+            edge.markCycleCut(seed.required());
+            edge.recordSeedResult(seed.allocated(), seed.missing());
+            edge.setReserveDemand(seed.reserve());
         }
     }
 

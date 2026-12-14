@@ -1,4 +1,4 @@
-package ae2.crafting;
+package ae2.crafting.link;
 
 import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingRequester;

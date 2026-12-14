@@ -18,6 +18,7 @@
 
 package ae2.crafting.execution;
 
+import ae2.api.crafting.CraftingTaskPatterns;
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.PatternDetailsHelper;
@@ -29,10 +30,10 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingDispatchOrder;
-import ae2.crafting.CraftingLink;
+import ae2.crafting.link.CraftingLink;
 import ae2.crafting.CraftingSeedReservations;
-import ae2.crafting.TemporaryProviderCarrier;
-import ae2.crafting.TemporaryPseudoCraftingProvider;
+import ae2.crafting.provider.TemporaryProviderCarrier;
+import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.inv.ListCraftingInventory;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
@@ -67,6 +68,7 @@ public class ExecutingCraftingJob {
     private static final String NBT_TOTAL_FINAL_OUTPUT_AMOUNT = "totalFinalOutputAmount";
     private static final String NBT_TASKS = "tasks";
     private static final String NBT_DISPATCH_ORDER = "dispatchOrder";
+    private static final String NBT_TASK_PATTERN = "taskPattern";
     private static final String NBT_TASK_PSEUDO = "pseudo";
     private static final String NBT_TEMPORARY_PATTERNS = "temporaryPatterns";
     private static final String NBT_SUSPENDED = "suspended";
@@ -173,7 +175,9 @@ public class ExecutingCraftingJob {
         for (int i = 0; i < taskCount; ++i) {
             final NBTTagCompound item = tasksTag.getCompoundTagAt(i);
             var pattern = AEItemKey.fromTag(item);
-            var details = pattern != null ? PatternDetailsHelper.decodePattern(pattern, cpu.cluster.getLevel()) : null;
+            IPatternDetails details = item.hasKey(NBT_TASK_PATTERN)
+                ? CraftingTaskPatterns.read(item.getCompoundTag(NBT_TASK_PATTERN))
+                : pattern != null ? PatternDetailsHelper.decodePattern(pattern, cpu.cluster.getLevel()) : null;
             if (details == null) {
                 throw new IllegalArgumentException("Unavailable saved crafting pattern at task " + i);
             }
@@ -251,6 +255,8 @@ public class ExecutingCraftingJob {
             var e = it.next();
             if (patternIndices != null) patternIndices.put(e.getKey(), list.tagCount());
             var item = e.getKey().getDefinition().toTag();
+            if (e.getKey() instanceof CraftingTaskPatterns.Persistent persistent)
+                item.setTag(NBT_TASK_PATTERN, CraftingTaskPatterns.write(persistent));
             item.setLong(NBT_CRAFTING_PROGRESS, e.getValue().value);
             item.setBoolean(NBT_TASK_PSEUDO, PseudoPatternDetails.isPseudo(e.getKey()));
             list.appendTag(item);
@@ -283,7 +289,7 @@ public class ExecutingCraftingJob {
     }
 
     Iterable<ICraftingProvider> getProvidersForPattern(IPatternDetails details) {
-        var provider = this.temporaryProviders.get(PseudoPatternDetails.unwrap(details).getDefinition());
+        var provider = this.temporaryProviders.get(PseudoPatternDetails.unwrap(IPatternDetails.sourceOf(details)).getDefinition());
         if (provider != null) {
             return List.of(provider);
         }
@@ -291,7 +297,7 @@ public class ExecutingCraftingJob {
     }
 
     boolean isTemporaryPattern(IPatternDetails details) {
-        return this.temporaryProviders.containsKey(PseudoPatternDetails.unwrap(details).getDefinition());
+        return this.temporaryProviders.containsKey(PseudoPatternDetails.unwrap(IPatternDetails.sourceOf(details)).getDefinition());
     }
 
     /**

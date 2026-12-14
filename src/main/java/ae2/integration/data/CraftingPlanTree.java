@@ -5,7 +5,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
-import ae2.crafting.CraftingTreeProcess;
+import ae2.crafting.display.DisplayRecipes;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -15,7 +15,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
 
 /**
  * A lazy, quantity-preserving view of the final plan. Each recipe is expanded once, including shared producers.
@@ -32,14 +31,15 @@ public final class CraftingPlanTree {
     private final KeyCounter ancestors = new KeyCounter();
     private final CraftingTreeStackRegistry.DecodeLimits limits = new CraftingTreeStackRegistry.DecodeLimits();
     private final Set<AEKey> keys = new ObjectOpenHashSet<>();
-    private final Function<IPatternDetails, CraftingTreeProcess.MachineInfo> machines;
+    private final DisplayRecipes recipes;
     private final Map<IPatternDetails, KeyCounter> remainders;
 
     private CraftingPlanTree(Object2LongMap<IPatternDetails> times, KeyCounter used, KeyCounter emitted,
-                             KeyCounter missing, CraftingCalculation calculation,
-                             Map<IPatternDetails, KeyCounter> allocations,
+                             KeyCounter missing, DisplayRecipes recipes,
                              Map<IPatternDetails, KeyCounter> remainders) {
-        this.machines = calculation::getMachineInfo;
+        if (times.size() > CraftingTreeStackRegistry.MAX_TREE_PROCESSES)
+            throw new IllegalArgumentException("Crafting tree process limit exceeded");
+        this.recipes = recipes;
         this.remainders = remainders;
         this.limits.checkRegistrySize(used.size());
         this.limits.checkRegistrySize(emitted.size());
@@ -55,26 +55,15 @@ public final class CraftingPlanTree {
                 throw new IllegalArgumentException("Crafting tree process limit exceeded");
             }
             var pattern = entry.getKey();
-            var allocated = allocations.get(pattern);
-            if (allocated == null) {
-                allocated = new KeyCounter();
-                int distinctInputs = 0;
-                for (var input : pattern.getInputs()) {
-                    var possible = input.possibleInputs();
-                    if (possible.length == 0) continue;
-                    var stack = possible[0];
-                    if (allocated.get(stack.what()) == 0) this.limits.checkProcessChildCount(++distinctInputs);
-                    allocated.add(stack.what(), LongMath.saturatedMultiply(entry.getLongValue(),
-                        LongMath.saturatedMultiply(stack.amount(), input.getMultiplier())));
-                }
-            }
+            var allocated = recipes.inputs(pattern);
+            this.limits.checkProcessChildCount(allocated.size());
             inputNodes += allocated.size();
             if (inputNodes > CraftingTreeStackRegistry.MAX_TREE_NODES) {
                 throw new IllegalArgumentException("Crafting tree node limit exceeded: " + inputNodes);
             }
             this.inputs.put(pattern, allocated);
             this.totalInputs.addAll(allocated);
-            for (var output : pattern.getOutputs()) {
+            for (var output : recipes.outputs(pattern)) {
                 this.producers.computeIfAbsent(output.what(), k -> new ArrayList<>()).add(pattern);
             }
             var returned = remainders.get(pattern);
@@ -88,14 +77,14 @@ public final class CraftingPlanTree {
     public static LiteCraftTreeNode build(GenericStack output, Object2LongMap<IPatternDetails> times,
                                           KeyCounter used, KeyCounter emitted, KeyCounter missing,
                                           CraftingCalculation calculation, Map<IPatternDetails, KeyCounter> allocations) {
-        return build(output, times, used, emitted, missing, calculation, allocations, Map.of());
+        return buildFrozen(output, times, used, emitted, missing, new DisplayRecipes.Capture(times, allocations, calculation).finish(), Map.of());
     }
 
-    public static LiteCraftTreeNode build(GenericStack output, Object2LongMap<IPatternDetails> times,
+    public static LiteCraftTreeNode buildFrozen(GenericStack output, Object2LongMap<IPatternDetails> times,
                                           KeyCounter used, KeyCounter emitted, KeyCounter missing,
-                                          CraftingCalculation calculation, Map<IPatternDetails, KeyCounter> allocations,
+                                          DisplayRecipes recipes,
                                           Map<IPatternDetails, KeyCounter> remainders) {
-        var builder = new CraftingPlanTree(times, used, emitted, missing, calculation, allocations, remainders);
+        var builder = new CraftingPlanTree(times, used, emitted, missing, recipes, remainders);
         var root = builder.node(output.what(), output.amount(), null, 0);
         // A repair may add a reserve recipe that is not on the originally chosen route to the requested output.
         // Keep its actual inputs visible as another process, rather than silently dropping its costs.
@@ -124,7 +113,7 @@ public final class CraftingPlanTree {
             root.inputs().add(group);
         }
         builder.limits.checkNodeChildCount(root.inputs().size());
-        return CraftingTreeCycles.annotate(root, remainders);
+        return CraftingTreeCycles.annotate(root, remainders, recipes);
     }
 
     private static long take(KeyCounter source, AEKey key, long amount) {
@@ -165,12 +154,12 @@ public final class CraftingPlanTree {
     private void process(IPatternDetails pattern, List<LiteCraftTreeProc> processes, int depth) {
         if (!this.expanded.add(pattern)) return;
         this.limits.addProcess();
-        var info = this.machines.apply(pattern);
+        var info = recipes.machines(pattern);
         this.limits.checkMachineCount(info.groups().size());
         for (var locations : info.locations().values()) this.limits.addMachineLocations(locations.size());
         var children = new ArrayList<LiteCraftTreeNode>();
         var process = new LiteCraftTreeProc(children, info.groups(), info.locations(), pattern, -1, this.expanded.size() - 1);
-        for (var output : pattern.getOutputs()) {
+        for (var output : recipes.outputs(pattern)) {
             this.ancestors.add(output.what(), 1);
             this.expandedProducers.putIfAbsent(output.what(), process);
         }
@@ -204,7 +193,7 @@ public final class CraftingPlanTree {
                 if (produced > 0) children.add(node(key, produced, process, depth + 1));
             }
         }
-        for (var output : pattern.getOutputs()) this.ancestors.remove(output.what(), 1);
+        for (var output : recipes.outputs(pattern)) this.ancestors.remove(output.what(), 1);
         if (returned != null) for (var key : returned.keySet()) this.ancestors.remove(key, 1);
         this.limits.checkProcessChildCount(children.size());
         if (!children.isEmpty()) processes.add(process);

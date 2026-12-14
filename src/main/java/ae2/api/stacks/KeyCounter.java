@@ -93,7 +93,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     public Collection<Object2LongMap.Entry<AEKey>> findFuzzy(AEKey key, FuzzyMode fuzzy) {
         Objects.requireNonNull(key, "key");
         var subIndex = getSubIndexOrNull(key);
-        return subIndex == null ? List.of() : subIndex.findFuzzy(key, fuzzy);
+        return subIndex == null ? List.of() : writable(key.getPrimaryKey(), subIndex).findFuzzy(key, fuzzy);
     }
 
     /**
@@ -103,6 +103,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
      */
     @Override
     public void forEach(Consumer<? super Object2LongMap.Entry<AEKey>> action) {
+        detachGroups();
         Objects.requireNonNull(action, "action");
         if (lists.isEmpty()) return;
         lists.values().forEach(list -> list.forEach(action));
@@ -144,6 +145,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public void removeZeros() {
+        detachGroups();
         if (lists.isEmpty()) return;
         var iterator = Reference2ObjectMaps.fastIterator(lists);
         while (iterator.hasNext()) {
@@ -166,7 +168,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         Reference2ObjectMaps.fastForEach(other.lists, entry -> {
             var primaryKey = entry.getKey();
             var variants = entry.getValue();
-            var ourSubIndex = lists.get(primaryKey);
+            var ourSubIndex = writable(primaryKey, lists.get(primaryKey));
             if (ourSubIndex == null) {
                 lists.put(primaryKey, variants.copy(overflowPolicy));
             } else {
@@ -206,7 +208,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         Reference2ObjectMaps.fastForEach(other.lists, entry -> {
             var primaryKey = entry.getKey();
             var variants = entry.getValue();
-            var ourSubIndex = lists.get(primaryKey);
+            var ourSubIndex = writable(primaryKey, lists.get(primaryKey));
             if (ourSubIndex == null) {
                 var copied = variants.copy(overflowPolicy);
                 copied.invert();
@@ -238,7 +240,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
      * Removes the given key from this counter, and returns the old Value (or 0).
      */
     public void remove(AEKey key) {
-        var subIndex = getSubIndexOrNull(key);
+        var subIndex = writable(key.getPrimaryKey(), getSubIndexOrNull(key));
         if (subIndex == null) return;
         subIndex.remove(key);
         if (subIndex.isEmpty()) {
@@ -260,10 +262,12 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public void reset() {
+        detachGroups();
         lists.values().forEach(VariantCounter::reset);
     }
 
     public void clear() {
+        lists.values().removeIf(group -> group.shared);
         lists.values().forEach(VariantCounter::clear);
     }
 
@@ -281,6 +285,8 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         }
         var previous = this.lists;
         this.lists = prepared.lists;
+        prepared.pinned |= pinned;
+        pinned = prepared.pinned;
         prepared.lists = previous;
         prepared.clear();
     }
@@ -304,6 +310,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     @Override
     public @NotNull Iterator<Object2LongMap.Entry<AEKey>> iterator() {
+        detachGroups();
         if (lists.isEmpty()) return Collections.emptyIterator();
         return new Iterator<>() {
             private final ObjectIterator<Reference2ObjectMap.Entry<Object, VariantCounter>> groups = Reference2ObjectMaps.fastIterator(lists);
@@ -334,10 +341,92 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         };
     }
 
+    /** A read-only group handle. Writers detach before changing a pinned group. */
+    public static final class Snapshot {
+        private final Reference2ObjectMap<Object, VariantCounter> groups = new Reference2ObjectOpenHashMap<>();
+
+        public long get(AEKey key) {
+            var group = groups.get(key.getPrimaryKey());
+            return group == null ? 0 : Math.max(0, group.get(key));
+        }
+
+        /** Each iterator owns its position and exposes no mutable entries. */
+        public Iterable<AEKey> variants(AEKey probe) {
+            var group = groups.get(probe.getPrimaryKey());
+            if (group == null) return List.of();
+            return () -> new com.google.common.collect.AbstractIterator<>() {
+                private final Iterator<Object2LongMap.Entry<AEKey>> entries = group.readEntries();
+
+                @Override protected AEKey computeNext() {
+                    while (entries.hasNext()) {
+                        var entry = entries.next();
+                        if (entry.getLongValue() > 0 && entry.getKey().fuzzyEquals(probe, FuzzyMode.IGNORE_ALL))
+                            return entry.getKey();
+                    }
+                    return endOfData();
+                }
+            };
+        }
+
+        public int indexedKeys() {
+            int count = 0;
+            for (var group : groups.values()) count += group.size();
+            return count;
+        }
+
+        public int size() {
+            int count = 0;
+            for (var group : groups.values()) {
+                for (var it = group.readEntries(); it.hasNext();) if (it.next().getLongValue() > 0) count++;
+            }
+            return count;
+        }
+
+        private void pin(Object primary, VariantCounter group) {
+            if (group == null) return;
+            // Inline singleton maps can promote on read. Never share that mutable representation.
+            if (group.size() <= 1) {
+                groups.put(primary, group.copy(OverflowPolicy.SATURATE));
+                return;
+            }
+            group.shared = true;
+            groups.put(primary, group);
+        }
+    }
+
+    /** Mutable entry views borrowed before capture must not be retained across capture. */
+    public Snapshot snapshot(@Nullable Iterable<AEKey> probes) {
+        pinned = true;
+        var result = new Snapshot();
+        if (probes == null) lists.forEach(result::pin);
+        else for (var probe : probes) result.pin(probe.getPrimaryKey(), getSubIndexOrNull(probe));
+        return result;
+    }
+
+    private VariantCounter writable(Object primary, VariantCounter group) {
+        if (group != null && group.shared) {
+            group = group.copy(overflowPolicy);
+            lists.put(primary, group);
+        }
+        return group;
+    }
+
+    private boolean pinned;
+
+    private void detachGroups() {
+        if (!pinned) return;
+        pinned = false;
+        Reference2ObjectMaps.fastForEach(lists, entry -> writable(entry.getKey(), entry.getValue()));
+    }
+
     private VariantCounter getSubIndex(AEKey key) {
         var primaryKey = key.getPrimaryKey();
         var result = lists.get(primaryKey);
-        if (result != null) return result;
+        if (result instanceof VariantCounter.UnorderedVariantMap && result.size() >= PagedVariants.PROMOTION_SIZE) {
+            result = new PagedVariants(overflowPolicy, result);
+            lists.put(primaryKey, result);
+        }
+        if (result != null) return writable(primaryKey, result);
         ensureLists(1);
         result = key.getFuzzySearchMaxValue() > 0 ? new VariantCounter.FuzzyVariantMap(overflowPolicy)
             : new VariantCounter.UnorderedVariantMap(overflowPolicy);
@@ -368,6 +457,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     @Nullable
     public Object2LongMap.Entry<AEKey> getFirstEntry() {
+        detachGroups();
         for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext(); ) {
             var it = iterator.next().getValue().iterator();
             if (it.hasNext()) {
@@ -379,6 +469,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     @Nullable
     public <T extends AEKey> Object2LongMap.Entry<AEKey> getFirstEntry(Class<T> keyClass) {
+        detachGroups();
         for (var iterator = Reference2ObjectMaps.fastIterator(lists); iterator.hasNext(); ) {
             for (var entry : iterator.next().getValue()) {
                 if (keyClass.isInstance(entry.getKey())) {

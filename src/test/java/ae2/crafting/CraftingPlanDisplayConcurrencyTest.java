@@ -41,11 +41,11 @@ class CraftingPlanDisplayConcurrencyTest {
         Supplier<CompletableFuture<LiteCraftTreeNode>> requestTree;
         if (throughPlan) {
             var plan = new CraftingPlan(output, 0, false, false, new KeyCounter(), new KeyCounter(), new KeyCounter(),
-                0, new Object2LongOpenHashMap<>(), null, List.of(), null, metrics, null);
+                0, new Object2LongOpenHashMap<>(), List.of(), null, metrics, null);
             requestTree = plan::requestDisplayTree;
         } else {
             var display = new CraftingPlanDisplay(output, new Object2LongOpenHashMap<>(), new KeyCounter(),
-                new KeyCounter(), null, null, metrics, null);
+                new KeyCounter(), null, metrics, null);
             requestTree = display::requestTree;
         }
         assertEquals(0, metrics.snapshot().displayMaterializationNanos());

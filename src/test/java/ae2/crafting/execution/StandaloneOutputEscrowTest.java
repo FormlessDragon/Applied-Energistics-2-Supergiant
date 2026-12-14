@@ -12,7 +12,7 @@ import ae2.api.stacks.KeyCounter;
 import ae2.api.storage.MEStorageMonitor;
 import ae2.core.AEConfig;
 import ae2.crafting.CraftingAttemptMetrics;
-import ae2.crafting.CraftingLink;
+import ae2.crafting.link.CraftingLink;
 import ae2.crafting.CraftingPlan;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
 
@@ -67,7 +67,7 @@ class StandaloneOutputEscrowTest {
     private static ExecutingCraftingJob job(CraftingCPUCluster cluster, long amount) {
         var times = new Object2LongOpenHashMap<IPatternDetails>();
         var plan = new CraftingPlan(new GenericStack(carrot, amount), 128, false, false,
-            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, null, List.of(), null,
+            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, List.of(), null,
             new CraftingAttemptMetrics(), null);
         var link = new CraftingLink(CraftingCpuHelper.generateLinkData(UUID.randomUUID(), true, false), cluster);
         return new ExecutingCraftingJob(plan, ignored -> {

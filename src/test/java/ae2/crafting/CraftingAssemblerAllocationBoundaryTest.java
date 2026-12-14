@@ -234,6 +234,8 @@ class CraftingAssemblerAllocationBoundaryTest extends CraftingRecipeTestSupport 
             return out;
         });
         var input = new IPatternDetails.IInput() {
+            @Override public Match match() { return Match.FUZZY; }
+
             public GenericStack[] possibleInputs() {
                 return new GenericStack[]{new GenericStack(damage(0), 1)};
             }

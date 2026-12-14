@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Rings the crafting graph plans natively, see DemandPropagation#solveRing: each pattern of the cycle takes one item
+ * Rings the crafting graph plans natively, see DemandPropagation: each pattern of the cycle takes one item
  * made in it, so the crafts follow from the amounts the patterns make and take, without the legacy tree and the repair
  * of its plan after the calculation.
  */
@@ -43,7 +43,7 @@ class CraftingGraphRingTest {
      */
     private static void assertPlannedNatively(ICraftingPlan plan, String context) throws Exception {
         var craftingPlan = (CraftingPlan) plan;
-        assertNotNull(craftingPlan.graphDisplayBuilder(), () -> context + ": planned by the graph");
+        assertNotNull(craftingPlan.graphSnapshot(), () -> context + ": planned by the graph");
         assertTrue(craftingPlan.attemptMetrics().nativeSccs() > 0, () -> context + ": the ring solved natively");
         assertEquals(0, craftingPlan.attemptMetrics().localSccs(), context);
         assertNull(replay(plan), () -> context + ": plan does not run: crafts " + plan.patternTimes() + ", used "

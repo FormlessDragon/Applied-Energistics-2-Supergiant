@@ -1,4 +1,4 @@
-package ae2.crafting;
+package ae2.crafting.provider;
 
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.PatternDetailsHelper;

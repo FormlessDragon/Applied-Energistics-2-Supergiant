@@ -309,6 +309,9 @@ public class AEProcessingPattern implements IPatternDetails {
     }
 
     private static class Input implements IInput {
+        @Override
+        public Match match() { return Match.EXACT; }
+
         private final GenericStack[] template;
         private final long multiplier;
 

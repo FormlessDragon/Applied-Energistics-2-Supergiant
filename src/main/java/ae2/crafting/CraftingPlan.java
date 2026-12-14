@@ -18,6 +18,10 @@
 
 package ae2.crafting;
 
+import ae2.crafting.display.CraftingPlanDisplaySource;
+import ae2.crafting.display.DisplayRecipes;
+import java.util.Iterator;
+import ae2.crafting.provider.TemporaryProviderCarrier;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;
@@ -39,6 +43,19 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarrier, CraftingPlanDisplaySource {
+    final CraftingRequests.Receipt receipt;
+    @Override public boolean followsRoute() { return receipt == null || receipt.followsRoute(); }
+
+    static List<GenericStack> deliveries(ICraftingPlan plan) {
+        if (plan instanceof CraftingPlan single) {
+            if (single.receipt != null) return single.receipt.targets();
+            if (!single.draft.deliveries.isEmpty()) return single.draft.deliveries;
+        }
+        return List.of(plan.finalOutput());
+    }
+
+    void prepareDeliveries(List<GenericStack> targets) { writable().deliveries = List.copyOf(targets); }
+
     private final GenericStack finalOutput;
     private final long bytes;
     private final boolean simulation;
@@ -48,28 +65,136 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     private final KeyCounter missingItems;
     private final long intermediateFinalOutputAmount;
     private final Object2LongMap<IPatternDetails> patternTimes;
-    private final @Nullable CraftingTreeNode tree;
     private final List<ICraftingProvider> temporaryProviders;
-    private final @Nullable CraftingGraphDisplaySnapshot.Builder graphDisplayBuilder;
-    private final @Nullable CraftingCalculation calculation;
+    private final @Nullable CraftingGraphDisplaySnapshot graphSnapshot;
+    private final Map<AEKey, CraftBranchFailure> failures;
     private final CraftingAttemptMetrics attemptMetrics;
     private volatile @Nullable CraftingPlanDisplay display;
-    // Written by the calculation's successful CPU replay before publishing the plan, then read only by its display.
-    private Map<IPatternDetails, KeyCounter> inputAllocations = Map.of();
-    private Map<IPatternDetails, KeyCounter> remainderAllocations = Map.of();
-    private @Nullable KeyCounter requiredItems;
-    private KeyCounter recursiveReserveTargets;
-    private List<CraftingDispatchOrder.Batch> dispatchOrder = List.of();
-    private @Nullable CompiledCraftingGraph.Attempt indexedOutputAmounts;
+    private final ReplayDraft draft;
+    private final ReplayProof proof;
+
+    /** Replay can change while a candidate is repaired. Published plans only retain the sealed evidence. */
+    private static final class ReplayDraft {
+        CraftingGraphDisplaySnapshot.Builder graph;
+        CraftingCalculation calculation;
+        List<GenericStack> deliveries = List.of();
+        Map<IPatternDetails, KeyCounter> inputs = Map.of();
+        Map<IPatternDetails, KeyCounter> remainders = Map.of();
+        KeyCounter required;
+        KeyCounter reserves;
+        List<CraftingDispatchOrder.Batch> order = List.of();
+        CompiledCraftingGraph.Attempt indexed;
+    }
+
+    private record ReplayProof(Map<IPatternDetails, KeyCounter> inputs, Map<IPatternDetails, KeyCounter> remainders,
+                               KeyCounter required, KeyCounter reserves, List<CraftingDispatchOrder.Batch> order,
+                               boolean verified) {}
+
+    private ReplayDraft writable() {
+        if (draft == null) throw new IllegalStateException("Published crafting plan");
+        return draft;
+    }
+
+    private static Map<IPatternDetails, KeyCounter> allocations(Map<IPatternDetails, KeyCounter> source) {
+        if (source.isEmpty()) return Map.of();
+        var result = new java.util.IdentityHashMap<IPatternDetails, KeyCounter>();
+        source.forEach((pattern, counts) -> result.put(pattern, counts.copyPositive()));
+        return Collections.unmodifiableMap(result);
+    }
+
+    /** All publication buffers are private until the graph, failure reasons and display recipes are sealed. */
+    final class Publication {
+        final ReplayDraft evidence = writable();
+        final CraftingRequests.Receipt receipt;
+        final Map<IPatternDetails, KeyCounter> inputs = new java.util.IdentityHashMap<>();
+        final Map<IPatternDetails, KeyCounter> remainders = new java.util.IdentityHashMap<>();
+        final Map<AEKey, CraftBranchFailure> reasons = new java.util.HashMap<>();
+        final Iterator<AEKey> keys = missingItems.keySet().iterator();
+        final KeyCounter required = evidence.required == null ? null : KeyCounter.saturating();
+        final KeyCounter reserves = KeyCounter.saturating();
+        Iterator<Map.Entry<IPatternDetails, KeyCounter>> allocations = evidence.inputs.entrySet().iterator();
+        Iterator<Object2LongMap.Entry<AEKey>> entries;
+        KeyCounter destination;
+        int section;
+        CraftingGraphDisplaySnapshot.Builder.Freeze graph;
+        CraftingGraphDisplaySnapshot snapshot;
+        DisplayRecipes.Capture capture;
+        DisplayRecipes recipes;
+        boolean published;
+
+        Publication(CraftingRequests.Receipt receipt) { this.receipt = receipt; }
+
+        CraftingPlan advance() {
+            if (published) throw new IllegalStateException("Plan already published");
+            if (entries != null && entries.hasNext()) {
+                var entry = entries.next();
+                if (entry.getLongValue() > 0) destination.set(entry.getKey(), entry.getLongValue());
+            } else if (section < 2 && allocations.hasNext()) {
+                var entry = allocations.next();
+                destination = KeyCounter.saturating();
+                (section == 0 ? inputs : remainders).put(entry.getKey(), destination);
+                entries = entry.getValue().iterator();
+            } else if (section < 4) {
+                switch (section++) {
+                    case 0 -> allocations = evidence.remainders.entrySet().iterator();
+                    case 1 -> {
+                        destination = required;
+                        if (required != null) entries = evidence.required.iterator();
+                    }
+                    case 2 -> {
+                        destination = reserves;
+                        entries = evidence.reserves.iterator();
+                    }
+                    case 3 -> {
+                        if (evidence.graph != null) graph = evidence.graph.new Freeze();
+                    }
+                }
+            } else if (graph != null && snapshot == null) snapshot = graph.advance();
+            else if (keys.hasNext()) {
+                var key = keys.next();
+                var reason = unavailableReason(key);
+                if (reason != null) reasons.put(key, reason);
+            } else if (capture == null) capture = new DisplayRecipes.Capture(patternTimes, inputs, evidence.calculation);
+            else if (recipes == null) recipes = capture.advance();
+            else {
+                published = true;
+                return new CraftingPlan(CraftingPlan.this, this);
+            }
+            return null;
+        }
+    }
+
+    private CraftingPlan(CraftingPlan source, Publication sealed) {
+        receipt = sealed.receipt;
+        draft = null;
+        proof = new ReplayProof(Collections.unmodifiableMap(sealed.inputs), Collections.unmodifiableMap(sealed.remainders),
+            sealed.required, sealed.reserves, sealed.evidence.order, source.hasVerifiedOutputAmounts());
+        finalOutput = source.finalOutput;
+        bytes = source.bytes;
+        simulation = source.simulation;
+        multiplePaths = source.multiplePaths;
+        usedItems = source.usedItems;
+        emittedItems = source.emittedItems;
+        missingItems = source.missingItems;
+        intermediateFinalOutputAmount = source.intermediateFinalOutputAmount;
+        patternTimes = source.patternTimes;
+        temporaryProviders = source.temporaryProviders;
+        graphSnapshot = sealed.snapshot;
+        attemptMetrics = source.attemptMetrics;
+        failures = Collections.unmodifiableMap(sealed.reasons);
+        display = new CraftingPlanDisplay(finalOutput, patternTimes, usedItems, emittedItems, missingItems,
+            null, attemptMetrics, sealed.recipes, proof.remainders);
+    }
 
     @Nullable CraftBranchFailure unavailableReason(AEKey what) {
-        return calculation == null || missingItems.get(what) == 0 ? null : calculation.unavailableReason(what);
+        if (draft == null) return failures.get(what);
+        return draft.calculation == null || missingItems.get(what) == 0 ? null : draft.calculation.unavailableReason(what);
     }
 
     public CraftingPlan(GenericStack finalOutput, long bytes, boolean simulation, boolean multiplePaths,
                         KeyCounter usedItems, KeyCounter emittedItems, KeyCounter missingItems,
                         long intermediateFinalOutputAmount, Object2LongMap<IPatternDetails> patternTimes,
-                        @Nullable CraftingTreeNode tree, List<ICraftingProvider> temporaryProviders,
+                        List<ICraftingProvider> temporaryProviders,
                         @Nullable CraftingGraphDisplaySnapshot.Builder graphDisplayBuilder,
                         CraftingAttemptMetrics attemptMetrics,
                         @Nullable CraftingCalculation calculation) {
@@ -77,17 +202,21 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         this.bytes = bytes;
         this.simulation = simulation || !missingItems.isEmpty();
         this.multiplePaths = multiplePaths;
-        this.usedItems = usedItems;
-        this.emittedItems = emittedItems;
-        this.missingItems = missingItems;
+        this.usedItems = usedItems.copyPositive();
+        this.emittedItems = emittedItems.copyPositive();
+        this.missingItems = missingItems.copyPositive();
         this.intermediateFinalOutputAmount = intermediateFinalOutputAmount;
-        this.patternTimes = patternTimes;
-        this.tree = tree;
-        this.temporaryProviders = temporaryProviders;
-        this.graphDisplayBuilder = graphDisplayBuilder;
+        this.patternTimes = ae2.crafting.planning.FrozenPatternCounts.copyOf(patternTimes);
+        this.temporaryProviders = List.copyOf(temporaryProviders);
+        graphSnapshot = null;
         this.attemptMetrics = attemptMetrics;
-        this.calculation = calculation;
-        this.recursiveReserveTargets = calculation == null ? KeyCounter.checked() : calculation.recursiveReserveTargets();
+        failures = Map.of();
+        receipt = null;
+        proof = null;
+        draft = new ReplayDraft();
+        draft.calculation = calculation;
+        draft.graph = graphDisplayBuilder;
+        draft.reserves = calculation == null ? KeyCounter.checked() : calculation.recursiveReserveTargets();
     }
 
     /**
@@ -109,52 +238,52 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     }
 
     void recordRequiredItems(KeyCounter required) {
-        this.requiredItems = required;
+        writable().required = required;
     }
 
     void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt attempt) {
-        this.indexedOutputAmounts = attempt;
+        writable().indexed = attempt;
     }
 
     boolean hasVerifiedOutputAmounts() {
-        return indexedOutputAmounts != null && indexedOutputAmounts.verifiesOutputAmounts(patternTimes);
+        return proof != null ? proof.verified : draft.indexed != null && draft.indexed.verifiesOutputAmounts(patternTimes);
     }
 
     void recordDispatchOrder(List<CraftingDispatchOrder.Batch> order) {
-        this.dispatchOrder = List.copyOf(order);
+        writable().order = List.copyOf(order);
     }
 
     // Only the bounded execution-proof cache supplies this immutable, array-owning view.
     void recordCachedDispatchOrder(CraftingExecutionCache.EncodedOrder order) {
-        this.dispatchOrder = order;
+        writable().order = order;
     }
 
     public List<CraftingDispatchOrder.Batch> dispatchOrder() {
-        return this.dispatchOrder;
+        return proof != null ? proof.order : draft.order;
     }
 
     void recordRemainderAllocations(Map<IPatternDetails, KeyCounter> allocations) {
-        this.remainderAllocations = allocations;
+        writable().remainders = allocations;
     }
 
     Map<IPatternDetails, KeyCounter> remainderAllocations() {
-        return Collections.unmodifiableMap(this.remainderAllocations);
+        return proof != null ? allocations(proof.remainders) : Collections.unmodifiableMap(draft.remainders);
     }
 
     void recordInputAllocations(Map<IPatternDetails, KeyCounter> allocations) {
-        this.inputAllocations = allocations;
+        writable().inputs = allocations;
     }
 
     Map<IPatternDetails, KeyCounter> inputAllocations() {
-        return this.inputAllocations;
+        return proof != null ? allocations(proof.inputs) : draft.inputs;
     }
 
     @Nullable KeyCounter requiredItems() {
-        return this.requiredItems;
+        return proof == null ? draft.required : proof.required == null ? null : proof.required.copyPositive();
     }
 
     KeyCounter recursiveReserveTargets() {
-        return this.recursiveReserveTargets;
+        return proof != null ? proof.reserves.copyPositive() : draft.reserves;
     }
 
     /**
@@ -180,13 +309,13 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         long intermediate = patternTimes.equals(this.patternTimes) ? this.intermediateFinalOutputAmount
             : Math.max(0, getFinalOutputCrafted(finalOutput.what(), patternTimes) - finalOutput.amount());
         var result = new CraftingPlan(finalOutput, repairedBytes, !missingItems.isEmpty(), multiplePaths, usedItems, emittedItems, missingItems,
-            intermediate, patternTimes, tree, temporaryProviders, graphDisplayBuilder, attemptMetrics,
+            intermediate, patternTimes, temporaryProviders, writable().graph, attemptMetrics,
             calculation);
         // Later alternative attempts may have different cycle reserves. Keep the policy of this plan's attempt.
-        result.recursiveReserveTargets = this.recursiveReserveTargets;
+        result.draft.reserves = recursiveReserveTargets();
         if (patternTimes.equals(this.patternTimes)) {
-            result.inputAllocations = this.inputAllocations;
-            result.remainderAllocations = this.remainderAllocations;
+            result.draft.inputs = inputAllocations();
+            result.draft.remainders = remainderAllocations();
         }
         return result;
     }
@@ -208,15 +337,15 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     }
 
     public KeyCounter usedItems() {
-        return usedItems;
+        return usedItems.copyPositive();
     }
 
     public KeyCounter emittedItems() {
-        return emittedItems;
+        return emittedItems.copyPositive();
     }
 
     public KeyCounter missingItems() {
-        return missingItems;
+        return missingItems.copyPositive();
     }
 
     public long intermediateFinalOutputAmount() {
@@ -227,17 +356,18 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         return patternTimes;
     }
 
-    public @Nullable CraftingTreeNode tree() {
-        return tree;
-    }
 
     @Override
     public List<ICraftingProvider> temporaryProviders() {
         return temporaryProviders;
     }
 
-    public @Nullable CraftingGraphDisplaySnapshot.Builder graphDisplayBuilder() {
-        return graphDisplayBuilder;
+    boolean hasGraph() {
+        return draft == null ? graphSnapshot != null : draft.graph != null;
+    }
+
+    public @Nullable CraftingGraphDisplaySnapshot graphSnapshot() {
+        return draft == null ? graphSnapshot : draft.graph == null ? null : draft.graph.build();
     }
 
     public CraftingAttemptMetrics.Snapshot attemptMetrics() {
@@ -252,7 +382,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                 display = this.display;
                 if (display == null) {
                     this.display = display = new CraftingPlanDisplay(finalOutput, patternTimes, usedItems, emittedItems, missingItems,
-                        tree, graphDisplayBuilder, attemptMetrics, calculation, inputAllocations, remainderAllocations);
+                        draft.graph, attemptMetrics, draft.calculation, inputAllocations(), remainderAllocations());
                 }
             }
         }

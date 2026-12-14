@@ -1,6 +1,6 @@
 package ae2.crafting.graph;
 
-import ae2.api.crafting.IAssemblerPattern;
+import ae2.crafting.matching.InputMatching;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
@@ -19,6 +19,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -94,67 +95,87 @@ public class GraphBuilder {
         return new IllegalArgumentException("Invalid graph crafting pattern: " + reason);
     }
 
-    /**
-     * For each key reachable from the output, the pattern needing the least of the scarce keys per item it makes. On a
-     * tie, the one of highest priority. Patterns with dynamic inputs are validated by their local compatibility transactions.
-     */
-    public Map<AEKey, IPatternDetails> choosePatterns(AEKey output, Object2DoubleMap<AEKey> scarcity)
-        throws InterruptedException {
-        var chosen = new Object2ObjectOpenHashMap<AEKey, IPatternDetails>();
-        price(output, scarcity, new Object2DoubleOpenHashMap<>(), chosen);
-        return chosen;
-    }
 
-    private double price(AEKey what, Object2DoubleMap<AEKey> scarcity, Object2DoubleOpenHashMap<AEKey> prices,
-                         Map<AEKey, IPatternDetails> chosen) throws InterruptedException {
-        if (prices.containsKey(what)) {
-            return prices.getDouble(what);
+    /** Postorder prices retain the priority of the first producer at equal cost. */
+    public final class ChoiceCursor {
+        private final Map<AEKey, IPatternDetails> chosen = new Object2ObjectOpenHashMap<>();
+        private final Object2DoubleOpenHashMap<AEKey> prices = new Object2DoubleOpenHashMap<>();
+        private final Object2DoubleMap<AEKey> scarcity;
+        private final ArrayDeque<Visit> stack = new ArrayDeque<>();
+
+        public ChoiceCursor(AEKey output, Object2DoubleMap<AEKey> scarcity) {
+            this.scarcity = scarcity;
+            stack.push(new Visit(output));
         }
-        double own = scarcity.getDouble(what);
-        if (calc.canEmitFor(what)) {
-            prices.put(what, 0);
-            return 0;
+
+        public Map<AEKey, IPatternDetails> advance() {
+            if (stack.isEmpty()) return chosen;
+            var visit = stack.peek();
+            if (visit.patterns == null) {
+                if (prices.containsKey(visit.key)) stack.pop();
+                else {
+                    prices.put(visit.key, 0);
+                    if (calc.canEmitFor(visit.key)) stack.pop();
+                    else visit.patterns = calc.getCraftingFor(visit.key);
+                }
+            } else visit.advance();
+            return null;
         }
-        var patterns = calc.getCraftingFor(what);
-        // A cycle back to the key is priced as free, so cycles alone never change the choice
-        prices.put(what, 0);
-        calc.handlePausing();
-        var primary = patterns.isEmpty() ? null : patterns.getFirst();
-        IPatternDetails bestPattern = primary;
-        double best = Double.POSITIVE_INFINITY;
-        for (int patternIndex = 0, patternCount = patterns.size(); patternIndex < patternCount; patternIndex++) {
-            var pattern = patterns.get(patternIndex);
-            long made = candidateOutputAmount(what, pattern);
-            if (made <= 0) continue;
-            double cost = 0;
-            for (var input : pattern.getInputs()) {
-                var possible = input.possibleInputs();
-                if (possible.length == 0 || input.getMultiplier() <= 0) continue;
-                double amount = (double) possible[0].amount() * input.getMultiplier();
-                cost += amount * price(possible[0].what(), scarcity, prices, chosen);
+
+        private final class Visit {
+            final AEKey key;
+            List<IPatternDetails> patterns;
+            IPatternDetails winner;
+            boolean pricing;
+            int candidate, slot;
+            double cost, best = Double.POSITIVE_INFINITY;
+
+            Visit(AEKey key) { this.key = key; }
+
+            void advance() {
+                if (candidate == patterns.size()) {
+                    if (!pricing) {
+                        pricing = true;
+                        candidate = 0;
+                    } else {
+                        if (winner != null && winner != patterns.getFirst()) chosen.put(key, winner);
+                        prices.put(key, scarcity.getDouble(key) + (best == Double.POSITIVE_INFINITY ? 0 : best));
+                        stack.pop();
+                    }
+                    return;
+                }
+                var pattern = patterns.get(candidate);
+                var inputs = pattern.getInputs();
+                if (slot < inputs.length) {
+                    var input = inputs[slot++];
+                    var options = input.possibleInputs();
+                    if (input.getMultiplier() > 0 && options.length > 0) {
+                        var option = options[0];
+                        if (pricing) cost += (double) option.amount() * input.getMultiplier() * prices.getDouble(option.what());
+                        else stack.push(new Visit(option.what()));
+                    }
+                    return;
+                }
+                if (pricing) {
+                    long made = candidateOutputAmount(key, pattern);
+                    if (made > 0 && cost / made < best) {
+                        best = cost / made;
+                        winner = pattern;
+                    }
+                }
+                candidate++;
+                slot = 0;
+                cost = 0;
             }
-            cost /= made;
-            if (cost < best) {
-                best = cost;
-                bestPattern = pattern;
-            }
         }
-        if (bestPattern != primary) {
-            chosen.put(what, bestPattern);
-        }
-        double result = best == Double.POSITIVE_INFINITY ? own : own + best;
-        prices.put(what, result);
-        return result;
     }
 
     private boolean isNativePattern(IPatternDetails pattern) {
         if (PseudoPatternDetails.isPseudo(pattern)) return true;
-        if (pattern instanceof IAssemblerPattern assembler
-            && (assembler.canSubstitute() || assembler.canSubstituteFluids())) return false;
         if (!calc.hasFixedAssemblerResult(pattern)) return false;
         for (var input : pattern.getInputs()) {
             var possible = input.possibleInputs();
-            if (possible.length != 1 || possible[0].amount() <= 0 || input.getMultiplier() <= 0
+            if (input.match() != IPatternDetails.IInput.Match.EXACT || possible.length != 1 || possible[0].amount() <= 0 || input.getMultiplier() <= 0
                 || input.getRemainingKey(possible[0].what()) != null) {
                 return false;
             }
@@ -163,63 +184,137 @@ public class GraphBuilder {
     }
 
     public CraftingGraph buildGraph(AEKey output, long requestedAmount) throws InterruptedException {
-        long start = this.trackPerformance ? System.nanoTime() : 0;
-        this.patternLookupNanos = 0;
-        this.emitLookupNanos = 0;
-        this.nodeCount = 0;
-        this.substituteClosureVisited.clear();
-        var graph = new CraftingGraph();
-        var requestStack = new ObjectOpenHashSet<AEKey>();
-
-        var rootNode = buildNodeRecursive(output, graph, requestStack, true, false);
-        if (rootNode == null) throw new IllegalStateException("Graph root was not created");
-        graph.setRootNode(rootNode);
-        rootNode.setDemandAmount(requestedAmount);
-        coordinateLocalUnits(graph);
-
-        if (this.trackPerformance) {
-            long total = System.nanoTime() - start;
-            calc.recordPerformanceCount("buildGraphNodes", nodeCount);
-            calc.recordPerformanceStage("buildGraphPatternLookup", patternLookupNanos);
-            calc.recordPerformanceStage("buildGraphEmitLookup", emitLookupNanos);
-            calc.recordPerformanceStage("buildGraphStructure",
-                Math.max(0, total - patternLookupNanos - emitLookupNanos));
-        }
-        return graph;
+        var cursor = start(output, requestedAmount);
+        while (!cursor.advance()) { }
+        return cursor.graph();
     }
 
-    private void coordinateLocalUnits(CraftingGraph graph) {
-        // Stateful returns can couple two otherwise independent consumers. Keep their common consumers in
-        // the same compatibility transaction; ordinary producer subgraphs remain outside its boundary.
-        for (var node : graph.getAllNodes()) {
-            if (!node.isLocalUnit() || CollectionLoops.noneMatch(node.getPatternCandidates(), calc::hasStatefulReturns))
-                continue;
-            var pending = new ObjectArrayFIFOQueue<CraftingGraphNode>();
-            CollectionLoops.forEach(node.getParents(), pending::enqueue);
-            var seen = new ObjectOpenHashSet<CraftingGraphNode>();
-            while (!pending.isEmpty()) {
+    public BuildCursor start(AEKey output, long requestedAmount) {
+        patternLookupNanos = 0;
+        emitLookupNanos = 0;
+        nodeCount = 0;
+        substituteClosureVisited.clear();
+        return new BuildCursor(output, requestedAmount);
+    }
+
+    /** Retains breadth-first expansion and stateful boundary traversal across VM slices. */
+    public final class BuildCursor {
+        private final long start = trackPerformance ? System.nanoTime() : 0;
+        private final CraftingGraph graph = new CraftingGraph();
+        private final ArrayDeque<Expansion> pending = new ArrayDeque<>();
+        private Coordination coordination;
+        private boolean complete;
+
+        private BuildCursor(AEKey output, long requestedAmount) {
+            pending.add(() -> {
+                var root = index(output, graph, pending, true, false);
+                if (root == null) throw new IllegalStateException("Graph root was not created");
+                graph.setRootNode(root);
+                root.setDemandAmount(requestedAmount);
+            });
+        }
+
+        public boolean advance() throws InterruptedException {
+            if (complete) throw new IllegalStateException("Graph already built");
+            if (!pending.isEmpty()) {
+                pending.remove().expand();
+                return false;
+            }
+            if (coordination == null) coordination = new Coordination(graph);
+            if (!coordination.advance()) return false;
+            if (trackPerformance) {
+                long total = System.nanoTime() - start;
+                calc.recordPerformanceCount("buildGraphNodes", nodeCount);
+                calc.recordPerformanceStage("buildGraphPatternLookup", patternLookupNanos);
+                calc.recordPerformanceStage("buildGraphEmitLookup", emitLookupNanos);
+                calc.recordPerformanceStage("buildGraphStructure", Math.max(0, total - patternLookupNanos - emitLookupNanos));
+                calc.recordPerformanceStage("buildGraph", total);
+            }
+            complete = true;
+            return true;
+        }
+
+        public CraftingGraph graph() {
+            if (!complete) throw new IllegalStateException("Incomplete graph");
+            return graph;
+        }
+    }
+
+    private final class Coordination {
+        private final java.util.Iterator<CraftingGraphNode> nodes;
+        private CraftingGraphNode node;
+        private ObjectArrayFIFOQueue<CraftingGraphNode> pending;
+        private ObjectOpenHashSet<CraftingGraphNode> seen;
+        private java.util.Iterator<CraftingGraphNode> parents;
+
+        Coordination(CraftingGraph graph) { nodes = graph.getAllNodes().iterator(); }
+
+        boolean advance() {
+            if (node == null) {
+                if (!nodes.hasNext()) return true;
+                var next = nodes.next();
+                if (!next.isLocalUnit() || CollectionLoops.noneMatch(next.getPatternCandidates(), calc::hasStatefulReturns))
+                    return false;
+                node = next;
+                pending = new ObjectArrayFIFOQueue<>();
+                CollectionLoops.forEach(node.getParents(), pending::enqueue);
+                seen = new ObjectOpenHashSet<>();
+                parents = null;
+            } else if (!pending.isEmpty()) {
                 var parent = pending.dequeue();
-                if (!seen.add(parent)) continue;
-                CollectionLoops.forEach(parent.getParents(), pending::enqueue);
+                if (seen.add(parent)) CollectionLoops.forEach(parent.getParents(), pending::enqueue);
+            } else {
+                if (parents == null) parents = seen.iterator();
+                if (!parents.hasNext()) {
+                    node = null;
+                    return false;
+                }
+                var parent = parents.next();
+                if (CollectionLoops.noneMatch(node.getInputs(), edge -> edge.producer() == parent && edge.amountPerCraft() == 0)) {
+                    node.addInput(new CraftingGraphEdge(parent.getWhat(), 0, parent, false));
+                    parent.addParent(node);
+                }
             }
-            for (var parent : seen) {
-                if (CollectionLoops.anyMatch(node.getInputs(), edge -> edge.producer() == parent && edge.amountPerCraft() == 0))
-                    continue;
-                node.addInput(new CraftingGraphEdge(parent.getWhat(), 0, parent, false));
-                parent.addParent(node);
-            }
+            return false;
         }
     }
 
-    public void addBoundary(CraftingGraph graph, CraftingGraphNode consumer, AEKey key, long amount)
-        throws InterruptedException {
-        for (var edge : consumer.getInputs()) if (edge.inputKey().equals(key)) return;
-        var producer = buildNodeRecursive(key, graph, new ObjectOpenHashSet<>(), false, false);
-        consumer.addInput(new CraftingGraphEdge(key, 0, producer, false));
-        if (producer != null) producer.addParent(consumer);
-        graph.addExtraSnapshotKey(key);
-        coordinateLocalUnits(graph);
-        graph.invalidateTopology();
+    /** Recheck edges after each coordination pass because it may connect other pending boundaries. */
+    public final class BoundaryCursor {
+        private final CraftingGraph graph;
+        private final CraftingGraphNode consumer;
+        private final AEKey key;
+        private final ArrayDeque<Expansion> pending = new ArrayDeque<>();
+        private int edge;
+        private CraftingGraphNode producer;
+        private Coordination coordination;
+        private boolean added;
+
+        public BoundaryCursor(CraftingGraph graph, CraftingGraphNode consumer, AEKey key) {
+            this.graph = graph;
+            this.consumer = consumer;
+            this.key = key;
+        }
+
+        public boolean added() { return added; }
+
+        public boolean advance() throws InterruptedException {
+            if (!added) {
+                if (edge < consumer.getInputs().size()) return consumer.getInputs().get(edge++).inputKey().equals(key);
+                producer = index(key, graph, pending, false, false);
+                added = true;
+            } else if (!pending.isEmpty()) pending.remove().expand();
+            else if (coordination == null) {
+                consumer.addInput(new CraftingGraphEdge(key, 0, producer, false));
+                if (producer != null) producer.addParent(consumer);
+                graph.addExtraSnapshotKey(key);
+                coordination = new Coordination(graph);
+            } else if (coordination.advance()) {
+                graph.invalidateTopology();
+                return true;
+            }
+            return false;
+        }
     }
 
     /**
@@ -229,7 +324,13 @@ public class GraphBuilder {
      * patterns instead, so their material is consumed even though the graph never expands it. Every craftable fuzzy
      * variant and every candidate pattern is followed so the snapshot keeps a complete material set.</p>
      */
-    private void collectSubstituteClosure(AEKey what, CraftingGraph graph) throws InterruptedException {
+    private void collectSubstituteClosure(AEKey root, CraftingGraph graph) throws InterruptedException {
+        var pending = new ArrayDeque<AEKey>();
+        pending.add(root);
+        while (!pending.isEmpty()) collectInputs(pending.remove(), graph, pending);
+    }
+
+    private void collectInputs(AEKey what, CraftingGraph graph, ArrayDeque<AEKey> pending) throws InterruptedException {
         if (!this.substituteClosureVisited.add(what)) {
             return;
         }
@@ -249,7 +350,8 @@ public class GraphBuilder {
                 if (input.getMultiplier() <= 0) {
                     continue;
                 }
-                for (var possible : input.possibleInputs()) {
+                for (var possible : InputMatching.declared(input)) {
+                    if (InputMatching.dynamic(input, possible.what())) graph.addFuzzyKey(possible.what());
                     if (possible.amount() <= 0) {
                         continue;
                     }
@@ -272,7 +374,7 @@ public class GraphBuilder {
             return;
         }
         if (patterns.isEmpty()) {
-            collectFuzzyVariants(what, graph);
+            if (graph.getFuzzyKeys().contains(what)) collectFuzzyVariants(what, pending);
             return;
         }
         for (int patternIndex = 0, patternCount = patterns.size(); patternIndex < patternCount; patternIndex++) {
@@ -281,16 +383,17 @@ public class GraphBuilder {
                 if (input.getMultiplier() <= 0) {
                     continue;
                 }
-                for (var possible : input.possibleInputs()) {
+                for (var possible : InputMatching.declared(input)) {
+                    if (InputMatching.dynamic(input, possible.what())) graph.addFuzzyKey(possible.what());
                     if (possible.amount() > 0) {
-                        collectSubstituteClosure(possible.what(), graph);
+                        pending.add(possible.what());
                     }
                 }
             }
         }
     }
 
-    private void collectFuzzyVariants(AEKey what, CraftingGraph graph) throws InterruptedException {
+    private void collectFuzzyVariants(AEKey what, ArrayDeque<AEKey> pending) throws InterruptedException {
         var collected = new ObjectOpenHashSet<AEKey>();
         while (true) {
             var variant = calc.getFuzzyCraftable(what, candidate -> !collected.contains(candidate));
@@ -298,14 +401,19 @@ public class GraphBuilder {
                 return;
             }
             collected.add(variant);
-            collectSubstituteClosure(variant, graph);
+            pending.add(variant);
         }
     }
 
-    private CraftingGraphNode buildNodeRecursive(
+    @FunctionalInterface
+    private interface Expansion {
+        void expand() throws InterruptedException;
+    }
+
+    private CraftingGraphNode index(
         AEKey what,
         CraftingGraph graph,
-        Set<AEKey> requestStack,
+        ArrayDeque<Expansion> pending,
         boolean root,
         boolean substitutable
     ) throws InterruptedException {
@@ -377,11 +485,6 @@ public class GraphBuilder {
             return existing;
         }
 
-        if (requestStack.contains(what)) {
-            graph.markRecursion();
-            return graph.getNode(nodeKey);
-        }
-
         long outputAmount = getRequestedOutputAmount(what, primaryPattern);
         if (outputAmount <= 0) {
             throw invalidPattern("mismatched pattern outputs");
@@ -405,15 +508,21 @@ public class GraphBuilder {
         graph.putNode(nodeKey, node);
         this.nodeCount++;
 
-        requestStack.add(what);
         calc.handlePausing();
+        boolean exact = solePrimary && !localUnit && !PseudoPatternDetails.isPseudo(primaryPattern);
+        boolean local = localUnit;
+        pending.add(() -> expandInputs(what, graph, pending, node, patterns, primaryPattern, exact, local));
+        return node;
+    }
 
+    private void expandInputs(AEKey what, CraftingGraph graph, ArrayDeque<Expansion> pending, CraftingGraphNode node,
+                              List<IPatternDetails> patterns, IPatternDetails primaryPattern, boolean exact,
+                              boolean localUnit) throws InterruptedException {
         // Native validation already proved exact, positive, remainder-free slots and a fixed assembler result.
         // Their sole candidate, material closure and graph have identical input amounts and ordering.
-        if (solePrimary && !localUnit && !PseudoPatternDetails.isPseudo(primaryPattern)) {
-            buildExactInputs(node, graph, requestStack);
-            requestStack.remove(what);
-            return node;
+        if (exact) {
+            buildExactInputs(node, graph, pending);
+            return;
         }
 
         var graphInputs = new AEKey2LongMap.LinkdOpenHashMap();
@@ -425,15 +534,9 @@ public class GraphBuilder {
             boolean planned = localUnit || pattern == primaryPattern;
             var patternInputs = new AEKey2LongMap.LinkdOpenHashMap();
             for (var inputEntry : pattern.getInputs()) {
-                var possibleInputs = inputEntry.possibleInputs();
-                if (possibleInputs.length == 0 || inputEntry.getMultiplier() <= 0) continue;
-                // Fuzzy variants are only consumed by ingredient substitution, an assembler-pattern feature, so gate
-                // on the pattern type instead of inferring it from the input list. Pseudo patterns wrap the real one.
-                boolean inputSubstitutable = PseudoPatternDetails.unwrap(pattern) instanceof IAssemblerPattern assembler
-                    && assembler.canSubstitute();
-                int possibleInputIndex = 0;
-                while (possibleInputIndex < possibleInputs.length) {
-                    var possible = possibleInputs[possibleInputIndex++];
+                if (inputEntry.getMultiplier() <= 0) continue;
+                for (var possible : InputMatching.declared(inputEntry)) {
+                    boolean inputSubstitutable = InputMatching.dynamic(inputEntry, possible.what());
                     if (possible.amount() > 0 && (!possible.what().equals(what) || !localUnit)) {
                         long amount = KeyAmounts.multiply(possible.what(), possible.amount(), inputEntry.getMultiplier());
                         KeyAmounts.add(possible.what(), patternInputs.addTo(possible.what(), amount), amount);
@@ -454,7 +557,7 @@ public class GraphBuilder {
                         Math.max(graphInputs.getLong(input.getKey()), input.getLongValue()));
                 }
             }
-            long candidateOutput = pattern == primaryPattern ? outputAmount : candidateOutputAmount(what, pattern);
+            long candidateOutput = pattern == primaryPattern ? node.getOutputPerCraft() : candidateOutputAmount(what, pattern);
             if (candidateOutput > 0) {
                 candidates.add(new MaterialClosure.Candidate(candidateOutput, copyInputs(patternInputs)));
             }
@@ -484,9 +587,8 @@ public class GraphBuilder {
             var inputKey = graphInput.getKey();
             long inputAmount = graphInput.getLongValue();
 
-            boolean inputSubstitutable = PseudoPatternDetails.unwrap(primaryPattern) instanceof IAssemblerPattern assembler
-                && assembler.canSubstitute();
-            var childNode = buildNodeRecursive(inputKey, graph, requestStack, false, inputSubstitutable);
+            boolean inputSubstitutable = graph.getFuzzyKeys().contains(inputKey);
+            var childNode = index(inputKey, graph, pending, false, inputSubstitutable);
 
             var edge = new CraftingGraphEdge(inputKey, inputAmount, childNode,
                 PseudoPatternDetails.isPseudo(primaryPattern));
@@ -509,11 +611,10 @@ public class GraphBuilder {
             }
         }
 
-        requestStack.remove(what);
-        return node;
+
     }
 
-    private void buildExactInputs(CraftingGraphNode node, CraftingGraph graph, Set<AEKey> requestStack)
+    private void buildExactInputs(CraftingGraphNode node, CraftingGraph graph, ArrayDeque<Expansion> pending)
         throws InterruptedException {
         var pattern = node.getPattern();
         var slots = pattern.getInputs();
@@ -537,7 +638,7 @@ public class GraphBuilder {
                     }
                 }
             }
-            addExactEdge(node, graph, requestStack, stack.what(), amount, stack.amount(), returned);
+            addExactEdge(node, graph, pending, stack.what(), amount, stack.amount(), returned);
             return;
         }
 
@@ -570,15 +671,15 @@ public class GraphBuilder {
         for (var iterator = Object2LongMaps.fastIterator(amounts); iterator.hasNext(); ) {
             var input = iterator.next();
             var key = input.getKey();
-            addExactEdge(node, graph, requestStack, key, input.getLongValue(), extractionUnits.getLong(key),
+            addExactEdge(node, graph, pending, key, input.getLongValue(), extractionUnits.getLong(key),
                 returned == null ? 0 : returned.getLong(key));
         }
     }
 
-    private void addExactEdge(CraftingGraphNode node, CraftingGraph graph, Set<AEKey> requestStack,
+    private void addExactEdge(CraftingGraphNode node, CraftingGraph graph, ArrayDeque<Expansion> pending,
                               AEKey key, long amount, long extractionUnit, long returned)
         throws InterruptedException {
-        var child = buildNodeRecursive(key, graph, requestStack, false, false);
+        var child = index(key, graph, pending, false, false);
         var edge = new CraftingGraphEdge(key, amount, child, false);
         edge.setExtractionUnit(extractionUnit);
         edge.setReturnedPerCraft(returned);

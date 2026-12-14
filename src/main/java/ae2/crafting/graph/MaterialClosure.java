@@ -121,7 +121,8 @@ public final class MaterialClosure {
         if (node == null || node.emittable()) {
             return true;
         }
-        long stock = groupStock(what, inventory);
+        long stock = Math.max(0, inventory.get(what));
+        if (stock < required && fuzzyKeys.contains(what)) stock = groupStock(what, inventory);
         if (this.legacyTree ? stock > 0 : stock >= required) {
             return true;
         }
@@ -176,7 +177,7 @@ public final class MaterialClosure {
     private long groupStock(AEKey what, KeyCounter inventory) {
         long stock = 0;
         for (var entry : inventory.findFuzzy(what, FuzzyMode.IGNORE_ALL)) {
-            stock += Math.max(0, entry.getLongValue());
+            stock = LongMath.saturatedAdd(stock, Math.max(0, entry.getLongValue()));
         }
         return stock;
     }

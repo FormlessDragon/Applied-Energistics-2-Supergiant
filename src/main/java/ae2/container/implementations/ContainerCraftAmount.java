@@ -18,10 +18,11 @@
 
 package ae2.container.implementations;
 
+import ae2.api.networking.crafting.CraftingDemand;
+import ae2.api.networking.crafting.CraftingRoute;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.security.IActionHost;
-import ae2.api.networking.storage.IStorageService;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.storage.ISubGuiHost;
@@ -97,30 +98,25 @@ public class ContainerCraftAmount extends AEBaseContainer implements ISubGui {
             return;
         }
 
-        if (this.whatToCraft == null) {
-            return;
-        }
+        if (amount > 0) confirm(new CraftingDemand(amount, craftMissingAmount), autoStart, CraftingRoute.OPEN);
+    }
 
-        if (amount <= 0) {
-            return;
-        }
+    @Nullable
+    public IGridNode getRequestNode() {
+        IActionHost host = getActionHost();
+        return host == null ? null : host.getActionableNode();
+    }
 
-        if (craftMissingAmount) {
-            IActionHost actionHost = getActionHost();
-            if (actionHost != null) {
-                IGridNode node = actionHost.getActionableNode();
-                if (node != null) {
-                    IStorageService storage = node.grid().getStorageService();
-                    long storedAmount = Math.max(0, storage.getCachedInventory().get(this.whatToCraft));
-                    if (storedAmount >= amount) {
-                        amount = 0;
-                    } else {
-                        amount -= storedAmount;
-                    }
-                }
-            }
-        }
+    public long resolveDemand(CraftingDemand demand) {
+        var node = getRequestNode();
+        if (whatToCraft == null || node == null || node.grid() == null) return 0;
+        return demand.required(demand.fillTo()
+            ? node.grid().getStorageService().getCachedInventory().get(whatToCraft) : 0);
+    }
 
+    public void confirm(CraftingDemand demand, boolean autoStart, CraftingRoute route) {
+        if (!isServerSide() || whatToCraft == null) return;
+        long amount = resolveDemand(demand);
         GuiHostLocator locator = getLocator();
         if (locator != null) {
             EntityPlayer player = getPlayer();
@@ -131,7 +127,8 @@ public class ContainerCraftAmount extends AEBaseContainer implements ISubGui {
 
                     if (serverPlayer.openContainer instanceof ContainerCraftConfirm container) {
                         container.setAutoStart(autoStart);
-                        container.planJob(this.whatToCraft, amount, CalculationStrategy.REPORT_MISSING_ITEMS);
+                        container.planJob(this.whatToCraft, amount, CalculationStrategy.REPORT_MISSING_ITEMS, route,
+                            demand.quantity() - amount);
                         container.detectAndSendChanges();
                     }
                 } else {
@@ -143,7 +140,8 @@ public class ContainerCraftAmount extends AEBaseContainer implements ISubGui {
 
     @Nullable
     public GenericStack getWhatToCraft() {
-        return GenericStack.unwrapItemStack(this.craftingItem.getDisplayStack());
+        return isServerSide() && whatToCraft != null ? new GenericStack(whatToCraft, 1)
+            : GenericStack.unwrapItemStack(this.craftingItem.getDisplayStack());
     }
 
     public long getInitialAmount() {

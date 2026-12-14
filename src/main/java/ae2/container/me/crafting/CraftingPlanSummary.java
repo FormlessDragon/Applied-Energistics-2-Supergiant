@@ -23,7 +23,7 @@ import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEKey;
 import ae2.crafting.BatchCraftingPlan;
-import ae2.crafting.TemporaryProviderCarrier;
+import ae2.crafting.provider.TemporaryProviderCarrier;
 import com.google.common.collect.ImmutableList;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;

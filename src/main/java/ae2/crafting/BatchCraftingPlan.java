@@ -18,6 +18,9 @@
 
 package ae2.crafting;
 
+import ae2.crafting.display.CraftingPlanDisplaySource;
+import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
+import ae2.crafting.provider.TemporaryProviderCarrier;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;
@@ -52,6 +55,8 @@ import java.util.concurrent.CompletableFuture;
  * production instead of consuming anything.
  */
 public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProviderCarrier, CraftingPlanDisplaySource {
+    final CraftingRequests.Receipt receipt;
+    @Override public boolean followsRoute() { return receipt == null || receipt.followsRoute(); }
     private final GenericStack finalOutput;
     private final long bytes;
     private final boolean multiplePaths;
@@ -62,21 +67,27 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
     private final Object2LongMap<IPatternDetails> patternTimes;
     private final List<ICraftingProvider> temporaryProviders;
     private final List<ICraftingPlan> subPlans;
+    private final List<GenericStack> targets;
+    private final List<CraftingDispatchOrder.Batch> dispatchOrder;
 
     private BatchCraftingPlan(GenericStack finalOutput, long bytes, boolean multiplePaths, KeyCounter usedItems,
                               KeyCounter emittedItems, KeyCounter missingItems, long intermediateFinalOutputAmount,
                               Object2LongMap<IPatternDetails> patternTimes,
-                              List<ICraftingProvider> temporaryProviders, List<ICraftingPlan> subPlans) {
+                              List<ICraftingProvider> temporaryProviders, List<ICraftingPlan> subPlans, List<GenericStack> targets) {
+        this.receipt = subPlans.size() == 1 && subPlans.getFirst() instanceof CraftingPlan ledger
+            ? ledger.receipt : null;
+        this.targets = List.copyOf(targets);
         this.finalOutput = finalOutput;
         this.bytes = bytes;
         this.multiplePaths = multiplePaths;
-        this.usedItems = usedItems;
-        this.emittedItems = emittedItems;
-        this.missingItems = missingItems;
+        this.usedItems = usedItems.copyPositive();
+        this.emittedItems = emittedItems.copyPositive();
+        this.missingItems = missingItems.copyPositive();
         this.intermediateFinalOutputAmount = intermediateFinalOutputAmount;
-        this.patternTimes = patternTimes;
-        this.temporaryProviders = temporaryProviders;
-        this.subPlans = subPlans;
+        this.patternTimes = ae2.crafting.planning.FrozenPatternCounts.copyOf(patternTimes);
+        this.temporaryProviders = List.copyOf(temporaryProviders);
+        this.subPlans = List.copyOf(subPlans);
+        this.dispatchOrder = buildDispatchOrder();
     }
 
     /**
@@ -88,6 +99,20 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
      */
     public static BatchCraftingPlan combine(GenericStack finalOutput, List<ICraftingPlan> subPlans,
                                             List<ICraftingProvider> temporaryProviders) {
+        var targets = new ArrayList<GenericStack>();
+        for (var plan : subPlans) targets.add(plan.finalOutput());
+        return combine(finalOutput, subPlans, temporaryProviders, targets);
+    }
+
+    static BatchCraftingPlan fromSharedLedger(GenericStack output, ICraftingPlan ledger,
+                                              ICraftingProvider placeholder, List<GenericStack> targets) {
+        if (!ledger.simulation()) return combine(output, List.of(ledger), List.of(placeholder), targets);
+        return new BatchCraftingPlan(output, ledger.bytes(), ledger.multiplePaths(), ledger.usedItems(),
+            ledger.emittedItems(), ledger.missingItems(), 0, ledger.patternTimes(), List.of(), List.of(ledger), targets);
+    }
+
+    private static BatchCraftingPlan combine(GenericStack finalOutput, List<ICraftingPlan> subPlans,
+                                     List<ICraftingProvider> temporaryProviders, List<GenericStack> targets) {
         if (subPlans.isEmpty()) {
             throw new IllegalArgumentException("A batch plan needs at least one sub-plan");
         }
@@ -129,7 +154,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
         bytes = LongMath.saturatedAdd(bytes, 8);
 
         var combined = new BatchCraftingPlan(finalOutput, bytes, multiplePaths, usedItems, emittedItems, missingItems,
-            intermediateFinalOutputAmount, patternTimes, List.copyOf(temporaryProviders), List.copyOf(subPlans));
+            intermediateFinalOutputAmount, patternTimes, List.copyOf(temporaryProviders), List.copyOf(subPlans), targets);
         CraftingCalculation.validateAmounts(combined);
         return combined;
     }
@@ -139,14 +164,12 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
      * player wants at the top of the item list, because the reported output only stands in for the recipe.
      */
     public List<GenericStack> batchTargets() {
-        var targets = new ObjectArrayList<GenericStack>(this.subPlans.size());
-        for (var subPlan : this.subPlans) {
-            targets.add(subPlan.finalOutput());
-        }
-        return Collections.unmodifiableList(targets);
+        return targets;
     }
 
-    public List<CraftingDispatchOrder.Batch> dispatchOrder() {
+    public List<CraftingDispatchOrder.Batch> dispatchOrder() { return dispatchOrder; }
+
+    private List<CraftingDispatchOrder.Batch> buildDispatchOrder() {
         if (CollectionLoops.allMatch(this.subPlans, plan -> CraftingDispatchOrder.forPlan(plan).isEmpty()))
             return List.of();
         var result = new ArrayList<CraftingDispatchOrder.Batch>();
@@ -172,7 +195,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
 
     @Override
     public boolean simulation() {
-        return false;
+        return subPlans.getFirst().simulation();
     }
 
     @Override
@@ -182,17 +205,17 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
 
     @Override
     public KeyCounter usedItems() {
-        return this.usedItems;
+        return usedItems.copyPositive();
     }
 
     @Override
     public KeyCounter emittedItems() {
-        return this.emittedItems;
+        return emittedItems.copyPositive();
     }
 
     @Override
     public KeyCounter missingItems() {
-        return this.missingItems;
+        return missingItems.copyPositive();
     }
 
     @Override

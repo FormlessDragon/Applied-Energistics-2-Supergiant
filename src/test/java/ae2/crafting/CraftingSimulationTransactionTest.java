@@ -82,12 +82,15 @@ class CraftingSimulationTransactionTest {
         var child = child(parent, direct);
         child.recordInventoryReads();
         assertEquals(2, child.extract(first, 2, Actionable.MODULATE));
+        var exactSnapshot = child.snapshotInventoryReads();
+        child.findFuzzyTemplates(first);
         var snapshot = child.snapshotInventoryReads();
         parent.extract(second, 6, Actionable.MODULATE);
         parent.insert(added, 9, Actionable.MODULATE);
         assertEquals(7, child.getAvailableAmount(second));
         assertEquals(0, child.getAvailableAmount(added));
         assertEquals(3, child.getAvailableAmount(first));
+        assertTrue(exactSnapshot.matches(parent));
         assertFalse(snapshot.matches(parent));
         assertTrue(snapshot.matches(new NetworkCraftingSimulationState(stock)));
 

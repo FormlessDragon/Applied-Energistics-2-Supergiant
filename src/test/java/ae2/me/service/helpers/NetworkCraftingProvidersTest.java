@@ -54,6 +54,44 @@ class NetworkCraftingProvidersTest {
     }
 
     @Test
+    void candidateCursorCountsDuplicateOccurrencesAndRestartsOnMutation() {
+        var registry = new NetworkCraftingProviders();
+        var first = new TestPattern();
+        var second = new TestPattern();
+        var repeated = new TestProvider(List.of(first, first, second));
+        registry.addProvider(repeated);
+        registry.ensureInitialized();
+        assertFalse(registry.prepareCandidates(output));
+        assertFalse(registry.prepareCandidates(output));
+        assertTrue(registry.prepareCandidates(output));
+        assertEquals(List.of(first, second), registry.getCraftingFor(output));
+        registry.addProvider(new TestProvider(List.of(second)));
+        assertFalse(registry.prepareCandidates(output));
+        registry.removeProvider(repeated);
+        assertTrue(registry.prepareCandidates(output));
+        assertEquals(List.of(second), registry.getCraftingFor(output));
+    }
+
+    @Test
+    void slicedIndexRestartsAfterProviderRemovalWithoutPublishingPartialEntries() {
+        var providers = new NetworkCraftingProviders();
+        var removed = new TestPattern();
+        var kept = new TestPattern();
+        var provider = new TestProvider(List.of(removed, removed));
+        providers.addProvider(provider);
+        providers.addProvider(new TestProvider(List.of(kept)));
+        assertFalse(providers.advanceInitialization(2, Long.MAX_VALUE));
+        assertEquals(0, providers.getRevision());
+        providers.removeProvider(provider);
+        assertFalse(providers.advanceInitialization(1, Long.MAX_VALUE));
+        providers.ensureInitialized();
+        assertEquals(1, providers.getRevision());
+        assertNull(providers.findPatternDefinition(removed.getDefinition()));
+        assertSame(kept, providers.findPatternDefinition(kept.getDefinition()));
+        assertEquals(List.of(kept), providers.getCraftingFor(output));
+    }
+
+    @Test
     void definitionLookupSurvivesRemovingDifferentOccurrencesOfTheSamePattern() {
         var registry = new NetworkCraftingProviders();
         var first = new TestPattern();

@@ -24,11 +24,11 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
         net.store("ore", 100);
         var first = (CraftingPlan) net.plan("result", 2);
         var graph = net.cachedGraph("result");
-        assertNotNull(first.graphDisplayBuilder());
+        assertNotNull(first.graphSnapshot());
         var later = (CraftingPlan) net.plan("result", 7);
         assertSame(graph, net.cachedGraph("result"));
-        var firstSnapshot = first.graphDisplayBuilder().build();
-        var laterSnapshot = later.graphDisplayBuilder().build();
+        var firstSnapshot = first.graphSnapshot();
+        var laterSnapshot = later.graphSnapshot();
         assertEquals(2, firstSnapshot.nodes().getFirst().demandAmount());
         assertEquals(2, firstSnapshot.nodes().getFirst().craftTimes());
         assertEquals(6, firstSnapshot.nodes().get(1).demandAmount());
@@ -36,7 +36,7 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
         assertEquals(7, laterSnapshot.nodes().getFirst().demandAmount());
         assertEquals(21, laterSnapshot.nodes().get(1).craftTimes());
         net.plan("result", 1);
-        assertEquals(firstSnapshot, first.graphDisplayBuilder().build());
+        assertEquals(firstSnapshot, first.graphSnapshot());
     }
 
     @ParameterizedTest

@@ -18,6 +18,8 @@
 
 package ae2.client.gui.me.crafting;
 
+import ae2.api.client.CraftAmountGuiInitEvent;
+import net.minecraftforge.common.MinecraftForge;
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.NumberEntryType;
 import ae2.client.gui.implementations.AESubGui;
@@ -60,6 +62,7 @@ public class GuiCraftAmount extends AEBaseGui<ContainerCraftAmount> {
         this.amountToCraft.setTextFieldStyle(style.getWidget("amountToCraftInput"));
         this.amountToCraft.setPreviewFieldStyle(style.getWidget("amountToCraftPreview"));
         this.amountToCraft.setOnConfirm(this::confirm);
+        MinecraftForge.EVENT_BUS.post(new CraftAmountGuiInitEvent(this, amountToCraft));
     }
 
     @Override

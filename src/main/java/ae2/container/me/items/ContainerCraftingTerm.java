@@ -48,7 +48,7 @@ import ae2.container.slot.CraftingTermSlot;
 import ae2.core.AELog;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.serverbound.InventoryActionPacket;
-import ae2.crafting.TemporaryPseudoCraftingProvider;
+import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
 import ae2.helpers.InventoryAction;
 import ae2.me.storage.LinkStatusRespectingInventory;
 import ae2.parts.reporting.CraftingTerminalPart;

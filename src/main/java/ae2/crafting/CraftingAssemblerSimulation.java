@@ -1,5 +1,8 @@
 package ae2.crafting;
 
+import ae2.crafting.matching.MatchingMetrics;
+import ae2.crafting.matching.InputMatching;
+
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
@@ -110,15 +113,29 @@ public final class CraftingAssemblerSimulation {
     }
 
     @Nullable Result select(ICraftingInventory inventory, boolean allowMissing) {
+        return select(inventory, allowMissing, 1L);
+    }
+
+    @Nullable Result select(ICraftingInventory inventory, boolean allowMissing, long runs) {
         if (CraftingCalculation.isCalculationThread()) {
-            return CraftingCalculation.runOnMainThread(() -> select(inventory, allowMissing));
+            return CraftingCalculation.runOnMainThread(() -> select(inventory, allowMissing, runs));
         }
+        boolean dynamic = false;
+        for (var input : pattern.getInputs()) dynamic |= input.match() == IPatternDetails.IInput.Match.FUZZY;
+        if (dynamic) {
+            var declared = select(inventory, false, false);
+            if (declared != null && (runs <= 1 || declared.batchSize(inventory, runs) >= runs)) return declared;
+        }
+        return select(inventory, allowMissing, dynamic);
+    }
+
+    private @Nullable Result select(ICraftingInventory inventory, boolean allowMissing, boolean dynamic) {
         lastFailure = null;
         var inputs = pattern.getInputs();
         long capacity = 0;
         for (var input : inputs) {
             long largest = 0;
-            for (var possible : input.possibleInputs()) largest = Math.max(largest, possible.amount());
+            for (var possible : InputMatching.declared(input)) largest = Math.max(largest, possible.amount());
             capacity = LongMath.saturatedAdd(capacity, LongMath.saturatedMultiply(largest, input.getMultiplier()));
         }
         var available = new AEKey2LongMap.OpenHashMap();
@@ -128,21 +145,15 @@ public final class CraftingAssemblerSimulation {
             var options = new ObjectArrayList<GenericStack>();
             var seen = new ObjectOpenHashSet<GenericStack>();
             int templatesSeen = 0, understockedTemplates = 0, invalidTemplates = 0;
-            for (var possible : input.possibleInputs()) {
-                for (var key : inventory.findFuzzyTemplates(possible.what())) {
-                    templatesSeen++;
-                    if (!available.containsKey(key)) {
-                        available.put(key, inventory.extract(key, capacity, Actionable.SIMULATE));
-                    }
-                    if (available.getLong(key) < possible.amount()) {
-                        understockedTemplates++;
-                        continue;
-                    }
-                    var option = new GenericStack(key, possible.amount());
-                    if (seen.add(option)) {
-                        if (accepts(input, key)) options.add(option);
-                        else invalidTemplates++;
-                    }
+            for (var possible : InputMatching.candidates(input, dynamic ? inventory::findFuzzyTemplates : null)) {
+                var key = possible.what();
+                templatesSeen++;
+                if (!available.containsKey(key)) available.put(key, inventory.extract(key, capacity, Actionable.SIMULATE));
+                if (available.getLong(key) < possible.amount()) {
+                    understockedTemplates++;
+                } else if (seen.add(possible)) {
+                    if (accepts(input, key)) options.add(possible);
+                    else invalidTemplates++;
                 }
             }
             options.sort(Comparator.comparingInt(o -> o.what() instanceof AEItemKey item && item.getItem().isDamageable()
@@ -197,6 +208,7 @@ public final class CraftingAssemblerSimulation {
         if (cached != null) return cached;
         boolean accepted;
         try {
+            MatchingMetrics.check();
             accepted = pattern instanceof AECraftingPattern nativePattern
                 ? nativePattern.isInputCandidate(input, key) : input.isValid(key, level);
         } catch (RuntimeException failure) {
@@ -212,7 +224,10 @@ public final class CraftingAssemblerSimulation {
             return CraftingCalculation.runOnMainThread(() -> acceptsReplacement(seed, returned));
         }
         for (var input : pattern.getInputs()) {
-            if (CollectionLoops.anyMatch(input.possibleInputs(), p -> p.what().equals(seed)) && accepts(input, returned))
+            if (CollectionLoops.anyMatch(InputMatching.declared(input), p -> p.what().equals(seed))
+                && (CollectionLoops.anyMatch(InputMatching.declared(input), p -> p.what().equals(returned))
+                    || InputMatching.dynamic(input, seed) && ae2.api.crafting.CraftingKeyMatching.permits(seed, returned))
+                && accepts(input, returned))
                 return true;
         }
         return false;

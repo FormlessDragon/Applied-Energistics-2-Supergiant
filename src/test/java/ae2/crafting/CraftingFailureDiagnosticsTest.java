@@ -27,7 +27,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
-import java.util.Set;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -216,8 +215,8 @@ class CraftingFailureDiagnosticsTest extends CraftingRecipeTestSupport {
         var f = new Fixture();
         var output = item(Items.CARROT);
         var calculation = f.net.calculation(output, 1);
-        var failure = assertThrows(CraftBranchFailure.class, () -> calculation.previewLocalUnit(output,
-            List.of(), 1, Set.of(output), new NetworkCraftingSimulationState(f.net.stock)));
+        var failure = assertThrows(CraftBranchFailure.class, () -> calculation.startUnit(output,
+            List.of(), 1, new NetworkCraftingSimulationState(f.net.stock)).advance());
         assertEquals(PlayerMessages.CraftingNoPatternCandidates, failure.getDiagnosticReason());
         assertTrue(failure.getMessage().contains("stage=previewLocalUnit"));
     }
@@ -228,6 +227,8 @@ class CraftingFailureDiagnosticsTest extends CraftingRecipeTestSupport {
         var rule = f.rule("diagnose_grid_budget", item(Items.CARROT), false,
             new Slot[]{exact(item(Items.APPLE))}, CraftingRemainderFixtures::remaining);
         var input = new IPatternDetails.IInput() {
+            @Override public Match match() { return Match.FUZZY; }
+
             public GenericStack[] possibleInputs() { return new GenericStack[]{new GenericStack(damage(0), 1)}; }
             public long getMultiplier() { return 1; }
             public boolean isValid(AEKey key, World world) { return true; }

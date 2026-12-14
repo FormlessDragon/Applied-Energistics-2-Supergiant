@@ -13,7 +13,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingAttemptMetrics;
-import ae2.crafting.CraftingLink;
+import ae2.crafting.link.CraftingLink;
 import ae2.crafting.CraftingPlan;
 import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
@@ -65,7 +65,7 @@ public final class CraftingCpuTestDriver {
         times.put(pattern, count);
         var result = pattern.getPrimaryOutput();
         return new CraftingPlan(new GenericStack(result.what(), count * result.amount()), 128, false, false,
-            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, null, List.of(), null,
+            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, List.of(), null,
             new CraftingAttemptMetrics(), null);
     }
 

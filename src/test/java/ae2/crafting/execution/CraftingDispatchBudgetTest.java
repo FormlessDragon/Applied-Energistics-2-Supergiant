@@ -11,7 +11,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
 import ae2.crafting.CraftingAttemptMetrics;
-import ae2.crafting.CraftingLink;
+import ae2.crafting.link.CraftingLink;
 import ae2.crafting.CraftingPlan;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
@@ -83,7 +83,7 @@ class CraftingDispatchBudgetTest {
         var times = new Object2LongOpenHashMap<IPatternDetails>();
         for (int i = 0; i < size; i++) times.put(new Pattern(), count);
         var plan = new CraftingPlan(new GenericStack(carrot, (long) size * count), 128, false, false,
-            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, null, List.of(), null,
+            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, List.of(), null,
             new CraftingAttemptMetrics(), null);
         var job = new ExecutingCraftingJob(plan, key -> {
         }, link, null, new KeyCounter(), CraftingJobOptions.DEFAULT);
@@ -110,7 +110,7 @@ class CraftingDispatchBudgetTest {
 
     private static CraftingPlan plan(Object2LongOpenHashMap<IPatternDetails> times, long amount) {
         return new CraftingPlan(new GenericStack(carrot, amount), 128, false, false,
-            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, null, List.of(), null,
+            new KeyCounter(), new KeyCounter(), new KeyCounter(), 0, times, List.of(), null,
             new CraftingAttemptMetrics(), null);
     }
 

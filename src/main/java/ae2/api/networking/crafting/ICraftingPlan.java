@@ -33,6 +33,7 @@ import it.unimi.dsi.fastutil.objects.Object2LongMap;
  * map/lists, they are exposed directly!
  */
 public interface ICraftingPlan {
+    default boolean followsRoute() { return true; }
     /**
      * Final output of the job.
      */

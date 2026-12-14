@@ -457,6 +457,26 @@ test {
     }
 }
 
+// Isolate cold network construction and service planning from the normal test heap.
+tasks.register('craftingServiceBenchmark', Test) {
+    group = 'verification'
+    description = 'Measures a cold crafting service request through the tick scheduler.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = tasks.named('test', Test).get().classpath
+    javaLauncher.set(tasks.named('test', Test).flatMap { it.javaLauncher })
+    maxHeapSize = providers.gradleProperty('craftingBenchmarkHeap').getOrElse('4g')
+    environment 'AE2_STACK_DEPTH', providers.gradleProperty('craftingDepth').getOrElse('100000')
+    useJUnitPlatform()
+    systemProperty 'crafting.branches', providers.gradleProperty('craftingBranches').getOrElse('1024')
+    systemProperty 'crafting.requests', providers.gradleProperty('craftingRequests').getOrElse('8')
+    filter {
+        includeTestsMatching 'ae2.crafting.CraftingStackRequestTest.deepRequestThroughService'
+        includeTestsMatching 'ae2.crafting.CraftingStackRequestTest.concurrentBranchesAndCycles'
+    }
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true }
+}
+
 // Run explicitly: repeated 100k-node calculations should not add timing noise to the normal CI suite.
 tasks.register('craftingLargeTreeBenchmark', Test) {
     group = 'verification'

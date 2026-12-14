@@ -41,7 +41,7 @@ class CraftingExecutionCacheTest extends CraftingPlanningTestSupport {
         counts.put(pattern, crafts);
         return new CraftingPlan(new GenericStack(key("result"), 2), 0, missing, false,
             missing ? KeyCounter.checked() : supplied, KeyCounter.checked(), missing ? supplied : KeyCounter.checked(),
-            0, counts, null, List.of(), null, new CraftingAttemptMetrics(), calculation);
+            0, counts, List.of(), null, new CraftingAttemptMetrics(), calculation);
     }
 
     @Test

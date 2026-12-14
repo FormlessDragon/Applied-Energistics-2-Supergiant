@@ -34,6 +34,18 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 public interface IPatternDetails {
+    interface DemandAware extends IPatternDetails {
+        boolean atomicAttempt(long executions);
+        IPatternDetails sourcePattern();
+        IPatternDetails forDemand(AEKey target, long remaining);
+    }
+
+    static IPatternDetails sourceOf(IPatternDetails pattern) {
+        return pattern instanceof DemandAware scalable ? scalable.sourcePattern() : pattern;
+    }
+
+
+
     /**
      * Opts into reuse of exact execution proofs. Inputs, outputs, validity and remainder keys must be
      * immutable for this pattern instance and independent of world state or callback history.
@@ -93,6 +105,11 @@ public interface IPatternDetails {
     }
 
     interface IInput {
+        enum Match { EXACT, EXPLICIT, FUZZY }
+
+        /** EXACT uses only the encoded first stack. FUZZY extends the declared list on demand. */
+        default Match match() { return Match.EXACT; }
+
         GenericStack[] possibleInputs();
 
         long getMultiplier();

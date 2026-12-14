@@ -18,6 +18,8 @@
 
 package ae2.container.implementations;
 
+import ae2.api.networking.crafting.CraftingRoute;
+import ae2.api.networking.crafting.ICraftingSimulationRequester;
 import ae2.api.implementations.items.IAEItemPowerStorage;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
@@ -52,10 +54,10 @@ import ae2.core.localization.PlayerMessages;
 import ae2.core.network.NetworkPacketHelper;
 import ae2.core.network.clientbound.CraftConfirmPlanPacket;
 import ae2.core.network.serverbound.SwitchGuisPacket;
-import ae2.crafting.BatchCraftingPlan;
+import ae2.me.service.CraftingService;
 import ae2.crafting.CraftingAmountOverflow;
 import ae2.crafting.CraftingCalculationFailure;
-import ae2.crafting.TemporaryPseudoCraftingProvider;
+import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
 import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.items.tools.powered.WirelessTerminals;
 import ae2.me.helpers.PlayerSource;
@@ -85,7 +87,6 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
@@ -169,11 +170,8 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
     private long cachedMergeableCpuStateChangeTick = Long.MIN_VALUE;
     @Nullable
     private List<ICraftingGridContainer.AutoCraftEntry> autoCraftingQueue;
-    /**
-     * One calculation per distinct material a batch order is missing. Their results are merged into a single plan.
-     */
-    @Nullable
-    private List<Future<ICraftingPlan>> batchJobs;
+    private CraftingRoute route = CraftingRoute.OPEN;
+    private long protectedAmount;
     @Nullable
     private List<GenericStack> batchTargets;
     @Nullable
@@ -330,14 +328,6 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         return false;
     }
 
-    private static void cancelCalculations(List<Future<ICraftingPlan>> jobs) {
-        var detached = List.copyOf(jobs);
-        jobs.clear();
-        for (var future : detached) {
-            cancelCalculation(future);
-        }
-    }
-
     private static void cancelCalculation(Future<ICraftingPlan> future) {
         try {
             future.cancel(true);
@@ -364,6 +354,12 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
     }
 
     public boolean planJob(AEKey what, long amount, CalculationStrategy strategy) {
+        return planJob(what, amount, strategy, CraftingRoute.OPEN, 0);
+    }
+
+    public boolean planJob(AEKey what, long amount, CalculationStrategy strategy, CraftingRoute route, long protectedAmount) {
+        this.route = route;
+        this.protectedAmount = protectedAmount;
         var generation = beginPlan();
         if (generation == null) {
             return false;
@@ -378,8 +374,24 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         }
         this.calculationGrid = grid;
 
+        var source = getActionSrc();
+        var requester = new ICraftingSimulationRequester() {
+            @Override
+            public IActionSource getActionSource() {
+                return source;
+            }
+
+            @Override
+            public long protectedAmount() { return protectedAmount; }
+
+            @Override
+            public CraftingRoute getRoute() {
+                return route;
+            }
+
+        };
         return startCalculation(() -> grid.getCraftingService().beginCraftingCalculation(getPlayer().world,
-            this::getActionSrc, what, amount, strategy));
+            requester, what, amount, strategy));
     }
 
     @Nullable
@@ -399,10 +411,6 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         return this.calculationGeneration == generation ? generation : null;
     }
 
-    /**
-     * Starts one calculation per distinct missing material. Their results are merged into a single plan once they are
-     * all done, so one CPU job crafts every missing material at once.
-     */
     private boolean planBatchJob(List<GenericStack> missingMaterials, TemporaryPseudoCraftingProvider mainProvider) {
         var generation = beginPlan();
         if (generation == null) {
@@ -429,14 +437,19 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         this.calculationGrid = grid;
         this.batchTargets = targets;
         this.batchMainProvider = mainProvider;
-        return startBatchCalculations(targets, material -> craftingService.beginCraftingCalculation(
-            getPlayer().world, this::getActionSrc, material.what(), material.amount(),
-            CalculationStrategy.REPORT_MISSING_ITEMS));
+        if (!(craftingService instanceof CraftingService service)) return false;
+        return startCalculation(() -> service.beginBatch(getPlayer().world, this::getActionSrc, targets, mainProvider));
     }
 
     private boolean startCalculation(Supplier<Future<ICraftingPlan>> starter) {
         var generation = this.calculationGeneration;
-        var future = Objects.requireNonNull(starter.get(), "Calculation returned no future");
+        Future<ICraftingPlan> future;
+        try {
+            future = Objects.requireNonNull(starter.get(), "Calculation returned no future");
+        } catch (RuntimeException | Error failure) {
+            if (this.calculationGeneration == generation) cancelPendingCalculations();
+            throw failure;
+        }
         if (this.calculationGeneration != generation) {
             cancelCalculation(future);
             return false;
@@ -445,54 +458,17 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         return true;
     }
 
-    private boolean startBatchCalculations(List<GenericStack> targets,
-                                           Function<GenericStack, Future<ICraftingPlan>> starter) {
-        var generation = this.calculationGeneration;
-        var jobs = new ObjectArrayList<Future<ICraftingPlan>>(targets.size());
-        this.batchJobs = jobs;
-        boolean complete = false;
-        try {
-            for (var material : targets) {
-                if (this.calculationGeneration != generation || this.batchJobs != jobs) {
-                    return false;
-                }
-                var future = Objects.requireNonNull(starter.apply(material), "Calculation returned no future");
-                if (this.calculationGeneration != generation || this.batchJobs != jobs) {
-                    cancelCalculation(future);
-                    return false;
-                }
-                jobs.add(future);
-            }
-            complete = true;
-            return true;
-        } finally {
-            if (!complete) {
-                if (this.batchJobs == jobs) {
-                    this.batchJobs = null;
-                    this.batchTargets = null;
-                    this.batchMainProvider = null;
-                }
-                cancelCalculations(jobs);
-            }
-        }
-    }
-
     private Object cancelPendingCalculations() {
         var generation = new Object();
         this.calculationGeneration = generation;
         this.calculationGrid = null;
         var job = this.job;
-        var jobs = this.batchJobs;
         this.job = null;
-        this.batchJobs = null;
         this.batchTargets = null;
         this.batchMainProvider = null;
         // Detach all ownership before any extension cancellation callback can install new work.
         if (job != null) {
             cancelCalculation(job);
-        }
-        if (jobs != null) {
-            cancelCalculations(jobs);
         }
         return generation;
     }
@@ -560,37 +536,6 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
             return;
         }
 
-        var batchJobs = this.batchJobs;
-        if (batchJobs != null) {
-            try {
-                var subPlans = readCompletedCalculations(generation, batchJobs);
-                if (subPlans != null) {
-                    var mainProvider = this.batchMainProvider;
-                    if (mainProvider == null) {
-                        throw new IllegalStateException("Batch order is missing its placeholder output provider");
-                    }
-                    var completed = BatchCraftingPlan.combine(mainProvider.pattern().getPrimaryOutput(), subPlans,
-                        List.of(mainProvider));
-                    if (!isCalculationCurrent(generation, grid) || this.batchJobs != batchJobs) {
-                        return;
-                    }
-                    this.batchJobs = null;
-                    if (!publishCalculation(completed, generation, grid, true)) {
-                        return;
-                    }
-                }
-            } catch (Exception failure) {
-                if (!isCalculationCurrent(generation, grid)) {
-                    return;
-                }
-                failCalculation(failure);
-                return;
-            }
-            if (!isCalculationCurrent(generation, grid)) {
-                return;
-            }
-        }
-
         var job = this.job;
         if (job != null) {
             try {
@@ -600,7 +545,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
                         return;
                     }
                     this.job = null;
-                    if (!publishCalculation(completed.getFirst(), generation, grid, false)) {
+                    if (!publishCalculation(completed.getFirst(), generation, grid, batchTargets != null)) {
                         return;
                     }
                 }
@@ -664,7 +609,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
     }
 
     private boolean publishCalculation(ICraftingPlan completed, Object generation, IGrid grid, boolean batch) {
-        boolean autoStart = shouldAutoStart(completed, this.isAutoStart());
+        boolean autoStart = shouldAutoStart(completed, this.isAutoStart()) && completed.followsRoute();
         var missing = completed.missingItems();
         if (!isCalculationCurrent(generation, grid)) {
             return false;
@@ -1192,7 +1137,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         }
 
         if (this.whatToCraft != null) {
-            if (!planJob(this.whatToCraft, this.amount, this.strategy)) {
+            if (!planJob(this.whatToCraft, this.amount, this.strategy, route, protectedAmount)) {
                 goBack();
             }
         } else {

@@ -38,6 +38,8 @@ class CraftingOrdinaryGraphPerformanceTest extends CraftingPlanningTestSupport {
     private static IPatternDetails.IInput countedInput(AEKey key, long amount, long multiplier, int[] reads) {
         var options = new GenericStack[]{new GenericStack(key, amount)};
         return new IPatternDetails.IInput() {
+            public Match match() { return Match.EXACT; }
+
             public GenericStack[] possibleInputs() {
                 reads[0]++;
                 return options;
@@ -199,8 +201,7 @@ class CraftingOrdinaryGraphPerformanceTest extends CraftingPlanningTestSupport {
         var missing = KeyCounter.checked();
         missing.add(key("result"), 1);
         var original = new CraftingPlan(new GenericStack(key("result"), 1), 0, true, true,
-            KeyCounter.checked(), KeyCounter.checked(), missing, 0, new Object2LongOpenHashMap<>(),
-            null, List.of(), null, new CraftingAttemptMetrics(), calculation);
+            KeyCounter.checked(), KeyCounter.checked(), missing, 0, new Object2LongOpenHashMap<>(), List.of(), null, new CraftingAttemptMetrics(), calculation);
         reads[0] = 0;
         var result = CraftingStockConversion.tryPlan(original, calculation);
         assertNotNull(result);
@@ -211,8 +212,7 @@ class CraftingOrdinaryGraphPerformanceTest extends CraftingPlanningTestSupport {
         assertNull(CraftingTestNetwork.replay(result));
         materials(original.missingItems(), "result", 1);
         var partial = new CraftingPlan(new GenericStack(key("result"), 2), 0, true, true,
-            KeyCounter.checked(), KeyCounter.checked(), missing, 0, new Object2LongOpenHashMap<>(),
-            null, List.of(), null, new CraftingAttemptMetrics(), calculation);
+            KeyCounter.checked(), KeyCounter.checked(), missing, 0, new Object2LongOpenHashMap<>(), List.of(), null, new CraftingAttemptMetrics(), calculation);
         assertNull(CraftingStockConversion.tryPartialPlan(partial, calculation),
             "an omitted oversized recipe makes partial-search exhaustion inconclusive");
     }

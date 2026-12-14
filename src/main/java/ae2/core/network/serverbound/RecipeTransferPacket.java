@@ -16,7 +16,7 @@ import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.container.implementations.ContainerCraftConfirm;
 import ae2.core.network.ServerboundPacket;
-import ae2.crafting.TemporaryPseudoCraftingProvider;
+import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.integration.modules.itemlists.transfer.NormalSlotInput;
 import ae2.integration.modules.itemlists.transfer.PendingRecipeTransfer;

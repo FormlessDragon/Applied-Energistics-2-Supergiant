@@ -651,6 +651,11 @@ public class AECraftingPattern implements IAssemblerPattern {
         }
 
         @Override
+        public Match match() {
+            return canSubstitute ? Match.FUZZY : Match.EXACT;
+        }
+
+        @Override
         public GenericStack[] possibleInputs() {
             return possibleInputs;
         }

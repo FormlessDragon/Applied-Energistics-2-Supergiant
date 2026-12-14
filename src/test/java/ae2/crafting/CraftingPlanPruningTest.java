@@ -4,6 +4,9 @@ import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
+import ae2.crafting.graph.DemandPropagation;
+import ae2.crafting.graph.GraphBuilder;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +19,7 @@ import static ae2.crafting.CraftingTestNetwork.key;
 import static ae2.crafting.CraftingTestNetwork.of;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CraftingPlanPruningTest extends CraftingPlanningTestSupport {
     private int previousPauseInterval;
@@ -35,10 +39,47 @@ class CraftingPlanPruningTest extends CraftingPlanningTestSupport {
                               Object2LongLinkedOpenHashMap<IPatternDetails> counts,
                               List<CraftingDispatchOrder.Batch> order) {
         var plan = new CraftingPlan(new GenericStack(key("result"), 1), 0, false, false,
-            used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, null, List.of(), null,
+            used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, List.of(), null,
             new CraftingAttemptMetrics(), calculation);
         plan.recordDispatchOrder(order);
         return plan;
+    }
+
+    @Test
+    void interruptedOrderProofKeepsPeaksPrivateAndRejectsDependentUnorderedSteps() throws Exception {
+        var net = new CraftingTestNetwork();
+        var make = net.pattern("make", of("raw", 1), of("part", 1));
+        var finish = net.pattern("finish", of("part", 1), of("result", 1));
+        var calculation = net.calculation(key("result"), 1);
+        var counts = new Object2LongLinkedOpenHashMap<IPatternDetails>();
+        make.staticExecution = finish.staticExecution = true;
+        counts.put(make, 3);
+        counts.put(finish, 3);
+        var steps = List.of(new CraftingDispatchOrder.Step(make, 1), new CraftingDispatchOrder.Step(finish, 1));
+        for (boolean ordered : List.of(true, false)) {
+            var used = KeyCounter.checked();
+            used.add(key("raw"), 3);
+            var draft = plan(calculation, used, counts, List.of(new CraftingDispatchOrder.Batch(steps, 3, ordered)));
+            var proof = new CraftingCpuReplay.Required(draft, calculation);
+            int work = 0;
+            while (!proof.advance()) {
+                assertNull(proof.result);
+                assertTrue(++work < 500);
+            }
+            assertTrue(work > steps.size());
+            if (ordered) {
+                materials(proof.result, "raw", 3);
+                draft.recordRequiredItems(proof.result);
+                var publication = draft.new Publication(null);
+                CraftingPlan sealed;
+                work = 0;
+                while ((sealed = publication.advance()) == null) assertTrue(++work < 500);
+                assertTrue(work > steps.size());
+                proof.result.clear();
+                materials(sealed.requiredItems(), "raw", 3);
+                assertThrows(IllegalStateException.class, publication::advance);
+            } else assertNull(proof.result);
+        }
     }
 
     @Test
@@ -112,5 +153,76 @@ class CraftingPlanPruningTest extends CraftingPlanningTestSupport {
         assertEquals(1, improved.patternTimes().getLong(seed));
         materials(improved.usedItems(), "raw", 1);
         assertNull(CraftingTestNetwork.replay(improved));
+    }
+
+    @Test
+    void repairCopiesStockAndValidatesBeforeReturningTheCandidate() throws Exception {
+        var net = new CraftingTestNetwork();
+        var make = net.pattern("make", of("raw", 3, "ore", 1), of("result", 1));
+        net.store("raw", 2);
+        net.store("ore", 1);
+        var job = net.calculation(key("result"), 1);
+        var counts = new Object2LongLinkedOpenHashMap<IPatternDetails>();
+        counts.put(make, 1);
+        var used = KeyCounter.checked();
+        used.add(key("raw"), 3);
+        used.add(key("ore"), 1);
+        var original = plan(job, used, counts, List.of());
+        var repair = job.new Repair(original);
+        for (int i = 0; i < 10; i++) assertNull(repair.advance());
+        CraftingPlan result;
+        int limit = 1000;
+        while ((result = repair.advance()) == null) org.junit.jupiter.api.Assertions.assertTrue(--limit > 0);
+        materials(original.usedItems(), "raw", 3, "ore", 1);
+        materials(original.missingItems());
+        materials(result.usedItems(), "raw", 2, "ore", 1);
+        materials(result.missingItems(), "raw", 1);
+    }
+
+    @Test
+    void discardedAlternativeRestoresThePreferredGraph() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.pattern("first", 10, of("raw", 1), of("result", 1));
+        net.pattern("second", 5, of("ore", 1), of("result", 1));
+        var job = net.calculation(key("result"), 1);
+        var program = new GraphCraftingPlanner(job);
+        while (job.graph == null) assertNull(program.advance());
+        var parent = job.graph;
+        for (int i = 0; i < 2000; i++) {
+            assertNull(program.advance());
+            assertEquals(false, job.tryingAlternatives);
+            assertEquals(0, job.restrictedPatterns.size());
+            if (job.graph != null && job.graph != parent) {
+                assertNull(program.advance());
+                program.discard();
+                org.junit.jupiter.api.Assertions.assertSame(parent, job.graph);
+                assertEquals(2, job.getCraftingFor(key("result")).size());
+                return;
+            }
+        }
+        org.junit.jupiter.api.Assertions.fail("Expected a suspended alternative");
+    }
+
+    @Test
+    void ringAndBranchedComponentRetainIntermediateRounds() throws Exception {
+        for (boolean branched : new boolean[]{false, true}) {
+            var net = new CraftingTestNetwork();
+            net.pattern("grow", branched ? of("b", 1, "c", 1) : of("b", 1), of("a", 4));
+            net.pattern("b", of("a", 1), of("b", 1));
+            if (branched) net.pattern("c", of("a", 1), of("c", 1));
+            var job = net.calculation(key("a"), 100);
+            var graph = new GraphBuilder(job).buildGraph(key("a"), 100);
+            var component = graph.getTopology().getComponentId(graph.getRootNode());
+            var cursor = new DemandPropagation(job).start(graph, null);
+            for (int step = 0; step < 12; step++) {
+                assertTrue(cursor.advance());
+                assertNull(graph.getSccPlan(component));
+            }
+            int remaining = 1000;
+            while (cursor.advance()) assertTrue(--remaining > 0);
+            var plan = graph.getSccPlan(component);
+            assertTrue(plan.ring());
+            assertEquals(branched ? 50 : 33, plan.craftTimes(graph.getRootNode()));
+        }
     }
 }

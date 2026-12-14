@@ -1,5 +1,6 @@
 package ae2.crafting;
 
+import ae2.crafting.display.CraftingMachines;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.core.AELog;
@@ -29,7 +30,7 @@ public record NoNetOutputCycle(List<AEKey> items, List<IPatternDetails> patterns
         return new NoNetOutputCycle(items, patterns, List.of());
     }
 
-    NoNetOutputCycle locate(Function<IPatternDetails, CraftingTreeProcess.MachineInfo> machines) {
+    NoNetOutputCycle locate(Function<IPatternDetails, CraftingMachines.MachineInfo> machines) {
         var located = new ArrayList<Location>(this.patterns.size());
         for (var pattern : this.patterns) {
             ITextComponent machine = null;

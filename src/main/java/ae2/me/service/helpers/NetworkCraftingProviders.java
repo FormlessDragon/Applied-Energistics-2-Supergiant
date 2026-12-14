@@ -21,7 +21,6 @@ import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -47,11 +46,11 @@ public class NetworkCraftingProviders {
     /**
      * Tracks state for crafting providers that may be provided without a grid node, such as by other grid services.
      */
-    private final Reference2ObjectMap<ICraftingProvider, ProviderState> globalProviders = new Reference2ObjectOpenHashMap<>();
+    private final Reference2ObjectMap<ICraftingProvider, ProviderState> globalProviders = new Reference2ObjectLinkedOpenHashMap<>();
     /**
      * Tracks the provider state for each grid node that provides auto-crafting to the network.
      */
-    private final Reference2ObjectMap<IGridNode, ProviderState> craftingProviders = new Reference2ObjectOpenHashMap<>();
+    private final Reference2ObjectMap<IGridNode, ProviderState> craftingProviders = new Reference2ObjectLinkedOpenHashMap<>();
     private final Object2ObjectMap<IPatternDetails, CraftingProviderList> craftingMethods = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectMap<AEKey, PatternsForKey> craftableItems = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEItemKey, ProviderHandle> knownPatternDefinitions = new Object2ObjectOpenHashMap<>();
@@ -90,68 +89,110 @@ public class NetworkCraftingProviders {
      * Initializes the index on its owning server thread, before any asynchronous calculation can read it.
      */
     public void ensureInitialized() {
-        if (this.initialized) {
-            return;
+        while (!advanceInitialization(Integer.MAX_VALUE, Long.MAX_VALUE)) {
+            // Synchronous API readers require a fully published index.
         }
-        if (Thread.currentThread() != this.ownerThread) {
+    }
+
+    private InitialIndex pending;
+
+    /** A shared cursor keeps provider reads on the owning thread and hides incomplete indexes. */
+    public boolean advanceInitialization(int operations, long deadline) {
+        if (initialized) return true;
+        if (Thread.currentThread() != ownerThread)
             throw initializationFailure("Uninitialized pattern index read from a worker thread");
+        if (initializing) {
+            registrationsRevision++;
+            throw initializationFailure("Reentrant pattern index initialization");
         }
-        ObjectArrayList<ProviderState> registrations;
-        long expectedRevision;
-        synchronized (lock) {
-            if (this.initializing) {
-                this.registrationsRevision++;
-                throw initializationFailure("Reentrant pattern index initialization");
-            }
-            this.initializing = true;
-            expectedRevision = this.registrationsRevision;
-            registrations = new ObjectArrayList<>(this.craftingProviders.size() + this.globalProviders.size());
-            registrations.addAll(this.craftingProviders.values());
-            registrations.addAll(this.globalProviders.values());
-        }
+        initializing = true;
         try {
-            registrations.sort(Comparator.comparingLong(state -> state.order));
-            var captured = new ProviderState[registrations.size()];
-            Object[] registered = registrations.elements();
-            for (int i = 0; i < captured.length; i++) {
-                var registration = (ProviderState) registered[i];
-                captured[i] = ProviderState.capture(registration.provider, null).withOrder(registration.order);
-            }
-            synchronized (lock) {
-                if (this.registrationsRevision != expectedRevision) {
+            if (pending == null) pending = new InitialIndex();
+            do {
+                boolean complete = pending.advance();
+                if (pending.version != registrationsRevision)
                     throw initializationFailure("Provider registrations changed during initialization");
-                }
-                try {
-                    for (var state : captured) {
-                        state.mount(this);
+                if (complete) {
+                    synchronized (lock) {
+                        if (!craftingMethods.isEmpty() || !emitableItems.isEmpty()) markModified();
+                        pending = null;
+                        initialized = true;
                     }
-                    if (this.registrationsRevision != expectedRevision) {
-                        throw initializationFailure("Provider registrations changed while publishing patterns");
-                    }
-                } catch (RuntimeException | Error exception) {
-                    this.craftingMethods.clear();
-                    this.craftableItems.clear();
-                    this.knownPatternDefinitions.clear();
-                    this.craftableItemsList.clear();
-                    this.craftableItemsList.removeEmptySubmaps();
-                    this.emitableItems.clear();
-                    throw exception;
+                    return true;
                 }
-                for (int i = 0; i < captured.length; i++) {
-                    ((ProviderState) registered[i]).captured = captured[i];
-                }
-                if (!this.craftingMethods.isEmpty() || !this.emitableItems.isEmpty()) {
-                    markModified();
-                }
-                this.initialized = true;
-            }
-        } catch (RuntimeException | Error exception) {
-            AELog.error(exception, "Failed to initialize pattern index for network " + this.network);
-            throw exception;
+            } while (--operations > 0 && System.nanoTime() < deadline);
+            return false;
+        } catch (RuntimeException | Error failure) {
+            discardIndex();
+            AELog.error(failure, "Failed to initialize pattern index for network " + network);
+            throw failure;
         } finally {
-            synchronized (lock) {
-                this.initializing = false;
+            initializing = false;
+        }
+    }
+
+    private void discardIndex() {
+        if (pending == null) return;
+        for (var registration : craftingProviders.values()) registration.captured = null;
+        for (var registration : globalProviders.values()) registration.captured = null;
+        pending = null;
+        craftingMethods.clear();
+        craftableItems.clear();
+        knownPatternDefinitions.clear();
+        craftableItemsList.clear();
+        craftableItemsList.removeEmptySubmaps();
+        emitableItems.clear();
+        changedStarmapOutputs = null;
+    }
+
+    private final class InitialIndex {
+        final long version = registrationsRevision;
+        final java.util.Iterator<ProviderState> nodes = craftingProviders.values().iterator();
+        final java.util.Iterator<ProviderState> globals = globalProviders.values().iterator();
+        ProviderState node = nodes.hasNext() ? nodes.next() : null;
+        ProviderState global = globals.hasNext() ? globals.next() : null;
+        List<? extends IPatternDetails> available;
+        Set<AEKey> emitted;
+        int occurrence;
+        ProviderState state;
+        java.util.Iterator<? extends IPatternDetails> patterns;
+        java.util.Iterator<AEKey> emitters;
+
+        boolean advance() {
+            // The two insertion-ordered registries share one monotonic registration sequence.
+            if (node == null && global == null) return true;
+            var registration = global == null || node != null && node.order < global.order ? node : global;
+            var provider = registration.provider;
+            if (available == null) {
+                available = Objects.requireNonNull(provider.getAvailablePatterns());
+                patterns = available.iterator();
+            } else if (emitted == null) {
+                emitted = Objects.requireNonNull(provider.getEmitableItems());
+                emitters = emitted.iterator();
+            } else if (state == null) {
+                state = new ProviderState(provider, emitted.isEmpty() ? it.unimi.dsi.fastutil.objects.ObjectSets.emptySet()
+                    : new ObjectOpenHashSet<>(emitted.size()),
+                    new PatternOccurrence[available.size()], provider.getPatternPriority(), registration.order);
+                state.handles = new ObjectArrayList<>(state.patterns.length);
+                occurrence = 0;
+            } else if (emitters.hasNext()) {
+                var key = emitters.next();
+                if (state.emitableItems.add(key)) emitableItems.addTo(key, 1);
+            } else if (occurrence < state.patterns.length) {
+                var pattern = patterns.next();
+                state.patterns[occurrence] = new PatternOccurrence(pattern, Objects.requireNonNull(pattern.getDefinition()),
+                    Objects.requireNonNull(pattern.getPrimaryOutput().what()));
+                state.addPattern(NetworkCraftingProviders.this, occurrence++);
+            } else {
+                if (patterns.hasNext()) throw initializationFailure("Changed provider size during indexing");
+                registration.captured = state;
+                if (registration == node) node = nodes.hasNext() ? nodes.next() : null;
+                else global = globals.hasNext() ? globals.next() : null;
+                state = null;
+                available = null;
+                emitted = null;
             }
+            return false;
         }
     }
 
@@ -394,6 +435,14 @@ public class NetworkCraftingProviders {
         }
     }
 
+    public boolean prepareCandidates(AEKey key) {
+        synchronized (lock) {
+            if (!initialized) throw initializationFailure("Candidate read before publication");
+            var group = craftableItems.get(key);
+            return group == null || group.prepare();
+        }
+    }
+
     public Collection<IPatternDetails> getCraftingFor(AEKey whatToCraft) {
         ensureInitialized();
         synchronized (lock) {
@@ -566,7 +615,8 @@ public class NetworkCraftingProviders {
         if (Thread.currentThread() != this.ownerThread) {
             throw initializationFailure("Pattern registration changed off the owning server thread");
         }
-        if (this.collecting) {
+        if (!initializing && pending != null) discardIndex();
+        if (this.collecting || initializing) {
             this.registrationsRevision++;
             throw initializationFailure("Reentrant provider mutation while collecting patterns");
         }
@@ -680,9 +730,8 @@ public class NetworkCraftingProviders {
 
             var patternsForKey = methods.craftableItems.computeIfAbsent(occurrence.primaryOutput,
                 ignored -> new PatternsForKey());
-            patternsForKey.patterns.add(new PatternInfo(pattern, priority, order, i));
-            patternsForKey.needsSorting = true;
-            patternsForKey.sortedPatterns = List.of();
+            patternsForKey.add(new PatternInfo(pattern, priority, order, i));
+            patternsForKey.invalidate();
 
             var handle = methods.craftingMethods.computeIfAbsent(pattern, ignored -> methods.new CraftingProviderList())
                                                 .add(provider, this.order, i, pattern);
@@ -716,10 +765,9 @@ public class NetworkCraftingProviders {
             methods.craftableItemsList.remove(occurrence.primaryOutput, 1);
 
             methods.craftableItems.computeIfPresent(occurrence.primaryOutput, (ignored, patternsForKey) -> {
-                patternsForKey.patterns.remove(new PatternInfo(pattern, priority, order, i));
-                patternsForKey.needsSorting = true;
-                patternsForKey.sortedPatterns = List.of();
-                return patternsForKey.patterns.isEmpty() ? null : patternsForKey;
+                patternsForKey.remove(new PatternInfo(pattern, priority, order, i));
+                patternsForKey.invalidate();
+                return patternsForKey.single == null && patternsForKey.patterns == null ? null : patternsForKey;
             });
 
             methods.craftingMethods.computeIfPresent(pattern, (ignored, list) -> {
@@ -760,41 +808,76 @@ public class NetworkCraftingProviders {
     }
 
     private static class PatternsForKey {
-        private final ObjectSet<PatternInfo> patterns = new ObjectOpenHashSet<>();
+        private PatternInfo single;
+        private static final Comparator<PatternInfo> ORDER = Comparator.comparingInt(PatternInfo::priority).reversed()
+            .thenComparingLong(PatternInfo::order).thenComparingInt(PatternInfo::occurrence);
+        private java.util.TreeSet<PatternInfo> patterns;
+
+        private void add(PatternInfo occurrence) {
+            if (single == null && patterns == null) {
+                single = occurrence;
+                return;
+            }
+            if (patterns == null) {
+                patterns = new java.util.TreeSet<>(ORDER);
+                patterns.add(single);
+                single = null;
+            }
+            patterns.add(occurrence);
+        }
+
+        private void remove(PatternInfo occurrence) {
+            if (single != null) {
+                if (single.equals(occurrence)) single = null;
+                return;
+            }
+            patterns.remove(occurrence);
+            if (patterns.size() == 1) {
+                single = patterns.iterator().next();
+                patterns = null;
+            }
+        }
+
         private List<IPatternDetails> sortedPatterns = ObjectLists.emptyList();
         private boolean needsSorting = false;
 
-        private void sortPatterns() {
-            var order = Comparator
-                .comparingInt(PatternInfo::priority).reversed()
-                .thenComparingLong(PatternInfo::order)
-                .thenComparingInt(PatternInfo::occurrence);
-            var bestOccurrences = new Object2ObjectOpenHashMap<IPatternDetails, PatternInfo>();
-            for (var occurrence : this.patterns) {
-                var previous = bestOccurrences.get(occurrence.pattern());
-                if (previous == null || order.compare(occurrence, previous) < 0) {
-                    bestOccurrences.put(occurrence.pattern(), occurrence);
+        private java.util.Iterator<PatternInfo> cursor;
+        private ObjectOpenHashSet<IPatternDetails> seen;
+        private ObjectArrayList<IPatternDetails> building;
+
+        private void invalidate() {
+            needsSorting = true;
+            sortedPatterns = List.of();
+            cursor = null;
+            seen = null;
+            building = null;
+        }
+
+        /** Each transition consumes at most one registration, including duplicates. */
+        private boolean prepare() {
+            if (!needsSorting) return true;
+            if (single != null) {
+                sortedPatterns = List.of(single.pattern());
+            } else {
+                if (cursor == null) {
+                    cursor = patterns.iterator();
+                    seen = new ObjectOpenHashSet<>();
+                    building = new ObjectArrayList<>();
                 }
+                var pattern = cursor.next().pattern();
+                if (seen.add(pattern)) building.add(pattern);
+                if (cursor.hasNext()) return false;
+                sortedPatterns = ObjectLists.unmodifiable(building);
+                cursor = null;
+                seen = null;
+                building = null;
             }
-            var sortedPatternInfos = new ObjectArrayList<>(bestOccurrences.values());
-            sortedPatternInfos.sort(order);
-
-            var deduplicatedPatterns = new ObjectArrayList<IPatternDetails>(sortedPatternInfos.size());
-            Object[] sorted = sortedPatternInfos.elements();
-            for (int i = 0, size = sortedPatternInfos.size(); i < size; i++) {
-                var patternInfo = (PatternInfo) sorted[i];
-                var pattern = patternInfo.pattern();
-                deduplicatedPatterns.add(pattern);
-            }
-
-            sortedPatterns = ObjectLists.unmodifiable(deduplicatedPatterns);
             needsSorting = false;
+            return true;
         }
 
         private List<IPatternDetails> getSortedPatterns() {
-            if (needsSorting) {
-                sortPatterns();
-            }
+            while (!prepare()) { }
             return sortedPatterns;
         }
     }

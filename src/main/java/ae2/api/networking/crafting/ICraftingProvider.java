@@ -114,7 +114,7 @@ public interface ICraftingProvider extends IGridNodeService {
     }
 
     /**
-     * Provides the machine group used by {@link ae2.crafting.CraftingTreeProcess#getMachineGroup}
+     * Provides the machine group used by {@link ae2.crafting.display.CraftingMachines#getMachineGroup}
      * for patterns handled by this crafting provider.
      *
      * @return the machine group displayed in crafting tree

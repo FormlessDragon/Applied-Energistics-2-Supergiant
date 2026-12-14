@@ -66,6 +66,10 @@ public final class CraftingGraphEdge {
         return reusable - reusable % extractionUnit;
     }
 
+    long minimumConsumptionPerCraft() {
+        return nativeAmountPerCraft - returnedPerCraft;
+    }
+
     public long requiredForCrafts(long crafts) {
         if (crafts <= 0) return 0;
         long needed = KeyAmounts.add(inputKey, nativeAmountPerCraft,

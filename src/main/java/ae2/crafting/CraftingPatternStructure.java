@@ -59,7 +59,7 @@ public final class CraftingPatternStructure {
         var multipliers = new long[raw.length];
         for (int i = 0; i < raw.length; i++) {
             var options = raw[i].possibleInputs();
-            if (options.length != 1 || options[0].amount() <= 0 || raw[i].getMultiplier() <= 0
+            if (raw[i].match() != IPatternDetails.IInput.Match.EXACT || options.length != 1 || options[0].amount() <= 0 || raw[i].getMultiplier() <= 0
                 || raw[i].getRemainingKey(options[0].what()) != null) return null;
             slots[i] = options[0];
             multipliers[i] = raw[i].getMultiplier();
@@ -75,7 +75,7 @@ public final class CraftingPatternStructure {
         if (current.length != slots.length) return false;
         for (int i = 0; i < current.length; i++) {
             var options = current[i].possibleInputs();
-            if (options.length != 1 || !slots[i].equals(options[0]) || multipliers[i] != current[i].getMultiplier()
+            if (current[i].match() != IPatternDetails.IInput.Match.EXACT || options.length != 1 || !slots[i].equals(options[0]) || multipliers[i] != current[i].getMultiplier()
                 || current[i].getRemainingKey(options[0].what()) != null) return false;
         }
         var currentOutputs = pattern.getOutputs();

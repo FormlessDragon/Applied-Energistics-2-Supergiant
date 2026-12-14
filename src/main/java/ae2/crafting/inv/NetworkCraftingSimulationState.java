@@ -18,96 +18,56 @@
 
 package ae2.crafting.inv;
 
-import ae2.api.config.FuzzyMode;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
-import com.google.common.collect.Iterables;
 
 import java.util.Collection;
-import java.util.Map;
+import com.google.common.collect.Iterables;
 import java.util.Set;
 
-/**
- * Currently, extracts the whole network contents when the job starts. Lazily extracting is unfortunately not possible
- * as long as the crafting simulation operates from a separate thread: any world access from this thread will deadlock
- * the server.
- */
+/** Captures exact balances and pins only requested variant groups until the network writes again. */
 public class NetworkCraftingSimulationState extends CraftingSimulationState {
-    /**
-     * Networks with at most this many distinct available keys are copied in full: the copy is cheap and avoids the
-     * graph-peek/subset machinery entirely.
-     */
     public static final int SNAPSHOT_SUBSET_THRESHOLD = 512;
+    private final KeyCounter exact = KeyCounter.saturating();
+    private final KeyCounter.Snapshot groups;
+    private AEKey protectedKey;
+    private long protectedAmount;
 
-    private final KeyCounter list;
-
-    /**
-     * @param cachedInventory the cached network inventory (server thread only). The caller fetches it exactly once,
-     *                        because fetching may trigger an expensive full rebuild when the cache is dirty.
-     */
-    public NetworkCraftingSimulationState(KeyCounter cachedInventory) {
-        this.list = cachedInventory.copyPositive();
+    public NetworkCraftingSimulationState(KeyCounter inventory) {
+        groups = inventory.snapshot(null);
     }
 
-    /**
-     * Snapshots only the given keys. The copied entries are always entries of the full inventory, so trimming can
-     * never cost more than copying everything, while the size stays proportional to the crafting structure. Must be
-     * called on the server thread before the job is submitted.
-     *
-     * @param fuzzyKeys the subset of {@code wantedKeys} whose whole fuzzy group the crafting tree can consume, i.e.
-     *                  inputs of pattern slots with ingredient substitution. All other keys, and every key read by
-     *                  the graph executor, are extracted exactly and only need their own entry.
-     */
-    public NetworkCraftingSimulationState(KeyCounter cachedInventory, Collection<AEKey> wantedKeys,
-                                          Set<AEKey> fuzzyKeys) {
-        this.list = subsetSnapshot(cachedInventory, wantedKeys, fuzzyKeys);
-    }
-
-    private static KeyCounter subsetSnapshot(KeyCounter cachedInventory, Collection<AEKey> wantedKeys,
-                                             Set<AEKey> fuzzyKeys) {
-        var result = KeyCounter.saturating(wantedKeys.size() + fuzzyKeys.size());
+    public NetworkCraftingSimulationState(KeyCounter inventory, Collection<AEKey> wantedKeys, Set<AEKey> fuzzyKeys) {
+        groups = inventory.snapshot(fuzzyKeys);
         for (var key : wantedKeys) {
-            if (fuzzyKeys.contains(key)) {
-                cachedInventory.forEachFuzzy(key, FuzzyMode.IGNORE_ALL, (variant, amount) -> {
-                    // set(), not add(): several wanted keys can share one fuzzy group, and a repeated visit must
-                    // never accumulate the network's amount past what it really holds.
-                    if (amount > 0) {
-                        result.set(variant, amount);
-                    }
-                });
-            } else {
-                long amount = cachedInventory.get(key);
-                if (amount > 0) {
-                    result.set(key, amount);
-                }
-            }
+            long amount = inventory.get(key);
+            if (amount > 0 && groups.get(key) == 0) exact.set(key, amount);
         }
-        return result;
     }
 
-    /**
-     * Number of entries in the snapshot, for performance logging.
-     */
+    public void protect(AEKey key, long amount) {
+        protectedKey = key;
+        protectedAmount = amount;
+    }
+
+    /** Unlike a positive balance count, index sizes require no variant traversal. */
+    public int indexedKeys() {
+        return exact.size() + groups.indexedKeys();
+    }
+
     public int getSnapshotEntryCount() {
-        return this.list.size();
+        return exact.size() + groups.size();
     }
 
     @Override
     protected long simulateExtractParent(AEKey what) {
-        return Math.min(list.get(what), Long.MAX_VALUE);
+        long stock = Math.max(exact.get(what), groups.get(what));
+        return what.equals(protectedKey) ? Math.max(0, stock - protectedAmount) : stock;
     }
 
     @Override
     protected Iterable<AEKey> findFuzzyParent(AEKey input) {
-        return Iterables.transform(list.findFuzzy(input, FuzzyMode.IGNORE_ALL), Map.Entry::getKey);
-    }
-
-    @Override
-    protected void cacheFuzzyParent(AEKey what) {
-        if (getClass() == NetworkCraftingSimulationState.class) {
-            list.forEachFuzzy(what, FuzzyMode.IGNORE_ALL, this::cacheInherited);
-        } else {
-            super.cacheFuzzyParent(what);
-        }
+        return Iterables.concat(groups.variants(input), Iterables.transform(
+            exact.findFuzzy(input, ae2.api.config.FuzzyMode.IGNORE_ALL), java.util.Map.Entry::getKey));
     }
 }

@@ -1,5 +1,6 @@
 package ae2.crafting;
 
+import ae2.crafting.display.CraftingPlanDisplaySource;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;

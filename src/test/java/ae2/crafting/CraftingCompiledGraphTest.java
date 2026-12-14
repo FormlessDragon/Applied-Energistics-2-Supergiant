@@ -7,6 +7,7 @@ import ae2.core.AEConfig;
 import ae2.crafting.graph.CraftingGraph;
 import ae2.crafting.graph.CraftingGraph.NodeKey;
 import ae2.crafting.graph.CraftingGraphNode;
+import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
 import ae2.crafting.graph.DemandPropagation;
 import ae2.crafting.graph.GraphBuilder;
 import ae2.crafting.graph.GraphExecutor;
@@ -46,6 +47,100 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
     @AfterEach
     void restore() {
         AEConfig.CRAFTING.craftingCalculationPausingInterval = interval;
+    }
+
+    @Test
+    void bootstrapOnlyPublishesAfterNestedSearchCompletes() throws Exception {
+        var net = new CraftingTestNetwork();
+        var grow = net.pattern("grow", of("seed", 1), of("seed", 2));
+        net.pattern("bootstrap", of("raw", 1), of("seed", 1));
+        net.store("raw", 1);
+        var job = net.calculation(key("seed"), 1);
+        var inventory = new ChildCraftingSimulationState(new NetworkCraftingSimulationState(net.stock));
+        var production = job.startBootstrap(key("seed"), 1, grow, inventory);
+        int work = 0;
+        Boolean produced;
+        while ((produced = production.advance()) == null) {
+            assertEquals(1, inventory.getAvailableAmount(key("raw")));
+            assertEquals(0, inventory.getAvailableAmount(key("seed")));
+            assertTrue(inventory.getCrafts().isEmpty());
+            assertTrue(++work < 500);
+        }
+        assertTrue(work > 5);
+        assertTrue(produced);
+        assertEquals(0, inventory.getAvailableAmount(key("raw")));
+        assertEquals(1, inventory.getAvailableAmount(key("seed")));
+        assertEquals(1, inventory.getCrafts().size());
+    }
+
+    @Test
+    void topologyAndDisplayResumeAcrossEdgesAndDiscardInvalidatedWork() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.pattern("make", of("raw", 1), of("part", 1));
+        net.pattern("finish", of("part", 2, "extra", 1), of("result", 1));
+        var job = net.calculation(key("result"), 1);
+        var graph = new GraphBuilder(job).buildGraph(key("result"), 1);
+        for (int i = 0; i < 4; i++) assertFalse(graph.advanceCompilation());
+        graph.invalidateTopology();
+        int steps = 0;
+        while (!graph.advanceCompilation()) assertTrue(++steps < 500);
+        assertTrue(steps > graph.getEdgeCount());
+        assertTrue(graph.advanceCompilation());
+        var compiled = graph.compiled();
+        assertNotNull(compiled);
+        var display = CraftingGraphDisplaySnapshot.builder(graph);
+        display.setRequestedAmount(1);
+        var freeze = display.new Freeze();
+        CraftingGraphDisplaySnapshot snapshot;
+        steps = 0;
+        while ((snapshot = freeze.advance()) == null) assertTrue(++steps < 500);
+        assertTrue(steps > graph.getEdgeCount());
+        assertEquals(display.build(), snapshot);
+        graph.invalidateTopology();
+        assertFalse(graph.advanceCompilation());
+        assertNotSame(compiled, graph.compiled());
+    }
+
+    @Test
+    void cycleMembersSurviveSuspensionDuringTopologyCompilation() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.pattern("grow", of("b", 1), of("a", 2));
+        net.pattern("return", of("a", 1), of("b", 1));
+        var job = net.calculation(key("a"), 1);
+        var graph = new GraphBuilder(job).buildGraph(key("a"), 1);
+        int steps = 0;
+        while (!graph.advanceCompilation()) assertTrue(++steps < 500);
+        assertTrue(steps > 2);
+        assertNull(graph.compiled());
+        var components = graph.getTopology().getComponents();
+        assertEquals(1, components.size());
+        assertTrue(components.getFirst().cyclic());
+        assertEquals(2, components.getFirst().nodes().size());
+    }
+
+    @Test
+    void inputEdgesAndBalancesAdvanceIndividually() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.pattern("root", of("a", 1, "b", 2, "c", 3), of("result", 1));
+        var job = net.calculation(key("result"), 1);
+        var graph = new GraphBuilder(job).buildGraph(key("result"), 1);
+        var inventory = new ChildCraftingSimulationState(new NetworkCraftingSimulationState(net.stock));
+        var cursor = graph.compiled().newAttempt(job, inventory);
+        while (!cursor.prepared()) cursor.advance();
+        assertThrows(IllegalStateException.class, cursor::display);
+        cursor.beginApply(graph, inventory);
+        cursor.advance();
+        assertTrue(job.missing.isEmpty());
+        for (int count = 1; count <= 3; count++) {
+            cursor.advance();
+            assertEquals(count, job.missing.size());
+            assertTrue(inventory.getCrafts().isEmpty());
+        }
+        cursor.advance();
+        assertEquals(1, inventory.getCrafts().size());
+        while (!cursor.completed()) cursor.advance();
+        assertEquals(1, cursor.display().build().requestedAmount());
+        assertThrows(IllegalStateException.class, cursor::advance);
     }
 
     @Test
@@ -149,10 +244,12 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         changedCounts.put(differentPattern, 1);
         assertFalse(attempt.verifiesOutputAmounts(changedCounts), "equal quantities must not hide a different recipe instance");
 
-        plan.patternTimes().put(pattern, Long.MAX_VALUE);
-        assertFalse(plan.hasVerifiedOutputAmounts());
-        assertThrows(AmountOverflowException.class, () -> CraftingCalculation.validateAmounts(plan));
-        plan.patternTimes().put(pattern, 1);
+        assertThrows(UnsupportedOperationException.class, () -> plan.patternTimes().put(pattern, Long.MAX_VALUE));
+        var overflowCounts = new Object2LongOpenHashMap<>(plan.patternTimes());
+        overflowCounts.put(pattern, Long.MAX_VALUE);
+        assertFalse(attempt.verifiesOutputAmounts(overflowCounts));
+        assertThrows(AmountOverflowException.class, () -> plan.withContents(plan.usedItems(), plan.emittedItems(),
+            plan.missingItems(), overflowCounts, calculation));
         pattern.getOutputs().add(new GenericStack(key("byproduct"), 1));
         assertFalse(plan.hasVerifiedOutputAmounts());
         pattern.getOutputs().removeLast();
@@ -163,8 +260,10 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
 
         var repaired = plan.withContents(plan.usedItems(), plan.emittedItems(), plan.missingItems(), plan.patternTimes(), calculation);
         assertFalse(repaired.hasVerifiedOutputAmounts(), "a new plan must not inherit the earlier validation marker");
-        plan.usedItems().add(key("raw"), Long.MAX_VALUE);
-        assertThrows(AmountOverflowException.class, () -> CraftingCalculation.validateAmounts(plan));
+        var excessive = plan.usedItems();
+        excessive.set(key("raw"), Long.MAX_VALUE);
+        var overflow = plan.withContents(excessive, plan.emittedItems(), plan.missingItems(), plan.patternTimes(), calculation);
+        assertThrows(AmountOverflowException.class, () -> CraftingCalculation.validateAmounts(overflow));
     }
 
     @Test

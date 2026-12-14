@@ -18,6 +18,8 @@
 
 package ae2.me.service;
 
+import ae2.api.networking.crafting.PlanningPolicy;
+import ae2.api.crafting.CraftingTaskPatterns;
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.GridHelper;
@@ -45,11 +47,11 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.storage.AEKeyFilter;
-import ae2.core.AEConfig;
 import ae2.core.AELog;
-import ae2.crafting.CraftingCalculation;
-import ae2.crafting.CraftingLink;
-import ae2.crafting.CraftingLinkNexus;
+import ae2.crafting.CraftingRequests;
+import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
+import ae2.crafting.link.CraftingLink;
+import ae2.crafting.link.CraftingLinkNexus;
 import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.crafting.graph.CraftingGraph;
 import ae2.crafting.graph.MaterialClosure;
@@ -60,8 +62,6 @@ import ae2.me.helpers.StackWatcher;
 import ae2.me.service.helpers.CraftingServiceStorage;
 import ae2.me.service.helpers.NetworkCraftingProviders;
 import ae2.tile.crafting.ICraftingCPUTileEntity;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Multimap;
@@ -114,7 +114,7 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
             return crafting;
         };
 
-        CRAFTING_POOL = Executors.newCachedThreadPool(factory);
+        CRAFTING_POOL = Executors.newFixedThreadPool(Math.max(1, Runtime.getRuntime().availableProcessors() / 2), factory);
 
         GridHelper.addGridServiceEventHandler(GridCraftingCpuChange.class, ICraftingService.class,
             (service, ignoredEvent) -> ((CraftingService) service).updateList = true);
@@ -152,10 +152,16 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     private long recursiveIngredientReserveAmount = DEFAULT_RECURSIVE_INGREDIENT_RESERVE_AMOUNT;
     private boolean recursiveIngredientReserveAmountRestored;
     private boolean updateList = false;
-    @Nullable
-    private Cache<Object, Object> craftingMemoCache;
-    private long memoRevision;
     private volatile long graphCacheRevision;
+    private volatile PlanningPolicy.Limits planningLimits = PlanningPolicy.Limits.DEFAULT;
+
+    public PlanningPolicy.Limits planningLimits() {
+        return planningLimits;
+    }
+
+    public void setPlanningLimits(PlanningPolicy.Limits limits) {
+        planningLimits = java.util.Objects.requireNonNull(limits);
+    }
 
     public CraftingService(IGrid grid, IStorageService storageGrid, IEnergyService energyGrid) {
         this.grid = grid;
@@ -418,27 +424,16 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
             throw new IllegalArgumentException("Invalid Crafting Job Request");
         }
 
-        this.craftingProviders.ensureInitialized();
-        long currentRevision = this.craftingProviders.getRevision();
-        if (this.craftingMemoCache == null) {
-            this.craftingMemoCache = CacheBuilder.newBuilder()
-                                                 .maximumSize(Math.max(0, AEConfig.instance().getMemoizationCacheSize()))
-                                                 .build();
-        }
-        if (this.memoRevision != currentRevision) {
-            this.craftingMemoCache.invalidateAll();
-            this.memoRevision = currentRevision;
-            // Patterns changed: any cached graph structure is stale.
-            this.graphCache.clear();
-            this.graphCacheRevision = currentRevision;
-            this.simulationClosures.clear();
-        }
+        return requests.begin(world, grid, simRequester, List.of(new GenericStack(what, amount)), strategy,
+            null, craftingProviders.getRevision());
+    }
 
-        final long craftingSessionEpoch = TickHandler.instance().getCraftingSessionEpoch();
-        final CraftingCalculation job = new CraftingCalculation(world, this.grid, simRequester,
-            new GenericStack(what, amount), strategy, this.craftingMemoCache, craftingSessionEpoch);
+    private final CraftingRequests requests = new CraftingRequests(CRAFTING_POOL);
 
-        return CRAFTING_POOL.submit(job::run);
+    public Future<ICraftingPlan> beginBatch(World world, ICraftingSimulationRequester requester,
+                                           List<GenericStack> targets, TemporaryPseudoCraftingProvider provider) {
+        return requests.begin(world, grid, requester, targets, CalculationStrategy.REPORT_MISSING_ITEMS,
+            provider, craftingProviders.getRevision());
     }
 
     /**
@@ -475,6 +470,23 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
             ? entry.closure()
             : null;
     }
+
+    public boolean prepareCandidates(AEKey key) {
+        return craftingProviders.prepareCandidates(key);
+    }
+
+    public boolean preparePlanningIndex(int slice, long deadline) {
+        if (!craftingProviders.advanceInitialization(slice, deadline)) return false;
+        long revision = craftingProviders.getRevision();
+        if (graphCacheRevision != revision) {
+            graphCache.clear();
+            simulationClosures.clear();
+            graphCacheRevision = revision;
+        }
+        return true;
+    }
+
+    public long planningRevision() { return craftingProviders.getRevision(); }
 
     public long getGraphCacheRevision() {
         return this.graphCacheRevision;
@@ -536,6 +548,13 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
     public ICraftingSubmitResult submitJob(ICraftingPlan job, @Nullable ICraftingRequester requestingMachine,
                                            @Nullable ICraftingCPU target, boolean prioritizePower, IActionSource src,
                                            boolean forceStart, boolean skipMerge, CraftingJobOptions options) {
+        return requests.submit(job, this, craftingProviders.getRevision(),
+            () -> acquire(job, requestingMachine, target, prioritizePower, src, forceStart, skipMerge, options));
+    }
+
+    private ICraftingSubmitResult acquire(ICraftingPlan job, @Nullable ICraftingRequester requestingMachine,
+                                          @Nullable ICraftingCPU target, boolean prioritizePower, IActionSource src,
+                                          boolean forceStart, boolean skipMerge, CraftingJobOptions options) {
         if (job.simulation() && (!forceStart || job.missingItems().isEmpty())) {
             return CraftingSubmitResult.INCOMPLETE_PLAN;
         }
@@ -582,9 +601,10 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
 
     @Override
     public void onServerEndTick() {
-        if (!this.interestManager.isEmpty()) {
-            this.craftingProviders.ensureInitialized();
-        }
+        boolean published = this.interestManager.isEmpty() || craftingProviders.advanceInitialization(
+            Math.min(planningLimits.sliceOperations(), PlanningPolicy.DEFAULT.sliceOperations()),
+            System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
+                ae2.core.AEConfig.instance().getCraftingCalculationTimePerTick()));
         if (this.interestManager.isEmpty()) {
             this.currentlyCraftable.clear();
             this.lastProcessedCraftablesVersion = -1;
@@ -625,7 +645,7 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
             refreshCurrentlyCrafting();
         }
 
-        if (!this.interestManager.isEmpty()
+        if (published && !this.interestManager.isEmpty()
             && this.lastProcessedCraftablesVersion != this.craftingProviders.getCraftablesRevision()) {
             this.lastProcessedCraftablesVersion = this.craftingProviders.getCraftablesRevision();
 
@@ -833,16 +853,28 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         return bestCpu;
     }
 
+    private IPatternDetails resolveSource(IPatternDetails key) {
+        var source = IPatternDetails.sourceOf(key);
+        if (key instanceof CraftingTaskPatterns.Persistent saved) {
+            var candidates = getCraftingFor(source.getPrimaryOutput().what());
+            if (candidates.contains(source)) return source;
+            for (var candidate : candidates) {
+                if (saved.matchesSource(candidate)) return candidate;
+            }
+        }
+        return source;
+    }
+
     public Iterable<ICraftingProvider> getProviders(IPatternDetails key) {
-        return this.craftingProviders.getMediums(key);
+        return this.craftingProviders.getMediums(resolveSource(key));
     }
 
     public Reference2IntMap<Object> getSourceCounts(IPatternDetails key) {
-        return this.craftingProviders.getSourceCounts(key);
+        return this.craftingProviders.getSourceCounts(resolveSource(key));
     }
 
     public List<ICraftingProvider> getProvidersSnapshot(IPatternDetails key) {
-        return this.craftingProviders.getMediumsSnapshot(key);
+        return this.craftingProviders.getMediumsSnapshot(resolveSource(key));
     }
 
     public IGrid getGrid() {

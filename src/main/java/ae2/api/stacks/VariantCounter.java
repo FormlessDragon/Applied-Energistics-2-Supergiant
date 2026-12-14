@@ -18,6 +18,7 @@ import java.util.function.ObjLongConsumer;
  * Tallies a negative or positive amount for sub-variants of a {@link AEKey}.
  */
 abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
+    boolean shared;
     private final KeyCounter.OverflowPolicy overflowPolicy;
 
     protected VariantCounter(KeyCounter.OverflowPolicy overflowPolicy) {
@@ -113,6 +114,8 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     public @NotNull Iterator<Object2LongMap.Entry<AEKey>> iterator() {
         return Object2LongMaps.fastIterator(getRecords());
     }
+
+    Iterator<Object2LongMap.Entry<AEKey>> readEntries() { return iterator(); }
 
     abstract AEKey2LongMap getRecords();
 

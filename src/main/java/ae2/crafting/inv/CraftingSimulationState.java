@@ -18,8 +18,9 @@
 
 package ae2.crafting.inv;
 
+import ae2.crafting.matching.MatchingMetrics;
 import ae2.api.config.Actionable;
-import ae2.api.config.FuzzyMode;
+import com.google.common.collect.Iterables;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
@@ -28,12 +29,14 @@ import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.CraftingPlan;
 import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
-import com.google.common.collect.Iterables;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import java.util.IdentityHashMap;
+import java.util.ArrayList;
+import java.util.Iterator;
+import com.google.common.collect.AbstractIterator;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
@@ -54,9 +57,10 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
      */
     private final KeyCounter modifiableCache;
     /**
-     * Primary keys whose fuzzy variants have been loaded into the local caches.
+     * Shared cursor and replayable prefix per primary key.
      */
-    private final ReferenceOpenHashSet<Object> loadedFuzzyGroups;
+    private final IdentityHashMap<Object, VariantGroup> groups;
+    private final Set<AEKey> loadedExactKeys = new HashSet<>();
     private final Object2LongOpenHashMap<IPatternDetails> crafts = new Object2LongOpenHashMap<>(0);
     /**
      * List of items to emit.
@@ -86,7 +90,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     protected CraftingSimulationState() {
         this.unmodifiedCache = KeyCounter.checked();
         this.modifiableCache = KeyCounter.checked();
-        this.loadedFuzzyGroups = new ReferenceOpenHashSet<>(1);
+        this.groups = new IdentityHashMap<>(1);
         this.emittedItems = KeyCounter.checked();
         this.pseudoItems = KeyCounter.checked();
         this.boundaryItems = KeyCounter.checked();
@@ -113,7 +117,6 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
             calculation.getMissingItems(),
             calculation.getIntermediateFinalOutputAmount(),
             state.crafts,
-            calculation.getTree(),
             calculation.getTemporaryProviders(),
             graphDisplayBuilder,
             calculation.getAttemptMetrics(),
@@ -124,40 +127,99 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
 
     protected abstract Iterable<AEKey> findFuzzyParent(AEKey input);
 
-    protected void cacheFuzzyParent(AEKey what) {
-        for (var key : findFuzzyParent(what)) cacheInherited(key, simulateExtractParent(key));
+    private void cacheExact(AEKey key) {
+        if (!loadedExactKeys.add(key)) return;
+        var group = groups.get(key.getPrimaryKey());
+        if (group != null && group.exhausted) return;
+        MatchingMetrics.exact();
+        inherit(key, simulateExtractParent(key));
     }
 
-    protected final void cacheInherited(AEKey key, long amount) {
-        modifiableCache.add(key, amount);
-        unmodifiedCache.add(key, amount);
+    private void inherit(AEKey key, long amount) {
+        // Preserve zero balances so memoized misses are invalidated by later inserts.
+        unmodifiedCache.set(key, amount);
+        if (amount > 0) modifiableCache.set(key, amount);
     }
 
-    final void copyFuzzyTo(AEKey what, CraftingSimulationState child) {
-        cacheFuzzy(what);
-        modifiableCache.forEachFuzzy(what, FuzzyMode.IGNORE_ALL, (key, amount) -> {
-            // Match findFuzzyTemplates followed by extract(SIMULATE), including local boundary stock.
-            if (amount > 0) child.cacheInherited(key, LongMath.saturatedAdd(amount, boundaryItems.get(key)));
-        });
-    }
+    /** Readers replay a stable prefix. Only the leading reader consumes the parent cursor. */
+    private final class VariantGroup implements Iterable<AEKey> {
+        final Iterator<AEKey> source;
+        boolean exhausted;
+        java.util.WeakHashMap<CraftingSimulationState, Boolean> observers;
 
-    private void cacheFuzzy(AEKey what) {
-        if (!loadedFuzzyGroups.add(what.getPrimaryKey())) {
-            return;
+        void observe(CraftingSimulationState child) {
+            if (observers == null) observers = new java.util.WeakHashMap<>();
+            observers.put(child, Boolean.TRUE);
         }
-        if (this.recordedReads != null) {
-            this.recordedReads.add(what);
+        final ArrayList<AEKey> prefix = new ArrayList<>();
+        final Set<AEKey> seen = new HashSet<>();
+
+        VariantGroup(AEKey probe) {
+            MatchingMetrics.group();
+            var parent = findFuzzyParent(probe);
+            if (parent instanceof VariantGroup group) group.observe(CraftingSimulationState.this);
+            var probes = List.of(probe);
+            source = Iterables.concat(modifiableCache.snapshot(probes).variants(probe),
+                boundaryItems.snapshot(probes).variants(probe), parent).iterator();
         }
 
-        cacheFuzzyParent(what);
+        void include(AEKey key) {
+            if (seen.add(key)) prefix.add(key);
+        }
+
+        boolean advance() {
+            if (exhausted) return false;
+            while (source.hasNext()) {
+                var key = source.next();
+                MatchingMetrics.variant();
+                if (!seen.add(key)) continue;
+                cacheExact(key);
+                prefix.add(key);
+                return true;
+            }
+            exhausted = true;
+            return false;
+        }
+
+        @Override public Iterator<AEKey> iterator() {
+            return new AbstractIterator<>() {
+                int index;
+                @Override protected AEKey computeNext() {
+                    while (index < prefix.size() || advance()) {
+                        var key = prefix.get(index++);
+                        if (modifiableCache.get(key) > 0 || boundaryItems.get(key) > 0) return key;
+                    }
+                    return endOfData();
+                }
+            };
+        }
+    }
+
+    /** Preserve only changed balances for children with a partially consumed parent cursor. */
+    private void beforeWrite(AEKey key) {
+        var group = groups.get(key.getPrimaryKey());
+        if (group == null || group.observers == null) return;
+        for (var child : group.observers.keySet()) {
+            var reader = child.groups.get(key.getPrimaryKey());
+            if (reader == null || reader.exhausted) continue;
+            child.cacheExact(key);
+            reader.include(key);
+        }
+    }
+
+    private void includeLocal(AEKey key) {
+        var group = groups.get(key.getPrimaryKey());
+        if (group != null) group.include(key);
     }
 
     @Override
     public void insert(AEKey what, long amount, Actionable mode) {
-        cacheFuzzy(what);
+        cacheExact(what);
 
         if (mode == Actionable.MODULATE) {
+            beforeWrite(what);
             modifiableCache.add(what, amount);
+            includeLocal(what);
         }
     }
 
@@ -170,6 +232,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
 
     @Override
     public long extract(AEKey what, long amount, Actionable mode) {
+        if (mode == Actionable.MODULATE) beforeWrite(what);
         long boundaryExtracted = Math.min(this.boundaryItems.get(what), amount);
         if (mode == Actionable.MODULATE && boundaryExtracted > 0) {
             this.boundaryItems.remove(what, boundaryExtracted);
@@ -178,7 +241,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
             return boundaryExtracted;
         }
 
-        cacheFuzzy(what);
+        cacheExact(what);
 
         var cachedAmount = modifiableCache.get(what);
         if (cachedAmount == 0)
@@ -201,11 +264,8 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     public Iterable<AEKey> findFuzzyTemplates(AEKey input) {
         if (input == null)
             return Collections.emptyList();
-        cacheFuzzy(input);
-
-        return Iterables.transform(
-            Iterables.filter(modifiableCache.findFuzzy(input, FuzzyMode.IGNORE_ALL), entry -> Objects.requireNonNull(entry).getLongValue() > 0),
-            Object2LongMap.Entry::getKey);
+        if (recordedReads != null) recordedReads.add(input);
+        return groups.computeIfAbsent(input.getPrimaryKey(), ignored -> new VariantGroup(input));
     }
 
     @Override
@@ -221,7 +281,9 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
 
     public void insertBoundary(AEKey what, long amount) {
         if (amount > 0) {
+            beforeWrite(what);
             this.boundaryItems.add(what, amount);
+            includeLocal(what);
         }
     }
 
@@ -279,7 +341,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     }
 
     public long getOriginalAmount(AEKey what) {
-        cacheFuzzy(what);
+        cacheExact(what);
         return this.unmodifiedCache.get(what);
     }
 
@@ -291,6 +353,11 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     }
 
     public InventorySnapshot snapshotInventoryReads() {
+        // A reusable negative proof must account for the unvisited suffix as well.
+        for (var probe : Objects.requireNonNull(recordedReads)) {
+            var group = groups.get(probe.getPrimaryKey());
+            while (group.advance()) { }
+        }
         var amounts = KeyCounter.checked();
         amounts.addAll(this.unmodifiedCache);
         return new InventorySnapshot(amounts, List.copyOf(Objects.requireNonNull(this.recordedReads)));
@@ -317,7 +384,7 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     }
 
     public long getAvailableAmount(AEKey what) {
-        cacheFuzzy(what);
+        cacheExact(what);
         return LongMath.saturatedAdd(this.modifiableCache.get(what), this.boundaryItems.get(what));
     }
 
@@ -325,29 +392,33 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
      * Commits one exact-array ledger, including its minimum stock requirement, to this simulation.
      */
     public void applyIndexedResult(AEKey key, long initial, long remaining, long required) {
-        cacheFuzzy(key);
+        cacheExact(key);
         if (remaining < 0 || required < 0 || required > initial
             || boundaryItems.get(key) != 0 || modifiableCache.get(key) != initial)
             throw new IllegalStateException("Indexed inventory does not match its source");
         // Intermediate items produced and fully consumed inside the numeric ledger need no variant-map entry.
+        beforeWrite(key);
         if (remaining != initial) modifiableCache.set(key, remaining);
+        includeLocal(key);
         updateRequiredExtract(key, KeyAmounts.add(key, unmodifiedCache.get(key) - initial, required));
     }
 
     public long getAvailableNonProducedAmount(AEKey what) {
-        cacheFuzzy(what);
+        cacheExact(what);
         return Math.max(0, this.unmodifiedCache.get(what) - this.requiredExtract.get(what));
     }
 
     public long returnExtractedForReserve(AEKey what, long amount) {
-        cacheFuzzy(what);
+        cacheExact(what);
         long returned = Math.min(amount, this.requiredExtract.get(what));
         if (returned <= 0) {
             return 0;
         }
 
         this.requiredExtract.remove(what, returned);
+        beforeWrite(what);
         this.modifiableCache.add(what, returned);
+        includeLocal(what);
         return returned;
     }
 
@@ -384,7 +455,8 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     }
 
     public void ignore(AEKey stack) {
-        cacheFuzzy(stack);
+        cacheExact(stack);
+        beforeWrite(stack);
         unmodifiedCache.set(stack, 0);
         modifiableCache.set(stack, 0);
     }

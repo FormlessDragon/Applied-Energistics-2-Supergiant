@@ -2,14 +2,8 @@ package ae2.integration.data;
 
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
-import ae2.api.stacks.AEKey;
-import ae2.api.stacks.KeyCounter;
-import ae2.crafting.CraftingTreeNode;
-import ae2.crafting.CraftingTreeProcess;
 import ae2.crafting.execution.CraftingSupplierLocation;
 import io.netty.buffer.ByteBuf;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
-import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import net.minecraft.network.PacketBuffer;
 import org.jetbrains.annotations.NotNull;
@@ -50,59 +44,6 @@ public record LiteCraftTreeProc(List<LiteCraftTreeNode> inputs,
     }
 
     @Nullable
-    public static LiteCraftTreeProc of(final CraftingTreeProcess process) {
-        return of(process, null, 1);
-    }
-
-    @Nullable
-    @SuppressWarnings("unused")
-    public static LiteCraftTreeProc of(final CraftingTreeProcess process, final CraftingTreeNode parent,
-                                       final long parentAmount) {
-        return of(process, null, null, false);
-    }
-
-    @Nullable
-    @SuppressWarnings("unused")
-    static LiteCraftTreeProc of(final CraftingTreeProcess process, final CraftingTreeNode parent,
-                                final long parentAmount, final MissingAllocator missingAllocator) {
-        return of(process, missingAllocator, null, false);
-    }
-
-    @Nullable
-    static LiteCraftTreeProc of(final CraftingTreeProcess process, final MissingAllocator missingAllocator,
-                                final LiteCraftTreeNode.PatternTimesAllocator patternTimesAllocator,
-                                boolean recursiveDisplayNode) {
-        long processTimes = patternTimesAllocator == null
-            ? process.getTreeDisplayTimes()
-            : patternTimesAllocator.times(process, recursiveDisplayNode);
-        if (processTimes <= 0) {
-            return null;
-        }
-        List<LiteCraftTreeNode> inputs = new ArrayList<>(process.getNodes().size());
-        LiteCraftTreeProc proc = new LiteCraftTreeProc(inputs, process.getMachineGroups(),
-            process.getMachineLocations(), process.getDetails(), -1);
-        for (Object2LongMap.Entry<CraftingTreeNode> entry : process.getNodes().object2LongEntrySet()) {
-            CraftingTreeNode node = entry.getKey();
-            long amount = node.getAmount() * entry.getLongValue() * processTimes;
-            if (process.hasTreeInputDisplayAmount(node)) {
-                amount = process.getTreeInputDisplayAmount(node);
-            }
-            if (patternTimesAllocator != null) {
-                amount = patternTimesAllocator.allocateSelfReturningInput(node, amount);
-            }
-            if (amount <= 0) {
-                continue;
-            }
-            long missing = missingAllocator == null
-                ? Math.min(node.getMissing(), amount)
-                : missingAllocator.allocate(node, amount);
-            inputs.add(LiteCraftTreeNode.of(node, proc, amount, missing, patternTimesAllocator, missingAllocator));
-        }
-        // return null if no inputs
-        return inputs.isEmpty() ? null : proc;
-    }
-
-    @SuppressWarnings("unused")
     public static LiteCraftTreeProc fromBuffer(final ByteBuf buf, final CraftingTreeStackRegistry stackSet) {
         return fromBuffer(buf, stackSet, new CraftingTreeStackRegistry.DecodeLimits(), 0);
     }
@@ -284,40 +225,6 @@ public record LiteCraftTreeProc(List<LiteCraftTreeNode> inputs,
     @Override
     public int compareTo(@NotNull final LiteCraftTreeProc o) {
         return Integer.compare(diveToDeep(this, 0, new LiteCraftTreeNode.DepthRecorder()), diveToDeep(o, 0, new LiteCraftTreeNode.DepthRecorder()));
-    }
-
-    static final class MissingAllocator {
-        private final Object2LongOpenHashMap<AEKey> remainingMissingByKey = new Object2LongOpenHashMap<>();
-        private final boolean fromPlan;
-
-        /**
-         * Shares out what the calculation is missing of each key.
-         */
-        MissingAllocator() {
-            this.fromPlan = false;
-        }
-
-        /**
-         * Shares out the given missing items.
-         */
-        MissingAllocator(KeyCounter missingItems) {
-            this.fromPlan = true;
-            missingItems.forEach(remainingMissingByKey::put);
-        }
-
-        long allocate(CraftingTreeNode node, long amount) {
-            AEKey key = node.getWhat();
-            long remainingMissing;
-            if (fromPlan || remainingMissingByKey.containsKey(key)) {
-                remainingMissing = remainingMissingByKey.getLong(key);
-            } else {
-                remainingMissing = node.getMissing();
-            }
-
-            long missing = Math.min(remainingMissing, amount);
-            remainingMissingByKey.put(key, remainingMissing - missing);
-            return missing;
-        }
     }
 
 }

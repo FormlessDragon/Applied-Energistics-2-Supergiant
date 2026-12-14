@@ -1,6 +1,8 @@
 package ae2.crafting;
 
 import ae2.api.config.Actionable;
+import ae2.crafting.matching.InputMatching;
+import ae2.crafting.matching.MatchingMetrics;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
@@ -62,6 +64,8 @@ final class CraftingCpuReplay {
     private final WindowCounts.Builder countScratch;
     private final Reference2ObjectOpenHashMap<IPatternDetails.IInput, ObjectArrayList<GenericStack>> candidates =
         new Reference2ObjectOpenHashMap<>();
+    private final Reference2ObjectOpenHashMap<IPatternDetails.IInput, ObjectArrayList<GenericStack>> idleCandidates =
+        new Reference2ObjectOpenHashMap<>();
     private final CraftingSeedReservations seeds;
     private final Map<IPatternDetails, KeyCounter> remainderAllocations = new Object2ObjectOpenHashMap<>();
     // Every key the replay can hold, by fuzzy group, and the candidates of each input among them
@@ -69,6 +73,7 @@ final class CraftingCpuReplay {
     private final KeyCounter required = KeyCounter.checked();
     private final KeyCounter passRequired = KeyCounter.checked();
     private final List<CraftingDispatchOrder.Batch> dispatchOrder = new ObjectArrayList<>();
+    private static final int HISTORY = 64;
     private final ObjectArrayList<ReplayPass> recentPasses = new ObjectArrayList<>();
     private final ObjectOpenHashSet<IPatternDetails> windowActive = new ObjectOpenHashSet<>();
     private final Object2ObjectMap<IPatternDetails, Object> windowGroups = new Object2ObjectOpenHashMap<>();
@@ -89,7 +94,6 @@ final class CraftingCpuReplay {
     private AEKey2LongMap initialInventory;
     private boolean passLimitReached;
     private int maximumPasses = MAX_PASSES;
-    private boolean staticComponent;
     private ObjectArrayList<CraftingDispatchOrder.Step> passOrder;
     private boolean recordDispatchOrder;
     private boolean completed;
@@ -120,21 +124,24 @@ final class CraftingCpuReplay {
         this.windowTaskGroups = new WindowGroup[this.indexedTasks.length];
         this.countScratch = new WindowCounts.Builder(this.indexedTasks.length);
         this.seeds = new CraftingSeedReservations(taskMap.keySet(), pattern -> taskMap.get(pattern).remaining);
-        for (var key : this.inventory.keySet()) {
-            index(key);
-        }
-        for (int i = 0, iLimit = this.tasks.size(); i < iLimit; i++) {
-            var task = ((Task) this.taskElements[i]);
-            for (int outputIndex = 0, outputIndexLimit = task.outputCount; outputIndex < outputIndexLimit; outputIndex++) {
-                var output = ((GenericStack) task.outputs[outputIndex]);
-                index(output.what());
-            }
+        for (var task : indexedTasks) {
             for (var input : task.inputs) {
-                for (var possible : input.possibleInputs()) {
-                    index(possible.what());
-                    var container = input.getRemainingKey(possible.what());
-                    if (container != null) {
-                        index(container);
+                if (input.match() != IPatternDetails.IInput.Match.FUZZY) continue;
+                for (var stack : InputMatching.declared(input)) {
+                    if (InputMatching.dynamic(input, stack.what()))
+                        keysByGroup.computeIfAbsent(stack.what().getPrimaryKey(), ignored -> new ObjectArrayList<>());
+                }
+            }
+        }
+        if (!keysByGroup.isEmpty()) {
+            for (var key : inventory.keySet()) index(key);
+            for (var task : indexedTasks) {
+                for (int i = 0; i < task.outputCount; i++) index(((GenericStack) task.outputs[i]).what());
+                for (var input : task.inputs) {
+                    for (var possible : InputMatching.declared(input)) {
+                        index(possible.what());
+                        var returned = input.getRemainingKey(possible.what());
+                        if (returned != null) index(returned);
                     }
                 }
             }
@@ -150,68 +157,119 @@ final class CraftingCpuReplay {
      * @return whether the CPU runs every craft of the plan and ends up with the requested output
      */
     static boolean runs(ICraftingPlan plan, CraftingCalculation calculation) throws InterruptedException {
-        calculation.handlePausing();
-        var deficits = materialDeficits(plan);
-        if (deficits != null && !deficits.isEmpty()) return false;
-        var order = CraftingDispatchOrder.forPlan(plan);
-        if (!order.isEmpty()) return CraftingOrderReplay.requiredStock(plan, order, calculation) != null;
-        var cache = calculation.executionCache();
-        if (cache != null && plan instanceof CraftingPlan concrete && cache.apply(concrete, calculation)) return true;
-        var replay = new CraftingCpuReplay(calculation, plan, KeyCounter.checked());
-        if (replay.orderFree()) {
-            return replay.balances(plan);
+        var proof = new Proof(plan, calculation);
+        Boolean result;
+        do {
+            calculation.handlePausing();
+            result = proof.advance();
+        } while (result == null);
+        return result;
+    }
+
+    static final class Proof {
+        final ICraftingPlan plan;
+        final CraftingCalculation calculation;
+        Execution execution;
+        CraftingOrderReplay.Cursor schedule;
+
+        Proof(ICraftingPlan plan, CraftingCalculation calculation) {
+            this.plan = plan;
+            this.calculation = calculation;
         }
-        replay = execute(plan, calculation, KeyCounter.checked(), false);
-        boolean runs = replay.completed && replay.coversOutput(plan);
-        if (runs) {
-            replay.recordAllocations(plan);
-            if (cache != null && plan instanceof CraftingPlan concrete) cache.remember(concrete, calculation);
+
+        Boolean advance() throws InterruptedException {
+            var cache = calculation.executionCache();
+            if (schedule != null) {
+                if (!schedule.advance()) return null;
+                return schedule.result != null;
+            }
+            if (execution == null) {
+                var deficits = materialDeficits(plan);
+                if (deficits != null && !deficits.isEmpty()) return false;
+                var order = CraftingDispatchOrder.forPlan(plan);
+                if (!order.isEmpty()) {
+                    schedule = new CraftingOrderReplay.Cursor(plan, order);
+                    return null;
+                }
+                if (cache != null && plan instanceof CraftingPlan concrete && cache.apply(concrete, calculation)) return true;
+                var replay = new CraftingCpuReplay(calculation, plan, KeyCounter.checked());
+                if (replay.orderFree()) return replay.balances(plan);
+                execution = new Execution(plan, calculation, KeyCounter.checked(), false);
+                return null;
+            }
+            var replay = execution.advance();
+            if (replay == null) return null;
+            boolean runs = replay.completed && replay.coversOutput(plan);
+            if (runs) {
+                replay.recordAllocations(plan);
+                if (cache != null && plan instanceof CraftingPlan concrete) cache.remember(concrete, calculation);
+            }
+            return runs;
         }
-        return runs;
     }
 
     /**
      * Initial stock actually needed by the interleaved schedule, or null if the plan does not run.
      */
-    static @Nullable KeyCounter requiredStock(ICraftingPlan plan, CraftingCalculation calculation)
-        throws InterruptedException {
-        calculation.handlePausing();
-        var order = CraftingDispatchOrder.forPlan(plan);
-        if (!order.isEmpty()) return CraftingOrderReplay.requiredStock(plan, order, calculation);
-        var replay = execute(plan, calculation, KeyCounter.checked(), true);
-        if (!replay.completed || !replay.coversOutput(plan)) return null;
-        replay.recordAllocations(plan);
-        return replay.required;
-    }
+    static final class Required {
+        private final ICraftingPlan plan;
+        private final CraftingOrderReplay.Cursor schedule;
+        private final Execution execution;
+        KeyCounter result;
 
-    /**
-     * Native graph balance proves material feasibility, but fixed assembler recipes still need their callbacks.
-     */
-    static boolean validatesNativeRecipes(ICraftingPlan plan, CraftingCalculation calculation) throws InterruptedException {
-        for (var pattern : plan.patternTimes().keySet()) {
-            // A secondary output can close a resource cycle absent from the primary-output graph.
-            if (pattern.getOutputs().size() != 1) return false;
-            if (pattern instanceof IAssemblerPattern assembler) {
-                calculation.handlePausing();
-                if (!calculation.assemblerSimulation(assembler).hasFixedResultWithoutRemainders()) {
-                    return false;
-                }
-            }
+        Required(ICraftingPlan plan, CraftingCalculation calculation) {
+            this.plan = plan;
+            var order = CraftingDispatchOrder.forPlan(plan);
+            schedule = order.isEmpty() ? null : new CraftingOrderReplay.Cursor(plan, order);
+            execution = schedule == null ? new Execution(plan, calculation, KeyCounter.checked(), true) : null;
         }
-        return true;
+
+        boolean advance() throws InterruptedException {
+            if (schedule != null) {
+                if (!schedule.advance()) return false;
+                if (schedule.result != null) result = schedule.result.required();
+                return true;
+            }
+            var replay = execution.advance();
+            if (replay == null) return false;
+            if (replay.completed && replay.coversOutput(plan)) {
+                replay.recordAllocations(plan);
+                result = replay.required;
+            }
+            return true;
+        }
     }
 
     /**
      * The items the CPU would have to be given on top of the plan to run it, found by running the plan and, whenever
      * no craft can run, adding everything the stuck crafts lack. Failure to validate reports the specific reason.
      */
-    static KeyCounter lacking(ICraftingPlan plan, CraftingCalculation calculation) throws InterruptedException {
-        var extra = KeyCounter.checked();
-        var deficits = materialDeficits(plan);
-        if (deficits != null) extra.addAll(deficits);
-        for (int attempt = 0; attempt < MAX_SHORTAGE_ATTEMPTS; attempt++) {
-            calculation.handlePausing();
-            var replay = execute(plan, calculation, extra, false);
+    static final class Shortage {
+        private final ICraftingPlan plan;
+        private final CraftingCalculation calculation;
+        private final KeyCounter extra = KeyCounter.checked();
+        private Execution execution;
+        private int attempts;
+
+        Shortage(ICraftingPlan plan, CraftingCalculation calculation) {
+            this.plan = plan;
+            this.calculation = calculation;
+            var deficits = materialDeficits(plan);
+            if (deficits != null) extra.addAll(deficits);
+        }
+
+        KeyCounter advance() throws InterruptedException {
+            if (execution == null) {
+                if (++attempts > MAX_SHORTAGE_ATTEMPTS) {
+                    throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingShortageResolutionLimit,
+                        plan.finalOutput().what().getDisplayName().createCopy(), Long.toString(plan.finalOutput().amount()),
+                        Integer.toString(MAX_SHORTAGE_ATTEMPTS));
+                }
+                execution = new Execution(plan, calculation, extra, false);
+            }
+            var replay = execution.advance();
+            if (replay == null) return null;
+            execution = null;
             if (replay.completed) {
                 var output = plan.finalOutput();
                 long shortOfOutput = output.amount() - replay.inventory.getLong(output.what());
@@ -221,7 +279,7 @@ final class CraftingCpuReplay {
                 }
                 // Crafts may take some of the output given to them as well, so check again
                 extra.add(output.what(), shortOfOutput);
-                continue;
+                return null;
             }
             if (replay.passLimitReached) {
                 throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingReplayLimit,
@@ -236,10 +294,8 @@ final class CraftingCpuReplay {
                     pending.pattern.getPrimaryOutput().what().getDisplayName().createCopy(), Long.toString(pending.remaining));
             }
             extra.addAll(shortages);
+            return null;
         }
-        throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingShortageResolutionLimit,
-            plan.finalOutput().what().getDisplayName().createCopy(), Long.toString(plan.finalOutput().amount()),
-            Integer.toString(MAX_SHORTAGE_ATTEMPTS));
     }
 
     static @Nullable KeyCounter materialDeficits(ICraftingPlan plan) {
@@ -252,6 +308,7 @@ final class CraftingCpuReplay {
             if (pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)) return null;
             var times = BigInteger.valueOf(entry.getLongValue());
             for (var input : pattern.getInputs()) {
+                if (input.match() == IPatternDetails.IInput.Match.FUZZY) return null;
                 if (input.possibleInputs().length != 1) {
                     // Ignore its consumption for this optimistic bound. Fixed siblings still expose
                     // unavoidable deficits; one substitutable slot must not disable their fast ledger check.
@@ -274,7 +331,8 @@ final class CraftingCpuReplay {
                 balance.merge(output.what(),
                     BigInteger.valueOf(output.amount()).multiply(times), BigInteger::add);
         }
-        balance.merge(plan.finalOutput().what(), BigInteger.valueOf(plan.finalOutput().amount()).negate(), BigInteger::add);
+        for (var output : CraftingPlan.deliveries(plan))
+            balance.merge(output.what(), BigInteger.valueOf(output.amount()).negate(), BigInteger::add);
         var result = KeyCounter.checked();
         for (var iterator = Object2ObjectMaps.fastIterator(balance); iterator.hasNext(); ) {
             var entry = iterator.next();
@@ -299,30 +357,57 @@ final class CraftingCpuReplay {
      * for, so it is repeated at once that often: a catalyst or container passed between crafts costs a few passes, not
      * one per craft.
      */
-    private static CraftingCpuReplay execute(ICraftingPlan plan, CraftingCalculation calculation,
-                                             KeyCounter extra, boolean required) throws InterruptedException {
-        if (!required && plan instanceof CraftingPlan concrete && staticProcessingPlan(plan)) {
-            var candidate = new CraftingCpuReplay(calculation, plan, extra);
-            try {
-                if (candidate.runComponents(concrete)) {
-                    candidate.completed = true;
-                    return candidate;
+    private static final class Execution {
+        final ICraftingPlan plan;
+        final CraftingCalculation calculation;
+        final KeyCounter extra;
+        final boolean required;
+        CraftingCpuReplay replay;
+        PassCursor cursor;
+        ComponentCursor components;
+        boolean checked;
+
+        Execution(ICraftingPlan plan, CraftingCalculation calculation, KeyCounter extra, boolean required) {
+            this.plan = plan;
+            this.calculation = calculation;
+            this.extra = extra;
+            this.required = required;
+        }
+
+        CraftingCpuReplay advance() throws InterruptedException {
+            if (replay == null) {
+                if (!checked) {
+                    checked = true;
+                    if (!required && plan instanceof CraftingPlan concrete && staticProcessingPlan(plan))
+                        components = new CraftingCpuReplay(calculation, plan, extra).new ComponentCursor(concrete);
                 }
-            } catch (ArithmeticException unsuitableComponentOrder) {
-                // Retry using the general replay when the component shortcut overflows.
+                if (components != null) {
+                    try {
+                        var success = components.advance();
+                        if (success == null) return null;
+                        if (success) return components.result();
+                    } catch (ArithmeticException unsuitableComponentOrder) {
+                        // The general replay can interleave components.
+                    }
+                    components = null;
+                    return null;
+                }
+                replay = new CraftingCpuReplay(calculation, plan, extra);
+                replay.recordDispatchOrder = CollectionLoops.noneMatch(plan.patternTimes().keySet(),
+                    pattern -> pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern));
+                cursor = replay.new PassCursor(required);
+                return null;
             }
+            var ran = cursor.advance();
+            if (ran == null) return null;
+            replay.completed = ran;
+            if (replay.exactCertificate || !replay.recordDispatchOrder) return replay;
+            replay = new CraftingCpuReplay(calculation, plan, extra);
+            replay.conservative = true;
+            replay.recordDispatchOrder = false;
+            cursor = replay.new PassCursor(required);
+            return null;
         }
-        var replay = new CraftingCpuReplay(calculation, plan, extra);
-        replay.recordDispatchOrder = CollectionLoops.noneMatch(plan.patternTimes().keySet(), pattern -> pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern));
-        replay.completed = replay.run(required);
-        if (!replay.exactCertificate && replay.recordDispatchOrder) {
-            var fair = new CraftingCpuReplay(calculation, plan, extra);
-            fair.conservative = true;
-            fair.recordDispatchOrder = false;
-            fair.completed = fair.run(required);
-            return fair;
-        }
-        return replay;
     }
 
     private static boolean staticProcessingPlan(ICraftingPlan plan) {
@@ -332,7 +417,7 @@ final class CraftingCpuReplay {
                 return false;
             for (var input : pattern.getInputs()) {
                 var options = input.possibleInputs();
-                if (options.length != 1 || options[0].amount() <= 0 || input.getMultiplier() <= 0
+                if (input.match() != IPatternDetails.IInput.Match.EXACT || options.length != 1 || options[0].amount() <= 0 || input.getMultiplier() <= 0
                     || input.getRemainingKey(options[0].what()) != null) return false;
             }
             if (CollectionLoops.anyMatch(pattern.getOutputs(), output -> output.amount() <= 0)) return false;
@@ -375,192 +460,285 @@ final class CraftingCpuReplay {
     /**
      * Cached summaries contain only fixed steps; stock and remaining counts are checked afresh before each repeat.
      */
-    private WindowSummary summarizeWindow(int end, int level, Object component) {
-        var pass = recentPasses.get(end);
-        var levels = pass.summaries.computeIfAbsent(component, ignored -> new WindowSummary[7]);
-        if (levels[level] != null) return levels[level];
+    private final class WindowCursor {
+        enum Phase { ACTIVE, GROUP, NEXT, SUMMARY, FILTER, REBUILD, LIMIT, CHECK, ORDER, REQUIRE, TASK, APPLY }
+        final ObjectLinkedOpenHashSet<IPatternDetails> active = new ObjectLinkedOpenHashSet<>();
+        final int size = recentPasses.size();
+        final java.util.ArrayDeque<Interval> stack = new java.util.ArrayDeque<>();
+        java.util.Iterator<Object> groups;
+        Object component;
+        int pass, step, length, index;
+        Phase phase = Phase.ACTIVE;
+        WindowSummary summary;
         WindowCounts counts;
-        CraftingFlow combined = emptyFlow();
-        WindowSummary left = null, right = null;
-        ObjectArrayList<CraftingDispatchOrder.Step> steps = null;
-        if (level == 0) {
-            steps = new ObjectArrayList<>();
-            this.countScratch.clear();
-            Object[] passElements = pass.steps.elements();
-            for (int stepIndex = 0, stepCount = pass.steps.size(); stepIndex < stepCount; stepIndex++) {
-                var step = (CraftingDispatchOrder.Step) passElements[stepIndex];
-                int id = pass.patterns[stepIndex];
-                if (this.windowTaskGroups[id] != component) continue;
-                this.countScratch.add(id, step.crafts());
-                steps.add(step);
-            }
-            counts = this.countScratch.freeze();
-            try {
-                this.flowScratch.clear();
-                Object[] stepElements = steps.elements();
-                for (int stepIndex = 0, stepCount = steps.size(); stepIndex < stepCount; stepIndex++) {
-                    var step = (CraftingDispatchOrder.Step) stepElements[stepIndex];
-                    this.flowScratch.append(flow(this.indexedTasks[this.patternIds.getInt(step.pattern())]), step.crafts());
-                }
-                combined = this.flowScratch.freeze();
-            } catch (AmountOverflowException unusableUnfilteredWindow) {
-                combined = null;
-            }
-        } else {
-            left = summarizeWindow(end - (1 << (level - 1)), level - 1, component);
-            right = summarizeWindow(end, level - 1, component);
-            counts = WindowCounts.merge(left.counts, right.counts);
-            if (left.flow == null || right.flow == null) combined = null;
-            else try {
-                combined = appendFlow(combined, left.flow, 1);
-                combined = appendFlow(combined, right.flow, 1);
-            } catch (AmountOverflowException unusableUnfilteredWindow) {
-                combined = null;
-            }
-        }
-        return levels[level] = new WindowSummary(counts, combined, left, right, steps);
-    }
+        CraftingFlow combined;
+        ObjectArrayList<CraftingDispatchOrder.Step> recorded;
+        long repeats;
+        boolean filtered;
 
-    /**
-     * Repeat a feasible exact sequence; finished transient tasks must not disable unrelated cycles.
-     */
-    private void repeatWindow() {
-        var active = new ObjectLinkedOpenHashSet<IPatternDetails>();
-        Object[] passElements = recentPasses.elements();
-        int passCount = recentPasses.size();
-        for (int passIndex = 0; passIndex < passCount; passIndex++) {
-            var pass = (ReplayPass) passElements[passIndex];
-            Object[] stepElements = pass.steps.elements();
-            for (int stepIndex = 0, stepCount = pass.steps.size(); stepIndex < stepCount; stepIndex++) {
-                var step = (CraftingDispatchOrder.Step) stepElements[stepIndex];
-                if (this.indexedTasks[pass.patterns[stepIndex]].remaining > 0) active.add(step.pattern());
-            }
-        }
-        if (!active.equals(this.windowActive)) {
-            this.windowActive.clear();
-            this.windowActive.addAll(active);
-            this.windowGroups.clear();
-            Arrays.fill(this.windowTaskGroups, null);
-            var windowSeeds = new CraftingSeedReservations(active, pattern -> allTasks.get(pattern).remaining);
-            var members = new Object2ObjectOpenHashMap<Object, ObjectOpenHashSet<IPatternDetails>>();
-            for (var pattern : active) {
-                Object group = windowSeeds.isCyclicPattern(pattern) ? Integer.valueOf(windowSeeds.componentId(pattern)) : pattern;
-                members.computeIfAbsent(group, ignored -> new ObjectOpenHashSet<>()).add(pattern);
-            }
-            var nextComponents = new Object2ObjectOpenHashMap<ObjectOpenHashSet<IPatternDetails>, WindowGroup>();
-            for (var iterator = Object2ObjectMaps.fastIterator(members); iterator.hasNext(); ) {
-                var groupMembers = iterator.next().getValue();
-                var group = this.windowComponents.get(groupMembers);
-                if (group == null) group = new WindowGroup();
-                nextComponents.put(groupMembers, group);
-                for (var pattern : groupMembers) {
-                    this.windowGroups.put(pattern, group);
-                    this.windowTaskGroups[this.patternIds.getInt(pattern)] = group;
+        private java.util.Iterator<Object> groupOrder() {
+            if (!active.equals(windowActive)) {
+                windowActive.clear();
+                windowActive.addAll(active);
+                windowGroups.clear();
+                Arrays.fill(windowTaskGroups, null);
+                var windowSeeds = new CraftingSeedReservations(active, pattern -> allTasks.get(pattern).remaining);
+                var members = new Object2ObjectOpenHashMap<Object, ObjectOpenHashSet<IPatternDetails>>();
+                for (var pattern : active) {
+                    Object group = windowSeeds.isCyclicPattern(pattern) ? Integer.valueOf(windowSeeds.componentId(pattern)) : pattern;
+                    members.computeIfAbsent(group, ignored -> new ObjectOpenHashSet<>()).add(pattern);
                 }
-            }
-            this.windowComponents = nextComponents;
-        }
-        // SCC membership changes only with the active set. A shifted history can change first
-        // appearances without changing that set; keep the summaries and reproduce the original
-        // component visitation order separately.
-        var orderedGroups = new Object2ObjectOpenHashMap<IPatternDetails, Object>();
-        for (var pattern : active) orderedGroups.put(pattern, this.windowGroups.get(pattern));
-        var components = new ObjectLinkedOpenHashSet<>();
-        for (var iterator = Object2ObjectMaps.fastIterator(orderedGroups); iterator.hasNext(); )
-            components.add(iterator.next().getValue());
-        for (var component : components) {
-            windowLength:
-            for (int length = Integer.highestOneBit(passCount); length > 0; length /= 2) {
-                var summary = summarizeWindow(passCount - 1, Integer.numberOfTrailingZeros(length), component);
-                WindowCounts counts = summary.counts;
-                boolean filtered = false;
-                for (int i = 0; i < counts.ids.length; i++) {
-                    if (this.indexedTasks[counts.ids[i]].remaining < counts.amounts[i]) {
-                        filtered = true;
-                        break;
+                var nextComponents = new Object2ObjectOpenHashMap<ObjectOpenHashSet<IPatternDetails>, WindowGroup>();
+                for (var iterator = Object2ObjectMaps.fastIterator(members); iterator.hasNext(); ) {
+                    var groupMembers = iterator.next().getValue();
+                    var group = windowComponents.get(groupMembers);
+                    if (group == null) group = new WindowGroup();
+                    nextComponents.put(groupMembers, group);
+                    for (var pattern : groupMembers) {
+                        windowGroups.put(pattern, group);
+                        windowTaskGroups[patternIds.getInt(pattern)] = group;
                     }
                 }
-                if (filtered) {
-                    this.countScratch.clear();
-                    for (int i = 0; i < counts.ids.length; i++)
-                        if (this.indexedTasks[counts.ids[i]].remaining >= counts.amounts[i])
-                            this.countScratch.add(counts.ids[i], counts.amounts[i]);
-                    counts = this.countScratch.freeze();
-                }
-                if (counts.ids.length == 0) continue;
-                var combined = summary.flow;
-                ObjectArrayList<CraftingDispatchOrder.Step> steps = null;
-                if (filtered || combined == null) {
-                    this.flowScratch.clear();
-                    steps = new ObjectArrayList<>();
-                    for (int i = passCount - length; i < passCount; i++) {
-                        var pass = (ReplayPass) passElements[i];
-                        Object[] stepElements = pass.steps.elements();
-                        for (int stepIndex = 0, stepCount = pass.steps.size(); stepIndex < stepCount; stepIndex++) {
-                            var step = (CraftingDispatchOrder.Step) stepElements[stepIndex];
-                            int id = pass.patterns[stepIndex];
-                            if (!counts.contains(id)) continue;
-                            try {
-                                this.flowScratch.append(flow(this.indexedTasks[id]), step.crafts());
-                            } catch (AmountOverflowException unusableFilteredWindow) {
-                                continue windowLength;
-                            }
-                            steps.add(step);
+                windowComponents = nextComponents;
+            }
+            // SCC membership changes only with the active set. A shifted history can change first
+            // appearances without changing that set; keep the summaries and reproduce the original
+            // component visitation order separately.
+            var orderedGroups = new Object2ObjectOpenHashMap<IPatternDetails, Object>();
+            for (var pattern : active) orderedGroups.put(pattern, windowGroups.get(pattern));
+            var components = new ObjectLinkedOpenHashSet<>();
+            for (var iterator = Object2ObjectMaps.fastIterator(orderedGroups); iterator.hasNext(); )
+                components.add(iterator.next().getValue());
+            return components.iterator();
+        }
+
+        private void start(Phase next) {
+            phase = next;
+            index = 0;
+        }
+
+        private void smaller() {
+            length /= 2;
+            start(Phase.NEXT);
+        }
+
+        boolean advance() {
+            switch (phase) {
+                case ACTIVE -> {
+                    if (pass == size) start(Phase.GROUP);
+                    else {
+                        var current = recentPasses.get(pass);
+                        if (step == current.steps.size()) {
+                            step = 0;
+                            pass++;
+                        } else {
+                            if (indexedTasks[current.patterns[step]].remaining > 0)
+                                active.add(current.steps.get(step).pattern());
+                            step++;
                         }
                     }
-                    combined = this.flowScratch.freeze();
                 }
-                var delta = combined.delta;
-                var peak = combined.peak;
-                Object[] materials = this.flowIndex.keys.elements();
-                long repeats = Long.MAX_VALUE;
-                for (int i = 0; i < counts.ids.length; i++)
-                    repeats = Math.min(repeats, this.indexedTasks[counts.ids[i]].remaining / counts.amounts[i]);
-                for (int i = 0; i < combined.keys.length; i++) {
-                    var key = (AEKey) materials[combined.keys[i]];
-                    long held = this.inventory.getLong(key);
-                    if (held < peak[i]) {
-                        repeats = 0;
+                case GROUP -> {
+                    groups = groupOrder();
+                    start(Phase.NEXT);
+                }
+                case NEXT -> {
+                    if (length == 0) {
+                        if (!groups.hasNext()) return true;
+                        component = groups.next();
+                        length = Integer.highestOneBit(size);
+                    }
+                    stack.push(new Interval(size - 1, Integer.numberOfTrailingZeros(length)));
+                    start(Phase.SUMMARY);
+                }
+                case SUMMARY -> {
+                    var interval = stack.peek();
+                    if (!interval.advance()) break;
+                    stack.pop();
+                    if (!stack.isEmpty()) break;
+                    summary = interval.value();
+                    counts = summary.counts();
+                    combined = summary.flow();
+                    countScratch.clear();
+                    filtered = false;
+                    start(Phase.FILTER);
+                }
+                case FILTER -> {
+                    if (index < counts.ids.length) {
+                        int id = counts.ids[index];
+                        long amount = counts.amounts[index++];
+                        if (indexedTasks[id].remaining >= amount) countScratch.add(id, amount);
+                        else filtered = true;
+                    } else {
+                        if (filtered) counts = countScratch.freeze();
+                        if (counts.ids.length == 0) {
+                            smaller();
+                            break;
+                        }
+                        repeats = Long.MAX_VALUE;
+                        recorded = null;
+                        if (filtered || combined == null) {
+                            flowScratch.clear();
+                            collect(Phase.REBUILD);
+                        } else start(Phase.LIMIT);
+                    }
+                }
+                case REBUILD, ORDER -> {
+                    if (pass == size) {
+                        if (phase == Phase.REBUILD) {
+                            combined = flowScratch.freeze();
+                            start(Phase.LIMIT);
+                        } else dispatch();
                         break;
                     }
-                    long change = delta[i];
-                    long room = Long.MAX_VALUE - held;
-                    if (combined.rise[i] > room) {
-                        repeats = 0;
+                    var current = recentPasses.get(pass);
+                    if (step == current.steps.size()) {
+                        step = 0;
+                        pass++;
                         break;
                     }
-                    if (change > 0) repeats = Math.min(repeats, (room - combined.rise[i]) / change + 1);
-                    if (change < 0) {
-                        long guarded = seeds.reservedOutside(this.patternIds, counts.ids, key);
-                        repeats = Math.min(repeats, Math.max(0, held - peak[i] - guarded) / -change + 1);
+                    int id = current.patterns[step];
+                    var item = current.steps.get(step++);
+                    if (windowTaskGroups[id] != component || !counts.contains(id)) break;
+                    if (phase == Phase.REBUILD) {
+                        try {
+                            flowScratch.append(flow(indexedTasks[id]), item.crafts());
+                        } catch (AmountOverflowException unusable) {
+                            smaller();
+                            break;
+                        }
+                    }
+                    recorded.add(item);
+                }
+                case LIMIT -> {
+                    if (index == counts.ids.length) start(Phase.CHECK);
+                    else {
+                        repeats = Math.min(repeats, indexedTasks[counts.ids[index]].remaining / counts.amounts[index]);
+                        index++;
                     }
                 }
-                if (repeats <= 1 || repeats == Long.MAX_VALUE) continue;
-                if (this.recordDispatchOrder) {
-                    if (steps == null) {
-                        steps = new ObjectArrayList<>();
-                        summary.appendSteps(steps);
+                case CHECK -> {
+                    if (repeats <= 1) smaller();
+                    else if (index == combined.keys.length) {
+                        if (repeats == Long.MAX_VALUE) smaller();
+                        else if (recordDispatchOrder && recorded == null) collect(Phase.ORDER);
+                        else dispatch();
+                    } else {
+                        int i = index++;
+                        var key = flowIndex.keys.get(combined.keys[i]);
+                        long held = inventory.getLong(key), room = Long.MAX_VALUE - held;
+                        long change = combined.delta[i];
+                        if (held < combined.peak[i] || combined.rise[i] > room) smaller();
+                        else if (change > 0) repeats = Math.min(repeats, (room - combined.rise[i]) / change + 1);
+                        else if (change < 0) {
+                            long guarded = seeds.reservedOutside(patternIds, counts.ids, key);
+                            repeats = Math.min(repeats, Math.max(0, held - combined.peak[i] - guarded) / -change + 1);
+                        }
                     }
-                    addDispatchBatch(new CraftingDispatchOrder.Batch(steps, repeats, true));
                 }
-                for (int i = 0; i < combined.keys.length; i++) {
-                    if (peak[i] <= 0) continue;
-                    var key = (AEKey) materials[combined.keys[i]];
-                    long loss = delta[i] < 0 ? KeyAmounts.subtract(key, 0, delta[i]) : 0;
-                    require(key, KeyAmounts.add(key, peak[i], KeyAmounts.multiply(key, loss, repeats - 1)));
+                case REQUIRE -> {
+                    if (index == combined.keys.length) start(Phase.TASK);
+                    else {
+                        int i = index++;
+                        if (combined.peak[i] <= 0) break;
+                        var key = flowIndex.keys.get(combined.keys[i]);
+                        long loss = combined.delta[i] < 0 ? KeyAmounts.subtract(key, 0, combined.delta[i]) : 0;
+                        require(key, KeyAmounts.add(key, combined.peak[i], KeyAmounts.multiply(key, loss, repeats - 1)));
+                    }
                 }
-                for (int i = 0; i < counts.ids.length; i++) {
-                    var task = this.indexedTasks[counts.ids[i]];
-                    long crafts = Math.multiplyExact(counts.amounts[i], repeats);
-                    task.remaining -= crafts;
-                    repeatRemainders(task, crafts);
-                    if (task.consumed != null) addEncodedInputs(task, task.consumed, crafts);
+                case TASK -> {
+                    if (index == counts.ids.length) start(Phase.APPLY);
+                    else {
+                        var task = indexedTasks[counts.ids[index]];
+                        long crafts = Math.multiplyExact(counts.amounts[index++], repeats);
+                        task.remaining -= crafts;
+                        repeatRemainders(task, crafts);
+                        if (task.consumed != null) addEncodedInputs(task, task.consumed, crafts);
+                    }
                 }
-                for (int i = 0; i < combined.keys.length; i++) {
-                    var key = (AEKey) materials[combined.keys[i]];
-                    this.inventory.addTo(key, KeyAmounts.multiply(key, delta[i], repeats));
+                case APPLY -> {
+                    if (index == combined.keys.length) {
+                        length = 0;
+                        start(Phase.NEXT);
+                    } else {
+                        var key = flowIndex.keys.get(combined.keys[index]);
+                        inventory.addTo(key, KeyAmounts.multiply(key, combined.delta[index++], repeats));
+                    }
                 }
-                break;
+            }
+            return false;
+        }
+
+        void collect(Phase next) {
+            recorded = new ObjectArrayList<>();
+            pass = size - length;
+            step = 0;
+            start(next);
+        }
+
+        void dispatch() {
+            if (recordDispatchOrder) addDispatchBatch(new CraftingDispatchOrder.Batch(recorded, repeats, true));
+            start(Phase.REQUIRE);
+        }
+
+        /** Intervals are evaluated in postorder, sharing complete summaries across overlapping histories. */
+        private final class Interval {
+            final int end, level;
+            final ReplayPass source;
+            final WindowSummary[] cache;
+            Interval left, right;
+            int position;
+            boolean initialized, overflow;
+
+            Interval(int end, int level) {
+                this.end = end;
+                this.level = level;
+                source = recentPasses.get(end);
+                cache = source.summaries.computeIfAbsent(component,
+                    ignored -> new WindowSummary[Integer.SIZE - Integer.numberOfLeadingZeros(HISTORY)]);
+            }
+
+            WindowSummary value() { return cache[level]; }
+
+            boolean advance() {
+                if (value() != null) return true;
+                if (level == 0) {
+                    if (!initialized) {
+                        initialized = true;
+                        countScratch.clear();
+                        flowScratch.clear();
+                    }
+                    if (position < source.steps.size()) {
+                        int id = source.patterns[position];
+                        var item = source.steps.get(position++);
+                        if (windowTaskGroups[id] != component) return false;
+                        countScratch.add(id, item.crafts());
+                        if (!overflow) try {
+                            flowScratch.append(flow(indexedTasks[id]), item.crafts());
+                        } catch (AmountOverflowException unusable) {
+                            overflow = true;
+                        }
+                        return false;
+                    }
+                    cache[level] = new WindowSummary(countScratch.freeze(), overflow ? null : flowScratch.freeze());
+                } else if (left == null) {
+                    stack.push(left = new Interval(end - (1 << (level - 1)), level - 1));
+                    return false;
+                } else if (right == null) {
+                    stack.push(right = new Interval(end, level - 1));
+                    return false;
+                } else {
+                    var a = left.value();
+                    var b = right.value();
+                    CraftingFlow merged = null;
+                    if (a.flow != null && b.flow != null) try {
+                        merged = appendFlow(appendFlow(emptyFlow(), a.flow, 1), b.flow, 1);
+                    } catch (AmountOverflowException unusable) {
+                        // A filtered subsequence may still fit.
+                    }
+                    cache[level] = new WindowSummary(WindowCounts.merge(a.counts, b.counts), merged);
+                }
+                return true;
             }
         }
     }
@@ -591,7 +769,7 @@ final class CraftingCpuReplay {
             var produced = BigInteger.ZERO;
             for (var input : task.inputs) {
                 var possible = input.possibleInputs();
-                if (possible.length != 1 || candidates(input).size() != 1
+                if (possible.length != 1 || input.match() == IPatternDetails.IInput.Match.FUZZY || candidates(input).size() != 1
                     || input.getRemainingKey(possible[0].what()) != null || possible[0].what().equals(finalOutput))
                     return false;
                 consumed = consumed.add(BigInteger.valueOf(possible[0].amount()).multiply(BigInteger.valueOf(input.getMultiplier())));
@@ -604,8 +782,9 @@ final class CraftingCpuReplay {
     }
 
     private boolean coversOutput(ICraftingPlan plan) {
-        var output = plan.finalOutput();
-        return this.inventory.getLong(output.what()) >= output.amount();
+        for (var output : CraftingPlan.deliveries(plan))
+            if (this.inventory.getLong(output.what()) < output.amount()) return false;
+        return true;
     }
 
     private void recordAllocations(ICraftingPlan plan) {
@@ -618,10 +797,10 @@ final class CraftingCpuReplay {
     }
 
     private void index(AEKey key) {
-        var group = this.keysByGroup.computeIfAbsent(key.getPrimaryKey(), g -> new ObjectArrayList<>(1));
-        if (!group.contains(key)) {
+        var group = keysByGroup.get(key.getPrimaryKey());
+        if (group != null && !group.contains(key)) {
             group.add(key);
-            this.candidates.clear();
+            idleCandidates.clear();
         }
     }
 
@@ -646,8 +825,9 @@ final class CraftingCpuReplay {
         while (values.hasNext()) {
             if (values.nextLong() < 0) return false;
         }
-        var output = plan.finalOutput();
-        return balance.getLong(output.what()) >= output.amount();
+        for (var output : CraftingPlan.deliveries(plan))
+            if (balance.getLong(output.what()) < output.amount()) return false;
+        return true;
     }
 
     /*
@@ -664,7 +844,7 @@ final class CraftingCpuReplay {
                 && (assembler.canSubstitute() || assembler.canSubstituteFluids())) return false;
             for (var input : task.inputs) {
                 var possible = input.possibleInputs();
-                if (possible.length > 1 || candidates(input).size() > 1) return false;
+                if (input.match() == IPatternDetails.IInput.Match.FUZZY || possible.length > 1) return false;
                 if (possible.length == 1 && input.getRemainingKey(possible[0].what()) != null) return false;
             }
         }
@@ -681,45 +861,77 @@ final class CraftingCpuReplay {
     /**
      * Transactional trial: failure discards this replay, without inventing supplies or changing recipe counts.
      */
-    private boolean runComponents(CraftingPlan plan) throws InterruptedException {
-        for (int i = 0, size = this.tasks.size(); i < size; i++) {
-            var task = (Task) this.taskElements[i];
-            for (var input : task.inputs) if (candidates(input).size() != 1) return false;
+    private final class ComponentCursor {
+        final CraftingPlan plan;
+        final ObjectArrayList<CraftingDispatchOrder.Step> parallel = new ObjectArrayList<>();
+        final ObjectOpenHashSet<AEKey> parallelInputs = new ObjectOpenHashSet<>();
+        final ObjectOpenHashSet<AEKey> parallelOutputs = new ObjectOpenHashSet<>();
+        ObjectArrayList<ObjectArrayList<IPatternDetails>> groups;
+        CraftingCpuReplay replay;
+        StaticCursor child;
+        int taskIndex, groupIndex;
+
+        ComponentCursor(CraftingPlan plan) { this.plan = plan; }
+
+        CraftingCpuReplay result() {
+            completed = true;
+            return CraftingCpuReplay.this;
         }
-        this.recordDispatchOrder = true;
-        var groups = this.seeds.producerOrder();
-        Object[] groupElements = groups.elements();
-        var parallel = new ObjectArrayList<CraftingDispatchOrder.Step>();
-        var parallelInputs = new ObjectOpenHashSet<AEKey>();
-        var parallelOutputs = new ObjectOpenHashSet<AEKey>();
-        for (int g = 0, size = groups.size(); g < size; g++) {
-            calculation.handlePausing();
-            @SuppressWarnings("unchecked") var group = (ObjectArrayList<IPatternDetails>) groupElements[g];
+
+        Boolean advance() throws InterruptedException {
+            if (taskIndex < tasks.size()) {
+                var task = (Task) taskElements[taskIndex++];
+                for (var input : task.inputs)
+                    if (input.match() == IPatternDetails.IInput.Match.FUZZY || candidates(input).size() != 1) return false;
+                return null;
+            }
+            if (groups == null) {
+                recordDispatchOrder = true;
+                groups = seeds.producerOrder();
+                return null;
+            }
+            if (child != null) {
+                var success = child.advance();
+                if (success == null) return null;
+                if (!success || !replay.exactCertificate) return false;
+                inventory.clear();
+                inventory.putAll(replay.inventory);
+                dispatchOrder.addAll(replay.dispatchOrder);
+                for (var pattern : groups.get(groupIndex - 1)) allTasks.get(pattern).remaining = 0;
+                child = null;
+                replay = null;
+                return null;
+            }
+            if (groupIndex == groups.size()) {
+                if (!parallel.isEmpty()) dispatchOrder.add(new CraftingDispatchOrder.Batch(parallel, 1, false));
+                return true;
+            }
+            var group = groups.get(groupIndex++);
             int groupSize = group.size();
             Object[] patterns = group.elements();
             if (groupSize == 1) {
-                var task = this.allTasks.get((IPatternDetails) patterns[0]);
+                var task = allTasks.get((IPatternDetails) patterns[0]);
                 long crafts = task.remaining;
-                if (crafts <= 0) continue;
+                if (crafts <= 0) return null;
                 var unit = flow(task.pattern);
-                var complete = CraftingFlow.append(this.flowIndex, CraftingFlow.EMPTY, unit, crafts);
-                Object[] materials = this.flowIndex.keys.elements();
-                boolean cyclic = this.seeds.isCyclicPattern(task.pattern);
+                var complete = CraftingFlow.append(flowIndex, CraftingFlow.EMPTY, unit, crafts);
+                Object[] materials = flowIndex.keys.elements();
+                boolean cyclic = seeds.isCyclicPattern(task.pattern);
                 if (!parallel.isEmpty() && (cyclic || conflicts(task.pattern, parallelInputs, parallelOutputs))) {
-                    this.dispatchOrder.add(new CraftingDispatchOrder.Batch(parallel, 1, false));
+                    dispatchOrder.add(new CraftingDispatchOrder.Batch(parallel, 1, false));
                     parallel.clear();
                     parallelInputs.clear();
                     parallelOutputs.clear();
                 }
                 for (int k = 0; k < complete.keys.length; k++) {
                     var key = (AEKey) materials[complete.keys[k]];
-                    long held = this.inventory.getLong(key);
+                    long held = inventory.getLong(key);
                     if (held < complete.peak[k] || complete.rise[k] > Long.MAX_VALUE - held) return false;
                 }
                 for (int k = 0; k < complete.keys.length; k++)
-                    this.inventory.addTo((AEKey) materials[complete.keys[k]], complete.delta[k]);
+                    inventory.addTo((AEKey) materials[complete.keys[k]], complete.delta[k]);
                 var step = new CraftingDispatchOrder.Step(task.pattern, crafts);
-                if (cyclic) this.dispatchOrder.add(new CraftingDispatchOrder.Batch(List.of(step), 1, true));
+                if (cyclic) dispatchOrder.add(new CraftingDispatchOrder.Batch(List.of(step), 1, true));
                 else {
                     parallel.add(step);
                     for (var input : task.inputs) parallelInputs.add(input.possibleInputs()[0].what());
@@ -728,63 +940,82 @@ final class CraftingCpuReplay {
                 task.remaining = 0;
             } else {
                 if (!parallel.isEmpty()) {
-                    this.dispatchOrder.add(new CraftingDispatchOrder.Batch(parallel, 1, false));
+                    dispatchOrder.add(new CraftingDispatchOrder.Batch(parallel, 1, false));
                     parallel.clear();
                     parallelInputs.clear();
                     parallelOutputs.clear();
                 }
                 var supplied = KeyCounter.checked();
-                this.inventory.forEachEntry(supplied::add);
+                inventory.forEachEntry(supplied::add);
                 var counts = new Object2LongOpenHashMap<IPatternDetails>();
                 for (int i = 0; i < groupSize; i++) {
                     var pattern = (IPatternDetails) patterns[i];
-                    counts.put(pattern, this.allTasks.get(pattern).remaining);
+                    counts.put(pattern, allTasks.get(pattern).remaining);
                 }
                 var subPlan = new CraftingPlan(new GenericStack(plan.finalOutput().what(), 0), 0, false, false,
-                    supplied, KeyCounter.checked(), KeyCounter.checked(), 0, counts, null, List.of(), null,
+                    supplied, KeyCounter.checked(), KeyCounter.checked(), 0, counts, List.of(), null,
                     new CraftingAttemptMetrics(), calculation);
-                var replay = new CraftingCpuReplay(calculation, subPlan, KeyCounter.checked());
+                replay = new CraftingCpuReplay(calculation, subPlan, KeyCounter.checked());
                 replay.recordDispatchOrder = true;
                 replay.maximumPasses = 16_384;
-                replay.staticComponent = true;
-                if (!replay.run(false) || !replay.exactCertificate) return false;
-                this.inventory.clear();
-                this.inventory.putAll(replay.inventory);
-                this.dispatchOrder.addAll(replay.dispatchOrder);
-                for (int i = 0; i < groupSize; i++) this.allTasks.get((IPatternDetails) patterns[i]).remaining = 0;
+                child = replay.new StaticCursor();
             }
+            return null;
         }
-        if (!parallel.isEmpty()) this.dispatchOrder.add(new CraftingDispatchOrder.Batch(parallel, 1, false));
-        return true;
     }
 
-    /**
-     * Exact fixed-input SCC replay. Hot visits use material ids, while the established window proof is reused.
-     */
-    private boolean runStaticComponent() throws InterruptedException {
-        int component = -1;
-        for (var task : this.indexedTasks) {
-            int id = this.seeds.componentId(task.pattern);
-            if (id < 0 || component >= 0 && id != component) return false;
-            component = id;
-            flow(task);
-        }
-        int materialCount = this.flowIndex.keys.size();
-        Object[] materials = this.flowIndex.keys.elements();
-        long[] held = new long[materialCount];
-        for (int i = 0; i < materialCount; i++) held[i] = this.inventory.getLong(materials[i]);
-        var wakeups = new StaticWakeups(materialCount);
-        int remainingTasks = this.indexedTasks.length;
-        for (int pass = 0; pass < this.maximumPasses; pass++) {
-            if (remainingTasks == 0) {
-                storeStaticInventory(materials, held);
-                return true;
+    /** Each wakeup consumes one instruction. Window proofs retain the pass number and live inventory. */
+    private final class StaticCursor {
+        int component = -1, taskIndex, materialCount, pass, previous = -1;
+        int remainingTasks = indexedTasks.length;
+        Object[] materials;
+        long[] held;
+        StaticWakeups wakeups;
+        WindowCursor window;
+
+        Boolean advance() throws InterruptedException {
+            if (window != null) {
+                if (!window.advance()) return null;
+                window = null;
+                for (int i = 0; i < materialCount; i++) held[i] = inventory.getLong(materials[i]);
+                int remaining = 0;
+                for (var task : indexedTasks) if (task.remaining > 0) tasks.set(remaining++, task);
+                tasks.size(remaining);
+                remainingTasks = remaining;
+                // A window is a compound event. Re-anchor both eligibility and task membership exactly.
+                wakeups.reset();
+                pass++;
+                previous = -1;
+                return null;
             }
-            this.passOrder = new ObjectArrayList<>();
-            for (int i = wakeups.takeAfter(-1); i >= 0; i = wakeups.takeAfter(i)) {
-                this.calculation.handlePausing();
-                var task = this.indexedTasks[i];
-                if (task.remaining == 0) continue;
+            if (taskIndex < indexedTasks.length) {
+                var task = indexedTasks[taskIndex++];
+                int id = seeds.componentId(task.pattern);
+                if (id < 0 || component >= 0 && id != component) return false;
+                component = id;
+                flow(task);
+                return null;
+            }
+            if (held == null) {
+                materialCount = flowIndex.keys.size();
+                materials = flowIndex.keys.elements();
+                held = new long[materialCount];
+                for (int i = 0; i < materialCount; i++) held[i] = inventory.getLong(materials[i]);
+                wakeups = new StaticWakeups(materialCount);
+            }
+            if (pass >= maximumPasses) return false;
+            if (previous < 0) {
+                if (remainingTasks == 0) {
+                    storeStaticInventory(materials, held);
+                    return true;
+                }
+                passOrder = new ObjectArrayList<>();
+            }
+            int next = wakeups.takeAfter(previous);
+            if (next >= 0) {
+                int i = previous = next;
+                var task = indexedTasks[i];
+                if (task.remaining == 0) return null;
                 var unit = task.flow;
                 boolean runnable = true, nonConsuming = true;
                 for (int k = 0; k < unit.keys.length; k++) {
@@ -795,7 +1026,7 @@ final class CraftingCpuReplay {
                     }
                     nonConsuming &= unit.delta[k] >= 0;
                 }
-                if (!runnable) continue;
+                if (!runnable) return null;
                 long crafts = nonConsuming ? task.remaining : 1;
                 if (crafts > 1) for (int k = 0; k < unit.keys.length; k++) {
                     if (unit.delta[k] <= 0) continue;
@@ -810,85 +1041,113 @@ final class CraftingCpuReplay {
                 task.remaining -= crafts;
                 if (task.remaining == 0) remainingTasks--;
                 else wakeups.next(i);
-                this.passOrder.add(task.step(crafts));
+                passOrder.add(task.step(crafts));
+                return null;
             }
-            if (this.passOrder.isEmpty()) return false;
-            addDispatchBatch(new CraftingDispatchOrder.Batch(this.passOrder, 1, true));
-            this.recentPasses.add(new ReplayPass(this.passOrder, this.patternIds));
-            if (this.recentPasses.size() > 64) this.recentPasses.removeFirst();
+            if (passOrder.isEmpty()) return false;
+            addDispatchBatch(new CraftingDispatchOrder.Batch(passOrder, 1, true));
+            recentPasses.add(new ReplayPass(passOrder, patternIds));
+            if (recentPasses.size() > HISTORY) recentPasses.removeFirst();
             if ((pass & 7) == 7) {
                 storeStaticInventory(materials, held);
-                repeatWindow();
-                for (int i = 0; i < materialCount; i++) held[i] = this.inventory.getLong(materials[i]);
-                int remaining = 0;
-                for (var task : this.indexedTasks) if (task.remaining > 0) this.tasks.set(remaining++, task);
-                this.tasks.size(remaining);
-                remainingTasks = remaining;
-                // A window is a compound event. Re-anchor both eligibility and task membership exactly.
-                wakeups.reset();
+                window = new WindowCursor();
+                return null;
             } else {
                 wakeups.advance();
             }
+            pass++;
+            previous = -1;
+            return null;
         }
-        return false;
     }
 
     private void storeStaticInventory(Object[] materials, long[] held) {
         for (int i = 0; i < held.length; i++) this.inventory.put((AEKey) materials[i], held[i]);
     }
 
-    private boolean run(boolean recordRequiredStock) throws InterruptedException {
-        if (this.staticComponent && !recordRequiredStock) return runStaticComponent();
-        this.independentCycleBatches = !this.conservative;
-        boolean captureWindow = this.recordDispatchOrder;
-        // Stock trimming is for assembler remainders. Ordinary processing plans do not need a second inventory
-        // or a per-craft peak counter, including large legacy trees with processing cycles.
-        if (recordRequiredStock || CollectionLoops.anyMatch(this.tasks, task -> task.pattern instanceof IAssemblerPattern)) {
-            this.initialInventory = new AEKey2LongMap.CheckedOpenHashMap();
-            this.initialInventory.putAll(this.inventory);
+    /** Task execution and removal of completed tasks use separate positions within each pass. */
+    private final class PassCursor {
+        final ObjectArrayList<Task> crafted = new ObjectArrayList<>(tasks.size());
+        final ObjectArrayList<Task> previousCrafted = new ObjectArrayList<>(tasks.size());
+        final AEKey2LongMap.CheckedOpenHashMap previousDelta = new AEKey2LongMap.CheckedOpenHashMap(tasks.size());
+        final ObjectArrayList<Task> idle = new ObjectArrayList<>();
+        boolean captureWindow, exact, filtering;
+        WindowCursor window;
+        int pass, taskIndex = -1, taskCount, remaining;
+
+        PassCursor(boolean recordRequiredStock) {
+            independentCycleBatches = !conservative;
+            captureWindow = recordDispatchOrder;
+            // Stock trimming is for assembler remainders. Ordinary processing plans do not need a second inventory
+            // or a per-craft peak counter, including large legacy trees with processing cycles.
+            if (recordRequiredStock || CollectionLoops.anyMatch(tasks, task -> task.pattern instanceof IAssemblerPattern)) {
+                initialInventory = new AEKey2LongMap.CheckedOpenHashMap();
+                initialInventory.putAll(inventory);
+            }
+            // Totals-only validation never needs replay scratch state.
+            passDelta = new AEKey2LongMap.CheckedOpenHashMap(tasks.size());
+            passTaken = new AEKey2LongMap.CheckedOpenHashMap(tasks.size());
+            passReserve = new AEKey2LongMap.CheckedOpenHashMap();
+            batchDelta = new AEKey2LongMap.CheckedOpenHashMap();
+            takenKeys = new AEKey2LongMap.CheckedOpenHashMap(4);
+            takenContainers = new AEKey2LongMap.CheckedOpenHashMap(1);
+            taken = new Taken(takenKeys, takenContainers);
         }
-        // Totals-only validation never needs replay scratch state.
-        this.passDelta = new AEKey2LongMap.CheckedOpenHashMap(this.tasks.size());
-        this.passTaken = new AEKey2LongMap.CheckedOpenHashMap(this.tasks.size());
-        this.passReserve = new AEKey2LongMap.CheckedOpenHashMap();
-        this.batchDelta = new AEKey2LongMap.CheckedOpenHashMap();
-        this.takenKeys = new AEKey2LongMap.CheckedOpenHashMap(4);
-        this.takenContainers = new AEKey2LongMap.CheckedOpenHashMap(1);
-        this.taken = new Taken(this.takenKeys, this.takenContainers);
-        var crafted = new ObjectArrayList<Task>(this.tasks.size());
-        var previousCrafted = new ObjectArrayList<Task>(this.tasks.size());
-        var previousDelta = new AEKey2LongMap.CheckedOpenHashMap(this.tasks.size());
-        var idle = new ObjectArrayList<Task>();
-        for (int pass = 0; pass < this.maximumPasses; pass++) {
-            if (this.recordDispatchOrder || captureWindow) this.passOrder = new ObjectArrayList<>();
-            crafted.clear();
-            idle.clear();
-            this.passDelta.clear();
-            this.passTaken.clear();
-            this.passReserve.clear();
-            this.passRequired.clear();
-            boolean exact = true;
-            for (int taskIndex = 0, taskCount = this.tasks.size(); taskIndex < taskCount; taskIndex++) {
-                this.calculation.handlePausing();
-                var task = ((Task) this.taskElements[taskIndex]);
-                if (task.remaining <= 0) continue;
+
+        Boolean advance() throws InterruptedException {
+            if (window != null) {
+                if (window.advance()) window = null;
+                return null;
+            }
+            if (filtering) {
+                if (taskIndex < taskCount) {
+                    var task = (Task) taskElements[taskIndex++];
+                    if (task.remaining > 0) tasks.set(remaining++, task);
+                } else {
+                    tasks.size(remaining);
+                    taskIndex = -1;
+                    filtering = false;
+                    pass++;
+                }
+                return null;
+            }
+            if (pass == maximumPasses) {
+                passLimitReached = true;
+                return false;
+            }
+            if (taskIndex < 0) {
+                if (recordDispatchOrder || captureWindow) passOrder = new ObjectArrayList<>();
+                crafted.clear();
+                idle.clear();
+                passDelta.clear();
+                passTaken.clear();
+                passReserve.clear();
+                passRequired.clear();
+                exact = true;
+                taskIndex = 0;
+                taskCount = tasks.size();
+                return null;
+            }
+            if (taskIndex < taskCount) {
+                var task = ((Task) taskElements[taskIndex++]);
+                if (task.remaining <= 0) return null;
                 var taken = takeOnce(task);
                 if (taken == null) {
                     if (task.idlePrefix == null) task.idlePrefix = new AEKey2LongMap.CheckedOpenHashMap();
                     task.idlePrefix.clear();
                     for (var input : task.inputs) {
-                        var options = candidates(input);
+                        var options = idleCandidates(input);
                         Object[] optionElements = options.elements();
                         for (int optionIndex = 0, optionCount = options.size(); optionIndex < optionCount; optionIndex++) {
                             var option = (GenericStack) optionElements[optionIndex];
-                            task.idlePrefix.put(option.what(), this.passDelta.getLong(option.what()));
+                            task.idlePrefix.put(option.what(), passDelta.getLong(option.what()));
                         }
                     }
                     idle.add(task);
-                    continue;
+                    return null;
                 }
                 apply(task, taken);
-                this.exactCertificate &= taken.exact && task.lastAssemblerResult == null;
+                exactCertificate &= taken.exact && task.lastAssemblerResult == null;
                 long before = task.remaining;
                 task.remaining--;
                 crafted.add(task);
@@ -897,62 +1156,58 @@ final class CraftingCpuReplay {
                     && task.lastAssemblerResult.inputs().equals(task.previousAssemblerResult.inputs());
                 task.previousAssemblerResult = task.lastAssemblerResult;
                 exact &= sameGrid && !repeatIndependentCycle(task, taken);
-                if (this.recordDispatchOrder || captureWindow) this.passOrder.add(task.step(before - task.remaining));
+                if (recordDispatchOrder || captureWindow) passOrder.add(task.step(before - task.remaining));
                 if (taskCount == 1 && task.lastAssemblerResult != null) {
-                    var next = task.remaining > 0 ? task.assemblerSimulation.select(view(task), false) : null;
+                    var next = task.remaining > 0 ? task.assemblerSimulation.select(view(task), false, task.remaining) : null;
                     if (next != null) {
                         var batch = CraftingAssemblerBatch.plan(task.assemblerSimulation, next, view(task), task.remaining);
                         if (task.consumed == null) {
                             task.consumed = KeyCounter.checked();
                             addEncodedInputs(task, task.consumed, task.total - task.remaining);
-                            if (this.inputAllocations == null) this.inputAllocations = new Object2ObjectOpenHashMap<>();
-                            this.inputAllocations.put(task.pattern, task.consumed);
+                            if (inputAllocations == null) inputAllocations = new Object2ObjectOpenHashMap<>();
+                            inputAllocations.put(task.pattern, task.consumed);
                         }
                         task.consumed.addAll(batch.consumed);
-                        batch.peak.forEach(this::require);
+                        batch.peak.forEach(CraftingCpuReplay.this::require);
                         batch.delta.forEach((key, amount) -> {
                             index(key);
-                            this.inventory.addTo(key, amount);
+                            inventory.addTo(key, amount);
                         });
                         if (!batch.returned.isEmpty())
-                            this.remainderAllocations.computeIfAbsent(task.pattern, p -> KeyCounter.checked())
+                            remainderAllocations.computeIfAbsent(task.pattern, p -> KeyCounter.checked())
                                                      .addAll(batch.returned);
                         task.remaining -= batch.crafts;
                         exact = false;
                     }
                 }
+                return null;
             }
             if (crafted.isEmpty()) {
                 return idle.isEmpty();
             }
-            if (this.recordDispatchOrder) addDispatchBatch(new CraftingDispatchOrder.Batch(this.passOrder, 1, true));
-            if (exact && crafted.equals(previousCrafted) && this.passDelta.equals(previousDelta)) {
+            if (recordDispatchOrder) addDispatchBatch(new CraftingDispatchOrder.Batch(passOrder, 1, true));
+            if (exact && crafted.equals(previousCrafted) && passDelta.equals(previousDelta)) {
                 repeatPass(crafted, idle);
             }
-            if (captureWindow && this.exactCertificate) {
+            if (captureWindow && exactCertificate) {
                 var cyclicSteps = new ObjectArrayList<CraftingDispatchOrder.Step>();
-                Object[] stepElements = this.passOrder.elements();
-                for (int stepIndex = 0, stepCount = this.passOrder.size(); stepIndex < stepCount; stepIndex++) {
+                Object[] stepElements = passOrder.elements();
+                for (int stepIndex = 0, stepCount = passOrder.size(); stepIndex < stepCount; stepIndex++) {
                     var step = (CraftingDispatchOrder.Step) stepElements[stepIndex];
-                    if (this.seeds.isCyclicPattern(step.pattern())) cyclicSteps.add(step);
+                    if (seeds.isCyclicPattern(step.pattern())) cyclicSteps.add(step);
                 }
-                this.recentPasses.add(new ReplayPass(cyclicSteps, this.patternIds));
-                if (this.recentPasses.size() > 64) this.recentPasses.removeFirst();
-                if ((pass & 7) == 7) repeatWindow();
-            } else this.recentPasses.clear();
+                recentPasses.add(new ReplayPass(cyclicSteps, patternIds));
+                if (recentPasses.size() > HISTORY) recentPasses.removeFirst();
+                if ((pass & 7) == 7) window = new WindowCursor();
+            } else recentPasses.clear();
             previousCrafted.clear();
             previousCrafted.addAll(crafted);
             previousDelta.clear();
-            previousDelta.putAll(this.passDelta);
-            int remaining = 0;
-            for (int i = 0, iLimit = this.tasks.size(); i < iLimit; i++) {
-                var task = ((Task) this.taskElements[i]);
-                if (task.remaining > 0) this.tasks.set(remaining++, task);
-            }
-            this.tasks.size(remaining);
+            previousDelta.putAll(passDelta);
+            filtering = true;
+            taskIndex = remaining = 0;
+            return null;
         }
-        this.passLimitReached = true;
-        return false;
     }
 
     /**
@@ -965,7 +1220,7 @@ final class CraftingCpuReplay {
         if (!this.independentCycleBatches || !taken.exact || task.remaining <= 0 || task.pattern instanceof IAssemblerPattern)
             return false;
         for (var input : task.inputs) {
-            if (candidates(input).size() != 1) return false;
+            if (input.match() == IPatternDetails.IInput.Match.FUZZY || candidates(input).size() != 1) return false;
         }
         var delta = this.batchDelta;
         delta.clear();
@@ -1046,7 +1301,7 @@ final class CraftingCpuReplay {
                 long held = 0;
                 long gained = 0;
                 boolean fractionalGain = false;
-                var options = candidates(input);
+                var options = idleCandidates(input);
                 Object[] optionElements = options.elements();
                 for (int candidateIndex = 0, candidateIndexLimit = options.size(); candidateIndex < candidateIndexLimit; candidateIndex++) {
                     var candidate = (GenericStack) optionElements[candidateIndex];
@@ -1173,7 +1428,7 @@ final class CraftingCpuReplay {
         if (pattern instanceof IAssemblerPattern assembler) {
             if (task.assemblerSimulation == null)
                 task.assemblerSimulation = this.calculation.assemblerSimulation(assembler);
-            var result = task.assemblerSimulation.select(view(task), false);
+            var result = task.assemblerSimulation.select(view(task), false, task.remaining);
             if (result == null) return null;
             task.lastAssemblerResult = result;
             result.consumed().forEach(keys::addTo);
@@ -1215,7 +1470,14 @@ final class CraftingCpuReplay {
                 if (need <= 0) break;
             }
             if (need > 0) {
-                return null;
+                keys.clear();
+                containers.clear();
+                boolean feasible = CraftingCalculation.runOnMainThread(() ->
+                    ae2.crafting.execution.CraftingCpuHelper.simulateInputs(inputs, view(task),
+                        calculation.getLevel(), keys, containers));
+                if (!feasible) return null;
+                exact = false;
+                break;
             }
         }
         this.taken.exact = exact;
@@ -1234,6 +1496,7 @@ final class CraftingCpuReplay {
             }
 
             public Iterable<AEKey> findFuzzyTemplates(AEKey key) {
+                MatchingMetrics.group();
                 var group = keysByGroup.get(key.getPrimaryKey());
                 return group == null ? List.of() : group;
             }
@@ -1249,7 +1512,7 @@ final class CraftingCpuReplay {
             var task = ((Task) this.taskElements[i]);
             if (task.remaining <= 0) continue;
             if (task.assemblerSimulation != null) {
-                var choice = task.assemblerSimulation.select(view(task), true);
+                var choice = task.assemblerSimulation.select(view(task), true, task.remaining);
                 if (choice != null) {
                     choice.consumed().forEach((key, amount) -> {
                         long shortage = amount - view(task).extract(key, amount, Actionable.SIMULATE);
@@ -1283,27 +1546,27 @@ final class CraftingCpuReplay {
         return result;
     }
 
-    // The possible stacks of an input in order, each followed by the other keys of its fuzzy group it accepts
-    private ObjectArrayList<GenericStack> candidates(IPatternDetails.IInput input) {
-        var result = this.candidates.get(input);
-        if (result == null) {
-            var list = new ObjectArrayList<GenericStack>(input.possibleInputs().length);
-            for (var possible : input.possibleInputs()) {
-                list.add(possible);
-                var group = this.keysByGroup.get(possible.what().getPrimaryKey());
-                if (group == null) continue;
-                Object[] groupElements = group.elements();
-                for (int keyIndex = 0, keyIndexLimit = group.size(); keyIndex < keyIndexLimit; keyIndex++) {
-                    var key = (AEKey) groupElements[keyIndex];
-                    if (!key.equals(possible.what()) && input.isValid(key, this.level)) {
-                        list.add(new GenericStack(key, possible.amount()));
-                    }
-                }
-            }
-            result = list;
-            this.candidates.put(input, result);
+    /** Only a failed allocation needs the full set of keys that could wake the task on a later pass. */
+    private ObjectArrayList<GenericStack> idleCandidates(IPatternDetails.IInput input) {
+        if (input.match() != IPatternDetails.IInput.Match.FUZZY) return candidates(input);
+        var cached = idleCandidates.get(input);
+        if (cached != null) return cached;
+        var options = new ObjectArrayList<GenericStack>();
+        for (var stack : InputMatching.candidates(input, key -> {
+            MatchingMetrics.group();
+            var group = keysByGroup.get(key.getPrimaryKey());
+            return group == null ? List.of() : group;
+        })) {
+            MatchingMetrics.check();
+            if (CraftingCalculation.runOnMainThread(() -> input.isValid(stack.what(), level))) options.add(stack);
         }
-        return result;
+        idleCandidates.put(input, options);
+        return options;
+    }
+
+    /** Replay bounds and diagnostics use the same declared order as actual extraction. */
+    private ObjectArrayList<GenericStack> candidates(IPatternDetails.IInput input) {
+        return candidates.computeIfAbsent(input, slot -> new ObjectArrayList<>(InputMatching.declared(input)));
     }
 
     private static final class WindowGroup {
@@ -1324,17 +1587,7 @@ final class CraftingCpuReplay {
         }
     }
 
-    private record WindowSummary(WindowCounts counts, @Nullable CraftingFlow flow,
-                                 @Nullable WindowSummary left, @Nullable WindowSummary right,
-                                 @Nullable ObjectArrayList<CraftingDispatchOrder.Step> steps) {
-        void appendSteps(ObjectArrayList<CraftingDispatchOrder.Step> target) {
-            if (steps != null) target.addAll(steps);
-            else {
-                left.appendSteps(target);
-                right.appendSteps(target);
-            }
-        }
-    }
+    private record WindowSummary(WindowCounts counts, @Nullable CraftingFlow flow) {}
 
     private record WindowCounts(int[] ids, long[] amounts) {
         static WindowCounts merge(WindowCounts a, WindowCounts b) {

@@ -32,7 +32,7 @@ import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.core.stats.AeStats;
-import ae2.crafting.CraftingLink;
+import ae2.crafting.link.CraftingLink;
 import com.google.common.primitives.Ints;
 import net.minecraft.nbt.NBTTagCompound;
 

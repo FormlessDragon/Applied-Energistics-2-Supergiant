@@ -14,7 +14,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.api.storage.MEStorageMonitor;
 import ae2.core.AEConfig;
-import ae2.crafting.CraftingLink;
+import ae2.crafting.link.CraftingLink;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
 import ae2.me.service.CraftingService;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;

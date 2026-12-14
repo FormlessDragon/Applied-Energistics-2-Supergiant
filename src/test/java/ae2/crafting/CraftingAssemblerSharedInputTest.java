@@ -23,6 +23,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingAssemblerSharedInputTest extends CraftingRecipeTestSupport {
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fullyStockedGridNeverOpensVariantGroups(boolean substitutions) {
+        var f = new Fixture();
+        var input = item(Items.APPLE);
+        var rule = f.rule("stocked_grid", item(Items.CARROT), substitutions,
+            new Slot[]{exact(input)}, CraftingRemainderFixtures::remaining);
+        f.stock(input, 4);
+        var stock = new InputMatchingTest.Inventory(f.net.stock);
+        var simulation = new CraftingAssemblerSimulation(rule.pattern, CraftingTestNetwork.world());
+        var selected = simulation.select(stock, false, 4);
+        org.junit.jupiter.api.Assertions.assertNotNull(selected);
+        assertEquals(0, stock.groups);
+    }
+
+    @ParameterizedTest
     @CsvSource({"1,7", "1,6", "3,21", "3,17", "10000,70000"})
     void nineSlotFluidSubstitutingPatternSharesDustWithItsComponent(int count, int stock) {
         var f = new Fixture();

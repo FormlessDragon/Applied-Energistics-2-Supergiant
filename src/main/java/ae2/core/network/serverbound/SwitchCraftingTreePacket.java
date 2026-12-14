@@ -9,7 +9,7 @@ import ae2.core.AppEngBase;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.ServerboundPacket;
 import ae2.core.network.clientbound.CraftingTreeDataPacket;
-import ae2.crafting.CraftingPlanDisplaySource;
+import ae2.crafting.display.CraftingPlanDisplaySource;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.network.PacketBuffer;

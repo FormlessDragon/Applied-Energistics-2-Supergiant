@@ -126,7 +126,7 @@ class CraftingCalculationFuzzTest {
             var plan = sample.net().plan(sample.target(), sample.amount());
             assertEquals(CraftingTestNetwork.key(sample.target()), plan.finalOutput().what());
             assertEquals(sample.amount(), plan.finalOutput().amount());
-            assertEquals(0, CraftingTestNetwork.missing(plan, sample.target()));
+            assertEquals(0, CraftingTestNetwork.missing(plan, sample.target()), sample.net()::describe);
             assertNull(replay(plan), sample.net()::describe);
             if (seed == 1179) {
                 // Making more of item 7 returns one item 1 but costs 1.5 of it upstream.

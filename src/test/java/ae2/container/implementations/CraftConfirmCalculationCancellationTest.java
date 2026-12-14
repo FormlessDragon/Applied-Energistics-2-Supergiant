@@ -26,7 +26,6 @@ import ae2.core.AEConfig;
 import ae2.core.PlayerState;
 import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.hooks.ticking.TickHandler;
-import ae2.util.CollectionLoops;
 import ae2.util.ILevelRunnable;
 import com.google.common.base.Stopwatch;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
@@ -59,7 +58,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -165,14 +163,13 @@ class CraftConfirmCalculationCancellationTest {
         return method.invoke(container, get(container, "calculationGeneration"), futures);
     }
 
-    private static boolean start(ContainerCraftConfirm container, int count,
-                                 Function<GenericStack, Future<ICraftingPlan>> starter) throws Exception {
-        // Only ownership is exercised; target contents are not consumed by the injected starter.
-        var targets = Collections.<GenericStack>nCopies(count, null);
-        var method = ContainerCraftConfirm.class.getDeclaredMethod("startBatchCalculations", List.class, Function.class);
+    private static boolean start(ContainerCraftConfirm container,
+                                 Supplier<Future<ICraftingPlan>> starter) throws Exception {
+        set(container, "batchTargets", Collections.<GenericStack>nCopies(3, null));
+        var method = ContainerCraftConfirm.class.getDeclaredMethod("startCalculation", Supplier.class);
         method.setAccessible(true);
         try {
-            return (boolean) method.invoke(container, targets, starter);
+            return (boolean) method.invoke(container, starter);
         } catch (InvocationTargetException failure) {
             if (failure.getCause() instanceof RuntimeException runtime) throw runtime;
             if (failure.getCause() instanceof Error error) throw error;
@@ -676,52 +673,36 @@ class CraftConfirmCalculationCancellationTest {
             public boolean cancel(boolean interrupt) {
                 assertTrue(interrupt);
                 assertNull(CraftConfirmCalculationCancellationTest.get(container, "job"));
-                assertNull(CraftConfirmCalculationCancellationTest.get(container, "batchJobs"));
+                assertNull(CraftConfirmCalculationCancellationTest.get(container, "batchTargets"));
                 calls.incrementAndGet();
                 set(container, "job", replacement);
                 throw new IllegalStateException("cancel fixture");
             }
         };
-        var child = new CompletableFuture<ICraftingPlan>();
-        var batch = new ArrayList<Future<ICraftingPlan>>(List.of(child));
-        set(container, "job", first);
-        set(container, "batchJobs", batch);
+        assertTrue(start(container, () -> first));
         cancel(container);
         assertEquals(1, calls.get());
-        assertTrue(child.isCancelled());
-        assertTrue(batch.isEmpty());
         assertSame(replacement, get(container, "job"));
         assertFalse(replacement.isCancelled());
     }
 
     @Test
-    void failureStartingThirdChildCancelsAllPreviouslyStartedCalculations() throws Exception {
+    void failedBatchStartupDetachesTargets() throws Exception {
         var container = container();
-        var first = new CompletableFuture<ICraftingPlan>();
-        var second = new CompletableFuture<ICraftingPlan>();
-        var calls = new AtomicInteger();
-        var expected = new IllegalStateException("third startup failed");
-        var actual = assertThrows(IllegalStateException.class, () -> start(container, 3, target -> switch (calls.getAndIncrement()) {
-            case 0 -> first;
-            case 1 -> second;
-            default -> throw expected;
-        }));
-        assertSame(expected, actual);
-        assertTrue(first.isCancelled());
-        assertTrue(second.isCancelled());
-        assertNull(get(container, "batchJobs"));
+        var expected = new IllegalStateException("batch startup failed");
+        assertSame(expected, assertThrows(IllegalStateException.class, () -> start(container, () -> {
+            throw expected;
+        })));
+        assertNull(get(container, "job"));
         assertNull(get(container, "batchTargets"));
     }
 
     @Test
-    void cancellationDuringStartupCancelsReturnedFutureAndKeepsNewWork() throws Exception {
+    void cancellationDuringBatchStartupDiscardsTheWholeBatchAndPreservesNewWork() throws Exception {
         var container = container();
-        var first = new CompletableFuture<ICraftingPlan>();
         var returnedAfterCancel = new CompletableFuture<ICraftingPlan>();
         var replacement = new CompletableFuture<ICraftingPlan>();
-        var calls = new AtomicInteger();
-        assertFalse(start(container, 3, target -> {
-            if (calls.getAndIncrement() == 0) return first;
+        assertFalse(start(container, () -> {
             try {
                 CraftConfirmCalculationCancellationTest.cancel(container);
             } catch (Exception failure) {
@@ -730,27 +711,24 @@ class CraftConfirmCalculationCancellationTest {
             set(container, "job", replacement);
             return returnedAfterCancel;
         }));
-        assertEquals(2, calls.get());
-        assertTrue(first.isCancelled());
         assertTrue(returnedAfterCancel.isCancelled());
         assertFalse(replacement.isCancelled());
         assertSame(replacement, get(container, "job"));
+        assertNull(get(container, "batchTargets"));
     }
 
     @Test
-    void successfulStartupOwnsEveryChildUntilCancellation() throws Exception {
+    void oneFutureOwnsAllBatchTargetsUntilCancellation() throws Exception {
         var container = container();
-        var children = new ArrayList<CompletableFuture<ICraftingPlan>>();
-        assertTrue(start(container, 3, target -> {
-            var child = new CompletableFuture<ICraftingPlan>();
-            children.add(child);
-            return child;
-        }));
-        assertEquals(children, get(container, "batchJobs"));
-        assertTrue(CollectionLoops.noneMatch(children, Future::isCancelled));
+        var batch = new CompletableFuture<ICraftingPlan>();
+        assertTrue(start(container, () -> batch));
+        assertEquals(3, ((List<?>) get(container, "batchTargets")).size());
+        assertSame(batch, get(container, "job"));
+        assertFalse(batch.isCancelled());
         cancel(container);
-        assertTrue(CollectionLoops.allMatch(children, Future::isCancelled));
-        assertNull(get(container, "batchJobs"));
+        assertTrue(batch.isCancelled());
+        assertNull(get(container, "job"));
+        assertNull(get(container, "batchTargets"));
     }
 
     @Test

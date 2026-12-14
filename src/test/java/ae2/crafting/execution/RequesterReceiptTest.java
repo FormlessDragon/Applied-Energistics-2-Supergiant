@@ -8,8 +8,8 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
 import ae2.crafting.CraftingAttemptMetrics;
-import ae2.crafting.CraftingLink;
-import ae2.crafting.CraftingLinkNexus;
+import ae2.crafting.link.CraftingLink;
+import ae2.crafting.link.CraftingLinkNexus;
 import ae2.crafting.CraftingPlan;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
 import com.google.common.collect.ImmutableSet;
@@ -71,7 +71,7 @@ class RequesterReceiptTest {
             });
         var plan = new CraftingPlan(new GenericStack(carrot, amount), 128, false, false,
             new KeyCounter(), new KeyCounter(), new KeyCounter(), 0,
-            new Object2LongOpenHashMap<>(), null, List.of(), null, new CraftingAttemptMetrics(), null);
+            new Object2LongOpenHashMap<>(), List.of(), null, new CraftingAttemptMetrics(), null);
         var link = new CraftingLink(CraftingCpuHelper.generateLinkData(UUID.randomUUID(), false, true), requester);
         link.setNexus(new CraftingLinkNexus(link.getCraftingID()));
         return new ExecutingCraftingJob(plan, ignored -> {

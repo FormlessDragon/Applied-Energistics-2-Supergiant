@@ -212,7 +212,7 @@ class CraftingFiniteResourceRegressionTest extends CraftingPlanningTestSupport {
             complete(f.net, plan, f.key("result"), 2);
         } else {
             plan = new CraftingPlan(new GenericStack(f.key("result"), 2), 1024, false, true,
-                f.net.stock, new KeyCounter(), new KeyCounter(), 0, times, null, List.of(), null,
+                f.net.stock, new KeyCounter(), new KeyCounter(), 0, times, List.of(), null,
                 new CraftingAttemptMetrics(), null);
         }
         balanced(plan);

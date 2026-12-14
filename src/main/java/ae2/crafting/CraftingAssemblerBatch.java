@@ -48,7 +48,7 @@ final class CraftingAssemblerBatch {
             batch.append(result, times);
             cycle.append(result, times);
             span++;
-            if (batch.crafts < limit) result = simulation.select(view, false);
+            if (batch.crafts < limit) result = simulation.select(view, false, limit - batch.crafts);
         }
         return batch;
     }

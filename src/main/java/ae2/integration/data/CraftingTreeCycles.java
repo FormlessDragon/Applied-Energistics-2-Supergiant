@@ -1,5 +1,7 @@
 package ae2.integration.data;
 
+import ae2.crafting.display.DisplayRecipes;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyCounter;
@@ -29,7 +31,15 @@ public final class CraftingTreeCycles {
     private final Map<IPatternDetails, Set<AEKey>> outputs = new Reference2ObjectOpenHashMap<>();
     private final Map<IPatternDetails, KeyCounter> remainders;
     private final boolean explicitFeedback;
+    private DisplayRecipes recipes;
     private int[] cycles;
+
+    static LiteCraftTreeNode annotate(LiteCraftTreeNode root, Map<IPatternDetails, KeyCounter> remainders,
+                                      DisplayRecipes recipes) {
+        var cycles = new CraftingTreeCycles(remainders, true);
+        cycles.recipes = recipes;
+        return cycles.annotateTree(root);
+    }
 
     private CraftingTreeCycles(Map<IPatternDetails, KeyCounter> remainders, boolean explicitFeedback) {
         this.remainders = remainders;
@@ -116,7 +126,7 @@ public final class CraftingTreeCycles {
         if (pattern == null) return false;
         return this.outputs.computeIfAbsent(pattern, p -> {
             Set<AEKey> keys = new ObjectOpenHashSet<>();
-            for (var output : p.getOutputs()) keys.add(output.what());
+            for (var output : recipes == null ? p.getOutputs() : recipes.outputs(p)) keys.add(output.what());
             var returned = this.remainders.get(p);
             if (returned != null) keys.addAll(returned.keySet());
             return keys;

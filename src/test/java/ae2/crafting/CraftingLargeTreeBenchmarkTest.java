@@ -74,20 +74,9 @@ class CraftingLargeTreeBenchmarkTest {
         assertEquals(cold.patternTimes(), warm.patternTimes(), "cache reuse changed the planned crafts");
         assertEquals(CraftingTestNetwork.names(cold.usedItems()), CraftingTestNetwork.names(warm.usedItems()),
             "cache reuse changed the required stock");
-        assertNotNull(cold.tree(), "the productive cycles must exercise the legacy tree");
-        assertNotNull(warm.tree());
-        long coldNodes = cold.tree().getNodeCount();
-        long warmNodes = warm.tree().getNodeCount();
-        if (memoCacheSize == 0) {
-            assertTrue(coldNodes >= 99_000 && coldNodes <= 102_000, "expanded item nodes: " + coldNodes);
-            assertEquals(coldNodes, warmNodes, "graph reuse must not change the expanded workload");
-        }
-        System.out.printf(Locale.ROOT,
-            "large-tree memo=%d %s: patterns=%d, cold=%.1f ms itemNodes=%d processNodes=%d depth=%d; "
-                + "warm=%.1f ms itemNodes=%d processNodes=%d depth=%d%n",
-            memoCacheSize, label, net.patterns.size(), coldNanos / 1e6, coldNodes,
-            cold.tree().getPatternNodeCount(), cold.tree().getDepth(), warmNanos / 1e6, warmNodes,
-            warm.tree().getPatternNodeCount(), warm.tree().getDepth());
+        assertTrue(!cold.patternTimes().isEmpty());
+        System.out.printf(Locale.ROOT, "large-tree memo=%d %s patterns=%d selected=%d cold=%.1f ms warm=%.1f ms%n",
+            memoCacheSize, label, net.patterns.size(), cold.patternTimes().size(), coldNanos / 1e6, warmNanos / 1e6);
         System.out.printf(Locale.ROOT, "large-tree memo=%d %s allocated: cold=%.1f MiB warm=%.1f MiB%n",
             memoCacheSize, label, coldAllocated / 1048576.0, warmAllocated / 1048576.0);
         return new long[]{coldNanos, warmNanos};

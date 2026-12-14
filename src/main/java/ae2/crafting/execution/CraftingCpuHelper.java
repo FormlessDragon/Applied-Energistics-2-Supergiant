@@ -18,6 +18,8 @@
 
 package ae2.crafting.execution;
 
+import ae2.crafting.matching.MatchingMetrics;
+import ae2.crafting.matching.InputMatching;
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
@@ -31,15 +33,13 @@ import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingAssemblerSimulation;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.inv.ListCraftingInventory;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import java.util.ArrayDeque;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Iterator;
 import java.util.NoSuchElementException;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.ObjLongConsumer;
 
@@ -125,50 +125,24 @@ public class CraftingCpuHelper {
             return CraftingAssemblerSimulation.extractInputs(assembler, sourceInv, level, expectedOutputs, expectedContainerItems, multiplier);
         }
 
-        // Extract inputs into the container.
-        var inputs = details.getInputs();
-        KeyCounter[] inputHolder = new KeyCounter[inputs.length];
-        boolean found = true;
-
-        for (int x = 0; x < inputs.length; x++) {
-            var list = inputHolder[x] = new KeyCounter();
-            long remainingMultiplier = inputs[x].getMultiplier() * multiplier;
-            // Extraction can remove the last stack of a key and rehash the backing fuzzy inventory index.
-            // Finish traversing that index before mutating it, including unsuccessful partial extractions.
-            var templates = new ObjectArrayList<>(getValidItemTemplates(sourceInv, inputs[x], level).iterator());
-            Object[] elements = templates.elements();
-            for (int i = 0, size = templates.size(); i < size; i++) {
-                var template = (InputTemplate) elements[i];
-                long extracted = extractTemplates(sourceInv, template, remainingMultiplier);
-                if (extracted <= 0) {
-                    continue;
-                }
-
-                list.add(template.key(), KeyAmounts.multiply(template.key(), extracted, template.amount()));
-
-                // Container items!
-                var containerItem = inputs[x].getRemainingKey(template.key());
-                if (containerItem != null) {
-                    expectedContainerItems.add(containerItem, extracted);
-                }
-
-                remainingMultiplier -= extracted;
-                if (remainingMultiplier == 0)
-                    break;
+        var assignment = allocate(details.getInputs(), sourceInv, level, multiplier);
+        if (assignment == null) return null;
+        var inputHolder = new KeyCounter[details.getInputs().length];
+        for (int i = 0; i < inputHolder.length; i++) inputHolder[i] = new KeyCounter();
+        var containers = KeyCounter.checked();
+        for (var frame : assignment) {
+            var key = frame.stack.what();
+            long amount = frame.units * frame.stack.amount();
+            long extracted = sourceInv.extract(key, amount, Actionable.MODULATE);
+            inputHolder[frame.slot].add(key, extracted);
+            if (extracted != amount) {
+                reinjectPatternInputs(sourceInv, inputHolder);
+                return null;
             }
-
-            if (remainingMultiplier > 0) {
-                found = false;
-                break;
-            }
+            var container = frame.input.getRemainingKey(key);
+            if (container != null) containers.add(container, frame.units);
         }
-
-        // Failed to extract everything, put it back!
-        if (!found) {
-            // put stuff back.
-            reinjectPatternInputs(sourceInv, inputHolder);
-            return null;
-        }
+        expectedContainerItems.addAll(containers);
 
         // Add pattern outputs.
         for (var output : details.getOutputs()) {
@@ -213,25 +187,85 @@ public class CraftingCpuHelper {
         if (details instanceof IAssemblerPattern assembler) {
             return CraftingAssemblerSimulation.extractInputs(assembler, simulatedInv, level, new KeyCounter(), new KeyCounter(), multiplier) != null;
         }
-        for (var input : details.getInputs()) {
-            long remainingMultiplier = input.getMultiplier() * multiplier;
-            for (var template : getValidItemTemplates(simulatedInv, input, level)) {
-                long extracted = extractTemplates(simulatedInv, template, remainingMultiplier);
-                if (extracted <= 0) {
-                    continue;
-                }
+        return allocate(details.getInputs(), sourceInv, level, multiplier) != null;
+    }
 
-                remainingMultiplier -= extracted;
-                if (remainingMultiplier == 0) {
-                    break;
-                }
-            }
-
-            if (remainingMultiplier > 0) {
-                return false;
-            }
+    public static boolean simulateInputs(IPatternDetails.IInput[] inputs, ICraftingInventory inventory, World level,
+                                         ae2.api.stacks.AEKey2LongMap keys, ae2.api.stacks.AEKey2LongMap returns) {
+        var assignment = allocate(inputs, inventory, level, 1);
+        if (assignment == null) return false;
+        for (var frame : assignment) {
+            var key = frame.stack.what();
+            keys.addTo(key, Math.multiplyExact(frame.units, frame.stack.amount()));
+            var returned = frame.input.getRemainingKey(key);
+            if (returned != null) returns.addTo(returned, frame.units);
         }
         return true;
+    }
+
+    private static ArrayDeque<Reservation> allocate(IPatternDetails.IInput[] inputs, ICraftingInventory inventory,
+                                                     World level, int multiplier) {
+        var result = search(inputs, inventory, level, multiplier, false);
+        if (result != null) return result;
+        for (var input : inputs) if (input.match() == IPatternDetails.IInput.Match.FUZZY)
+            return search(inputs, inventory, level, multiplier, true);
+        return null;
+    }
+
+    /** Keep the source unchanged while iterating its variant index. Commit only a complete allocation. */
+    private static ArrayDeque<Reservation> search(IPatternDetails.IInput[] inputs, ICraftingInventory inventory,
+                                                  World level, int multiplier, boolean dynamic) {
+        var frames = new ArrayDeque<Reservation>();
+        if (inputs.length == 0) return frames;
+        var reserved = KeyCounter.checked();
+        frames.push(new Reservation(inputs, 0, multiplier, inventory, dynamic));
+        while (!frames.isEmpty()) {
+            var frame = frames.peek();
+            if (frame.units > 0) {
+                reserved.remove(frame.stack.what(), frame.units * frame.stack.amount());
+                frame.units = 0;
+            }
+            if (!frame.cursor.hasNext()) {
+                frames.pop();
+                continue;
+            }
+            var stack = frame.cursor.next();
+            var key = stack.what();
+            MatchingMetrics.check();
+            if (!frame.input.isValid(key, level)) continue;
+            long available = inventory.extract(key, Long.MAX_VALUE, Actionable.SIMULATE) - reserved.get(key);
+            if (available < stack.amount()) continue;
+            frame.stack = stack;
+            frame.units = Math.min(frame.required, available / stack.amount());
+            reserved.add(key, frame.units * stack.amount());
+            if (frame.units < frame.required) frames.push(new Reservation(frame));
+            else if (frame.slot + 1 == inputs.length) return frames;
+            else frames.push(new Reservation(inputs, frame.slot + 1, multiplier, inventory, dynamic));
+        }
+        return null;
+    }
+
+    private static final class Reservation {
+        final IPatternDetails.IInput input;
+        final int slot;
+        final long required;
+        final Iterator<GenericStack> cursor;
+        GenericStack stack;
+        long units;
+
+        Reservation(IPatternDetails.IInput[] inputs, int slot, int multiplier, ICraftingInventory inventory, boolean dynamic) {
+            this.slot = slot;
+            input = inputs[slot];
+            required = Math.multiplyExact(input.getMultiplier(), multiplier);
+            cursor = InputMatching.candidates(input, dynamic ? inventory::findFuzzyTemplates : null).iterator();
+        }
+
+        Reservation(Reservation previous) {
+            slot = previous.slot;
+            input = previous.input;
+            required = previous.required - previous.units;
+            cursor = previous.cursor;
+        }
     }
 
     public static void reinjectPatternInputs(ICraftingInventory sourceInv,
@@ -250,64 +284,24 @@ public class CraftingCpuHelper {
      */
     public static Iterable<InputTemplate> getValidItemTemplates(ICraftingInventory inv,
                                                                 IPatternDetails.IInput input, World level) {
+        var candidates = InputMatching.candidates(input, key -> inv.findFuzzyTemplates(key));
         return () -> new Iterator<>() {
-            private final GenericStack[] possibleInputs = input.possibleInputs();
-            private final Set<FuzzyInputKey> checkedInputs = possibleInputs.length > 1
-                ? new ObjectOpenHashSet<>(possibleInputs.length) : null;
-            private int possibleInputIndex;
-            private Iterator<AEKey> fuzzyIterator;
-            private long fuzzyAmount;
-            private InputTemplate next;
+            final Iterator<GenericStack> cursor = candidates.iterator();
+            InputTemplate next;
 
-            @Override
-            public boolean hasNext() {
-                if (next != null) {
-                    return true;
+            @Override public boolean hasNext() {
+                while (next == null && cursor.hasNext()) {
+                    var stack = cursor.next();
+                    if (input.isValid(stack.what(), level)) next = new InputTemplate(stack.what(), stack.amount());
                 }
-
-                next = findNext();
                 return next != null;
             }
 
-            @Override
-            public InputTemplate next() {
-                if (!hasNext()) {
-                    throw new NoSuchElementException();
-                }
-
+            @Override public InputTemplate next() {
+                if (!hasNext()) throw new NoSuchElementException();
                 var result = next;
                 next = null;
                 return result;
-            }
-
-            private InputTemplate findNext() {
-                while (true) {
-                    while (fuzzyIterator != null && fuzzyIterator.hasNext()) {
-                        var fuzz = fuzzyIterator.next();
-                        if (input.isValid(fuzz, level)) {
-                            return new InputTemplate(fuzz, fuzzyAmount);
-                        }
-                    }
-
-                    fuzzyIterator = null;
-                    if (!advancePossibleInput()) {
-                        return null;
-                    }
-                }
-            }
-
-            private boolean advancePossibleInput() {
-                while (possibleInputIndex < possibleInputs.length) {
-                    var stack = possibleInputs[possibleInputIndex++];
-                    if (checkedInputs != null && !checkedInputs.add(new FuzzyInputKey(stack.what(), stack.amount()))) {
-                        continue;
-                    }
-
-                    fuzzyAmount = stack.amount();
-                    fuzzyIterator = inv.findFuzzyTemplates(stack.what()).iterator();
-                    return true;
-                }
-                return false;
             }
         };
     }
@@ -331,12 +325,6 @@ public class CraftingCpuHelper {
             throw new IllegalStateException("Failed to correctly extract whole number. Invalid simulation!");
         }
         return multiplier;
-    }
-
-    private record FuzzyInputKey(Object primaryKey, long amount) {
-        private FuzzyInputKey(AEKey key, long amount) {
-            this(key.getPrimaryKey(), amount);
-        }
     }
 
     private static final class SimulatedExtractionInventory implements ICraftingInventory {

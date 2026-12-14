@@ -50,7 +50,6 @@ public final class LocalPatternPlan {
 
     private static CraftingCalculation.CalculationDelta copy(
         CraftingCalculation.CalculationDelta source) {
-        var recursiveDisplayRequests = new Reference2LongOpenHashMap<>(source.recursiveDisplayRequests());
         return new CraftingCalculation.CalculationDelta(
             copy(source.missingItems()),
             copy(source.recursiveMissingSeeds()),
@@ -59,7 +58,6 @@ public final class LocalPatternPlan {
             new ObjectOpenHashSet<>(source.realSeededRecursiveKeys()),
             new ObjectOpenHashSet<>(source.recursiveFinalOutputInputs()),
             copy(source.recursiveReserveCandidates()),
-            recursiveDisplayRequests,
             source.intermediateFinalOutputAmount());
     }
 

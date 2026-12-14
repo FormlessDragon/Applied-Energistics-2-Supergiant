@@ -23,7 +23,6 @@ class CraftingLocalGraphPlanningTest extends CraftingPlanningTestSupport {
         var plan = (CraftingPlan) net.plan("result", count);
         complete(net, plan, "result", count);
         materials(plan.usedItems(), "raw", count, "lens", count + 2);
-        assertNull(plan.tree());
         assertNull(CraftingTestNetwork.replay(plan));
     }
 
@@ -45,7 +44,6 @@ class CraftingLocalGraphPlanningTest extends CraftingPlanningTestSupport {
         net.store("fuel", 160_000);
         var plan = (CraftingPlan) net.plan("result", 1);
         complete(net, plan, "result", 1);
-        assertNull(plan.tree());
         assertTrue(CollectionLoops.sumLong(plan.patternTimes().keySet(), plan.patternTimes()::getLong) > 400_000);
         long steps = CollectionLoops.sumLong(plan.dispatchOrder(), batch -> batch.steps().size());
         assertTrue(steps < 20_000, "the certificate must describe batches rather than each craft: " + steps);
@@ -64,7 +62,6 @@ class CraftingLocalGraphPlanningTest extends CraftingPlanningTestSupport {
         materials(plan.usedItems(), "raw", 3, "other", 1);
         assertEquals(1, plan.patternTimes().getLong(preferred));
         assertEquals(1, plan.patternTimes().getLong(alternative));
-        assertNull(plan.tree());
         assertNull(CraftingTestNetwork.replay(plan));
     }
 
@@ -84,7 +81,6 @@ class CraftingLocalGraphPlanningTest extends CraftingPlanningTestSupport {
         var plan = (CraftingPlan) net.plan("result", 1);
         complete(net, plan, "result", 1);
         materials(plan.usedItems(), "ore", 131_072);
-        assertNull(plan.tree(), "a fixed multi-output recipe must retain graph planning");
         assertTrue(plan.attemptMetrics().graphCalculationNanos() > 0);
         assertNull(CraftingTestNetwork.replay(plan));
     }
@@ -102,7 +98,6 @@ class CraftingLocalGraphPlanningTest extends CraftingPlanningTestSupport {
         var plan = (CraftingPlan) net.plan("result", 1);
         complete(net, plan, "result", 1);
         materials(plan.usedItems(), "ore", 64, "tool", 1);
-        assertNull(plan.tree(), "compatibility transactions must not replace the request with a legacy tree");
         assertTrue(plan.attemptMetrics().localComponentPlans() > 0);
         assertNull(CraftingTestNetwork.replay(plan));
     }

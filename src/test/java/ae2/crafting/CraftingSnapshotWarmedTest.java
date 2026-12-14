@@ -57,7 +57,6 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
         assertEquals(amountsOf(reference.usedItems()), amountsOf(actual.usedItems()));
         assertEquals(amountsOf(reference.missingItems()), amountsOf(actual.missingItems()));
         assertEquals(amountsOf(reference.emittedItems()), amountsOf(actual.emittedItems()));
-        assertNull(actual.tree(), "must not allocate a whole legacy tree");
     }
 
     private static void appendMaterials(StringBuilder text, String name, KeyCounter counter) {

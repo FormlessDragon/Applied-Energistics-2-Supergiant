@@ -68,7 +68,9 @@ public class CraftingGraph {
             fixedAssemblers.add(assembler);
         }
         if (node.getPatternCandidates().size() > 1) multiplePaths = true;
+        ordering = null;
         topology = null;
+        compiler = null;
         compiled = null;
         compilationChecked = false;
         cyclicKeys.clear();
@@ -103,7 +105,9 @@ public class CraftingGraph {
     }
 
     public void invalidateTopology() {
+        ordering = null;
         topology = null;
+        compiler = null;
         compiled = null;
         compilationChecked = false;
         cyclicKeys.clear();
@@ -120,11 +124,32 @@ public class CraftingGraph {
         return count;
     }
 
-    public @Nullable CompiledCraftingGraph compiled() {
-        if (!compilationChecked) {
-            compiled = CompiledCraftingGraph.compile(this);
-            compilationChecked = true;
+    private CraftingGraphTopology.Cursor ordering;
+    private CompiledCraftingGraph.Compiler compiler;
+
+    private boolean advanceOrder() {
+        if (topology != null) return true;
+        if (ordering == null) ordering = new CraftingGraphTopology.Cursor(this);
+        topology = ordering.advance();
+        if (topology != null) ordering = null;
+        return topology != null;
+    }
+
+    public boolean advanceCompilation() {
+        if (!advanceOrder()) return false;
+        if (compilationChecked) return true;
+        if (rootNode != null && !hasAlternatives() && !topology.isCondensed()) {
+            if (compiler == null) compiler = new CompiledCraftingGraph.Compiler(this);
+            if (!compiler.advance()) return false;
+            compiled = compiler.result;
+            compiler = null;
         }
+        compilationChecked = true;
+        return true;
+    }
+
+    public @Nullable CompiledCraftingGraph compiled() {
+        while (!advanceCompilation()) { }
         return compiled;
     }
 
@@ -134,6 +159,7 @@ public class CraftingGraph {
     }
 
     public void setRootNode(CraftingGraphNode rootNode) {
+        compiler = null;
         compiled = null;
         compilationChecked = false;
         this.rootNode = rootNode;
@@ -206,6 +232,7 @@ public class CraftingGraph {
      * Marks that a key has more patterns than the one the graph was built with.
      */
     public void markAlternatives() {
+        compiler = null;
         compiled = null;
         compilationChecked = false;
         this.hasAlternatives = true;
@@ -263,9 +290,7 @@ public class CraftingGraph {
      * The graph must be fully built before this method is first called.
      */
     public CraftingGraphTopology getTopology() {
-        if (topology == null) {
-            topology = CraftingGraphTopology.analyze(this);
-        }
+        while (!advanceOrder()) { }
         return topology;
     }
 

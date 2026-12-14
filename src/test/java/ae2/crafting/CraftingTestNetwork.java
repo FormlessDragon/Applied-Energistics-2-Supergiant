@@ -1,5 +1,6 @@
 package ae2.crafting;
 
+import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
@@ -433,15 +434,21 @@ final class CraftingTestNetwork {
         stock.set(key(name), amount);
     }
 
+    private AEItemKey definition() {
+        var stack = new ItemStack(Items.PAPER);
+        stack.getOrCreateSubCompound("test").setInteger("id", nextDefinition++);
+        return AEItemKey.of(stack);
+    }
+
     TestPattern pattern(String name, int priority, Object[] inputs, Object[] outputs) {
-        var pattern = new TestPattern(name, AEItemKey.of(new ItemStack(Items.PAPER, 1, nextDefinition++)), inputs,
+        var pattern = new TestPattern(name, definition(), inputs,
             outputs, containers);
         this.patterns.add(pattern);
         return addPattern(pattern, priority);
     }
 
     TestPattern pattern(String name, IPatternDetails.IInput[] inputs, Object[] outputs) {
-        var pattern = new TestPattern(name, AEItemKey.of(new ItemStack(Items.PAPER, 1, nextDefinition++)),
+        var pattern = new TestPattern(name, definition(),
             inputs, outputs);
         this.patterns.add(pattern);
         return addPattern(pattern, -this.patterns.size());
@@ -495,14 +502,30 @@ final class CraftingTestNetwork {
     }
 
     ICraftingPlan plan(AEKey what, long amount, CalculationStrategy strategy) {
-        var requester = requester();
+        return plan(what, amount, strategy, requester());
+    }
+
+    ICraftingPlan plan(AEKey what, long amount, CalculationStrategy strategy, ICraftingSimulationRequester requester) {
         var future = this.service.beginCraftingCalculation(world, requester, what, amount, strategy);
+        return awaitPlan(future);
+    }
+
+    ICraftingPlan batch(List<GenericStack> targets) {
+        var provider = new TemporaryPseudoCraftingProvider(targets, List.of(new GenericStack(key("batch"), 1)));
+        return awaitPlan(service.beginBatch(world, requester(), targets, provider));
+    }
+
+    void tickPlanning() throws ReflectiveOperationException {
+        simulateCraftingJobs.invoke(TickHandler.instance(), world);
+    }
+
+    private ICraftingPlan awaitPlan(java.util.concurrent.Future<ICraftingPlan> future) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
         try {
             while (!future.isDone()) {
                 if (System.nanoTime() > deadline) {
                     future.cancel(true);
-                    throw new AssertionError("Crafting calculation of " + amount + "x " + what + " did not finish");
+                    throw new AssertionError("Crafting calculation did not finish");
                 }
                 simulateCraftingJobs.invoke(TickHandler.instance(), world);
                 Thread.onSpinWait();
@@ -741,6 +764,11 @@ final class CraftingTestNetwork {
 
     private record Input(GenericStack[] variants, Map<AEKey, AEKey> containers, long multiplier)
         implements IPatternDetails.IInput {
+        @Override
+        public Match match() {
+            return variants.length == 1 ? Match.EXACT : Match.EXPLICIT;
+        }
+
         @Override
         public GenericStack[] possibleInputs() {
             return this.variants;

@@ -37,141 +37,157 @@ public final class CraftingGraphTopology {
         this.edgeCount = edgeCount;
     }
 
-    static CraftingGraphTopology analyze(CraftingGraph graph) {
-        int edgeCount = 0;
-        var nodes = graph.getAllNodes();
-        for (int i = 0, iLimit = nodes.size(); i < iLimit; i++) {
-            var edges = nodes.get(i).getInputs();
-            for (int j = 0, jLimit = edges.size(); j < jLimit; j++) edges.get(j).assignOrdinal(edgeCount++);
-        }
-        var nodeOrder = kahnSortNodes(graph);
-        if (nodeOrder.size() == graph.getNodeCount()) {
-            return new CraftingGraphTopology(nodeOrder, List.of(), emptyComponentIds(), edgeCount);
-        }
+    /** An edge, a DFS event or a single queue operation advances the dependency order. */
+    static final class Cursor {
+        enum Phase { INDEX, ORDER, DFS, GROUP, LINK, ROOTS, EMIT }
+        final List<CraftingGraphNode> nodes;
+        final ObjectArrayList<CraftingGraphNode> order;
+        final PriorityQueue<CraftingGraphNode> queue = new PriorityQueue<>(NODE_ORDER);
+        final Reference2IntOpenHashMap<CraftingGraphNode> ids = new Reference2IntOpenHashMap<>();
+        final int[] degree;
+        final ObjectArrayList<Component> components = new ObjectArrayList<>();
+        Phase phase = Phase.INDEX;
+        int index, edge, count, member;
+        CraftingGraphNode current;
+        Tarjan dfs;
+        IntHeapPriorityQueue ready;
+        int group = -1;
+        final ObjectArrayList<Group> groups = new ObjectArrayList<>();
 
-        return condense(graph, edgeCount);
-    }
-
-    private static CraftingGraphTopology condense(CraftingGraph graph, int edgeCount) {
-        var tarjan = new Tarjan();
-        for (var node : graph.getAllNodes()) {
-            tarjan.visitIfNeeded(node);
-        }
-
-        int componentCount = tarjan.components.size();
-        var dependencies = new IntArrayList[componentCount];
-        var dependencySets = new IntOpenHashSet[componentCount];
-        var inDegree = new int[componentCount];
-        var componentOrdinals = new int[componentCount];
-        for (int i = 0; i < componentCount; i++) {
-            dependencies[i] = new IntArrayList();
-            dependencySets[i] = new IntOpenHashSet();
-            componentOrdinals[i] = tarjan.components.get(i).getFirst().getOrdinal();
+        static final class Group {
+            final ObjectArrayList<CraftingGraphNode> members = new ObjectArrayList<>();
+            final IntArrayList dependencies = new IntArrayList();
+            final IntOpenHashSet seen = new IntOpenHashSet();
+            int incoming;
+            boolean cyclic;
         }
 
-        for (int componentId = 0; componentId < componentCount; componentId++) {
-            for (var node : tarjan.components.get(componentId)) {
-                for (var edge : node.getInputs()) {
-                    var producer = edge.producer();
-                    if (producer == null) {
-                        continue;
+        Cursor(CraftingGraph graph) {
+            nodes = graph.getAllNodes();
+            order = new ObjectArrayList<>(nodes.size());
+            degree = new int[nodes.size()];
+            ids.defaultReturnValue(-1);
+        }
+
+        CraftingGraphTopology advance() {
+            switch (phase) {
+                case INDEX -> {
+                    if (index == nodes.size()) {
+                        phase = Phase.ORDER;
+                        break;
                     }
-                    int dependencyId = tarjan.componentIds.getInt(producer);
-                    if (dependencyId != componentId && dependencySets[componentId].add(dependencyId)) {
-                        dependencies[componentId].add(dependencyId);
-                        inDegree[dependencyId]++;
+                    var node = nodes.get(index);
+                    if (edge < node.getInputs().size()) node.getInputs().get(edge++).assignOrdinal(count++);
+                    else {
+                        degree[index++] = node.getParents().size();
+                        if (node.getParents().isEmpty()) queue.add(node);
+                        edge = 0;
+                    }
+                }
+                case ORDER -> {
+                    if (current != null) {
+                        if (edge == current.getInputs().size()) current = null;
+                        else {
+                            var producer = current.getInputs().get(edge++).producer();
+                            if (producer != null && --degree[producer.getOrdinal()] == 0) queue.add(producer);
+                        }
+                    } else if (!queue.isEmpty()) {
+                        current = queue.remove();
+                        order.add(current);
+                        edge = 0;
+                    } else if (order.size() == nodes.size()) return result();
+                    else {
+                        dfs = new Tarjan();
+                        index = edge = 0;
+                        phase = Phase.DFS;
+                    }
+                }
+                case DFS -> {
+                    if (dfs.advance()) break;
+                    if (index < nodes.size()) {
+                        var node = nodes.get(index++);
+                        if (dfs.visited.add(node)) dfs.push(node, null);
+                    } else {
+                        index = 0;
+                        phase = Phase.GROUP;
+                    }
+                }
+                case GROUP -> {
+                    if (groups.size() < dfs.count) groups.add(new Group());
+                    else if (index < nodes.size()) {
+                        // Creation order is already ordinal order, including inside an SCC.
+                        var node = nodes.get(index++);
+                        groups.get(dfs.componentIds.getInt(node)).members.add(node);
+                    } else {
+                        ready = new IntHeapPriorityQueue((IntComparator) (a, b) -> NODE_ORDER.compare(
+                            groups.get(a).members.getFirst(), groups.get(b).members.getFirst()));
+                        index = 0;
+                        phase = Phase.LINK;
+                    }
+                }
+                case LINK -> {
+                    if (index == nodes.size()) {
+                        index = 0;
+                        dfs = null;
+                        phase = Phase.ROOTS;
+                        break;
+                    }
+                    var node = nodes.get(index);
+                    if (edge == node.getInputs().size()) {
+                        index++;
+                        edge = 0;
+                        break;
+                    }
+                    var producer = node.getInputs().get(edge++).producer();
+                    if (producer == null) break;
+                    int from = dfs.componentIds.getInt(node), to = dfs.componentIds.getInt(producer);
+                    var source = groups.get(from);
+                    if (from == to) source.cyclic = true;
+                    else if (source.seen.add(to)) {
+                        source.dependencies.add(to);
+                        groups.get(to).incoming++;
+                    }
+                }
+                case ROOTS -> {
+                    if (index == groups.size()) {
+                        index = 0;
+                        phase = Phase.EMIT;
+                    } else {
+                        if (groups.get(index).incoming == 0) ready.enqueue(index);
+                        index++;
+                    }
+                }
+                case EMIT -> {
+                    if (group < 0) {
+                        if (ready.isEmpty()) {
+                            if (components.size() != groups.size()) throw new IllegalStateException("Cyclic condensation");
+                            return result();
+                        }
+                        group = ready.dequeueInt();
+                        member = edge = 0;
+                    }
+                    var part = groups.get(group);
+                    if (member < part.members.size()) {
+                        var node = part.members.get(member++);
+                        ids.put(node, components.size());
+                        if (index < order.size()) order.set(index, node);
+                        else order.add(node);
+                        index++;
+                    } else if (edge < part.dependencies.size()) {
+                        int to = part.dependencies.getInt(edge++);
+                        if (--groups.get(to).incoming == 0) ready.enqueue(to);
+                    } else {
+                        components.add(new Component(components.size(), part.members, part.cyclic));
+                        group = -1;
                     }
                 }
             }
+            return null;
         }
 
-        IntComparator componentOrdinalOrder =
-            (left, right) -> Integer.compare(componentOrdinals[left], componentOrdinals[right]);
-        var queue = new IntHeapPriorityQueue(componentOrdinalOrder);
-        for (int i = 0; i < componentCount; i++) {
-            if (inDegree[i] == 0) {
-                queue.enqueue(i);
-            }
+        private CraftingGraphTopology result() {
+            return new CraftingGraphTopology(order, components, ids, count);
         }
-
-        var orderedOldIds = new IntArrayList(componentCount);
-        while (!queue.isEmpty()) {
-            int componentId = queue.dequeueInt();
-            orderedOldIds.add(componentId);
-            for (int dependencyId : dependencies[componentId]) {
-                if (--inDegree[dependencyId] == 0) {
-                    queue.enqueue(dependencyId);
-                }
-            }
-        }
-        if (orderedOldIds.size() != componentCount) {
-            throw new IllegalStateException("Condensation graph unexpectedly contains a cycle");
-        }
-
-        var componentIds = new Reference2IntOpenHashMap<CraftingGraphNode>();
-        componentIds.defaultReturnValue(-1);
-        var components = new ObjectArrayList<Component>(componentCount);
-        var nodeOrder = new ObjectArrayList<CraftingGraphNode>(graph.getNodeCount());
-        for (int newId = 0; newId < componentCount; newId++) {
-            int oldId = orderedOldIds.getInt(newId);
-            var nodes = tarjan.components.get(oldId);
-            boolean cyclic = nodes.size() > 1 || hasSelfLoop(nodes.getFirst());
-            for (var node : nodes) {
-                componentIds.put(node, newId);
-                nodeOrder.add(node);
-            }
-            components.add(new Component(newId, nodes, cyclic));
-        }
-
-        return new CraftingGraphTopology(nodeOrder, components, componentIds, edgeCount);
-    }
-
-    private static List<CraftingGraphNode> kahnSortNodes(CraftingGraph graph) {
-        var inDegree = new Reference2IntOpenHashMap<CraftingGraphNode>();
-        inDegree.defaultReturnValue(0);
-        var queue = new PriorityQueue<>(NODE_ORDER);
-        var result = new ObjectArrayList<CraftingGraphNode>(graph.getNodeCount());
-
-        for (var node : graph.getAllNodes()) {
-            int degree = node.getParents().size();
-            inDegree.put(node, degree);
-            if (degree == 0) {
-                queue.add(node);
-            }
-        }
-
-        while (!queue.isEmpty()) {
-            var node = queue.remove();
-            result.add(node);
-
-            for (var edge : node.getInputs()) {
-                var producer = edge.producer();
-                if (producer == null) {
-                    continue;
-                }
-                int previousDegree = inDegree.addTo(producer, -1);
-                if (previousDegree == 1) {
-                    queue.add(producer);
-                }
-            }
-        }
-
-        return result;
-    }
-
-    private static boolean hasSelfLoop(CraftingGraphNode node) {
-        for (var edge : node.getInputs()) {
-            if (edge.producer() == node) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Reference2IntMap<CraftingGraphNode> emptyComponentIds() {
-        var result = new Reference2IntOpenHashMap<CraftingGraphNode>();
-        result.defaultReturnValue(-1);
-        return result;
     }
 
     /**
@@ -226,7 +242,8 @@ public final class CraftingGraphTopology {
         private final ReferenceOpenHashSet<CraftingGraphNode> onStack = new ReferenceOpenHashSet<>();
         private final ReferenceOpenHashSet<CraftingGraphNode> visited = new ReferenceOpenHashSet<>();
         private final ArrayDeque<CraftingGraphNode> stack = new ArrayDeque<>();
-        private final ObjectArrayList<ObjectArrayList<CraftingGraphNode>> components = new ObjectArrayList<>();
+        private int count;
+        private CraftingGraphNode closing;
         private final ArrayDeque<Frame> depthFirstSearch = new ArrayDeque<>();
         private int nextIndex;
 
@@ -236,39 +253,33 @@ public final class CraftingGraphTopology {
             componentIds.defaultReturnValue(-1);
         }
 
-        void visitIfNeeded(CraftingGraphNode node) {
-            if (visited.add(node)) {
-                visitIteratively(node);
-            }
-        }
-
-        private void visitIteratively(CraftingGraphNode root) {
-            push(root, null);
-            while (!depthFirstSearch.isEmpty()) {
-                var frame = depthFirstSearch.peek();
-                if (frame.nextEdge < frame.node.getInputs().size()) {
-                    var producer = frame.node.getInputs().get(frame.nextEdge++).producer();
-                    if (producer == null) {
-                        continue;
-                    }
-                    if (visited.add(producer)) {
-                        push(producer, frame.node);
-                    } else {
-                        if (onStack.contains(producer)) {
-                            lowLinks.put(frame.node, Math.min(lowLinks.getInt(frame.node), indexes.getInt(producer)));
-                        }
-                    }
-                    continue;
+        boolean advance() {
+            if (closing != null) {
+                var member = stack.pop();
+                onStack.remove(member);
+                componentIds.put(member, count);
+                if (member == closing) {
+                    closing = null;
+                    count++;
                 }
-
+                return true;
+            }
+            if (depthFirstSearch.isEmpty()) return false;
+            var frame = depthFirstSearch.peek();
+            if (frame.nextEdge < frame.node.getInputs().size()) {
+                var producer = frame.node.getInputs().get(frame.nextEdge++).producer();
+                if (producer != null) {
+                    if (visited.add(producer)) push(producer, frame.node);
+                    else if (onStack.contains(producer))
+                        lowLinks.put(frame.node, Math.min(lowLinks.getInt(frame.node), indexes.getInt(producer)));
+                }
+            } else {
                 depthFirstSearch.pop();
-                if (frame.parent != null) {
+                if (frame.parent != null)
                     lowLinks.put(frame.parent, Math.min(lowLinks.getInt(frame.parent), lowLinks.getInt(frame.node)));
-                }
-                if (lowLinks.getInt(frame.node) == indexes.getInt(frame.node)) {
-                    popComponent(frame.node);
-                }
+                if (lowLinks.getInt(frame.node) == indexes.getInt(frame.node)) closing = frame.node;
             }
+            return true;
         }
 
         private void push(CraftingGraphNode node, CraftingGraphNode parent) {
@@ -278,19 +289,6 @@ public final class CraftingGraphTopology {
             onStack.add(node);
             stack.push(node);
             depthFirstSearch.push(new Frame(node, parent));
-        }
-
-        private void popComponent(CraftingGraphNode root) {
-            var component = new ObjectArrayList<CraftingGraphNode>();
-            CraftingGraphNode member;
-            do {
-                member = stack.pop();
-                onStack.remove(member);
-                componentIds.put(member, components.size());
-                component.add(member);
-            } while (member != root);
-            component.sort(NODE_ORDER);
-            components.add(component);
         }
 
         private static final class Frame {

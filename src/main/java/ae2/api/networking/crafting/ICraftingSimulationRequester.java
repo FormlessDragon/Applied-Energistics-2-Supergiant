@@ -36,6 +36,13 @@ public interface ICraftingSimulationRequester {
         return null;
     }
 
+    default PlanningPolicy planningPolicy() { return PlanningPolicy.DEFAULT; }
+
+    default long protectedAmount() { return 0; }
+
+    default CraftingRoute getRoute() {
+        return CraftingRoute.OPEN;
+    }
     default List<IPatternDetails> getAdditionalPatterns() {
         return List.of();
     }

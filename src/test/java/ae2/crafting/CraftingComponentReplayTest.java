@@ -55,7 +55,7 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
             used.add(key("seed-0"), 1);
             var calculation = net.calculation(key("result"), crafts);
             var plan = new CraftingPlan(new GenericStack(key("result"), crafts), 0, false, false,
-                used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, null, List.of(), null,
+                used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, List.of(), null,
                 new CraftingAttemptMetrics(), calculation);
             assertTrue(CraftingCpuReplay.runs(plan, calculation));
             assertNull(CraftingTestNetwork.replay(plan));
@@ -112,7 +112,7 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
             }
             var calculation = net.calculation(key("result"), crafts);
             var plan = new CraftingPlan(new GenericStack(key("result"), crafts), 0, false, false,
-                used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, null, List.of(), null,
+                used, KeyCounter.checked(), KeyCounter.checked(), 0, counts, List.of(), null,
                 new CraftingAttemptMetrics(), calculation);
             assertTrue(CraftingCpuReplay.runs(plan, calculation), "trial=" + trial);
             assertNotNull(CraftingOrderReplay.requiredStock(plan, plan.dispatchOrder(), calculation));

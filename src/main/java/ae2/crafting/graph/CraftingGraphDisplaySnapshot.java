@@ -14,7 +14,6 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -242,48 +241,78 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
         }
 
         public CraftingGraphDisplaySnapshot build() {
-            long requestedAmount = this.buildRequestedAmount;
-            if (requestedAmount <= 0) {
-                throw new IllegalStateException("Graph display snapshot was built without a requested amount");
-            }
-            return build(requestedAmount);
+            var freeze = new Freeze();
+            CraftingGraphDisplaySnapshot result;
+            while ((result = freeze.advance()) == null) { }
+            return result;
         }
 
-        private CraftingGraphDisplaySnapshot build(long requestedAmount) {
-            var indexes = new int[allNodes.size()];
-            Arrays.fill(indexes, -1);
-            var orderedNodes = collect(indexes);
-            var componentOrder = topology.isCondensed() ? new int[allNodes.size()] : null;
-            var components = topology.getComponents();
-            if (componentOrder != null) {
-                for (int componentIndex = 0, componentIndexLimit = components.size(); componentIndex < componentIndexLimit; componentIndex++) {
-                    var component = components.get(componentIndex);
-                    var nodes = component.nodes();
-                    for (int i = 0, size = nodes.size(); i < size; i++) {
-                        componentOrder[nodes.get(i).getOrdinal()] = i;
-                    }
-                }
+        /** DFS stores one-based indexes so an untouched array cell identifies an unseen node. */
+        public final class Freeze {
+            private final int[] indexes = new int[allNodes.size()];
+            private final int[] componentOrder = topology.isCondensed() ? new int[allNodes.size()] : null;
+            private final ObjectArrayList<CraftingGraphNode> orderedNodes = new ObjectArrayList<>();
+            private final ObjectArrayList<CraftingGraphNode> pending = new ObjectArrayList<>();
+            private final ObjectArrayList<Node> snapshots = new ObjectArrayList<>();
+            private int component, member, position, remaining;
+            private CraftingGraphNode current;
+            private ObjectArrayList<Edge> edges;
+
+            public Freeze() {
+                if (buildRequestedAmount <= 0) throw new IllegalStateException("Missing display amount");
+                pending.add(root);
             }
-            var snapshots = new ObjectArrayList<Node>(orderedNodes.size());
-            for (int nodeIndex = 0, nodeIndexLimit = orderedNodes.size(); nodeIndex < nodeIndexLimit; nodeIndex++) {
-                var node = orderedNodes.get(nodeIndex);
-                var inputs = node.getInputs();
-                var edges = new ObjectArrayList<Edge>(inputs.size());
-                for (int edgeIndex = 0, edgeIndexLimit = inputs.size(); edgeIndex < edgeIndexLimit; edgeIndex++) {
-                    var edge = inputs.get(edgeIndex);
-                    int offset = edge.ordinal() * 4;
-                    var producer = edge.producer();
-                    var planning = edgePlanning == null ? null : edgePlanning.get(edge);
-                    edges.add(new Edge(edge.inputKey(), edge.amountPerCraft(),
-                        producer == null ? -1 : indexes[producer.getOrdinal()],
-                        planning != null && planning.cycleCut,
-                        edgeResults == null ? 0 : edgeResults[offset],
-                        edgeResults == null ? 0 : edgeResults[offset + 1],
-                        edgeResults == null ? 0 : edgeResults[offset + 2],
-                        edgeResults == null ? 0 : edgeResults[offset + 3],
-                        planning == null ? 0 : planning.seedRequired, planning == null ? 0 : planning.seedAllocated,
-                        planning == null ? 0 : planning.seedMissing, planning == null ? 0 : planning.reserve));
-                }
+
+            public CraftingGraphDisplaySnapshot advance() {
+                if (remaining > 0) {
+                    var producer = current.getInputs().get(--remaining).producer();
+                    if (producer != null && indexes[producer.getOrdinal()] == 0) pending.add(producer);
+                } else if (!pending.isEmpty()) {
+                    current = pending.removeLast();
+                    if (indexes[current.getOrdinal()] == 0) {
+                        orderedNodes.add(current);
+                        indexes[current.getOrdinal()] = orderedNodes.size();
+                        remaining = current.getInputs().size();
+                    }
+                } else if (component < topology.getComponents().size()) {
+                    var members = topology.getComponents().get(component).nodes();
+                    if (member < members.size()) {
+                        componentOrder[members.get(member).getOrdinal()] = member;
+                        member++;
+                    } else {
+                        component++;
+                        member = 0;
+                    }
+                } else if (position < orderedNodes.size()) {
+                    var node = orderedNodes.get(position);
+                    var inputs = node.getInputs();
+                    if (edges == null) edges = new ObjectArrayList<>(inputs.size());
+                    if (edges.size() < inputs.size()) append(inputs.get(edges.size()));
+                    else {
+                        seal(node);
+                        edges = null;
+                        position++;
+                    }
+                } else return new CraftingGraphDisplaySnapshot(root.getWhat(), buildRequestedAmount, snapshots);
+                return null;
+            }
+
+            private void append(CraftingGraphEdge edge) {
+                int offset = edge.ordinal() * 4;
+                var producer = edge.producer();
+                var planning = edgePlanning == null ? null : edgePlanning.get(edge);
+                edges.add(new Edge(edge.inputKey(), edge.amountPerCraft(),
+                    producer == null ? -1 : indexes[producer.getOrdinal()] - 1,
+                    planning != null && planning.cycleCut,
+                    edgeResults == null ? 0 : edgeResults[offset],
+                    edgeResults == null ? 0 : edgeResults[offset + 1],
+                    edgeResults == null ? 0 : edgeResults[offset + 2],
+                    edgeResults == null ? 0 : edgeResults[offset + 3],
+                    planning == null ? 0 : planning.seedRequired, planning == null ? 0 : planning.seedAllocated,
+                    planning == null ? 0 : planning.seedMissing, planning == null ? 0 : planning.reserve));
+            }
+
+            private void seal(CraftingGraphNode node) {
                 int ordinal = node.getOrdinal();
                 snapshots.add(new Node(node.getWhat(), node.getPattern(), node.getOutputPerCraft(),
                     planningAmounts[ordinal * 2], planningAmounts[ordinal * 2 + 1], executed[ordinal], edges,
@@ -292,7 +321,6 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
                     nodeExternal == null ? 0 : nodeExternal.getLong(node), nodeMissing == null ? 0 : nodeMissing.getLong(node),
                     topology.getComponentId(node), componentOrder == null ? -1 : componentOrder[ordinal]));
             }
-            return new CraftingGraphDisplaySnapshot(orderedNodes.getFirst().getWhat(), requestedAmount, snapshots);
         }
 
         private long consume(@Nullable CraftingGraphNode producer, AEKey key, long amount) {
@@ -316,25 +344,6 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
                 outputs.addTo(key, -allocated);
             }
             return allocated;
-        }
-
-        private ObjectArrayList<CraftingGraphNode> collect(int[] indexes) {
-            var orderedNodes = new ObjectArrayList<CraftingGraphNode>(allNodes.size());
-            var pending = new ObjectArrayList<CraftingGraphNode>(Math.min(16, allNodes.size()));
-            pending.add(root);
-            while (!pending.isEmpty()) {
-                var node = pending.removeLast();
-                int ordinal = node.getOrdinal();
-                if (indexes[ordinal] >= 0) continue;
-                indexes[ordinal] = orderedNodes.size();
-                orderedNodes.add(node);
-                var inputs = node.getInputs();
-                for (int i = inputs.size() - 1; i >= 0; i--) {
-                    var producer = inputs.get(i).producer();
-                    if (producer != null && indexes[producer.getOrdinal()] < 0) pending.add(producer);
-                }
-            }
-            return orderedNodes;
         }
 
         private record EdgePlanning(boolean cycleCut, long seedRequired, long seedAllocated, long seedMissing,

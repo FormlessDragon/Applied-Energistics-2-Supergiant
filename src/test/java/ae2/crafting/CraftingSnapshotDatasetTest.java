@@ -1,19 +1,13 @@
 package ae2.crafting;
 
 import ae2.api.crafting.IPatternDetails;
-import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.ICraftingPlan;
-import ae2.api.networking.crafting.ICraftingSimulationRequester;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
 import ae2.crafting.graph.GraphBuilder;
-import ae2.hooks.ticking.TickHandler;
 
-import com.google.common.base.Stopwatch;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -30,7 +24,6 @@ import it.unimi.dsi.fastutil.objects.Reference2IntMaps;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.nbt.JsonToNBT;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.world.World;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -41,13 +34,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
-import java.util.List;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -61,128 +50,12 @@ class CraftingSnapshotDatasetTest {
     private final Object2ObjectMap<Identity, String> names = new Object2ObjectLinkedOpenHashMap<>();
     private final Object2ObjectMap<AEKey, JsonObject> stacks = new Object2ObjectOpenHashMap<>();
     private final Reference2IntMap<IPatternDetails> indices = new Reference2IntOpenHashMap<>();
-    private final JsonArray samples = new JsonArray();
     private CraftingCalculation lastCalculation;
 
-    private static Object field(Object object, String name) throws Exception {
-        var field = object.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(object);
-    }
-
-    private JsonObject runtimeDiagnostics(CraftingCalculation job) throws Exception {
-        var result = new JsonObject();
-        result.addProperty("memoCacheEnabled", (Boolean) field(job, "memoCacheEnabled"));
-        result.addProperty("memoReplayEnabled", (Boolean) field(job, "memoReplayEnabled"));
-        var cache = (Cache<?, ?>) field(job, "memoCache");
-        result.addProperty("memoEntries", cache.size());
-        var stats = cache.stats();
-        result.addProperty("keyLookups", stats.requestCount());
-        result.addProperty("keyHits", stats.hitCount());
-        result.addProperty("keyHitRate", stats.hitRate());
-        result.addProperty("evictions", stats.evictionCount());
-        try {
-            var counters = (long[]) field(job, "snapshotProbeCounters");
-            var names = List.of("memoLookups", "memoKeyHits", "memoApplied", "memoRejectedQuantity",
-                "memoRejectedInventory", "memoStored", "memoRejectedSideEffects", "availabilityProbes", "maximumCraftProbes");
-            for (int i = 0, nameCount = names.size(); i < nameCount; i++) result.addProperty(names.get(i), counters[i]);
-        } catch (NoSuchFieldException ignored) {
-        }
-        return result;
-    }
-
-    private void sample(CraftingCalculation job, long elapsed) throws Exception {
-        this.lastCalculation = job;
-        var sample = new JsonObject();
-        sample.addProperty("elapsedMillis", elapsed / 1e6);
-        sample.addProperty("pauseChecks", (Number) field(job, "limitChecks"));
-        for (var name : List.of("requestStack", "availabilityStack")) {
-            var keys = new JsonArray();
-            for (var key : (List<?>) field(job, name)) keys.add(stack((AEKey) key, 0));
-            sample.add(name, keys);
-        }
-        var processes = new JsonArray();
-        for (var process : (List<?>) field(job, "processStack")) {
-            var p = (CraftingTreeProcess) process;
-            var record = new JsonObject();
-            record.addProperty("patternIndex", indices.getInt(p.getDetails()));
-            record.addProperty("activeRequestTimes", (Number) field(p, "activeRequestTimes"));
-            processes.add(record);
-        }
-        sample.add("processStack", processes);
-        sample.add("metrics", new GsonBuilder().create().toJsonTree(job.getAttemptMetrics().snapshot()));
-        sample.add("runtime", runtimeDiagnostics(job));
-        samples.add(sample);
-        var progressPath = Path.of(System.getenv().getOrDefault("AE2_SNAPSHOT_OUTPUT",
-            "build/reports/crafting-snapshot/plansnapshot_tds_result.json") + ".progress.json");
-        Files.createDirectories(progressPath.toAbsolutePath().getParent());
-        Files.writeString(progressPath, new GsonBuilder().setPrettyPrinting().create().toJson(samples));
-        System.out.println("Snapshot progress ms=" + elapsed / 1e6 + " checks=" + sample.get("pauseChecks")
-            + " requestDepth=" + sample.getAsJsonArray("requestStack").size());
-    }
-
-    private ICraftingPlan calculate(CraftingTestNetwork net, AEKey key, long amount) throws Exception {
-        if ("1".equals(System.getenv("AE2_SNAPSHOT_DIRECT"))) {
-            var calculation = net.calculation(key, amount);
-            this.lastCalculation = calculation;
-            var running = CraftingCalculation.class.getDeclaredField("running");
-            running.setAccessible(true);
-            running.setBoolean(calculation, true);
-            var time = CraftingCalculation.class.getDeclaredField("time");
-            time.setAccessible(true);
-            time.setInt(calculation, Integer.MAX_VALUE);
-            ((Stopwatch) field(calculation, "watch")).start();
-            var compute = CraftingCalculation.class.getDeclaredMethod("computePlan");
-            compute.setAccessible(true);
-            var repair = CraftingCalculation.class.getDeclaredMethod("repairPlan", CraftingPlan.class);
-            repair.setAccessible(true);
-            var computedPlan = (CraftingPlan) compute.invoke(calculation);
-            return (CraftingPlan) repair.invoke(calculation, computedPlan);
-        }
-        var requesterMethod = CraftingTestNetwork.class.getDeclaredMethod("requester");
-        requesterMethod.setAccessible(true);
-        var requester = (ICraftingSimulationRequester) requesterMethod.invoke(net);
-        var service = net.grid().getCraftingService();
-        if (field(service, "craftingMemoCache") == null) {
-            var memo = service.getClass().getDeclaredField("craftingMemoCache");
-            memo.setAccessible(true);
-            memo.set(service, CacheBuilder.newBuilder()
-                                          .maximumSize(AEConfig.CRAFTING.memoizationCacheSize).recordStats().build());
-        }
-        var future = net.grid().getCraftingService().beginCraftingCalculation(CraftingTestNetwork.world(),
-            requester, key, amount, CalculationStrategy.REPORT_MISSING_ITEMS);
-        var tick = TickHandler.instance();
-        this.lastCalculation = null;
-        var drive = TickHandler.class.getDeclaredMethod("simulateCraftingJobs", World.class);
-        drive.setAccessible(true);
-        var registry = field(tick, "craftingJobs");
-        var snapshot = registry.getClass().getDeclaredMethod("snapshot", World.class);
-        snapshot.setAccessible(true);
-        long start = System.nanoTime(), nextSample = start + TimeUnit.SECONDS.toNanos(5);
-        while (!future.isDone()) {
-            if (System.nanoTime() - start > TimeUnit.SECONDS.toNanos(900)) {
-                future.cancel(true);
-                throw new AssertionError("Snapshot calculation exceeded 900 seconds wall time");
-            }
-            drive.invoke(tick, CraftingTestNetwork.world());
-            if (this.lastCalculation == null) {
-                for (var job : (Collection<?>) snapshot.invoke(registry, CraftingTestNetwork.world()))
-                    this.lastCalculation = (CraftingCalculation) job;
-            }
-            if (System.nanoTime() >= nextSample && !future.isDone()) {
-                for (var job : (Collection<?>) snapshot.invoke(registry, CraftingTestNetwork.world())) {
-                    sample((CraftingCalculation) job, System.nanoTime() - start);
-                }
-                nextSample = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            }
-            Thread.onSpinWait();
-        }
-        try {
-            return future.get();
-        } catch (ExecutionException failure) {
-            if (failure.getCause() instanceof Exception cause) throw cause;
-            throw failure;
-        }
+    private ICraftingPlan calculate(CraftingTestNetwork net, AEKey key, long amount) {
+        var plan = net.plan(key, amount);
+        lastCalculation = net.calculation(key, amount);
+        return plan;
     }
 
     private String name(JsonObject stack) throws Exception {
@@ -317,8 +190,6 @@ class CraftingSnapshotDatasetTest {
         result.addProperty("replayPassed", replay == null);
         if (replay != null) result.addProperty("replayFailure", replay);
         if (plan instanceof CraftingPlan concrete) {
-            result.addProperty("wholeTreeAllocated", concrete.tree() != null);
-            assertNull(concrete.tree(), "snapshot planning must not allocate a whole legacy tree");
             result.add("metrics", new GsonBuilder().create().toJsonTree(concrete.attemptMetrics()));
         }
         return result;
@@ -432,8 +303,7 @@ class CraftingSnapshotDatasetTest {
         result.addProperty("maxHeapBytes", Runtime.getRuntime().maxMemory());
         result.addProperty("pausingInterval", AEConfig.CRAFTING.craftingCalculationPausingInterval);
         result.addProperty("recursiveReserveAmount", net.grid().getCraftingService().getRecursiveIngredientReserveAmount());
-        result.addProperty("timingMode", "1".equals(System.getenv("AE2_SNAPSHOT_DIRECT"))
-            ? "direct-computePlan-plus-repairPlan" : "service-with-tick-driving");
+        result.addProperty("timingMode", "service-with-tick-driving");
         JsonObject cold = null;
         boolean graphOnly = "1".equals(System.getenv("AE2_SNAPSHOT_GRAPH_ONLY"));
         start = System.nanoTime();
@@ -459,8 +329,6 @@ class CraftingSnapshotDatasetTest {
             AEConfig.CRAFTING.craftingCalculationLimitSeconds = originalLimit;
             AEConfig.CRAFTING.memoizationCacheSize = originalCacheSize;
         }
-        result.add("progressSamples", samples);
-        if (lastCalculation != null) result.add("finalRuntimeDiagnostics", runtimeDiagnostics(lastCalculation));
         var cachedGraph = net.cachedGraph(name(root));
         if (graphOnly) {
             int previousInterval = AEConfig.CRAFTING.craftingCalculationPausingInterval;
