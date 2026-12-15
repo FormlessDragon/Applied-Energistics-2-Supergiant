@@ -1,5 +1,6 @@
 package ae2.crafting.graph;
 
+import ae2.crafting.planning.RecipeDefinitions;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEItemKey;
@@ -33,13 +34,12 @@ public class CraftingGraph {
     private final ObjectOpenHashSet<AEKey> fuzzyKeys = new ObjectOpenHashSet<>();
     private final ObjectOpenHashSet<AEKey> extraSnapshotKeys = new ObjectOpenHashSet<>();
     private final ObjectSet<AEItemKey> patternDefinitions = new ObjectOpenHashSet<>();
-    private final Object2ObjectMap<AEKey, MaterialClosure.Node> closureNodes = new Object2ObjectOpenHashMap<>();
+    private Object2ObjectMap<AEKey, MaterialClosure.Node> closureNodes;
     private CraftingGraphNode rootNode;
-    AEKey[] materials;
-    int capturedEdges;
-    List<ae2.crafting.planning.CraftingSnapshot.Material> definitions;
+    RecipeEdges recipeEdges;
+    RecipeDefinitions definitions;
 
-    public List<ae2.crafting.planning.CraftingSnapshot.Material> definitions() { return definitions; }
+    public RecipeDefinitions definitions() { return definitions; }
     private CraftingGraphTopology topology;
     private CompiledCraftingGraph compiled;
     private boolean compilationChecked;
@@ -117,7 +117,6 @@ public class CraftingGraph {
     }
 
     public void invalidateTopology() {
-        capturedEdges = -1;
         ordering = null;
         topology = null;
         compiler = null;
@@ -128,6 +127,7 @@ public class CraftingGraph {
 
     public int getEdgeCount() {
         if (topology != null) return topology.edgeCount();
+        if (recipeEdges != null) return recipeEdges.size();
         int count = 0;
         Object[] elements = nodesInCreationOrder.elements();
         for (int i = 0, size = nodesInCreationOrder.size(); i < size; i++) {
@@ -159,6 +159,8 @@ public class CraftingGraph {
         compilationChecked = true;
         return true;
     }
+
+    public boolean hasCompiledProgram() { return compiled != null; }
 
     public @Nullable CompiledCraftingGraph compiled() {
         while (!advanceCompilation()) { }
@@ -207,11 +209,12 @@ public class CraftingGraph {
      * Records the material structure of a key for {@link MaterialClosure}.
      */
     public void addClosureNode(AEKey what, MaterialClosure.Node node) {
+        if (closureNodes == null) closureNodes = new Object2ObjectOpenHashMap<>();
         this.closureNodes.put(what, node);
     }
 
     public Object2ObjectMap<AEKey, MaterialClosure.Node> getClosureNodes() {
-        return this.closureNodes;
+        return closureNodes == null ? it.unimi.dsi.fastutil.objects.Object2ObjectMaps.emptyMap() : closureNodes;
     }
 
     /**
@@ -285,10 +288,12 @@ public class CraftingGraph {
     public synchronized ObjectSet<AEKey> getSnapshotKeys() {
         if (this.snapshotKeys == null) {
             var keys = new ObjectOpenHashSet<AEKey>();
-            for (var node : this.nodesInCreationOrder) {
-                keys.add(node.getWhat());
-                for (var edge : node.getInputs()) {
-                    keys.add(edge.inputKey());
+            if (recipeEdges != null) {
+                for (int id = 0; id < definitions.size(); id++) keys.add(definitions.key(id));
+            } else {
+                for (var node : this.nodesInCreationOrder) {
+                    keys.add(node.getWhat());
+                    for (var edge : node.getInputs()) keys.add(edge.inputKey());
                 }
             }
             keys.addAll(this.extraSnapshotKeys);

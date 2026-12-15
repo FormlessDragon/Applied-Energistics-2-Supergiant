@@ -57,44 +57,17 @@ public final class CraftingSnapshot {
     private int materialized;
     private final PlanningPolicy.Selector selector;
 
-    private final List<Shape> shapes = new ArrayList<>();
-    private Index previous;
-    private int recipeIndex, inputIndex;
+    private RecipeDefinitions.Builder builder = new RecipeDefinitions.Builder();
+    private RecipeDefinitions previous, definitions;
+    private RecipeDefinitions.Validation validation;
+    private long outputAmount;
 
-    /** An indexed DAG may reuse its dependency table after every non-static slot has been checked. */
-    public static final class Index {
-        private final List<Shape> shapes;
+    public RecipeDefinitions index() { return complete && reusable ? definitions : null; }
 
-        private Index(CraftingSnapshot snapshot) {
-            shapes = snapshot.shapes;
-        }
-
-        public boolean immutable() { return shapes.isEmpty(); }
+    public void validate(RecipeDefinitions index) {
+        previous = index;
+        validation = index.new Validation();
     }
-
-    private record Shape(IPatternDetails source, GenericStack output, GenericStack[] inputs, long[] multipliers) {
-        boolean matches(IPatternDetails.IInput[] slots, int index, World world) {
-            if (index == inputs.length) {
-                var outputs = source.getOutputs();
-                return slots.length == index && outputs.size() == 1 && (output == outputs.getFirst() || output.equals(outputs.getFirst()));
-            }
-            if (slots.length != inputs.length) return false;
-            var slot = slots[index];
-            var options = slot.possibleInputs();
-            var expected = inputs[index];
-            ae2.crafting.matching.MatchingMetrics.check();
-            return slot.match() == IPatternDetails.IInput.Match.EXACT && options.length == 1
-                && (expected == options[0] || expected.equals(options[0])) && multipliers[index] == slot.getMultiplier()
-                && slot.getRemainingKey(expected.what()) == null && slot.isValid(expected.what(), world);
-        }
-    }
-
-    public Index index() {
-        if (!complete || !reusable || !graph || !emitters.isEmpty()) return null;
-        return new Index(this);
-    }
-
-    public void validate(Index index) { previous = index; }
 
     public boolean reusedIndex() { return previous != null && complete; }
 
@@ -142,12 +115,11 @@ public final class CraftingSnapshot {
     }
 
     /** Candidate order and material identity are fixed before handoff. No quantities belong to this table. */
-    public static final class Material extends java.util.AbstractList<IPatternDetails> implements java.util.RandomAccess {
+    private static final class Material extends java.util.AbstractList<IPatternDetails> implements java.util.RandomAccess {
         private final AEKey key;
         private final int id;
         private List<IPatternDetails> sources = List.of();
-        private Shape shape;
-        private int[] dependencies;
+        private int lastOwner = -1;
 
         private Material(AEKey key, int id) {
             this.key = key;
@@ -156,25 +128,6 @@ public final class CraftingSnapshot {
 
         @Override public int size() { return sources.size(); }
         @Override public IPatternDetails get(int index) { return sources.get(index); }
-        public AEKey key() { return key; }
-        public int id() { return id; }
-        public GenericStack output() { return shape.output; }
-        public int slots() { return dependencies.length; }
-        public int dependency(int index) { return dependencies[index]; }
-        public long unit(int index) { return shape.inputs[index].amount(); }
-        public long multiplier(int index) { return shape.multipliers[index]; }
-
-        /** Compare only the captured values, never live provider callbacks. */
-        public boolean sameHeader(Material other) {
-            return key.equals(other.key) && (isEmpty() ? other.isEmpty()
-                : !other.isEmpty() && getFirst() == other.getFirst() && output().equals(other.output())
-                    && slots() == other.slots());
-        }
-
-        public boolean sameSlot(Material other, int slot) {
-            return dependency(slot) == other.dependency(slot) && unit(slot) == other.unit(slot)
-                && multiplier(slot) == other.multiplier(slot);
-        }
     }
 
     public long operations() { return operations; }
@@ -183,27 +136,21 @@ public final class CraftingSnapshot {
         long deadline = System.nanoTime() + micros * 1000L;
         int slice = Math.min(limits.sliceOperations(), Math.max(1, policy.sliceOperations()));
         if (previous != null) {
-            IPatternDetails.IInput[] slots = null;
             do {
                 if (cancelled.getAsBoolean()) return false;
-                if (recipeIndex == previous.shapes.size()) {
+                if (validation.complete()) {
+                    definitions = previous;
                     return complete = true;
                 }
                 if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
                 operations++;
-                var shape = previous.shapes.get(recipeIndex);
-                if (slots == null) slots = shape.source.getInputs();
-                if (!shape.matches(slots, inputIndex, world)) {
+                if (!validation.advance(world)) {
                     previous = null;
-                    if (service instanceof ae2.me.service.CraftingService nativeService)
-                        nativeService.takeCachedGraph(demands.getFirst().key());
-                } else if (inputIndex++ == shape.inputs.length) {
-                    inputIndex = 0;
-                    recipeIndex++;
-                    slots = null;
+                    validation = null;
+                    return false;
                 }
-                if (previous == null) return false;
             } while (--slice > 0 && System.nanoTime() < deadline);
+            validation.pause();
             return false;
         }
         do {
@@ -220,10 +167,18 @@ public final class CraftingSnapshot {
             if (patternCursor == null && !cursor.hasNext() && !extras.hasNext()) {
                 if (current != null) {
                     current.sources = candidates;
-                    if (!candidates.isEmpty() && (candidates.size() != 1 || current.shape == null)) exactGraph = false;
+                    if (candidates.size() > 1 || !candidates.isEmpty() && outputAmount == 0) exactGraph = false;
+                    if (graph && exactGraph) builder.finishMaterial(current.key,
+                        candidates.isEmpty() ? null : candidates.getFirst(), outputAmount);
+                    outputAmount = 0;
                     current = null;
                 }
-                if (nextMaterial == materials.size() && (graph || materialized == deferred.size())) return complete = true;
+                if (nextMaterial == materials.size() && (graph || materialized == deferred.size())) {
+                    if (graph && exactGraph && temporary.isEmpty() && emitters.isEmpty() && route.choices().isEmpty() && !materials.getFirst().isEmpty())
+                        definitions = builder.seal(patterns);
+                    builder = null;
+                    return complete = true;
+                }
             }
             if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
             operations++;
@@ -288,7 +243,6 @@ public final class CraftingSnapshot {
         final IPatternDetails.IInput[] slots;
         final List<Ingredient<AEKey>> inputs;
         int index;
-        Shape shape;
         final List<Choice<AEKey>> outputs;
         final java.util.Iterator<GenericStack> products;
         InputMatching.Declarations declared;
@@ -304,10 +258,7 @@ public final class CraftingSnapshot {
                 if (outputs.size() != 1 || !outputs.getFirst().what().equals(current.key) || outputs.getFirst().amount() <= 0) {
                     reusable = exactGraph = false;
                 } else {
-                    shape = new Shape(pattern, outputs.getFirst(), new GenericStack[slots.length], new long[slots.length]);
-                    if (reusable && !pattern.supportsStaticExecution()) shapes.add(shape);
-                    current.shape = shape;
-                    current.dependencies = new int[slots.length];
+                    outputAmount = outputs.getFirst().amount();
                 }
             }
             inputs = dependenciesOnly ? null : new ArrayList<>(slots.length);
@@ -325,12 +276,14 @@ public final class CraftingSnapshot {
                         var options = slot.possibleInputs();
                         if (options.length == 0) { reusable = exactGraph = false; return true; }
                         var dependency = enqueue(options[0].what());
-                        if (shape != null) {
-                            shape.inputs[index] = options[0];
-                            shape.multipliers[index] = slot.getMultiplier();
-                            current.dependencies[index] = dependency.id;
-                            if (options.length != 1 || options[0].amount() <= 0 || shape.multipliers[index] <= 0
+                        if (exactGraph) {
+                            long multiplier = slot.getMultiplier();
+                            if (options.length != 1 || options[0].amount() <= 0 || multiplier <= 0
                                 || slot.getRemainingKey(options[0].what()) != null) reusable = exactGraph = false;
+                            else {
+                                builder.input(dependency.id, options[0], multiplier, dependency.lastOwner == current.id);
+                                dependency.lastOwner = current.id;
+                            }
                         }
                         return ++index == slots.length;
                     }
@@ -383,7 +336,7 @@ public final class CraftingSnapshot {
     }
 
     public PlanningSession<AEKey, IPatternDetails> session(ae2.crafting.CraftingCalculation calculation) {
-        if (!complete || transferred || reusedIndex()) throw new IllegalStateException("Snapshot not available");
+        if (!complete || transferred) throw new IllegalStateException("Snapshot not available");
         transferred = true;
 
         var session = new PlanningSession<AEKey, IPatternDetails>(stock, demands, (key, remaining, parent, slot) -> {
@@ -429,14 +382,13 @@ public final class CraftingSnapshot {
                 if (visible) candidates.addFirst(choice);
                 patterns.put(root, List.copyOf(candidates));
             }
-            if (exactGraph && emitters.isEmpty() && choice == null && !materials.getFirst().isEmpty()) {
-                calculation.bindMaterials(java.util.Collections.unmodifiableList(materials));
-            }
+            if (definitions != null) calculation.bindMaterials(definitions);
+            var sources = definitions == null ? patterns : definitions.candidates;
             var supplies = java.util.Set.copyOf(emitters);
             session.compile(() -> {
                 long budget = session.remainingOperations();
                 try {
-                    return calculation.advanceComponent(patterns, supplies, budget);
+                    return calculation.advanceComponent(sources, supplies, budget);
                 } finally {
                     session.chargeComponent(budget - calculation.unspentOperations());
                 }

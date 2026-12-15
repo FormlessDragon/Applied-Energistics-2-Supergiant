@@ -20,9 +20,9 @@ public class CraftingGraphNode {
     private final Kind kind;
     private final @Nullable String localReason;
     private final long outputPerCraft;
-    private final ObjectArrayList<CraftingGraphEdge> inputs = ObjectArrayList.wrap(new CraftingGraphEdge[0]);
+    private ObjectArrayList<CraftingGraphEdge> inputs;
     private final ObjectList<CraftingGraphNode> parents = new ObjectArrayList<>();
-    private final List<CraftingGraphEdge> readOnlyInputs = ObjectLists.unmodifiable(inputs);
+    private List<CraftingGraphEdge> readOnlyInputs = List.of();
     private final List<CraftingGraphNode> readOnlyParents = ObjectLists.unmodifiable(parents);
     private int ordinal = -1;
     int materialId = -1;
@@ -146,7 +146,29 @@ public class CraftingGraphNode {
         return readOnlyInputs;
     }
 
+    void bindInputs(RecipeEdges table) {
+        int start = table.offsets[ordinal];
+        int length = table.offsets[ordinal + 1] - start;
+        if (length == 0) return;
+        readOnlyInputs = new java.util.AbstractList<>() {
+            private CraftingGraphEdge[] planning;
+
+            @Override public int size() { return length; }
+
+            @Override public CraftingGraphEdge get(int index) {
+                java.util.Objects.checkIndex(index, length);
+                if (planning == null) planning = new CraftingGraphEdge[length];
+                if (planning[index] == null) planning[index] = table.planningEdge(CraftingGraphNode.this, start + index);
+                return planning[index];
+            }
+        };
+    }
+
     public void addInput(CraftingGraphEdge edge) {
+        if (inputs == null) {
+            inputs = new ObjectArrayList<>(readOnlyInputs);
+            readOnlyInputs = ObjectLists.unmodifiable(inputs);
+        }
         edge.attachTo(this);
         inputs.add(edge);
     }
@@ -202,9 +224,7 @@ public class CraftingGraphNode {
         this.craftTimes = 0;
         this.productionDemand = 0;
         if (this.edgePlanning) {
-            final var size = this.inputs.size();
-            final var array = inputs.elements();
-            for (int i = 0; i < size; i++) array[i].resetPlanning();
+            for (var edge : readOnlyInputs) edge.resetPlanning();
             this.edgePlanning = false;
         }
     }

@@ -483,6 +483,10 @@ tasks.register('craftingLargeTreeBenchmark', Test) {
     description = 'Measures large synthetic and in-game END crafting trees, and reusable-tool grid selection.'
     testClassesDirs = sourceSets.test.output.classesDirs
     include 'ae2/crafting/*BenchmarkTest.class'
+    ['seed', 'preheat', 'networks', 'jfr'].each { name ->
+        def option = providers.gradleProperty("end.${name}")
+        if (option.isPresent()) systemProperty "ae2.end.${name}", option.get()
+    }
     classpath = tasks.named('test', Test).get().classpath
     javaLauncher.set(tasks.named('test', Test).flatMap { it.javaLauncher })
     maxHeapSize = '1g'

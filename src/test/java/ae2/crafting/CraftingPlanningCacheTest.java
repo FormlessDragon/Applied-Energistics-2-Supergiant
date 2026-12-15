@@ -2,6 +2,7 @@ package ae2.crafting;
 
 import ae2.api.crafting.IPatternDetails;
 import ae2.util.IterationTestData;
+import ae2.crafting.graph.MaterialClosure;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,6 +19,62 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
     @Test
+    void indexedClosurePrunesCoveredBranchesAndChecksCoalescedLeaves() {
+        var net = new CraftingTestNetwork();
+        net.pattern("result", of("part", 1, "dust", 2, "dust", 3), of("result", 1));
+        net.pattern("part", of("ore", 3), of("part", 2));
+        net.store("dust", 10);
+        net.store("part", 2);
+        net.plan("result", 2);
+        var graph = net.cachedGraph("result");
+        var closure = MaterialClosure.of(CraftingTestNetwork.key("result"), graph);
+        assertEquals(4, closure.keys().size());
+        var check = closure.check(2, net.stock);
+        assertEquals(3, check.subset().size());
+        assertEquals(false, check.guaranteedMissing());
+        net.setStock("part", 1);
+        assertEquals(true, closure.check(2, net.stock).guaranteedMissing());
+        net.store("ore", 3);
+        assertEquals(false, closure.check(2, net.stock).guaranteedMissing());
+        net.setStock("dust", 9);
+        assertEquals(true, closure.check(2, net.stock).guaranteedMissing());
+    }
+
+    @Test
+    void lastSlotChangeAcrossInputPagesRejectsTheCachedPlan() {
+        memo(10_000);
+        var net = new CraftingTestNetwork();
+        var slots = new IPatternDetails.IInput[257];
+        java.util.Arrays.fill(slots, net.input(1, "ore"));
+        var root = net.pattern("root", slots, of("result", 1));
+        net.store("ore", 1000);
+        var first = net.plan("result", 1);
+        assertSame(first.patternTimes(), net.plan("result", 1).patternTimes());
+        root.getInputs()[slots.length - 1] = net.input(3, "ore");
+        materials(net.plan("result", 1).usedItems(), "ore", slots.length + 2);
+        materials(first.usedItems(), "ore", slots.length);
+    }
+
+    @Test
+    void changedQuantityChecksMutableOutputsInsideStaticTree() {
+        memo(0);
+        var net = new CraftingTestNetwork();
+        var root = net.pattern("root", of("part", 2), of("result", 1));
+        root.staticExecution = true;
+        var child = net.pattern("part", of("ore", 3), of("part", 1));
+        net.store("ore", 100);
+        var first = net.plan("result", 1);
+        var graph = net.cachedGraph("result");
+        var program = graph.compiled();
+        materials(net.plan("result", 2).usedItems(), "ore", 12);
+        assertSame(program, net.cachedGraph("result").compiled());
+        child.getOutputs().set(0, new ae2.api.stacks.GenericStack(CraftingTestNetwork.key("part"), 2));
+        materials(net.plan("result", 3).usedItems(), "ore", 9);
+        assertNotSame(graph, net.cachedGraph("result"));
+        materials(first.usedItems(), "ore", 6);
+    }
+
+    @Test
     void materialIdsIncludeLeavesAndCoalesceRepeatedSlotsWithoutSharingStock() {
         memo(10_000);
         var net = new CraftingTestNetwork();
@@ -30,11 +87,20 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
         var graph = net.cachedGraph("result");
         var index = graph.definitions();
         assertEquals(4, index.size());
-        assertEquals(1, index.getFirst().dependency(0));
-        assertEquals(2, index.getFirst().dependency(1));
-        assertEquals(1, index.getFirst().dependency(2));
+        assertEquals(1, index.dependency(0, 0));
+        assertEquals(2, index.dependency(0, 1));
+        assertEquals(1, index.dependency(0, 2));
         assertEquals(1, graph.getNodeFor(CraftingTestNetwork.key("part")).getOrdinal());
         assertEquals(part.getPrimaryOutput(), graph.compiled().output(part));
+        materials(graph.compiled().inputs(root, 2), "binder", 10, "part", 2);
+        var display = ((CraftingPlan) first).graphSnapshot().nodes().getFirst().inputs();
+        assertEquals(2, display.size());
+        assertEquals(CraftingTestNetwork.key("binder"), display.getFirst().inputKey());
+        assertEquals(5, display.getFirst().amountPerCraft());
+        assertEquals(10, display.getFirst().extractedExternal());
+        assertEquals(1, display.getLast().producerIndex());
+        assertEquals(2, display.getLast().allocatedOutput());
+        graph.invalidateTopology();
         materials(graph.compiled().inputs(root, 2), "binder", 10, "part", 2);
         net.setStock("part", 1);
         var next = net.plan("result", 2);

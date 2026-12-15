@@ -1,6 +1,8 @@
 package ae2.crafting.graph;
 
 import ae2.api.config.FuzzyMode;
+import ae2.crafting.planning.RecipeDefinitions;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.KeyCounter;
@@ -33,6 +35,7 @@ import java.util.Set;
  */
 public final class MaterialClosure {
     private final AEKey output;
+    private final Indexed indexed;
     private final Object2ObjectMap<AEKey, Node> nodes;
     private final ObjectSet<AEKey> fuzzyKeys;
     /**
@@ -50,6 +53,12 @@ public final class MaterialClosure {
 
     public MaterialClosure(AEKey output, Object2ObjectMap<AEKey, Node> nodes, ObjectSet<AEKey> fuzzyKeys,
                            boolean legacyTree, boolean recursive) {
+        this(output, nodes, fuzzyKeys, legacyTree, recursive, null);
+    }
+
+    private MaterialClosure(AEKey output, Object2ObjectMap<AEKey, Node> nodes, ObjectSet<AEKey> fuzzyKeys,
+                            boolean legacyTree, boolean recursive, Indexed indexed) {
+        this.indexed = indexed;
         this.output = output;
         this.nodes = nodes;
         this.fuzzyKeys = fuzzyKeys;
@@ -58,6 +67,14 @@ public final class MaterialClosure {
     }
 
     public static MaterialClosure of(AEKey output, CraftingGraph graph) {
+        if (graph.recipeEdges != null) {
+            var edges = graph.recipeEdges;
+            var topology = graph.getTopology();
+            var table = new Indexed(graph.definitions(), topology.ordinals(), edges.outputs,
+                edges.offsets, edges.materials, edges.amounts);
+            return new MaterialClosure(output, Object2ObjectMaps.emptyMap(), ObjectSets.emptySet(), false,
+                topology.isCondensed() || graph.hasRecursion(), table);
+        }
         // A graph with alternative patterns may still resolve through the legacy tree, see
         // CraftingCalculation#tryAlternatives
         return new MaterialClosure(output, graph.getClosureNodes(), graph.getFuzzyKeys(),
@@ -90,7 +107,12 @@ public final class MaterialClosure {
      */
     public ObjectSet<AEKey> keys() {
         if (this.keys == null) {
-            this.keys = ObjectSets.unmodifiable(this.nodes.keySet());
+            if (indexed == null) this.keys = ObjectSets.unmodifiable(this.nodes.keySet());
+            else {
+                var all = new ObjectOpenHashSet<AEKey>(indexed.definitions.size());
+                for (int i = 0; i < indexed.definitions.size(); i++) all.add(indexed.definitions.key(i));
+                this.keys = ObjectSets.unmodifiable(all);
+            }
         }
         return this.keys;
     }
@@ -102,6 +124,7 @@ public final class MaterialClosure {
      */
     public CheckResult check(long demand, KeyCounter inventory) {
         long required = Math.max(1, demand);
+        if (indexed != null) return recursive ? new CheckResult(keys(), false) : indexed.check(required, inventory);
         var subset = new Walk(inventory, required).run();
         // The verdict can revisit shared subtrees, so budget it by the structure instead of a flat limit.
         boolean guaranteedMissing = !this.recursive && !satisfiable(this.output, required, inventory,
@@ -198,6 +221,41 @@ public final class MaterialClosure {
     }
 
     public record CheckResult(Set<AEKey> subset, boolean guaranteedMissing) {
+    }
+
+    /** Topological order settles shared demand once. The verdict uses only the strongest individual path,
+     * since failure to cover an aggregate is not by itself a proof that every alternative fails. */
+    private record Indexed(RecipeDefinitions definitions, int[] order, int[] outputs, int[] offsets,
+                           int[] materials, long[] amounts) {
+        CheckResult check(long required, KeyCounter inventory) {
+            var subset = new ObjectOpenHashSet<AEKey>();
+            var demand = new long[definitions.size()];
+            var path = new long[definitions.size()];
+            demand[0] = path[0] = required;
+            for (int node : order) {
+                int id = outputs[node];
+                if (demand[id] == 0) continue;
+                var key = definitions.key(id);
+                subset.add(key);
+                long stock = Math.max(0, inventory.get(key));
+                long yield = definitions.outputAmount(id);
+                long times = Math.ceilDiv(Math.max(0, demand[id] - (id == 0 ? 0 : stock)), yield);
+                long minimum = Math.ceilDiv(Math.max(0, path[id] - stock), yield);
+                for (int edge = offsets[node]; edge < offsets[node + 1]; edge++) {
+                    int child = materials == null ? definitions.edgeMaterial(edge) : materials[edge];
+                    demand[child] = LongMath.saturatedAdd(demand[child], LongMath.saturatedMultiply(times, amounts[edge]));
+                    path[child] = Math.max(path[child], LongMath.saturatedMultiply(minimum, amounts[edge]));
+                }
+            }
+            boolean missing = false;
+            for (int id = 0; id < demand.length; id++) {
+                if (demand[id] == 0 || definitions.pattern(id) != null) continue;
+                var key = definitions.key(id);
+                subset.add(key);
+                if (path[id] > Math.max(0, inventory.get(key))) missing = true;
+            }
+            return new CheckResult(ObjectSets.unmodifiable(subset), missing);
+        }
     }
 
     private final class Walk {

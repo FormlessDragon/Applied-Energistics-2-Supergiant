@@ -178,9 +178,14 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
             localDisplays.put(node, display);
         }
 
+        void recordIndexedEdge(int ordinal, int producer, AEKey key, long needed, long extracted) {
+            long allocated = producer < 0 ? 0 : consume(allNodes.get(producer), key, extracted);
+            recordEdgeResult(ordinal, needed, allocated, extracted - allocated, needed - extracted);
+        }
+
         void recordEdge(CraftingGraphEdge edge, long needed, long extracted) {
             long allocated = edge.cycleCut() ? 0 : consume(edge.producer(), edge.inputKey(), extracted);
-            recordEdgeResult(edge, needed, allocated, extracted - allocated, needed - extracted);
+            recordEdgeResult(edge.ordinal(), needed, allocated, extracted - allocated, needed - extracted);
         }
 
         void recordInternalEdge(CraftingGraphEdge edge, long consumed) {
@@ -188,18 +193,18 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
             if (edge.cycleCut() && edge.seedMissing() > 0) {
                 // Surface a component-local seed shortfall as a terminal leaf so it is claimed from the global
                 // missing budget instead of disappearing from the display tree.
-                recordEdgeResult(edge, 0, 0, 0, edge.seedMissing());
+                recordEdgeResult(edge.ordinal(), 0, 0, 0, edge.seedMissing());
             } else {
-                recordEdgeResult(edge, 0, 0, 0, 0);
+                recordEdgeResult(edge.ordinal(), 0, 0, 0, 0);
             }
         }
 
-        private void recordEdgeResult(CraftingGraphEdge edge, long needed, long allocated, long external, long missing) {
+        private void recordEdgeResult(int ordinal, long needed, long allocated, long external, long missing) {
             if (edgeResults == null) {
                 if (needed == 0 && allocated == 0 && external == 0 && missing == 0) return;
                 edgeResults = new long[topology.edgeCount() * 4];
             }
-            int offset = edge.ordinal() * 4;
+            int offset = ordinal * 4;
             edgeResults[offset] = needed;
             edgeResults[offset + 1] = allocated;
             edgeResults[offset + 2] = external;
@@ -249,6 +254,7 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
 
         /** DFS stores one-based indexes so an untouched array cell identifies an unseen node. */
         public final class Freeze {
+            private final RecipeEdges indexed = topology.isCondensed() || edgePlanning != null ? null : topology.indexed;
             private final int[] indexes = new int[allNodes.size()];
             private final int[] componentOrder = topology.isCondensed() ? new int[allNodes.size()] : null;
             private final ObjectArrayList<CraftingGraphNode> orderedNodes = new ObjectArrayList<>();
@@ -265,7 +271,8 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
 
             public CraftingGraphDisplaySnapshot advance() {
                 if (remaining > 0) {
-                    var producer = current.getInputs().get(--remaining).producer();
+                    var producer = indexed == null ? current.getInputs().get(--remaining).producer()
+                        : indexed.producer(indexed.offsets[current.getOrdinal()] + --remaining);
                     if (producer != null && indexes[producer.getOrdinal()] == 0) pending.add(producer);
                 } else if (!pending.isEmpty()) {
                     current = pending.removeLast();
@@ -287,8 +294,16 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
                     var node = orderedNodes.get(position);
                     var inputs = node.getInputs();
                     if (edges == null) edges = new ObjectArrayList<>(inputs.size());
-                    if (edges.size() < inputs.size()) append(inputs.get(edges.size()));
-                    else {
+                    if (edges.size() < inputs.size()) {
+                        if (indexed == null) {
+                            var edge = inputs.get(edges.size());
+                            append(edge.ordinal(), edge.inputKey(), edge.amountPerCraft(), edge.producer(),
+                                edgePlanning == null ? null : edgePlanning.get(edge));
+                        } else {
+                            int id = indexed.offsets[node.getOrdinal()] + edges.size();
+                            append(id, indexed.key(id), indexed.amounts[id], indexed.producer(id), null);
+                        }
+                    } else {
                         seal(node);
                         edges = null;
                         position++;
@@ -297,11 +312,9 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
                 return null;
             }
 
-            private void append(CraftingGraphEdge edge) {
-                int offset = edge.ordinal() * 4;
-                var producer = edge.producer();
-                var planning = edgePlanning == null ? null : edgePlanning.get(edge);
-                edges.add(new Edge(edge.inputKey(), edge.amountPerCraft(),
+            private void append(int ordinal, AEKey key, long amount, CraftingGraphNode producer, EdgePlanning planning) {
+                int offset = ordinal * 4;
+                edges.add(new Edge(key, amount,
                     producer == null ? -1 : indexes[producer.getOrdinal()] - 1,
                     planning != null && planning.cycleCut,
                     edgeResults == null ? 0 : edgeResults[offset],

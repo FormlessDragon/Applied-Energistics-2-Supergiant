@@ -162,7 +162,6 @@ final class GraphCraftingPlanner {
         Attempt(long amount) { this.amount = amount; }
 
         private CraftingGraph cached;
-        private int material, slot = -1;
 
         private void acquire() throws InterruptedException {
             job.simulate = false;
@@ -180,35 +179,18 @@ final class GraphCraftingPlanner {
             builder = new GraphBuilder(job).start(job.output, amount);
         }
 
-        /** Provider revision alone cannot certify mutable input quantities after a different request. */
+        /** Capture certifies the exact definition instance before the worker takes ownership of the graph. */
         private void reuse() {
-            var previous = cached.definitions();
-            var current = job.materialsFor(job.output);
-            if (previous != current) {
-                if (previous == null || current == null || previous.size() != current.size()) {
-                    rebuildGraph();
-                    return;
-                }
-                if (material < current.size()) {
-                    var source = current.get(material);
-                    var old = previous.get(material);
-                    if (slot < 0 ? !source.sameHeader(old) : !source.sameSlot(old, slot)) {
-                        rebuildGraph();
-                        return;
-                    }
-                    if (source.isEmpty() || ++slot == source.slots()) {
-                        slot = -1;
-                        material++;
-                    }
-                    return;
-                }
+            if (cached.definitions() != job.materialsFor(job.output)) {
+                rebuildGraph();
+                return;
             }
             graph = cached;
             cached = null;
-            graph.resetForReuse();
-            var cachedRoot = graph.getRootNode();
-            if (cachedRoot == null) throw new IllegalStateException("Cached graph has no root node");
-            cachedRoot.setDemandAmount(amount);
+            if (!graph.hasCompiledProgram()) {
+                graph.resetForReuse();
+                graph.getRootNode().setDemandAmount(amount);
+            }
             job.recordPerformanceCount("graphCacheHit", 1);
             job.graph = graph;
         }
@@ -216,10 +198,7 @@ final class GraphCraftingPlanner {
         CraftingPlan advance() throws InterruptedException {
             if (graph == null) {
                 if (builder == null && cached == null) acquire();
-                if (cached != null) {
-                    reuse();
-                    if (cached != null) return null;
-                }
+                if (cached != null) reuse();
                 if (builder != null) {
                     if (!builder.advance()) return null;
                     graph = builder.graph();
@@ -830,7 +809,7 @@ final class GraphCraftingPlanner {
             job.recordPerformanceCount("graphNodes", graph.getNodeCount());
             job.recordPerformanceCount("graphEdges", graph.getEdgeCount());
             var compiled = graph.compiled();
-            indexed = compiled == null ? null : compiled.newAttempt(job, inventory);
+            indexed = compiled == null ? null : compiled.newAttempt(job, inventory, productionAmount);
             if (indexed == null) beginPropagation();
             else stageStart = System.nanoTime();
         }

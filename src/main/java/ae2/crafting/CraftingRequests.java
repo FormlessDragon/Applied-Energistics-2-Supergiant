@@ -16,6 +16,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.crafting.planning.CraftingSnapshot;
+import ae2.crafting.planning.RecipeDefinitions;
 import ae2.crafting.planning.PlanningSession;
 import ae2.me.service.CraftingService;
 import ae2.crafting.planning.FrozenPatternCounts;
@@ -40,7 +41,7 @@ public final class CraftingRequests {
     /** Keep only the most recent sealed result per grid, never a running VM or a live inventory. */
     private record RequestKey(long epoch, long revision, Object inventory, GenericStack target,
                               CalculationStrategy strategy, PlanningPolicy.Limits limits, long reserve) {}
-    private record Memo(java.lang.ref.WeakReference<World> world, RequestKey key, CraftingSnapshot.Index index,
+    private record Memo(java.lang.ref.WeakReference<World> world, RequestKey key, RecipeDefinitions index,
                         CraftingPlan plan) {}
     private volatile Memo recent;
 
@@ -70,9 +71,10 @@ public final class CraftingRequests {
             var epoch = TickHandler.instance().getCraftingSessionEpoch();
             var verifier = new CraftingCalculation(world, grid, requester, ticket.targets.getFirst(), strategy, null, epoch);
             verifier.manageByRequest();
-            boolean cacheable = policy == PlanningPolicy.DEFAULT && placeholder == null && providers.isEmpty()
-                && !snapshot.hasTemporaryPatterns() && ticket.targets.size() == 1 && ticket.protectedAmount == 0
-                && verifier.route.equals(ae2.api.networking.crafting.CraftingRoute.OPEN)
+            boolean shareDefinitions = policy == PlanningPolicy.DEFAULT && placeholder == null && providers.isEmpty()
+                && !snapshot.hasTemporaryPatterns() && ticket.targets.size() == 1
+                && verifier.route.equals(ae2.api.networking.crafting.CraftingRoute.OPEN);
+            boolean cacheable = shareDefinitions && ticket.protectedAmount == 0
                 && !verifier.customInventorySubset && CraftingCalculation.memoizationCacheSize() > 0;
             var capture = new TickHandler.CraftingJob() {
                 volatile PlanningSession<AEKey, IPatternDetails> vm;
@@ -111,6 +113,11 @@ public final class CraftingRequests {
                                         snapshot.validate(cached.index);
                                         ticket.candidate = cached;
                                     }
+                                }
+                                if (ticket.candidate == null && shareDefinitions) {
+                                    var graph = service.peekCachedGraph(ticket.targets.getFirst().what());
+                                    if (graph != null && graph.cacheRevision() == ticket.revision && graph.definitions() != null)
+                                        snapshot.validate(graph.definitions());
                                 }
                                 return true;
                             }
@@ -194,7 +201,7 @@ public final class CraftingRequests {
         final UUID requestId;
         long revision;
         RequestKey key;
-        CraftingSnapshot.Index index;
+        RecipeDefinitions index;
         Memo candidate;
         final AEKey root;
 

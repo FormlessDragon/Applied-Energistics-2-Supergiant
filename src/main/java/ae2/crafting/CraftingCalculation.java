@@ -18,6 +18,7 @@
 
 package ae2.crafting;
 
+import ae2.crafting.planning.RecipeDefinitions;
 import ae2.api.networking.crafting.PlanningPolicy;
 import ae2.crafting.planning.PlanningSession;
 import ae2.api.networking.crafting.CraftingRoute;
@@ -862,15 +863,15 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     }
 
     private Set<AEKey> capturedEmitters;
-    private List<ae2.crafting.planning.CraftingSnapshot.Material> capturedMaterials;
+    private RecipeDefinitions capturedMaterials;
 
-    public void bindMaterials(List<ae2.crafting.planning.CraftingSnapshot.Material> materials) {
+    public void bindMaterials(RecipeDefinitions materials) {
         if (capturedMaterials != null) throw new IllegalStateException("Materials already bound");
         capturedMaterials = materials;
     }
 
-    public List<ae2.crafting.planning.CraftingSnapshot.Material> materialsFor(AEKey root) {
-        return capturedMaterials != null && restrictedPatterns.isEmpty() && capturedMaterials.getFirst().key().equals(root)
+    public RecipeDefinitions materialsFor(AEKey root) {
+        return capturedMaterials != null && restrictedPatterns.isEmpty() && capturedMaterials.key(0).equals(root)
             ? capturedMaterials : null;
     }
     private CraftingPlan proof;

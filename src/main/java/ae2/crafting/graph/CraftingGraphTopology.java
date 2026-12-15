@@ -26,31 +26,10 @@ public final class CraftingGraphTopology {
     private final List<CraftingGraphNode> members;
     private final int[] offsets, order;
     private final int edgeCount;
-    final Edges indexed;
-
-    /** Packed in creation order as topology assigns edge ordinals. Only the compiler reads the sealed arrays. */
-    static final class Edges {
-        final CraftingGraphEdge[] edges;
-        final int[] materials, producers;
-        final long[] amounts;
-
-        Edges(int size) {
-            edges = new CraftingGraphEdge[size];
-            materials = new int[size];
-            producers = new int[size];
-            amounts = new long[size];
-        }
-
-        void record(int ordinal, CraftingGraphEdge input) {
-            edges[ordinal] = input;
-            materials[ordinal] = input.materialId;
-            producers[ordinal] = input.producer() == null ? -1 : input.producer().getOrdinal();
-            amounts[ordinal] = input.amountPerCraft();
-        }
-    }
+    final RecipeEdges indexed;
 
     private CraftingGraphTopology(List<CraftingGraphNode> topologicalOrder, List<Component> components,
-                                  int[] componentIds, List<CraftingGraphNode> members, int[] offsets, int[] order, int edgeCount, Edges indexed) {
+                                  int[] componentIds, List<CraftingGraphNode> members, int[] offsets, int[] order, int edgeCount, RecipeEdges indexed) {
         this.indexed = indexed;
         // Both lists are built by this class and never mutated afterwards; wrap them instead of copying.
         this.topologicalOrder = Collections.unmodifiableList(topologicalOrder);
@@ -70,7 +49,7 @@ public final class CraftingGraphTopology {
         final PriorityQueue<CraftingGraphNode> queue = new PriorityQueue<>(NODE_ORDER);
         int[] ids;
         final int[] offsets, ordinals;
-        final Edges indexed;
+        final RecipeEdges indexed;
         final int[] degree;
         final ObjectArrayList<Component> components = new ObjectArrayList<>();
         Phase phase = Phase.INDEX;
@@ -91,10 +70,11 @@ public final class CraftingGraphTopology {
 
         Cursor(CraftingGraph graph) {
             nodes = graph.getAllNodes();
-            indexed = graph.materials != null && graph.capturedEdges >= 0 ? new Edges(graph.capturedEdges) : null;
+            indexed = graph.recipeEdges;
             order = new ObjectArrayList<>(nodes.size());
             degree = new int[nodes.size()];
-            offsets = new int[nodes.size() + 1];
+            offsets = indexed == null ? new int[nodes.size() + 1] : indexed.offsets;
+            if (indexed != null) count = indexed.size();
             ordinals = new int[nodes.size()];
         }
 
@@ -106,20 +86,21 @@ public final class CraftingGraphTopology {
                         break;
                     }
                     var node = nodes.get(index);
-                    if (edge < node.getInputs().size()) {
+                    if (indexed == null && edge < node.getInputs().size()) {
                         var input = node.getInputs().get(edge++);
-                        if (indexed != null) indexed.record(count, input);
                         input.assignOrdinal(count++);
                     } else {
                         degree[index] = node.getParents().size();
-                        offsets[++index] = count;
+                        index++;
+                        if (indexed == null) offsets[index] = count;
                         if (node.getParents().isEmpty()) queue.add(node);
                         edge = 0;
                     }
                 }
                 case ORDER -> {
                     if (current != null) {
-                        var producer = current.getInputs().get(edge++).producer();
+                        var producer = indexed == null ? current.getInputs().get(edge++).producer()
+                            : indexed.producer(offsets[current.getOrdinal()] + edge++);
                         if (producer != null && --degree[producer.getOrdinal()] == 0) queue.add(producer);
                         if (edge == current.getInputs().size()) current = null;
                     } else if (!queue.isEmpty()) {

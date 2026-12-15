@@ -125,7 +125,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         var job = net.calculation(key("result"), 1);
         var graph = new GraphBuilder(job).buildGraph(key("result"), 1);
         var inventory = new ChildCraftingSimulationState(new NetworkCraftingSimulationState(net.stock));
-        var cursor = graph.compiled().newAttempt(job, inventory);
+        var cursor = graph.compiled().newAttempt(job, inventory, 1);
         while (!cursor.prepared()) cursor.advance();
         assertThrows(IllegalStateException.class, cursor::display);
         cursor.beginApply(graph, inventory);
@@ -177,7 +177,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
             var classicParent = new NetworkCraftingSimulationState(net.stock);
             var indexedParent = new NetworkCraftingSimulationState(net.stock);
             new DemandPropagation(classicCalculation).propagate(classicGraph, new ChildCraftingSimulationState(classicParent));
-            var attempt = compiled.newAttempt(indexedCalculation, new ChildCraftingSimulationState(indexedParent));
+            var attempt = compiled.newAttempt(indexedCalculation, new ChildCraftingSimulationState(indexedParent), amount);
             attempt.propagate();
             var classicInventory = new ChildCraftingSimulationState(classicParent);
             var indexedInventory = new ChildCraftingSimulationState(indexedParent);
@@ -208,9 +208,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
             assertNull(CraftingTestNetwork.replay(planned));
             var expectedDisplay = oldDisplay.build();
             assertEquals(expectedDisplay, newDisplay.build(), "trial=" + trial);
-            graph.resetForReuse();
-            graph.getRootNode().setDemandAmount(amount + 5);
-            var next = compiled.newAttempt(indexedCalculation, new ChildCraftingSimulationState(indexedParent));
+            var next = compiled.newAttempt(indexedCalculation, new ChildCraftingSimulationState(indexedParent), amount + 5);
             next.propagate();
             assertEquals(expectedDisplay, newDisplay.build(), "reuse must not mutate an earlier attempt");
             assertThrows(IllegalStateException.class, attempt::propagate);
@@ -236,7 +234,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         var calculation = net.calculation(key("result"), 2);
         var graph = new GraphBuilder(calculation).buildGraph(key("result"), 2);
         var inventory = new ChildCraftingSimulationState(new NetworkCraftingSimulationState(net.stock));
-        var attempt = graph.compiled().newAttempt(calculation, inventory);
+        var attempt = graph.compiled().newAttempt(calculation, inventory, 2);
         assertFalse(attempt.verifiesOutputAmounts(inventory.getCrafts()));
         attempt.propagate();
         var display = attempt.apply(graph, inventory);

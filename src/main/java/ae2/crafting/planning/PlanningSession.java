@@ -91,7 +91,6 @@ public final class PlanningSession<K, P> {
     }
 
     private GraphProgram<K, P> component;
-    private GraphFrame activeGraph;
     private java.util.function.ToLongFunction<K> balance;
 
     void compile(GraphProgram<K, P> component, java.util.function.ToLongFunction<K> balance) {
@@ -141,7 +140,6 @@ public final class PlanningSession<K, P> {
                 steps.add(dispatch.next());
                 return;
             }
-            activeGraph = null;
             alternatives = result.alternatives;
             demand.left -= result.delivered;
             finish(true);
@@ -230,21 +228,14 @@ public final class PlanningSession<K, P> {
                 state = cancelled ? State.CANCELLED : State.BUDGET_EXHAUSTED;
                 break;
             }
-            budget--;
-            operations++;
-            // The graph frame owns the top of the stack until settlement. Keep the same per-step budget.
-            var graph = activeGraph;
-            if (graph != null) {
-                graph.advance();
-                while (activeGraph != null && operations - start < slice && budget > 0 && !cancelled) {
-                    budget--;
-                    operations++;
-                    graph.advance();
-                }
-            } else {
-                peakDepth = Math.max(peakDepth, stack.size());
-                stack.element().advance();
-            }
+            var frame = stack.element();
+            peakDepth = Math.max(peakDepth, stack.size());
+            // A push or return transfers control immediately, even during speculative planning.
+            do {
+                budget--;
+                operations++;
+                frame.advance();
+            } while (stack.peek() == frame && operations - start < slice && budget > 0 && !cancelled);
             if (stack.isEmpty()) state = missing.isEmpty() ? State.READY : State.MISSING;
         }
         return state;
@@ -384,8 +375,7 @@ public final class PlanningSession<K, P> {
             switch (phase) {
                 case TAKE -> {
                     if (root && component != null) {
-                        activeGraph = new GraphFrame(this);
-                        stack.push(activeGraph);
+                        stack.push(new GraphFrame(this));
                         peakDepth = Math.max(peakDepth, stack.size());
                         return;
                     }
