@@ -15,6 +15,7 @@ import ae2.crafting.planning.PlanningSession.Ingredient;
 import ae2.crafting.planning.PlanningSession.Recipe;
 import net.minecraft.world.World;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -33,7 +34,7 @@ public final class CraftingSnapshot {
     private final PlanningPolicy policy;
     private final Map<AEKey, Long> stock = new HashMap<>();
     private final Map<AEKey, List<IPatternDetails>> temporary = new HashMap<>();
-    private final it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<AEKey> queue = new it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<>();
+    private final ArrayDeque<AEKey> queue = new ArrayDeque<>();
     private final List<Demand<AEKey>> demands = new ArrayList<>();
     private Map<IPatternDetails, Recipe<AEKey, IPatternDetails>> recipes = new IdentityHashMap<>();
     private final Map<AEKey, List<IPatternDetails>> patterns =
@@ -124,9 +125,14 @@ public final class CraftingSnapshot {
         graph = targets.size() == 1 && selector == PlanningPolicy.Selector.IDENTITY;
         for (var path : route.choices().keySet()) if (path.size() > 1) graph = false;
         for (var target : targets) {
-            queue.add(target.what());
+            enqueue(target.what());
             demands.add(new Demand<>(target.what(), target.amount(), PlanningSession.Mode.PRODUCE));
         }
+    }
+
+    /** The candidate table also tracks queued keys, including those currently being captured. */
+    private void enqueue(AEKey key) {
+        if (patterns.putIfAbsent(key, List.of()) == null) queue.add(key);
     }
 
     public long operations() { return operations; }
@@ -134,10 +140,10 @@ public final class CraftingSnapshot {
     public boolean advance(int micros, java.util.function.BooleanSupplier cancelled) {
         long deadline = System.nanoTime() + micros * 1000L;
         int slice = Math.min(limits.sliceOperations(), Math.max(1, policy.sliceOperations()));
-        IPatternDetails.IInput[] slots = null;
-        do {
-            if (cancelled.getAsBoolean()) return false;
-            if (previous != null) {
+        if (previous != null) {
+            IPatternDetails.IInput[] slots = null;
+            do {
+                if (cancelled.getAsBoolean()) return false;
                 if (recipeIndex == previous.shapes.size()) {
                     return complete = true;
                 }
@@ -154,8 +160,12 @@ public final class CraftingSnapshot {
                     recipeIndex++;
                     slots = null;
                 }
-                continue;
-            }
+                if (previous == null) return false;
+            } while (--slice > 0 && System.nanoTime() < deadline);
+            return false;
+        }
+        do {
+            if (cancelled.getAsBoolean()) return false;
             if (balances != null) {
                 if (balances.hasNext()) {
                     if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
@@ -163,7 +173,6 @@ public final class CraftingSnapshot {
                     captureBalance(balances.next());
                     continue;
                 }
-                captureBalance(currentKey);
                 balances = null;
             }
             if (patternCursor == null && !cursor.hasNext() && !extras.hasNext()) {
@@ -209,11 +218,7 @@ public final class CraftingSnapshot {
                 patternCursor = new PatternCursor(deferred.get(materialized++), false);
                 continue;
             }
-            var key = queue.first();
-            if (patterns.containsKey(key)) {
-                queue.removeFirst();
-                continue;
-            }
+            var key = queue.element();
             if (service instanceof ae2.me.service.CraftingService nativeService
                 && !nativeService.prepareCandidates(key)) continue;
             queue.removeFirst();
@@ -276,7 +281,7 @@ public final class CraftingSnapshot {
                             shape.multipliers[index] = slot.getMultiplier();
                             if (options.length != 1 || slot.getRemainingKey(options[0].what()) != null) reusable = false;
                         }
-                        queue.add(options[0].what());
+                        enqueue(options[0].what());
                         return ++index == slots.length;
                     }
                     reusable = false;
@@ -286,7 +291,7 @@ public final class CraftingSnapshot {
                 var candidate = declared.advance();
                 if (candidate != null) {
                     if (slot.getRemainingKey(candidate.what()) != null) reusable = false;
-                    queue.add(candidate.what());
+                    enqueue(candidate.what());
                 }
                 if (!declared.hasNext()) {
                     declared = null;
@@ -309,7 +314,7 @@ public final class CraftingSnapshot {
                 if (stack != null && (seen == null || seen.add(stack))) {
                     choices.add(PlanningInputs.choice(slot, stack));
                     dynamic |= InputMatching.dynamic(slot, stack.what());
-                    queue.add(stack.what());
+                    enqueue(stack.what());
                 }
                 if (!declared.hasNext()) {
                     inputs.add(PlanningInputs.capture(slot, choices, dynamic, world, inventory));

@@ -233,8 +233,15 @@ public final class PlanningSession<K, P> {
             budget--;
             operations++;
             // The graph frame owns the top of the stack until settlement. Keep the same per-step budget.
-            if (activeGraph != null) activeGraph.advance();
-            else {
+            var graph = activeGraph;
+            if (graph != null) {
+                graph.advance();
+                while (activeGraph != null && operations - start < slice && budget > 0 && !cancelled) {
+                    budget--;
+                    operations++;
+                    graph.advance();
+                }
+            } else {
                 peakDepth = Math.max(peakDepth, stack.size());
                 stack.element().advance();
             }
