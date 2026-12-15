@@ -35,6 +35,8 @@ public final class DisplayRecipes {
         private final java.util.Iterator<Object2LongMap.Entry<IPatternDetails>> entries;
         private final Map<IPatternDetails, KeyCounter> allocations;
         private final CraftingCalculation calculation;
+        private final Map<IPatternDetails, CraftingMachines.MachineInfo> machines = new IdentityHashMap<>();
+        private final java.util.Iterator<IPatternDetails> providers;
         private IPatternDetails pattern;
         private KeyCounter inputs;
         private GenericStack[] slots;
@@ -47,9 +49,15 @@ public final class DisplayRecipes {
                 ? java.util.Collections.emptyIterator() : counts.object2LongEntrySet().iterator();
             this.allocations = allocations;
             this.calculation = calculation;
+            providers = calculation == null || !entries.hasNext()
+                ? java.util.Collections.emptyIterator() : counts.keySet().iterator();
         }
 
         public DisplayRecipes advance() {
+            if (providers.hasNext()) {
+                calculation.captureMachines(providers, machines);
+                return null;
+            }
             if (pattern == null) {
                 if (!entries.hasNext()) return new DisplayRecipes(recipes);
                 var entry = entries.next();
@@ -67,8 +75,8 @@ public final class DisplayRecipes {
                         LongMath.saturatedMultiply(stack.amount(), input.getMultiplier())));
                 }
             } else {
-                var machines = calculation == null ? EMPTY : calculation.getMachineInfo(pattern);
-                recipes.put(pattern, new Recipe(List.copyOf(pattern.getOutputs()), inputs, slots, machines));
+                recipes.put(pattern, new Recipe(List.copyOf(pattern.getOutputs()), inputs, slots,
+                    machines.getOrDefault(pattern, EMPTY)));
                 pattern = null;
             }
             return null;

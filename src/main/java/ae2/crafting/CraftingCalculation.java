@@ -205,7 +205,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     private int missingSuppression = 0;
     private boolean running = false;
     private boolean done = false;
-    private boolean cancelled = false;
+    private volatile boolean cancelled = false;
     @Nullable
     private volatile Thread workerThread;
     private int time = 5;
@@ -525,8 +525,21 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         return this.craftingService.getFuzzyCraftable(what, filter);
     }
 
-    public CraftingMachines.MachineInfo getMachineInfo(IPatternDetails pattern) {
-        return runOnMainThread(() -> getMachineInfo(this.craftingService, pattern));
+    /** Each provider stays on the tick thread. Stop between providers when either slice limit expires. */
+    public void captureMachines(Iterator<IPatternDetails> patterns,
+                                Map<IPatternDetails, CraftingMachines.MachineInfo> machines) {
+        int slice = Math.min(limits.sliceOperations(), Math.max(1, planningPolicy.sliceOperations()));
+        runOnMainThread(() -> {
+            int count = 0;
+            do {
+                if (count > 0 && managed) remainingFrameBudget = remainingFrameBudget() - 1;
+                var pattern = patterns.next();
+                machines.put(pattern, getMachineInfo(craftingService, pattern));
+                count++;
+            } while (count < slice && patterns.hasNext() && !cancelled
+                && (!managed || watch.elapsed(TimeUnit.MICROSECONDS) < time));
+            return null;
+        });
     }
 
     public boolean hasFixedAssemblerResult(IPatternDetails pattern) {
@@ -1231,7 +1244,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         } else {
             var cycle = failure.getCycle();
             reported = new CraftingCalculationFailure(failure.getLocalizedMessageKey(),
-                cycle == null ? null : cycle.locate(this::getMachineInfo));
+                cycle == null ? null : cycle.locate(pattern -> runOnMainThread(() -> getMachineInfo(craftingService, pattern))));
         }
         reported.initCause(failure);
         return reported;
