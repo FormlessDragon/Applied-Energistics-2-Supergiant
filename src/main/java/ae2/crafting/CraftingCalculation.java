@@ -167,10 +167,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     PlanningSession.State advanceLocal(PlanningSession<?, ?> session) throws InterruptedException {
         session.limitCycles(limits.cycles());
         checkPause();
-        if (limitDeadline != Long.MAX_VALUE && workerTime() > limitDeadline) {
-            limitExceeded = true;
-            throw new CraftingCalculationFailure(PlayerMessages.CraftingTooLong);
-        }
+        // checkPause samples worker CPU time at the same interval as the outer planner.
         remainingFrameBudget();
         long before = session.operations();
         var state = session.step(1);
@@ -909,7 +906,9 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
 
     private final class Settlement {
         final List<PlanningSession.Step<IPatternDetails>> steps = new ObjectArrayList<>();
-        final Iterator<Object2LongMap.Entry<IPatternDetails>> patterns = Object2LongMaps.fastIterator(proof.patternTimes());
+        // The graph proof already owns all counts. Only an explicit route consumes per-pattern steps.
+        final Iterator<Object2LongMap.Entry<IPatternDetails>> patterns = route.choices().isEmpty()
+            ? java.util.Collections.emptyIterator() : Object2LongMaps.fastIterator(proof.patternTimes());
         final Map<AEKey, Long> used = new Object2ObjectOpenHashMap<>();
         final Map<AEKey, Long> emitted = new Object2ObjectOpenHashMap<>();
         final Map<AEKey, Long> missing = new Object2ObjectOpenHashMap<>();

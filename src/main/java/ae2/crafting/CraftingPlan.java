@@ -120,6 +120,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         int section;
         DisplayRecipes.Capture capture;
         DisplayRecipes recipes;
+        boolean verified;
         boolean published;
 
         Publication(CraftingRequests.Receipt receipt) { this.receipt = receipt; }
@@ -150,8 +151,14 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                 var key = keys.next();
                 var reason = unavailableReason(key);
                 if (reason != null) reasons.put(key, reason);
-            } else if (capture == null) capture = new DisplayRecipes.Capture(patternTimes, inputs);
-            else if (recipes == null) recipes = capture.advance();
+            } else if (recipes == null) {
+                if (capture == null) {
+                    verified = hasVerifiedOutputAmounts();
+                    if (verified && inputs.isEmpty() && remainders.isEmpty()) {
+                        recipes = DisplayRecipes.indexed(evidence.indexed.program(), patternTimes);
+                    } else capture = new DisplayRecipes.Capture(patternTimes, inputs);
+                } else recipes = capture.advance();
+            }
             else {
                 published = true;
                 return new CraftingPlan(CraftingPlan.this, this);
@@ -164,7 +171,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         receipt = sealed.receipt;
         draft = null;
         proof = new ReplayProof(Collections.unmodifiableMap(sealed.inputs), Collections.unmodifiableMap(sealed.remainders),
-            sealed.required, sealed.reserves, sealed.evidence.order, source.hasVerifiedOutputAmounts());
+            sealed.required, sealed.reserves, sealed.evidence.order, sealed.verified);
         finalOutput = source.finalOutput;
         bytes = source.bytes;
         simulation = source.simulation;

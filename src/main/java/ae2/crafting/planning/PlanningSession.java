@@ -293,7 +293,7 @@ public final class PlanningSession<K, P> {
         }
     }
 
-    private enum DemandPhase { TAKE, SELECT, STARTERS, TRY, WAIT, REVERT }
+    private enum DemandPhase { TAKE, SELECT, TRY, WAIT, REVERT }
     private final class DemandFrame extends Frame {
         final K key;
         final long requested;
@@ -311,8 +311,6 @@ public final class PlanningSession<K, P> {
         int index;
         int mark;
         List<Recipe<K, P>> routes;
-        List<Recipe<K, P>> starters;
-        int ingredientIndex, optionIndex;
         DemandPhase phase = DemandPhase.TAKE;
 
         DemandFrame(K key, long quantity, boolean root, P parent, int slot, boolean diagnostic) {
@@ -372,41 +370,19 @@ public final class PlanningSession<K, P> {
                         if (locked && selected.isEmpty()) throw new IllegalStateException("Locked source unavailable");
                         routes = selected;
                     }
+                    if (!entered) {
+                        var starters = new ArrayList<Recipe<K, P>>();
+                        candidate: for (var recipe : routes) {
+                            for (var input : recipe.inputs) for (var option : input.options)
+                                if (active.contains(option.key)) continue candidate;
+                            starters.add(recipe);
+                        }
+                        routes = starters;
+                    }
+                    alternatives |= routes.size() > 1;
                     index = 0;
                     batch = 0;
-                    if (!entered && !routes.isEmpty()) {
-                        starters = new ArrayList<>();
-                        phase = DemandPhase.STARTERS;
-                    } else {
-                        alternatives |= routes.size() > 1;
-                        phase = DemandPhase.TRY;
-                    }
-                }
-                case STARTERS -> {
-                    // A recursive demand can only restart through a recipe outside the active path.
-                    if (index == routes.size()) {
-                        routes = starters;
-                        starters = null;
-                        alternatives |= routes.size() > 1;
-                        index = 0;
-                        phase = DemandPhase.TRY;
-                        return;
-                    }
-                    var route = routes.get(index);
-                    if (ingredientIndex == route.inputs.size()) {
-                        starters.add(route);
-                    } else {
-                        var options = route.inputs.get(ingredientIndex).options;
-                        if (!active.contains(options.get(optionIndex++).key)) {
-                            if (optionIndex == options.size()) {
-                                ingredientIndex++;
-                                optionIndex = 0;
-                            }
-                            return;
-                        }
-                    }
-                    index++;
-                    ingredientIndex = optionIndex = 0;
+                    phase = DemandPhase.TRY;
                 }
                 case TRY -> {
                     if (local && routes.size() > 1 && index >= routes.size() && !diagnostic) {

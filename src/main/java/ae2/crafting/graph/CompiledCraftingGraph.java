@@ -5,6 +5,8 @@ import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.KeyCounter;
+import ae2.api.stacks.GenericStack;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.inv.CraftingSimulationState;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
@@ -124,6 +126,22 @@ public final class CompiledCraftingGraph {
         return new Attempt(calculation, inventory);
     }
 
+    /** Materialize quantities from immutable compiled edges without reading a reused node's counters. */
+    public KeyCounter inputs(IPatternDetails pattern, long times) {
+        int n = patternNodes.getInt(pattern);
+        var result = new KeyCounter();
+        for (int edge = offsets[n]; edge < offsets[n + 1]; edge++) {
+            var key = materials[inputMaterials[edge]];
+            result.add(key, KeyAmounts.multiply(key, amounts[edge], times));
+        }
+        return result;
+    }
+
+    public GenericStack output(IPatternDetails pattern) {
+        int n = patternNodes.getInt(pattern);
+        return new GenericStack(materials[nodeMaterials[n]], units[n]);
+    }
+
     public final class Attempt {
         private final CraftingCalculation calculation;
         private final long[] initial = new long[materials.length];
@@ -142,6 +160,8 @@ public final class CompiledCraftingGraph {
             this.inventory = inventory;
             planning[root * 2] = nodes[root].getDemandAmount();
         }
+
+        public CompiledCraftingGraph program() { return CompiledCraftingGraph.this; }
 
         public boolean prepared() { return phase == Phase.PREPARED; }
         public boolean completed() { return phase == Phase.DONE; }
