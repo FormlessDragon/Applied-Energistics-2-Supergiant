@@ -19,6 +19,8 @@
 package ae2.crafting;
 
 import ae2.crafting.display.TreeMachineSession;
+import ae2.crafting.inv.CraftingSimulationState;
+import ae2.crafting.planning.FrozenPatternCounts;
 
 import ae2.crafting.display.CraftingPlanDisplaySource;
 import ae2.crafting.display.DisplayRecipes;
@@ -111,7 +113,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         final Map<IPatternDetails, KeyCounter> inputs = new java.util.IdentityHashMap<>();
         final Map<IPatternDetails, KeyCounter> remainders = new java.util.IdentityHashMap<>();
         final Map<AEKey, CraftBranchFailure> reasons = new java.util.HashMap<>();
-        final Iterator<AEKey> keys = missingItems.keySet().iterator();
+        final Iterator<Object2LongMap.Entry<AEKey>> keys = missingEntries();
         final KeyCounter required = evidence.required == null ? null : KeyCounter.saturating();
         final KeyCounter reserves = KeyCounter.saturating();
         Iterator<Map.Entry<IPatternDetails, KeyCounter>> allocations = evidence.inputs.entrySet().iterator();
@@ -149,7 +151,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                     }
                 }
             } else if (keys.hasNext()) {
-                var key = keys.next();
+                var key = keys.next().getKey();
                 var reason = unavailableReason(key);
                 if (reason != null) reasons.put(key, reason);
             } else if (recipes == null) {
@@ -226,15 +228,28 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                         @Nullable CraftingGraphDisplaySnapshot.Builder graphDisplayBuilder,
                         CraftingAttemptMetrics attemptMetrics,
                         @Nullable CraftingCalculation calculation) {
+        this(finalOutput, bytes, simulation, multiplePaths,
+            new Materials(usedItems.copyPositive(), emittedItems.copyPositive(), missingItems.copyPositive()),
+            intermediateFinalOutputAmount, patternTimes, temporaryProviders, graphDisplayBuilder, attemptMetrics, calculation);
+    }
+
+    private record Materials(KeyCounter used, KeyCounter emitted, KeyCounter missing) {
+        Materials() { this(KeyCounter.saturating(), KeyCounter.saturating(), KeyCounter.saturating()); }
+    }
+
+    private CraftingPlan(GenericStack finalOutput, long bytes, boolean simulation, boolean multiplePaths,
+                        Materials materials, long intermediateFinalOutputAmount, Object2LongMap<IPatternDetails> patternTimes,
+                        List<ICraftingProvider> temporaryProviders, CraftingGraphDisplaySnapshot.Builder graphDisplayBuilder,
+                        CraftingAttemptMetrics attemptMetrics, CraftingCalculation calculation) {
         this.finalOutput = finalOutput;
         this.bytes = bytes;
-        this.simulation = simulation || !missingItems.isEmpty();
+        this.simulation = simulation || !materials.missing.isEmpty();
         this.multiplePaths = multiplePaths;
-        this.usedItems = usedItems.copyPositive();
-        this.emittedItems = emittedItems.copyPositive();
-        this.missingItems = missingItems.copyPositive();
+        this.usedItems = materials.used;
+        this.emittedItems = materials.emitted;
+        this.missingItems = materials.missing;
         this.intermediateFinalOutputAmount = intermediateFinalOutputAmount;
-        this.patternTimes = ae2.crafting.planning.FrozenPatternCounts.copyOf(patternTimes);
+        this.patternTimes = FrozenPatternCounts.copyOf(patternTimes);
         this.temporaryProviders = List.copyOf(temporaryProviders);
         sealedGraph = null;
         this.attemptMetrics = attemptMetrics;
@@ -247,22 +262,40 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         draft.reserves = calculation == null ? KeyCounter.checked() : calculation.recursiveReserveTargets();
     }
 
-    /**
-     * How much of the final output the crafts make. What they make beyond the request first returns to the CPU, for
-     * the crafts that take it.
-     */
-    private static long getFinalOutputCrafted(AEKey finalOutput, Object2LongMap<IPatternDetails> patternTimes) {
-        long crafted = 0;
-        for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext(); ) {
-            var entry = entryIterator.next();
-            for (var output : entry.getKey().getOutputs()) {
-                if (finalOutput.matches(output)) {
-                    crafted = KeyAmounts.add(finalOutput, crafted,
-                        KeyAmounts.multiply(finalOutput, entry.getLongValue(), output.amount()));
-                }
-            }
+    /** A draft cannot escape until all three counters and all recipe counts have been detached. */
+    static final class Freeze {
+        final Materials materials = new Materials();
+        final Iterator<KeyCounter> sources;
+        final Iterator<KeyCounter> targets = List.of(materials.used, materials.emitted, materials.missing).iterator();
+        final Iterator<Object2LongMap.Entry<IPatternDetails>> patterns;
+        final FrozenPatternCounts.Builder counts;
+        Iterator<Object2LongMap.Entry<AEKey>> entries;
+        KeyCounter target;
+
+        Freeze(CraftingSimulationState state, CraftingCalculation job, FrozenPatternCounts.Builder verified) {
+            sources = List.of(state.getExtractedItems(), state.getEmittedItems(), job.getMissingItems()).iterator();
+            patterns = verified != null ? Collections.emptyIterator() : Object2LongMaps.fastIterator(state.getCrafts());
+            counts = verified != null ? verified : new FrozenPatternCounts.Builder(state.getCrafts().size());
         }
-        return crafted;
+
+        CraftingPlan advance(CraftingSimulationState state, CraftingCalculation job, long amount,
+                             CraftingGraphDisplaySnapshot.Builder display) {
+            if (patterns.hasNext()) {
+                var entry = patterns.next();
+                counts.put(entry.getKey(), entry.getLongValue());
+            } else if (entries != null && entries.hasNext()) {
+                var entry = entries.next();
+                if (entry.getLongValue() > 0) target.set(entry.getKey(), entry.getLongValue());
+            } else if (sources.hasNext()) {
+                entries = sources.next().iterator();
+                target = targets.next();
+            } else {
+                return new CraftingPlan(new GenericStack(job.getOutput(), amount), (long) Math.ceil(state.getBytes()),
+                    job.isSimulation(), job.hasMultiplePaths(), materials, job.getIntermediateFinalOutputAmount(),
+                    counts.freeze(), job.getTemporaryProviders(), display, job.getAttemptMetrics(), job);
+            }
+            return null;
+        }
     }
 
     void recordRequiredItems(KeyCounter required) {
@@ -328,40 +361,120 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         return proof != null ? proof.reserves.copyPositive() : draft.reserves;
     }
 
-    /**
-     * The same plan with repaired contents. Display materialization uses these final counts, not the discovery tree.
-     */
-    CraftingPlan withContents(KeyCounter usedItems, KeyCounter emittedItems, KeyCounter missingItems,
-                              Object2LongMap<IPatternDetails> patternTimes, CraftingCalculation calculation) {
-        // Additional crafts also need storage; retain the original bound when a repair only reduces crafts.
-        double additionalBytes = 0;
-        boolean unchanged = patternTimes == this.patternTimes || patternTimes.equals(this.patternTimes);
-        if (!unchanged) for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext(); ) {
-            var entry = entryIterator.next();
-            long added = entry.getLongValue() - this.patternTimes.getLong(entry.getKey());
-            if (added <= 0) continue;
-            additionalBytes += added;
-            for (var input : entry.getKey().getInputs()) {
-                if (input.possibleInputs().length == 0) continue;
-                var first = input.possibleInputs()[0];
-                additionalBytes += (double) added * first.amount() * input.getMultiplier()
-                    / first.what().getType().getAmountPerByte() * 8;
+    /** Unchanged counters are immutable inside a plan and can be shared by subsequent revisions. */
+    final class Revision {
+        private final CraftingCalculation calculation;
+        private final Object2LongMap<IPatternDetails> counts;
+        private final Iterator<Object2LongMap.Entry<IPatternDetails>> patterns;
+        private final KeyCounter[] sources;
+        private final KeyCounter[] targets;
+        private int counter, slot;
+        private Iterator<Object2LongMap.Entry<AEKey>> entries;
+        private IPatternDetails.IInput[] inputs;
+        private Iterator<GenericStack> outputs;
+        private boolean unchanged;
+        private double additionalBytes;
+        private long times, added, crafted;
+
+        Revision(KeyCounter used, KeyCounter emitted, KeyCounter missing,
+                 Object2LongMap<IPatternDetails> frozen, CraftingCalculation calculation) {
+            this.calculation = calculation;
+            counts = FrozenPatternCounts.copyOf(frozen);
+            unchanged = counts.size() == patternTimes.size();
+            patterns = counts == patternTimes ? Collections.emptyIterator() : Object2LongMaps.fastIterator(counts);
+            sources = new KeyCounter[]{used, emitted, missing};
+            targets = new KeyCounter[]{usedItems, emittedItems, missingItems};
+        }
+
+        CraftingPlan advance() {
+            if (entries != null && entries.hasNext()) {
+                var entry = entries.next();
+                if (entry.getLongValue() > 0) targets[counter - 1].set(entry.getKey(), entry.getLongValue());
+            } else if (counter < sources.length) {
+                if (sources[counter] != null) {
+                    entries = sources[counter].iterator();
+                    targets[counter] = KeyCounter.saturating();
+                }
+                counter++;
+            } else if (inputs != null && slot < inputs.length) {
+                var input = inputs[slot++];
+                var options = input.possibleInputs();
+                if (options.length > 0) {
+                    var first = options[0];
+                    additionalBytes += (double) added * first.amount() * input.getMultiplier()
+                        / first.what().getType().getAmountPerByte() * 8;
+                }
+            } else if (outputs != null && outputs.hasNext()) {
+                var output = outputs.next();
+                if (finalOutput.what().matches(output)) crafted = KeyAmounts.add(finalOutput.what(), crafted,
+                    KeyAmounts.multiply(finalOutput.what(), times, output.amount()));
+            } else if (patterns.hasNext()) {
+                var entry = patterns.next();
+                var pattern = entry.getKey();
+                times = entry.getLongValue();
+                added = times - patternTimes.getLong(pattern);
+                unchanged &= added == 0 && (times != 0 || patternTimes.containsKey(pattern));
+                if (added > 0) {
+                    additionalBytes += added;
+                    inputs = pattern.getInputs();
+                    slot = 0;
+                }
+                outputs = pattern.getOutputs().iterator();
+            } else {
+                long repairedBytes = LongMath.saturatedAdd(bytes, (long) Math.ceil(additionalBytes));
+                long intermediate = unchanged ? intermediateFinalOutputAmount : Math.max(0, crafted - finalOutput.amount());
+                var result = new CraftingPlan(finalOutput, repairedBytes, false, multiplePaths,
+                    new Materials(targets[0], targets[1], targets[2]), intermediate, unchanged ? patternTimes : counts,
+                    temporaryProviders, writable().graph, attemptMetrics, calculation);
+                result.draft.reserves = recursiveReserveTargets();
+                if (unchanged) {
+                    result.draft.inputs = inputAllocations();
+                    result.draft.remainders = remainderAllocations();
+                }
+                return result;
             }
+            return null;
         }
-        long repairedBytes = LongMath.saturatedAdd(bytes, (long) Math.ceil(additionalBytes));
-        long intermediate = unchanged ? this.intermediateFinalOutputAmount
-            : Math.max(0, getFinalOutputCrafted(finalOutput.what(), patternTimes) - finalOutput.amount());
-        var result = new CraftingPlan(finalOutput, repairedBytes, !missingItems.isEmpty(), multiplePaths, usedItems, emittedItems, missingItems,
-            intermediate, patternTimes, temporaryProviders, writable().graph, attemptMetrics,
-            calculation);
-        // Later alternative attempts may have different cycle reserves. Keep the policy of this plan's attempt.
-        result.draft.reserves = recursiveReserveTargets();
-        if (unchanged) {
-            result.draft.inputs = inputAllocations();
-            result.draft.remainders = remainderAllocations();
-        }
-        return result;
     }
+
+    /** A shortage adjustment builds a private ledger without altering a previously verified plan. */
+    final class Shortages {
+        private final Iterator<Object2LongMap.Entry<AEKey>> original = missingEntries();
+        private final Iterator<Object2LongMap.Entry<AEKey>> additions;
+        private final KeyCounter missing = KeyCounter.checked();
+        private final AEKey replaced;
+        private final CraftingCalculation calculation;
+        private Revision revision;
+
+        Shortages(KeyCounter extra, CraftingCalculation calculation) {
+            additions = extra.iterator();
+            replaced = null;
+            this.calculation = calculation;
+        }
+
+        Shortages(AEKey key, long amount, CraftingCalculation calculation) {
+            additions = Collections.emptyIterator();
+            replaced = key;
+            if (amount > 0) missing.add(key, amount);
+            this.calculation = calculation;
+        }
+
+        CraftingPlan advance() {
+            if (revision != null) return revision.advance();
+            if (original.hasNext()) {
+                var entry = original.next();
+                if (!entry.getKey().equals(replaced)) missing.add(entry.getKey(), entry.getLongValue());
+            } else if (additions.hasNext()) {
+                var entry = additions.next();
+                missing.add(entry.getKey(), entry.getLongValue());
+            } else revision = new Revision(null, null, missing, patternTimes, calculation);
+            return null;
+        }
+    }
+
+    Iterator<Object2LongMap.Entry<AEKey>> usedEntries() { return usedItems.iterator(); }
+    Iterator<Object2LongMap.Entry<AEKey>> emittedEntries() { return emittedItems.iterator(); }
+    Iterator<Object2LongMap.Entry<AEKey>> missingEntries() { return missingItems.iterator(); }
 
     public GenericStack finalOutput() {
         return finalOutput;

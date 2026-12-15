@@ -15,7 +15,6 @@ import ae2.crafting.planning.PlanningSession.Ingredient;
 import ae2.crafting.planning.PlanningSession.Recipe;
 import net.minecraft.world.World;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,9 +33,9 @@ public final class CraftingSnapshot {
     private final PlanningPolicy policy;
     private final Map<AEKey, Long> stock = new HashMap<>();
     private final Map<AEKey, List<IPatternDetails>> temporary = new HashMap<>();
-    private final ArrayDeque<AEKey> queue = new ArrayDeque<>();
+    private final it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<AEKey> queue = new it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<>();
     private final List<Demand<AEKey>> demands = new ArrayList<>();
-    private final Map<IPatternDetails, Recipe<AEKey, IPatternDetails>> recipes = new IdentityHashMap<>();
+    private Map<IPatternDetails, Recipe<AEKey, IPatternDetails>> recipes = new IdentityHashMap<>();
     private final Map<AEKey, List<IPatternDetails>> patterns =
         new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>();
     private final HashSet<AEKey> emitters = new HashSet<>();
@@ -52,7 +51,7 @@ public final class CraftingSnapshot {
     private boolean transferred;
     private boolean reusable = true;
     private boolean graph;
-    private final ArrayList<IPatternDetails> deferred = new ArrayList<>();
+    private ArrayList<IPatternDetails> deferred = new ArrayList<>();
     private int materialized;
     private final PlanningPolicy.Selector selector;
 
@@ -210,14 +209,14 @@ public final class CraftingSnapshot {
                 patternCursor = new PatternCursor(deferred.get(materialized++), false);
                 continue;
             }
-            var key = queue.element();
+            var key = queue.first();
             if (patterns.containsKey(key)) {
-                queue.remove();
+                queue.removeFirst();
                 continue;
             }
             if (service instanceof ae2.me.service.CraftingService nativeService
                 && !nativeService.prepareCandidates(key)) continue;
-            queue.remove();
+            queue.removeFirst();
             if (!graph) captureBalance(key);
             if (service.canEmitFor(key)) emitters.add(key);
             currentKey = key;
@@ -363,8 +362,8 @@ public final class CraftingSnapshot {
         // Only a closed, context-independent component can share the graph's single balance per key.
         if (graph) {
             // The graph owns the candidate table exclusively after handoff.
-            recipes.clear();
-            deferred.clear();
+            recipes = null;
+            deferred = null;
             var root = demands.getFirst().key();
             var choice = route.choices().get(List.of(root));
             if (choice != null) {

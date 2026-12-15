@@ -1,6 +1,7 @@
 package ae2.crafting;
 
 import ae2.api.crafting.IAssemblerPattern;
+import ae2.crafting.planning.FrozenPatternCounts;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
@@ -46,7 +47,7 @@ final class CraftingPlanPruner {
         private final AEKey2LongMap units = new AEKey2LongMap.OpenHashMap();
         private final Object2ObjectOpenHashMap<AEKey, BigInteger> targets = new Object2ObjectOpenHashMap<>();
         private final Object2LongLinkedOpenHashMap<IPatternDetails> removals = new Object2LongLinkedOpenHashMap<>();
-        private final java.util.Iterator<KeyCounter> counters;
+        private final Iterator<Iterator<Object2LongMap.Entry<AEKey>>> counters;
         private java.util.Iterator<Object2LongMap.Entry<AEKey>> stock;
         private java.util.Iterator<Object2LongMap.Entry<IPatternDetails>> patterns;
         private Phase phase = Phase.START;
@@ -65,7 +66,7 @@ final class CraftingPlanPruner {
         Cursor(CraftingPlan plan, CraftingCalculation calculation) {
             this.plan = plan;
             this.calculation = calculation;
-            counters = List.of(plan.usedItems(), plan.missingItems(), plan.emittedItems()).iterator();
+            counters = List.of(plan.usedEntries(), plan.missingEntries(), plan.emittedEntries()).iterator();
         }
 
         CraftingPlan advance() throws InterruptedException {
@@ -85,7 +86,7 @@ final class CraftingPlanPruner {
                     if (stock != null && stock.hasNext()) {
                         var entry = stock.next();
                         balance.merge(entry.getKey(), BigInteger.valueOf(entry.getLongValue()), BigInteger::add);
-                    } else if (counters.hasNext()) stock = counters.next().iterator();
+                    } else if (counters.hasNext()) stock = counters.next();
                     else {
                         phase = Phase.NETS;
                         patterns = Object2LongMaps.fastIterator(plan.patternTimes());
@@ -201,7 +202,10 @@ final class CraftingPlanPruner {
 
         /** A proposal owns its schedule and stock until every delivery is certified. */
         private final class Removal {
-            final Object2LongOpenHashMap<IPatternDetails> counts = new Object2LongOpenHashMap<>(plan.patternTimes().size());
+            final FrozenPatternCounts.Builder counts = new FrozenPatternCounts.Builder(plan.patternTimes().size());
+            final Object2LongMap<IPatternDetails> reductions;
+            CraftingPlan.Revision revision;
+            CraftingPlan candidate;
             final Iterator<Object2LongMap.Entry<IPatternDetails>> original = Object2LongMaps.fastIterator(plan.patternTimes());
             ScheduleEdit edit;
             final java.util.Iterator<Object2LongMap.Entry<IPatternDetails>> changes;
@@ -214,13 +218,15 @@ final class CraftingPlanPruner {
             CraftingPlan result;
 
             Removal(Object2LongMap<IPatternDetails> removals) {
+                reductions = removals;
                 changes = Object2LongMaps.fastIterator(removals);
             }
 
             boolean advance() {
                 if (original.hasNext()) {
                     var entry = original.next();
-                    counts.put(entry.getKey(), entry.getLongValue());
+                    long remaining = entry.getLongValue() - reductions.getLong(entry.getKey());
+                    if (remaining > 0) counts.put(entry.getKey(), remaining);
                 } else if (edit != null) {
                     if (!edit.advance()) return false;
                     order = edit.reversed.reversed();
@@ -228,11 +234,12 @@ final class CraftingPlanPruner {
                 } else if (changes.hasNext()) {
                     var entry = changes.next();
                     var pattern = entry.getKey();
-                    counts.addTo(pattern, -entry.getLongValue());
-                    if (counts.getLong(pattern) == 0) counts.removeLong(pattern);
                     edit = new ScheduleEdit(order, pattern, entry.getLongValue());
                 } else if (replay == null) {
-                    var candidate = plan.withContents(plan.usedItems(), plan.emittedItems(), plan.missingItems(), counts, calculation);
+                    if (revision == null) revision = plan.new Revision(null, null, null, counts.freeze(), calculation);
+                    candidate = revision.advance();
+                    if (candidate == null) return false;
+                    revision = null;
                     replay = new CraftingOrderReplay.Cursor(candidate, order);
                 } else if (peaks == null) {
                     if (!replay.advance()) return false;
@@ -261,7 +268,9 @@ final class CraftingPlanPruner {
                     if (stocked > 0) used.add(key, stocked);
                     if (extracted > stocked) missing.add(key, extracted - stocked);
                 } else {
-                    result = plan.withContents(used, plan.emittedItems(), missing, counts, calculation);
+                    if (revision == null) revision = candidate.new Revision(used, null, missing, candidate.patternTimes(), calculation);
+                    result = revision.advance();
+                    if (result == null) return false;
                     result.recordDispatchOrder(order);
                     result.recordRequiredItems(replay.result.required());
                     return true;

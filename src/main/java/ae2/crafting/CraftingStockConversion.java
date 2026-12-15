@@ -7,7 +7,7 @@ import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 
-import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
+import ae2.crafting.planning.FrozenPatternCounts;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.jetbrains.annotations.Nullable;
 
@@ -264,7 +264,8 @@ final class CraftingStockConversion {
     private final class Witness {
         final State end;
         final boolean last;
-        final Object2LongLinkedOpenHashMap<IPatternDetails> times = new Object2LongLinkedOpenHashMap<>();
+        final FrozenPatternCounts.Builder times = new FrozenPatternCounts.Builder(recipes.size());
+        CraftingPlan.Revision revision;
         final KeyCounter missing = KeyCounter.checked();
         final ArrayList<CraftingDispatchOrder.Step> steps = new ArrayList<>();
         int index;
@@ -282,14 +283,19 @@ final class CraftingStockConversion {
 
         boolean advance() throws InterruptedException {
             if (candidate == null) {
-                if (index < end.crafts.length) {
+                if (revision != null) {
+                    candidate = revision.advance();
+                    if (candidate != null) {
+                        revision = null;
+                        validation = new CraftingCalculation.Validation(candidate);
+                    }
+                } else if (index < end.crafts.length) {
                     int i = index++;
                     if (end.crafts[i] > 0) times.put(recipes.get(i).pattern, end.crafts[i]);
                 } else {
                     long shortfall = original.finalOutput().amount() - end.inventory[0];
                     if (shortfall > 0) missing.add(original.finalOutput().what(), shortfall);
-                    candidate = original.withContents(supplied, KeyCounter.checked(), missing, times, calculation);
-                    validation = new CraftingCalculation.Validation(candidate);
+                    revision = original.new Revision(supplied, KeyCounter.checked(), missing, times.freeze(), calculation);
                 }
             } else if (validation != null) {
                 if (validation.advance()) {
@@ -325,7 +331,9 @@ final class CraftingStockConversion {
                 long keep = Math.max(0, initial[i] - (end.inventory[i] - reserves[i]));
                 if (keep > required.get(keys.get(i))) required.set(keys.get(i), keep);
             } else if (proof == null) {
-                trimmed = candidate.withContents(required, KeyCounter.checked(), missing, times, calculation);
+                if (revision == null) revision = candidate.new Revision(required, null, null, candidate.patternTimes(), calculation);
+                trimmed = revision.advance();
+                if (trimmed == null) return false;
                 trimmed.recordDispatchOrder(candidate.dispatchOrder());
                 proof = new CraftingCpuReplay.Proof(trimmed, calculation);
             } else {

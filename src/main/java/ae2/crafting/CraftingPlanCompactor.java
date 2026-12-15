@@ -10,6 +10,7 @@ import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.AmountOverflowException;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
+import ae2.api.stacks.KeyAmounts;
 import ae2.core.AELog;
 import ae2.core.localization.PlayerMessages;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
@@ -22,7 +23,7 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntHeapPriorityQueue;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
+import ae2.crafting.planning.FrozenPatternCounts;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -106,6 +107,9 @@ final class CraftingPlanCompactor {
         private long middle;
         private Iterator<IPatternDetails> suppliedPatterns;
         private Trim trim;
+        private CraftingPlan.Shortages shortages;
+        private CraftingPlan.Revision revision;
+        private Iterator<Object2LongMap.Entry<AEKey>> missingEntries;
 
         private void prove(CraftingPlan candidate) {
             proposal = candidate;
@@ -150,6 +154,25 @@ final class CraftingPlanCompactor {
         }
 
         CraftingPlan advance() throws InterruptedException {
+            if (revision != null) {
+                var revised = revision.advance();
+                if (revised != null) {
+                    revision = null;
+                    prove(revised);
+                }
+                return null;
+            }
+            if (shortages != null) {
+                var revised = shortages.advance();
+                if (revised == null) return null;
+                shortages = null;
+                if (phase == Phase.PROBE) prove(revised);
+                else {
+                    if (phase == Phase.LACKING) revised.recordDispatchOrder(compacted.dispatchOrder());
+                    accept(revised);
+                }
+                return null;
+            }
             if (proof != null) {
                 var runs = proof.advance();
                 if (runs != null) resumeProof(runs);
@@ -161,10 +184,11 @@ final class CraftingPlanCompactor {
                         var output = plan.finalOutput().what();
                         long lacking = plan.finalOutput().amount() - plan.emittedAmount(output)
                             - plan.missingAmount(output);
-                        accept(lacking <= 0 ? plan : withMissing(plan, output, lacking, calculation));
+                        if (lacking <= 0) accept(plan);
+                        else shortages = plan.new Shortages(output, KeyAmounts.add(output, plan.missingAmount(output), lacking), calculation);
                     } else {
                         if (plan.hasMissing()) {
-                            if (lookup == null) lookup = calculation.new MissingProducers(plan.missingItems());
+                            if (lookup == null) lookup = calculation.new MissingProducers(plan);
                             if (!lookup.advance()) break;
                             additional = lookup.result;
                             lookup = null;
@@ -177,8 +201,7 @@ final class CraftingPlanCompactor {
                         if (suppliedPatterns == null) suppliedPatterns = plan.patternTimes().keySet().iterator();
                         if (suppliedPatterns.hasNext()) {
                             if (!(suppliedPatterns.next() instanceof IAssemblerPattern)) break;
-                            prove(plan.withContents(plan.usedItems(), plan.emittedItems(), KeyCounter.checked(),
-                                plan.patternTimes(), calculation));
+                            revision = plan.new Revision(null, null, KeyCounter.checked(), plan.patternTimes(), calculation);
                         }
                     }
                     phase = Phase.ORIGINAL;
@@ -214,9 +237,8 @@ final class CraftingPlanCompactor {
                         phase = Phase.LACKING;
                         if (guarded != null) {
                             phase = Phase.GUARDED;
-                            if (!guarded.missingItems().isEmpty()) {
-                                prove(guarded.withContents(guarded.usedItems(), guarded.emittedItems(),
-                                    KeyCounter.checked(), guarded.patternTimes(), calculation));
+                            if (guarded.hasMissing()) {
+                                revision = guarded.new Revision(null, null, KeyCounter.checked(), guarded.patternTimes(), calculation);
                             }
                         }
                     } catch (AmountOverflowException overflow) {
@@ -237,17 +259,7 @@ final class CraftingPlanCompactor {
                     if (lacking == null) break;
                     shortage = null;
                     if (lacking.isEmpty()) accept(compacted);
-                    else {
-                        var missing = KeyCounter.checked();
-                        missing.addAll(compacted.missingItems());
-                        missing.addAll(lacking);
-                        var result = compacted.withContents(compacted.usedItems(), compacted.emittedItems(), missing,
-                            compacted.patternTimes(), calculation);
-                        result.recordInputAllocations(compacted.inputAllocations());
-                        result.recordRemainderAllocations(compacted.remainderAllocations());
-                        result.recordDispatchOrder(compacted.dispatchOrder());
-                        accept(result);
-                    }
+                    else shortages = compacted.new Shortages(lacking, calculation);
                 }
                 case CONVERT -> {
                     if (plan.hasMissing()) {
@@ -264,21 +276,19 @@ final class CraftingPlanCompactor {
                     else if (keys != null && keys.hasNext()) groups.add(keys.next().getPrimaryKey());
                     else if (returns.hasNext()) keys = returns.next().keySet().iterator();
                     else {
-                        keys = plan.missingItems().keySet().iterator();
+                        missingEntries = plan.missingEntries();
                         withoutReturns = KeyCounter.checked();
                         phase = Phase.SHORTAGES;
                     }
                 }
                 case SHORTAGES -> {
-                    if (keys.hasNext()) {
-                        var key = keys.next();
+                    if (missingEntries.hasNext()) {
+                        var key = missingEntries.next().getKey();
                         if (groups.contains(key.getPrimaryKey())) candidates.add(key);
                         else withoutReturns.add(key, plan.missingAmount(key));
                     } else if (candidates.isEmpty()) phase = Phase.TRIM;
                     else {
-                        var supplied = plan.withContents(plan.usedItems(), plan.emittedItems(), withoutReturns,
-                            plan.patternTimes(), calculation);
-                        prove(supplied);
+                        revision = plan.new Revision(null, null, withoutReturns, plan.patternTimes(), calculation);
                     }
                 }
                 case PROBE -> {
@@ -292,13 +302,7 @@ final class CraftingPlanCompactor {
                         break;
                     }
                     middle = low + (high - low) / 2;
-                    var missing = KeyCounter.checked();
-                    missing.addAll(plan.missingItems());
-                    missing.set(probe, middle);
-                    missing.removeZeros();
-                    var supplied = plan.withContents(plan.usedItems(), plan.emittedItems(), missing,
-                        plan.patternTimes(), calculation);
-                    prove(supplied);
+                    shortages = plan.new Shortages(probe, middle, calculation);
                 }
                 case TRIM -> {
                     if (trim == null) trim = new Trim(plan);
@@ -326,13 +330,14 @@ final class CraftingPlanCompactor {
         Iterator<AEKey> keys;
         Iterator<GenericStack> outputs;
         boolean changed;
+        CraftingPlan.Revision revision;
 
         Trim(CraftingPlan plan) {
             this.plan = plan;
             required = plan.requiredItems();
             remainders = plan.remainderAllocations().values().iterator();
             patterns = plan.patternTimes().keySet().iterator();
-            stock = plan.usedItems().iterator();
+            stock = plan.usedEntries();
         }
 
         CraftingPlan advance(CraftingCalculation calculation) {
@@ -353,26 +358,13 @@ final class CraftingPlanCompactor {
                     }
                 }
                 if (amount > 0) used.add(key, amount);
-            } else return changed ? plan.withContents(used, plan.emittedItems(), plan.missingItems(),
-                plan.patternTimes(), calculation) : plan;
+            } else {
+                if (!changed) return plan;
+                if (revision == null) revision = plan.new Revision(used, null, null, plan.patternTimes(), calculation);
+                return revision.advance();
+            }
             return null;
         }
-    }
-
-    private static CraftingPlan withMissing(CraftingPlan plan, AEKey what, long amount,
-                                            CraftingCalculation calculation) {
-        final KeyCounter missing = KeyCounter.checked();
-        missing.addAll(plan.missingItems());
-        missing.add(what, amount);
-        return plan.withContents(plan.usedItems(), plan.emittedItems(), missing, plan.patternTimes(), calculation);
-    }
-
-    private static long total(KeyCounter counter) {
-        long total = 0;
-        for (Object2LongMap.Entry<AEKey> entry : counter) {
-            total = LongMath.saturatedAdd(total, entry.getLongValue());
-        }
-        return total;
     }
 
     private static void borrow(int key, long amount, long[] inventory, long[] borrowed) {
@@ -401,6 +393,7 @@ final class CraftingPlanCompactor {
         Int2LongLinkedOpenHashMap[] inputs;
         IntArrayList[] dependencies;
         CraftingPlan result;
+        Rebuild rebuild;
         enum Phase { MODEL, STOCK, BOUNDS, ROOTS, PROPAGATE, TAKE }
         Phase phase = Phase.MODEL;
 
@@ -417,17 +410,17 @@ final class CraftingPlanCompactor {
                     finalKey = keyIndex.getInt(plan.finalOutput().what());
                     if (finalKey < 0 || producers.get(finalKey).size() != 1) return true;
                     stock = new long[keys.size()];
+                    available = new long[stock.length];
                     phase = Phase.STOCK;
                 }
                 case STOCK -> {
                     if (position < stock.length) {
                         int k = position++;
                         var key = keys.get(k);
-                        stock[k] = plan.usedItems().get(key);
+                        stock[k] = plan.usedAmount(key);
                         if (k != finalKey) stock[k] = Math.max(stock[k], calculation.getNetworkAmount(key));
+                        available[k] = Math.addExact(stock[k], plan.emittedAmount(key));
                     } else {
-                        available = stock.clone();
-                        addAll(available, plan.emittedItems());
                         inputs = new Int2LongLinkedOpenHashMap[recipes.size()];
                         dependencies = new IntArrayList[recipes.size()];
                         consumers = new int[recipes.size()];
@@ -464,8 +457,9 @@ final class CraftingPlanCompactor {
                 }
                 case TAKE -> {
                     if (position == taken.length) {
-                        result = rebuild(plan, times, taken);
-                        return true;
+                        if (rebuild == null) rebuild = new Rebuild(plan, times, taken);
+                        result = rebuild.advance();
+                        return result != null;
                     }
                     int key = position++;
                     taken[key] = Math.max(0, demand[key] - produced[key]);
@@ -598,7 +592,12 @@ final class CraftingPlanCompactor {
         CraftingCpuReplay.Proof proof;
         Replay replay;
         enum Phase { PREPARE, SORT, STOCK, LIMITS, BALANCE, FILL, REPLAY, SUPPLY, REQUIRED, TRIMMED,
-            BORROW, AUGMENT, LOWEST, TAKE, VERIFY, ORIGINAL, GREEDY, RESTORE }
+            BORROW, AUGMENT, LOWEST, TAKE, VERIFY, ORIGINAL, ORIGINAL_STOCK, GREEDY, RESTORE, BUILD_BALANCED,
+            COLLECT, BUILD_TRIMMED, BUILD_FINAL }
+        Rebuild rebuild;
+        Iterator<Object2LongMap.Entry<AEKey>> requirements, before, after;
+        CraftingPlan proposed;
+        long previousMissing, proposedMissing;
         Phase phase = Phase.PREPARE;
 
         final Preparation preparation;
@@ -611,18 +610,25 @@ final class CraftingPlanCompactor {
 
         CraftingPlan advance() throws InterruptedException {
             try {
-                var result = advancePhase();
-                if (result != null && result != plan && fallback == null && !flexible
-                    && total(result.missingItems()) > total(plan.missingItems())) {
-                    fallback = result;
+                if (proposed == null) {
+                    var result = advancePhase();
+                    if (result == null || result == plan || fallback != null || flexible) return result;
+                    proposed = result;
+                    before = plan.missingEntries();
+                    after = result.missingEntries();
+                } else if (after.hasNext()) proposedMissing = LongMath.saturatedAdd(proposedMissing, after.next().getLongValue());
+                else if (previousMissing >= proposedMissing) return proposed;
+                else if (before.hasNext()) previousMissing = LongMath.saturatedAdd(previousMissing, before.next().getLongValue());
+                else {
+                    fallback = proposed;
+                    proposed = null;
                     phase = Phase.ORIGINAL;
-                    return null;
                 }
-                return result;
+                return null;
             } catch (AmountOverflowException overflow) {
                 throw overflow;
             } catch (ArithmeticException overflow) {
-                if (phase == Phase.ORIGINAL || phase == Phase.GREEDY || phase == Phase.RESTORE) return keepOrFail(plan);
+                if (phase == Phase.ORIGINAL || phase == Phase.ORIGINAL_STOCK || phase == Phase.GREEDY || phase == Phase.RESTORE) return keepOrFail(plan);
                 phase = Phase.ORIGINAL;
                 return null;
             }
@@ -648,7 +654,9 @@ final class CraftingPlanCompactor {
                         rank = ranking.result;
                         ranking = null;
                         stock = new long[keys.size()];
-                        addAll(stock, plan.usedItems());
+                        available = new long[keys.size()];
+                        initial = new long[keys.size()];
+                        if (!flexible) planBalance = new long[keys.size()];
                         position = 0;
                         phase = Phase.STOCK;
                     }
@@ -656,17 +664,14 @@ final class CraftingPlanCompactor {
                 case STOCK -> {
                     if (position < stock.length) {
                         int k = position++;
-                        if (k != finalKey) stock[k] = Math.max(stock[k], calculation.getNetworkAmount(keys.get(k)));
+                        var key = keys.get(k);
+                        stock[k] = plan.usedAmount(key);
+                        if (k != finalKey) stock[k] = Math.max(stock[k], calculation.getNetworkAmount(key));
+                        available[k] = Math.addExact(stock[k], plan.emittedAmount(key));
+                        initial[k] = k == finalKey ? Math.subtractExact(available[k], plan.finalOutput().amount()) : available[k];
+                        if (!flexible) planBalance[k] = Math.addExact(initial[k], plan.missingAmount(key));
                     } else {
-                        available = stock.clone();
-                        addAll(available, plan.emittedItems());
-                        initial = available.clone();
-                        initial[finalKey] = Math.subtractExact(initial[finalKey], plan.finalOutput().amount());
                         limits = new long[recipes.size()];
-                        if (!flexible) {
-                            planBalance = initial.clone();
-                            addAll(planBalance, plan.missingItems());
-                        }
                         position = 0;
                         phase = Phase.LIMITS;
                     }
@@ -725,30 +730,54 @@ final class CraftingPlanCompactor {
                         supply[k] = Math.addExact(supply[k], shortfall[k]);
                     } else if (flexible) startBorrow();
                     else {
-                        balanced = rebuild(plan, times, supply);
-                        required = new CraftingCpuReplay.Required(balanced, calculation);
-                        phase = Phase.REQUIRED;
+                        rebuild = new Rebuild(plan, times, supply);
+                        phase = Phase.BUILD_BALANCED;
                     }
+                }
+                case BUILD_BALANCED -> {
+                    balanced = rebuild.advance();
+                    if (balanced == null) break;
+                    required = new CraftingCpuReplay.Required(balanced, calculation);
+                    phase = Phase.REQUIRED;
                 }
                 case REQUIRED -> {
                     if (!required.advance()) break;
                     if (required.result == null) startBorrow();
                     else {
                         taken = new long[supply.length];
-                        addAll(taken, required.result);
-                        trimmed = rebuild(plan, times, taken);
-                        proof = new CraftingCpuReplay.Proof(trimmed, calculation);
-                        phase = Phase.TRIMMED;
+                        requirements = required.result.iterator();
+                        phase = Phase.COLLECT;
                     }
                     required = null;
                 }
+                case COLLECT -> {
+                    if (requirements.hasNext()) {
+                        var entry = requirements.next();
+                        int k = keyIndex.getInt(entry.getKey());
+                        if (k >= 0 && entry.getLongValue() > 0) taken[k] = entry.getLongValue();
+                    } else {
+                        rebuild = new Rebuild(plan, times, taken);
+                        phase = Phase.BUILD_TRIMMED;
+                    }
+                }
+                case BUILD_TRIMMED -> {
+                    trimmed = rebuild.advance();
+                    if (trimmed == null) break;
+                    proof = new CraftingCpuReplay.Proof(trimmed, calculation);
+                    phase = Phase.TRIMMED;
+                }
+                case BUILD_FINAL -> { return rebuild.advance(); }
                 case TRIMMED -> {
                     var runs = proof.advance();
                     if (runs != null) return runs ? trimmed : balanced;
                 }
                 case BORROW, LOWEST, VERIFY, GREEDY -> {
                     if (!replay.advance()) break;
-                    if (phase == Phase.VERIFY) return rebuild(plan, times, replay.success ? taken : supply);
+                    if (phase == Phase.VERIFY) {
+                        rebuild = new Rebuild(plan, times, replay.success ? taken : supply);
+                        phase = Phase.BUILD_FINAL;
+                        break;
+                    }
                     position = 0;
                     if (phase == Phase.GREEDY) {
                         if (!replay.success) return fallback == null ? keepOrFail(plan) : fallback;
@@ -780,20 +809,33 @@ final class CraftingPlanCompactor {
                     }
                 }
                 case ORIGINAL -> {
+                    rebuild = null;
                     finalKey = keyIndex.getInt(plan.finalOutput().what());
                     if (finalKey < 0 || recipes.isEmpty()) return keepOrFail(plan);
                     stock = new long[keys.size()];
-                    addAll(stock, plan.usedItems());
-                    supply = stock.clone();
-                    addAll(supply, plan.emittedItems());
-                    addAll(supply, plan.missingItems());
+                    supply = new long[stock.length];
+                    position = 0;
+                    phase = Phase.ORIGINAL_STOCK;
+                }
+                case ORIGINAL_STOCK -> {
+                    if (position < stock.length) {
+                        int k = position++;
+                        var key = keys.get(k);
+                        stock[k] = plan.usedAmount(key);
+                        supply[k] = Math.addExact(Math.addExact(stock[k], plan.emittedAmount(key)), plan.missingAmount(key));
+                        break;
+                    }
                     times = new long[recipes.size()];
                     borrowed = new long[supply.length];
                     replay = new Replay(times, supply, borrowed, finalKey, plan.finalOutput().amount(), true);
                     phase = Phase.GREEDY;
                 }
                 case RESTORE -> {
-                    if (position == borrowed.length) return fallback == null ? rebuild(plan, times, taken) : plan;
+                    if (position == borrowed.length) {
+                        if (fallback != null) return plan;
+                        if (rebuild == null) rebuild = new Rebuild(plan, times, taken);
+                        return rebuild.advance();
+                    }
                     int k = position++;
                     if (fallback != null && borrowed[k] > 0) return fallback;
                     taken[k] = Math.addExact(taken[k], borrowed[k]);
@@ -891,15 +933,6 @@ final class CraftingPlanCompactor {
             plan.finalOutput().what(), Long.toString(plan.finalOutput().amount()),
             this.keys.get(this.unbalancedKey),
             BigInteger.valueOf(this.unbalancedAmount).negate().toString());
-    }
-
-    private void addAll(long[] target, KeyCounter counter) {
-        counter.forEach((entryKey, entryAmount) -> {
-            final int key = this.keyIndex.getInt(entryKey);
-            if (key >= 0 && entryAmount > 0) {
-                target[key] = Math.addExact(target[key], entryAmount);
-            }
-        });
     }
 
     private int indexOf(AEKey key) {
@@ -1426,61 +1459,51 @@ final class CraftingPlanCompactor {
         return this.steps <= MAX_STEPS;
     }
 
-    private CraftingPlan rebuild(CraftingPlan plan, long[] times, long[] taken) {
-        final Object2LongLinkedOpenHashMap<IPatternDetails> patternTimes = new Object2LongLinkedOpenHashMap<>();
-        Object[] recipes = this.recipes.elements();
-        for (int r = 0; r < times.length; r++) {
-            if (times[r] > 0) {
-                patternTimes.put(((Recipe) recipes[r]).pattern, times[r]);
-            }
-        }
-        // Take from the network first, then from emitters, and only the rest is missing
-        final long[] left = taken.clone();
-        final KeyCounter used = KeyCounter.checked();
-        for (int key = 0; key < left.length; key++) {
-            final long amount = Math.min(left[key], key < this.stock.length ? this.stock[key] : 0);
-            if (amount > 0) {
-                used.add(this.keys.get(key), amount);
-                left[key] -= amount;
-            }
-        }
-        plan.usedItems().forEach((entryKey, entryAmount) -> {
-            if (this.keyIndex.getInt(entryKey) < 0) {
-                // No craft touches it, so the replay knows nothing about it
-                used.add(entryKey, entryAmount);
-            }
-        });
-        final KeyCounter emitted = take(plan.emittedItems(), left);
-        final KeyCounter missing = KeyCounter.checked();
-        plan.missingItems().forEach((entryKey, entryAmount) -> {
-            if (this.keyIndex.getInt(entryKey) < 0) {
-                missing.add(entryKey, entryAmount);
-            }
-        });
-        for (int key = 0; key < left.length; key++) {
-            if (left[key] > 0) {
-                missing.add(this.keys.get(key), left[key]);
-            }
-        }
-        return plan.withContents(used, emitted, missing, patternTimes, this.calculation);
-    }
+    /** Allocate each material from stock, then emitters, then shortages. Preserve untouched ledger entries. */
+    private final class Rebuild {
+        final CraftingPlan plan;
+        final long[] times, taken;
+        final FrozenPatternCounts.Builder counts;
+        final KeyCounter used = KeyCounter.checked(), emitted = KeyCounter.checked(), missing = KeyCounter.checked();
+        final Iterator<Object2LongMap.Entry<AEKey>> priorUsed, priorEmitted, priorMissing;
+        int recipe, key;
+        CraftingPlan.Revision revision;
 
-    private KeyCounter take(KeyCounter source, long[] left) {
-        final KeyCounter result = KeyCounter.checked();
-        source.forEach((entryKey, entryAmount) -> {
-            final int key = this.keyIndex.getInt(entryKey);
-            if (key < 0 || key >= left.length) {
-                // No craft touches it, so the replay knows nothing about it
-                result.add(entryKey, entryAmount);
-                return;
-            }
-            final long amount = Math.min(entryAmount, left[key]);
-            if (amount > 0) {
-                result.add(entryKey, amount);
-                left[key] -= amount;
-            }
-        });
-        return result;
+        Rebuild(CraftingPlan plan, long[] times, long[] taken) {
+            this.plan = plan;
+            this.times = times;
+            this.taken = taken;
+            counts = new FrozenPatternCounts.Builder(times.length);
+            priorUsed = plan.usedEntries();
+            priorEmitted = plan.emittedEntries();
+            priorMissing = plan.missingEntries();
+        }
+
+        CraftingPlan advance() {
+            if (revision != null) return revision.advance();
+            if (recipe < times.length) {
+                int r = recipe++;
+                if (times[r] > 0) counts.put(recipes.get(r).pattern, times[r]);
+            } else if (key < taken.length) {
+                int k = key++;
+                var material = keys.get(k);
+                long fromStock = Math.min(taken[k], k < stock.length ? stock[k] : 0);
+                if (fromStock > 0) used.add(material, fromStock);
+                long left = taken[k] - fromStock;
+                long supplied = Math.min(left, plan.emittedAmount(material));
+                if (supplied > 0) emitted.add(material, supplied);
+                if (left > supplied) missing.add(material, left - supplied);
+            } else if (priorUsed.hasNext()) retain(priorUsed.next(), used);
+            else if (priorEmitted.hasNext()) retain(priorEmitted.next(), emitted);
+            else if (priorMissing.hasNext()) retain(priorMissing.next(), missing);
+            else revision = plan.new Revision(used, emitted, missing, counts.freeze(), calculation);
+            return null;
+        }
+
+        void retain(Object2LongMap.Entry<AEKey> entry, KeyCounter destination) {
+            int k = keyIndex.getInt(entry.getKey());
+            if (k < 0 || destination == emitted && k >= taken.length) destination.add(entry.getKey(), entry.getLongValue());
+        }
     }
 
     private static final class Slot {

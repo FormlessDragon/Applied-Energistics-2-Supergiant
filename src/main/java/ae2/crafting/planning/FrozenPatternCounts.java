@@ -13,12 +13,46 @@ import it.unimi.dsi.fastutil.objects.ObjectSet;
 public final class FrozenPatternCounts extends AbstractObject2LongMap<IPatternDetails> {
     private final Object2LongMap<IPatternDetails> counts;
 
-    private FrozenPatternCounts(Object2LongMap<IPatternDetails> source) {
-        counts = new Object2LongLinkedOpenHashMap<>(source);
+    private FrozenPatternCounts(Object2LongMap<IPatternDetails> owned) {
+        counts = owned;
+    }
+
+    private static final class Sealed extends Object2LongMaps.UnmodifiableMap<IPatternDetails> {
+        private Sealed(Object2LongMap<IPatternDetails> owned) {
+            super(new FrozenPatternCounts(owned));
+        }
+    }
+
+    /** Only the writer sees the mutable table. Sealing transfers it without walking its entries. */
+    public static final class Builder {
+        private Object2LongLinkedOpenHashMap<IPatternDetails> table;
+
+        public Builder(int size) {
+            table = new Object2LongLinkedOpenHashMap<>(size);
+        }
+
+        public int size() { return table.size(); }
+
+        public void put(IPatternDetails pattern, long times) {
+            if (table == null) throw new IllegalStateException("Counts already frozen");
+            table.put(pattern, times);
+        }
+
+        public void add(IPatternDetails pattern, long times) {
+            if (table == null) throw new IllegalStateException("Counts already frozen");
+            put(pattern, Math.addExact(table.getLong(pattern), times));
+        }
+
+        public Object2LongMap<IPatternDetails> freeze() {
+            if (table == null) throw new IllegalStateException("Counts already frozen");
+            var result = new Sealed(table);
+            table = null;
+            return result;
+        }
     }
 
     public static Object2LongMap<IPatternDetails> copyOf(Object2LongMap<IPatternDetails> source) {
-        return Object2LongMaps.unmodifiable(new FrozenPatternCounts(source));
+        return source instanceof Sealed ? source : new Sealed(new Object2LongLinkedOpenHashMap<>(source));
     }
 
     @Override public int size() { return counts.size(); }

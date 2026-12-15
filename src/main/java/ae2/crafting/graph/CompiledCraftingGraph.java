@@ -296,41 +296,44 @@ public final class CompiledCraftingGraph {
          * Each distinct output's product was checked during apply. Reuse that fact only for these exact counts and outputs.
          */
         public boolean verifiesOutputAmounts(Object2LongMap<IPatternDetails> crafts) {
-            var cursor = new CountCursor(crafts, false);
+            var cursor = new CountCursor(crafts);
             while (!cursor.advance()) { }
             return cursor.valid();
         }
 
-        /** Settlement checks live outputs. Binding only associates immutable counts with node ordinals. */
+        /** Bind node ordinals in the same order as the verified counts. */
         public final class CountCursor {
             private final java.util.Iterator<Object2LongMap.Entry<IPatternDetails>> iterator;
             private final int[] ordinals;
             private int position;
             private boolean failed;
 
-            public CountCursor(Object2LongMap<IPatternDetails> crafts, boolean bind) {
+            public CountCursor(Object2LongMap<IPatternDetails> crafts) {
                 iterator = Object2LongMaps.fastIterator(crafts);
-                ordinals = bind ? new int[activeNodes] : null;
+                ordinals = new int[activeNodes];
                 failed = !completed() || crafts.size() != activeNodes;
             }
 
-            public boolean advance() {
+            public boolean advance() { return advance(null); }
+
+            public boolean advance(ae2.crafting.planning.FrozenPatternCounts.Builder target) {
                 if (failed || !iterator.hasNext()) return true;
                 var entry = iterator.next();
                 int n = patternNodes.getInt(entry.getKey());
                 if (n < 0 || entry.getLongValue() <= 0 || entry.getLongValue() != planning[n * 2 + 1]
-                    || ordinals == null && !matchesOutput(n)) {
+                    || !matchesOutput(n)) {
                     failed = true;
                     return true;
                 }
-                if (ordinals != null) ordinals[position] = n;
+                ordinals[position] = n;
+                if (target != null) target.put(entry.getKey(), entry.getLongValue());
                 return ++position == activeNodes;
             }
 
             public boolean valid() { return !failed && position == activeNodes; }
 
             public OutputCheck binding() {
-                return valid() && ordinals != null ? new OutputCheck(ordinals) : null;
+                return valid() ? new OutputCheck(ordinals) : null;
             }
         }
     }

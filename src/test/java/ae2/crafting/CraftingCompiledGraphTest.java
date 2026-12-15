@@ -1,6 +1,7 @@
 package ae2.crafting;
 
 import ae2.api.crafting.IPatternDetails;
+import ae2.crafting.planning.FrozenPatternCounts;
 import ae2.api.stacks.AmountOverflowException;
 import ae2.api.stacks.GenericStack;
 import ae2.core.AEConfig;
@@ -184,7 +185,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
             var newDisplay = attempt.apply(graph, indexedInventory);
             var classic = CraftingSimulationState.buildCraftingPlan(classicInventory, classicCalculation, amount);
             var indexed = CraftingSimulationState.buildCraftingPlan(indexedInventory, indexedCalculation, amount);
-            var binding = attempt.new CountCursor(indexed.patternTimes(), true);
+            var binding = attempt.new CountCursor(indexed.patternTimes());
             int bound = 1;
             while (!binding.advance()) bound++;
             assertEquals(indexed.patternTimes().size(), bound);
@@ -240,7 +241,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         attempt.propagate();
         var display = attempt.apply(graph, inventory);
         var plan = CraftingSimulationState.buildCraftingPlan(inventory, calculation, 2, display);
-        var binding = attempt.new CountCursor(plan.patternTimes(), true);
+        var binding = attempt.new CountCursor(plan.patternTimes());
         assertTrue(binding.advance());
         plan.recordIndexedOutputAmounts(binding);
         assertTrue(plan.hasVerifiedOutputAmounts());
@@ -256,8 +257,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         var overflowCounts = new Object2LongOpenHashMap<>(plan.patternTimes());
         overflowCounts.put(pattern, Long.MAX_VALUE);
         assertFalse(attempt.verifiesOutputAmounts(overflowCounts));
-        assertThrows(AmountOverflowException.class, () -> plan.withContents(plan.usedItems(), plan.emittedItems(),
-            plan.missingItems(), overflowCounts, calculation));
+        assertThrows(AmountOverflowException.class, () -> finish(plan.new Revision(null, null, null, overflowCounts, calculation)));
         pattern.getOutputs().add(new GenericStack(key("byproduct"), 1));
         assertFalse(plan.hasVerifiedOutputAmounts());
         pattern.getOutputs().removeLast();
@@ -266,12 +266,50 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         pattern.getOutputs().set(0, new GenericStack(key("result"), 2));
         assertTrue(plan.hasVerifiedOutputAmounts());
 
-        var repaired = plan.withContents(plan.usedItems(), plan.emittedItems(), plan.missingItems(), plan.patternTimes(), calculation);
+        var repaired = finish(plan.new Revision(null, null, null, plan.patternTimes(), calculation));
         assertFalse(repaired.hasVerifiedOutputAmounts(), "a new plan must not inherit the earlier validation marker");
         var excessive = plan.usedItems();
         excessive.set(key("raw"), Long.MAX_VALUE);
-        var overflow = plan.withContents(excessive, plan.emittedItems(), plan.missingItems(), plan.patternTimes(), calculation);
+        var overflow = finish(plan.new Revision(excessive, null, null, plan.patternTimes(), calculation));
         assertThrows(AmountOverflowException.class, () -> CraftingCalculation.validateAmounts(overflow));
+    }
+
+    private CraftingPlan finish(CraftingPlan.Revision revision) {
+        CraftingPlan result;
+        do result = revision.advance(); while (result == null);
+        return result;
+    }
+
+    @Test
+    void frozenCountsTransferOnceAndRevisionRetainsItsPosition() {
+        var net = new CraftingTestNetwork();
+        var pattern = net.pattern("root", of("raw", 1), of("result", 2));
+        var job = net.calculation(key("result"), 2);
+        var inventory = new ChildCraftingSimulationState(new NetworkCraftingSimulationState(net.stock));
+        inventory.addCrafting(pattern, 1);
+        var freeze = new CraftingPlan.Freeze(inventory, job, null);
+        assertNull(freeze.advance(inventory, job, 2, null));
+        CraftingPlan plan;
+        do plan = freeze.advance(inventory, job, 2, null); while (plan == null);
+        inventory.addCrafting(pattern, 5);
+        assertEquals(1, plan.patternTimes().getLong(pattern));
+        var writer = new FrozenPatternCounts.Builder(1);
+        writer.put(pattern, 3);
+        var frozen = writer.freeze();
+        assertSame(frozen, FrozenPatternCounts.copyOf(frozen));
+        assertThrows(IllegalStateException.class, () -> writer.add(pattern, 1));
+        assertThrows(IllegalStateException.class, writer::freeze);
+        assertThrows(UnsupportedOperationException.class, () -> frozen.object2LongEntrySet().iterator().next().setValue(10L));
+        var used = ae2.api.stacks.KeyCounter.checked();
+        for (int i = 0; i < 256; i++) used.add(key("raw-" + i), 1);
+        var revision = plan.new Revision(used, null, null, frozen, job);
+        for (int i = 0; i < 256; i++) assertNull(revision.advance());
+        var result = finish(revision);
+        used.clear();
+        assertEquals(256, result.usedItems().size());
+        assertSame(frozen, result.patternTimes());
+        assertEquals(4, result.intermediateFinalOutputAmount());
+        assertTrue(result.bytes() > plan.bytes());
     }
 
     @Test

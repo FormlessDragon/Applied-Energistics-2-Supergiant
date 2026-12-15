@@ -36,6 +36,7 @@ import ae2.crafting.graph.CraftingGraphNode;
 import ae2.crafting.graph.DemandPropagation;
 import ae2.crafting.graph.GraphBuilder;
 import ae2.crafting.matching.InputMatching;
+import ae2.crafting.planning.FrozenPatternCounts;
 import ae2.crafting.graph.GraphExecutor;
 import ae2.crafting.graph.LocalBoundaryChanged;
 import ae2.crafting.graph.LocalComponentPlan;
@@ -620,6 +621,8 @@ final class GraphCraftingPlanner {
             var previousMinimums = job.minimumPatternCrafts;
             job.minimumPatternCrafts = minimums;
             try {
+                if (shortages != null) return shortages.advance();
+                if (comparison != null) return comparison.advance();
                 if (deficitScan != null) return deficitScan.advance();
                 if (changes != null) return expand();
                 if (round == null) {
@@ -654,12 +657,7 @@ final class GraphCraftingPlanner {
                 if (deficits == null || deficits.isEmpty()) return plan;
                 // A secondary output can cost more of the same material upstream than it returns.
                 // Repeating a non-improving allocation can also grow several deficits at once.
-                if (beforeIncrease != null && coversMissing(deficits, previousDeficits)
-                    && coversMissing(plan.missingItems(), beforeIncrease.missingItems()))
-                    return withMaterialDeficits(beforeIncrease, previousDeficits);
-                beforeIncrease = plan;
-                previousDeficits = deficits;
-                deficitScan = new DeficitScan(deficits);
+                comparison = new Comparison(plan, deficits);
                 return null;
             } finally {
                 job.minimumPatternCrafts = previousMinimums;
@@ -667,6 +665,43 @@ final class GraphCraftingPlanner {
         }
 
         private DeficitScan deficitScan;
+        private Comparison comparison;
+        private CraftingPlan.Shortages shortages;
+
+        private final class Comparison {
+            final CraftingPlan current;
+            final KeyCounter deficits;
+            final Iterator<Object2LongMap.Entry<AEKey>> previous, missing;
+
+            Comparison(CraftingPlan current, KeyCounter deficits) {
+                this.current = current;
+                this.deficits = deficits;
+                previous = previousDeficits == null ? null : previousDeficits.iterator();
+                missing = beforeIncrease == null ? null : beforeIncrease.missingEntries();
+            }
+
+            CraftingPlan advance() {
+                if (previous != null && previous.hasNext()) {
+                    var entry = previous.next();
+                    if (deficits.get(entry.getKey()) >= entry.getLongValue()) return null;
+                } else if (missing != null && missing.hasNext()) {
+                    var entry = missing.next();
+                    if (current.missingAmount(entry.getKey()) >= entry.getLongValue()) return null;
+                } else if (beforeIncrease != null) return withMaterialDeficits(beforeIncrease, previousDeficits);
+                comparison = null;
+                beforeIncrease = current;
+                previousDeficits = deficits;
+                deficitScan = new DeficitScan(deficits);
+                return null;
+            }
+        }
+
+        private CraftingPlan withMaterialDeficits(CraftingPlan plan, KeyCounter deficits) {
+            if (deficits.get(job.output) >= plan.finalOutput().amount())
+                throw new CraftingCalculationFailure(PlayerMessages.CraftingNoNetOutput);
+            shortages = plan.new Shortages(deficits, job);
+            return null;
+        }
 
         /** A nested alternative retains its own deficit, producer and input positions across VM slices. */
         private final class DeficitScan {
@@ -733,22 +768,6 @@ final class GraphCraftingPlanner {
             round = null;
             return null;
         }
-    }
-
-    private static boolean coversMissing(KeyCounter current, KeyCounter previous) {
-        for (var entry : previous)
-            if (current.get(entry.getKey()) < entry.getLongValue()) return false;
-        return true;
-    }
-
-    private CraftingPlan withMaterialDeficits(CraftingPlan plan, KeyCounter deficits) {
-        // This is a net shortfall after accounting for all supplies, including any legitimate starting seed.
-        if (deficits.get(job.output) >= plan.finalOutput().amount())
-            throw new CraftingCalculationFailure(PlayerMessages.CraftingNoNetOutput);
-        var missing = KeyCounter.checked();
-        missing.addAll(plan.missingItems());
-        missing.addAll(deficits);
-        return plan.withContents(plan.usedItems(), plan.emittedItems(), missing, plan.patternTimes(), job);
     }
 
     /** Execution state for one graph topology and one set of boundary demands. */
@@ -964,7 +983,9 @@ final class GraphCraftingPlanner {
         final class Settlement {
             final CraftingGraphDisplaySnapshot.Builder display;
             CompiledCraftingGraph.Attempt.CountCursor counts =
-                indexed == null ? null : indexed.new CountCursor(inventory.getCrafts(), false);
+                indexed == null ? null : indexed.new CountCursor(inventory.getCrafts());
+            FrozenPatternCounts.Builder verified = indexed == null ? null : new FrozenPatternCounts.Builder(inventory.getCrafts().size());
+            CraftingPlan.Freeze freeze;
             boolean exact;
             IPatternDetails.IInput[] inputs;
             int slot;
@@ -980,15 +1001,26 @@ final class GraphCraftingPlanner {
             Settlement(CraftingGraphDisplaySnapshot.Builder display) { this.display = display; }
 
             CraftingPlan advance() throws InterruptedException {
-                if (counts != null) {
-                    if (!counts.advance()) return null;
-                    if (plan != null) {
-                        plan.recordIndexedOutputAmounts(counts);
-                        if (!topology.isCondensed() && !hasLocalUnits && !hasLocalComponents) job.plansKnownToRun.add(plan);
+                if (counts != null && !exact) {
+                    if (!counts.advance(verified)) return null;
+                    exact = counts.valid();
+                    if (!exact) {
+                        verified = null;
+                        counts = null;
+                    }
+                    return null;
+                }
+                if (freeze != null) {
+                    plan = freeze.advance(inventory, job, productionAmount, display);
+                    if (plan == null) return null;
+                    freeze = null;
+                    if (exact) plan.recordIndexedOutputAmounts(counts);
+                    if (topology.isCondensed() || hasLocalUnits || hasLocalComponents) return plan;
+                    if (exact) {
+                        job.plansKnownToRun.add(plan);
                         return plan;
                     }
-                    exact = counts.valid();
-                    counts = null;
+                    checks = plan.patternTimes().keySet().iterator();
                     return null;
                 }
                 if (plan != null) {
@@ -1049,13 +1081,7 @@ final class GraphCraftingPlanner {
                 }
                 inventory.addBytes((double) graph.getNodeCount() * 8);
                 job.attemptMetrics.recordGraphCalculation(System.nanoTime() - started);
-                plan = CraftingSimulationState.buildCraftingPlan(inventory, job, productionAmount, display);
-                if (exact) {
-                    counts = indexed.new CountCursor(plan.patternTimes(), true);
-                    return null;
-                }
-                if (topology.isCondensed() || hasLocalUnits || hasLocalComponents) return plan;
-                checks = plan.patternTimes().keySet().iterator();
+                freeze = new CraftingPlan.Freeze(inventory, job, verified);
                 return null;
             }
         }

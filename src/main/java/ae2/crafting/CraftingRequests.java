@@ -18,8 +18,7 @@ import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.crafting.planning.CraftingSnapshot;
 import ae2.crafting.planning.PlanningSession;
 import ae2.me.service.CraftingService;
-import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import ae2.crafting.planning.FrozenPatternCounts;
 import net.minecraft.world.World;
 import ae2.hooks.ticking.TickHandler;
 
@@ -350,7 +349,7 @@ public final class CraftingRequests {
         /** The worker transfers ownership only after every material, route and replay check has completed. */
         private final class Publication {
             final PlanningSession.Dispatch<AEKey, IPatternDetails> result = vm.dispatch();
-            final Object2LongLinkedOpenHashMap<IPatternDetails> times = new Object2LongLinkedOpenHashMap<>();
+            final FrozenPatternCounts.Builder times;
             final ArrayList<CraftingDispatchOrder.Step> order = new ArrayList<>();
             final KeyCounter used = KeyCounter.checked(), emitted = KeyCounter.checked(), missing = KeyCounter.checked();
             final Iterator<KeyCounter> targets = List.of(used, emitted, missing).iterator();
@@ -369,6 +368,7 @@ public final class CraftingRequests {
             CraftingPlan.Publication seal;
 
             Publication() {
+                times = graph ? null : new FrozenPatternCounts.Builder(result.steps().size());
                 ticket.followsRoute = vm.followsRoute();
                 if (graph && preferred == null) position = result.steps().size();
             }
@@ -396,7 +396,7 @@ public final class CraftingRequests {
                     if (bytes >= Long.MAX_VALUE) throw new ArithmeticException("Crafting storage overflow");
                     plan = new CraftingPlan(new GenericStack(ticket.root, requested), (long) Math.ceil(bytes),
                         !result.missing().isEmpty(), result.alternatives(), used, emitted, missing,
-                        Math.max(0, generated - requested), Object2LongMaps.unmodifiable(times), providers,
+                        Math.max(0, generated - requested), times.freeze(), providers,
                         null, new CraftingAttemptMetrics(), null);
                     if (ordered && !order.isEmpty())
                         plan.recordDispatchOrder(List.of(new CraftingDispatchOrder.Batch(order, 1, true)));
@@ -414,7 +414,7 @@ public final class CraftingRequests {
             void visit(PlanningSession.Step<IPatternDetails> step) {
                 var pattern = step.pattern();
                 if (!graph && input == 0) {
-                    times.put(pattern, Math.addExact(times.getLong(pattern), step.times()));
+                    times.add(pattern, step.times());
                     order.add(new CraftingDispatchOrder.Step(pattern, step.times()));
                     bytes += step.times();
                     if (pattern instanceof ae2.api.crafting.IAssemblerPattern

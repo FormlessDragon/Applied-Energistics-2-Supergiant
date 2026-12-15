@@ -91,6 +91,7 @@ public final class PlanningSession<K, P> {
     }
 
     private GraphProgram<K, P> component;
+    private GraphFrame activeGraph;
     private java.util.function.ToLongFunction<K> balance;
 
     void compile(GraphProgram<K, P> component, java.util.function.ToLongFunction<K> balance) {
@@ -140,6 +141,7 @@ public final class PlanningSession<K, P> {
                 steps.add(dispatch.next());
                 return;
             }
+            activeGraph = null;
             alternatives = result.alternatives;
             demand.left -= result.delivered;
             finish(true);
@@ -230,8 +232,12 @@ public final class PlanningSession<K, P> {
             }
             budget--;
             operations++;
-            peakDepth = Math.max(peakDepth, stack.size());
-            stack.element().advance();
+            // The graph frame owns the top of the stack until settlement. Keep the same per-step budget.
+            if (activeGraph != null) activeGraph.advance();
+            else {
+                peakDepth = Math.max(peakDepth, stack.size());
+                stack.element().advance();
+            }
             if (stack.isEmpty()) state = missing.isEmpty() ? State.READY : State.MISSING;
         }
         return state;
@@ -371,7 +377,9 @@ public final class PlanningSession<K, P> {
             switch (phase) {
                 case TAKE -> {
                     if (root && component != null) {
-                        stack.push(new GraphFrame(this));
+                        activeGraph = new GraphFrame(this);
+                        stack.push(activeGraph);
+                        peakDepth = Math.max(peakDepth, stack.size());
                         return;
                     }
                     if (!root) {

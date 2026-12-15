@@ -343,7 +343,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         final AEKey2LongMap.CheckedOpenHashMap required = new AEKey2LongMap.CheckedOpenHashMap();
         final AEKey2LongMap.CheckedOpenHashMap crafted = new AEKey2LongMap.CheckedOpenHashMap();
         CraftingPlan.OutputVerification verification;
-        final Iterator<KeyCounter> counters;
+        final Iterator<Iterator<Object2LongMap.Entry<AEKey>>> counters;
         Iterator<Object2LongMap.Entry<AEKey>> entries;
         Iterator<Object2LongMap.Entry<IPatternDetails>> patterns;
         Iterator<GenericStack> outputs;
@@ -351,14 +351,16 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
 
         Validation(ICraftingPlan plan) {
             this.plan = plan;
-            counters = List.of(plan.usedItems(), plan.missingItems(), plan.emittedItems()).iterator();
+            counters = plan instanceof CraftingPlan concrete
+                ? List.of(concrete.usedEntries(), concrete.missingEntries(), concrete.emittedEntries()).iterator()
+                : List.of(plan.usedItems().iterator(), plan.missingItems().iterator(), plan.emittedItems().iterator()).iterator();
         }
 
         boolean advance() {
             if (entries != null && entries.hasNext()) {
                 var entry = entries.next();
                 required.addTo(entry.getKey(), entry.getLongValue());
-            } else if (counters.hasNext()) entries = counters.next().iterator();
+            } else if (counters.hasNext()) entries = counters.next();
             else if (patterns == null) {
                 if (verification == null) {
                     KeyAmounts.add(plan.finalOutput().what(), plan.finalOutput().amount(), plan.intermediateFinalOutputAmount());
@@ -624,7 +626,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     final class MissingProducers {
         final Set<IPatternDetails> result = new ObjectOpenHashSet<>();
         private final Set<IPatternDetails> known = new ObjectOpenHashSet<>();
-        private final KeyCounter missing;
+        private final CraftingPlan missing;
         private final Iterator<Object2LongMap.Entry<AEKey>> entries;
         private Iterator<Map.Entry<AEKey, List<IPatternDetails>>> cached;
         private Iterator<List<IPatternDetails>> restricted;
@@ -632,9 +634,9 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         private Iterator<IPatternDetails> candidates = java.util.Collections.emptyIterator();
         private Iterator<IPatternDetails> patterns;
 
-        MissingProducers(KeyCounter missing) {
+        MissingProducers(CraftingPlan missing) {
             this.missing = missing;
-            entries = missing.iterator();
+            entries = missing.missingEntries();
         }
 
         boolean advance() {
@@ -656,7 +658,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             else if (patterns.hasNext()) {
                 var pattern = patterns.next();
                 for (var output : pattern.getOutputs()) {
-                    if (missing.get(output.what()) > 0) {
+                    if (missing.missingAmount(output.what()) > 0) {
                         result.add(pattern);
                         break;
                     }
@@ -664,7 +666,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 if (!result.contains(pattern) && pattern instanceof IAssemblerPattern assembler) {
                     var returned = assemblerSimulation(assembler).defaultRemainders();
                     if (returned != null) for (var output : returned) {
-                        if (missing.get(output.getKey()) > 0) {
+                        if (missing.missingAmount(output.getKey()) > 0) {
                             result.add(pattern);
                             break;
                         }
@@ -899,7 +901,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 }
                 return null;
             }
-            var completed = timed("repair-plan", finalRepair::advance);
+            var completed = performanceListener.isEnabled() ? timed("repair-plan", finalRepair::advance) : finalRepair.advance();
             if (completed != null) {
                 finalRepair = null;
                 proof = completed;
@@ -920,7 +922,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         final Map<AEKey, Long> used = new Object2ObjectOpenHashMap<>();
         final Map<AEKey, Long> emitted = new Object2ObjectOpenHashMap<>();
         final Map<AEKey, Long> missing = new Object2ObjectOpenHashMap<>();
-        final Iterator<KeyCounter> counters = List.of(proof.usedItems(), proof.emittedItems(), proof.missingItems()).iterator();
+        final Iterator<Iterator<Object2LongMap.Entry<AEKey>>> counters = List.of(proof.usedEntries(), proof.emittedEntries(), proof.missingEntries()).iterator();
         final Iterator<Map<AEKey, Long>> destinations = List.of(used, emitted, missing).iterator();
         Iterator<Object2LongMap.Entry<AEKey>> entries;
         Map<AEKey, Long> destination;
@@ -933,7 +935,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 var entry = entries.next();
                 destination.put(entry.getKey(), entry.getLongValue());
             } else if (counters.hasNext()) {
-                entries = counters.next().iterator();
+                entries = counters.next();
                 destination = destinations.next();
             } else return new PlanningSession.Component<>(used, emitted, missing, steps,
                 proof.finalOutput().amount(), proof.multiplePaths());
@@ -1047,6 +1049,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         private Phase phase = Phase.STOCK;
         private Iterator<Object2LongMap.Entry<AEKey>> entries, copy;
         private KeyCounter used, missing;
+        private CraftingPlan.Revision revision;
         private Validation validation;
         private CraftingCpuReplay.Proof replay;
         private int component;
@@ -1056,15 +1059,20 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
 
         Repair(CraftingPlan plan) {
             this.plan = plan;
-            entries = plan.usedItems().iterator();
+            entries = plan.usedEntries();
         }
 
         CraftingPlan advance() throws InterruptedException {
             switch (phase) {
                 case STOCK -> {
                     if (!entries.hasNext()) {
-                        if (used != null) plan = plan.withContents(used, plan.emittedItems(), missing, plan.patternTimes(),
-                            CraftingCalculation.this);
+                        if (used != null) {
+                            if (revision == null) revision = plan.new Revision(used, null, missing, plan.patternTimes(),
+                                CraftingCalculation.this);
+                            var repaired = revision.advance();
+                            if (repaired == null) break;
+                            plan = repaired;
+                        }
                         validation = new Validation(plan);
                         phase = Phase.VALIDATE;
                         break;
@@ -1075,7 +1083,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                     if (used == null) {
                         used = KeyCounter.checked();
                         missing = KeyCounter.checked();
-                        copy = plan.usedItems().iterator();
+                        copy = plan.usedEntries();
                         phase = Phase.COPY_USED;
                     }
                     used.set(entry.getKey(), available);
@@ -1088,13 +1096,13 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                         else if (missing.get(entry.getKey()) == 0) used.add(entry.getKey(), entry.getLongValue());
                     } else if (phase == Phase.COPY_USED) {
                         phase = Phase.COPY_MISSING;
-                        copy = plan.missingItems().iterator();
+                        copy = plan.missingEntries();
                     } else phase = Phase.STOCK;
                 }
                 case VALIDATE -> {
                     if (!validation.advance()) break;
                     validation = null;
-                    entries = plan.missingItems().iterator();
+                    entries = plan.missingEntries();
                     phase = plansKnownToRun.contains(plan) ? Phase.SELECT : Phase.REASONS;
                 }
                 case REASONS -> {
@@ -1120,7 +1128,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 }
                 case SELECT -> {
                     if (!plansKnownToRun.contains(plan)) phase = Phase.COMPACT;
-                    else if (plan.missingItems().isEmpty()) phase = Phase.PRUNE;
+                    else if (!plan.hasMissing()) phase = Phase.PRUNE;
                     else {
                         conversion = CraftingStockConversion.start(plan, CraftingCalculation.this, false);
                         phase = Phase.CONVERT;
@@ -1143,7 +1151,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 }
                 case VERIFY -> {
                     if (!validation.advance()) break;
-                    if (plan.missingItems().isEmpty()) plansKnownToRun.add(plan);
+                    if (!plan.hasMissing()) plansKnownToRun.add(plan);
                     validation = null;
                     phase = Phase.PRUNE;
                 }
