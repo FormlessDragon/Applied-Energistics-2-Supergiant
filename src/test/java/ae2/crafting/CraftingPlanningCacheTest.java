@@ -1,6 +1,15 @@
 package ae2.crafting;
 
 import ae2.api.crafting.IPatternDetails;
+import ae2.api.networking.crafting.CalculationStrategy;
+import ae2.api.networking.crafting.PlanningPolicy;
+import ae2.crafting.planning.PlanningSlice;
+import ae2.crafting.planning.RequestTrace;
+import ae2.me.service.CraftingService;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
+import java.nio.file.Path;
+import org.junit.jupiter.api.io.TempDir;
 import ae2.util.IterationTestData;
 import ae2.crafting.graph.MaterialClosure;
 import org.junit.jupiter.api.Test;
@@ -18,6 +27,54 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
+    @Test
+    void sliceCarriesLimitsAcrossStages() {
+        var slice = new PlanningSlice(2, Long.MAX_VALUE, () -> false);
+        assertEquals(true, slice.take());
+        assertEquals(true, slice.take());
+        assertEquals(false, slice.take());
+        var expired = new PlanningSlice(3, System.nanoTime() - 1, () -> false);
+        assertEquals(true, expired.take());
+        assertEquals(false, expired.take());
+        assertEquals(false, new PlanningSlice(1, Long.MAX_VALUE, () -> true).take());
+    }
+
+    @Test
+    void tracedRequestsCoverWorkerCacheAndCancellation(@TempDir Path directory) throws Exception {
+        memo(10_000);
+        var net = new CraftingTestNetwork();
+        var service = (CraftingService) net.grid().getCraftingService();
+        service.setPlanningLimits(new PlanningPolicy.Limits(true, true, 3));
+        net.pattern("root", of("ore", 1), of("result", 1));
+        net.store("ore", 10);
+        var file = directory.resolve("requests.jfr");
+        try (var recording = new Recording()) {
+            recording.enable(RequestTrace.class);
+            recording.start();
+            var first = net.plan("result", 1);
+            var second = net.plan("result", 1);
+            assertSame(first.patternTimes(), second.patternTimes());
+            var cancelled = service.beginCraftingCalculation(CraftingTestNetwork.world(), net.requester(),
+                CraftingTestNetwork.key("result"), 1, CalculationStrategy.REPORT_MISSING_ITEMS);
+            cancelled.cancel(false);
+            recording.stop();
+            recording.dump(file);
+        }
+        var paths = new java.util.HashSet<String>();
+        for (var event : RecordingFile.readAllEvents(file)) {
+            if (!event.getEventType().getName().equals("ae2.CraftingRequest")) continue;
+            String path = event.getString("path");
+            assertEquals(true, paths.add(path));
+            assertEquals(path.equals("capture") ? "CANCELLED" : "READY", event.getString("status"));
+            if (path.equals("validatedPlan")) {
+                assertEquals(2, event.getLong("validationOperations"));
+                assertEquals(1, event.getInt("ticks"));
+                assertEquals(0, event.getLong("vmOperations"));
+            }
+        }
+        assertEquals(java.util.Set.of("build", "validatedPlan", "capture"), paths);
+    }
+
     @Test
     void indexedClosurePrunesCoveredBranchesAndChecksCoalescedLeaves() {
         var net = new CraftingTestNetwork();

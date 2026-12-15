@@ -201,6 +201,10 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     private int time = 5;
     private int incTime = Integer.MAX_VALUE;
     private long workerPausedNanos;
+    private long callbackWaitNanos;
+
+    long workerPausedNanos() { return workerPausedNanos; }
+    long callbackWaitNanos() { return callbackWaitNanos; }
     private long workerPauses;
     private int maxRequestDepth = 0;
     long intermediateFinalOutputAmount = 0;
@@ -1359,6 +1363,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         boolean interrupted = false;
         synchronized (this.monitor) {
             if (this.cancelled) throw new CancellationException("Crafting calculation cancelled");
+            long callbackStart = System.nanoTime();
             this.mainThreadTask = task;
             this.monitor.notifyAll();
             try {
@@ -1382,6 +1387,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 if (task.failure instanceof Error e) throw e;
                 return task.result;
             } finally {
+                callbackWaitNanos += System.nanoTime() - callbackStart;
                 if (interrupted) Thread.currentThread().interrupt();
             }
         }

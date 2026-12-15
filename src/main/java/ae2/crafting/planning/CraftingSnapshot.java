@@ -30,7 +30,6 @@ public final class CraftingSnapshot {
     private final PlanningPolicy.Limits limits;
     private final ae2.api.networking.crafting.CraftingRoute route;
     private final CalculationStrategy strategy;
-    private final PlanningPolicy policy;
     private final Map<AEKey, Long> stock = new HashMap<>();
     private final Map<AEKey, List<IPatternDetails>> temporary = new HashMap<>();
     private final ArrayList<Material> materials = new ArrayList<>();
@@ -79,7 +78,6 @@ public final class CraftingSnapshot {
             List<GenericStack> targets, CalculationStrategy strategy, PlanningPolicy policy) {
         this.world = world;
         this.strategy = strategy;
-        this.policy = policy;
         remaining = policy.operationBudget();
         inventory = new ae2.crafting.inv.NetworkCraftingSimulationState(grid.getStorageService().getCachedInventory());
         var root = targets.getFirst().what();
@@ -132,29 +130,35 @@ public final class CraftingSnapshot {
 
     public long operations() { return operations; }
 
-    public boolean advance(int micros, java.util.function.BooleanSupplier cancelled) {
-        long deadline = System.nanoTime() + micros * 1000L;
-        int slice = Math.min(limits.sliceOperations(), Math.max(1, policy.sliceOperations()));
+    private long validationOperations;
+    private int validationPauses;
+
+    public long validationOperations() { return validationOperations; }
+    public int validationPauses() { return validationPauses; }
+
+    public boolean advance(PlanningSlice slice) {
         if (previous != null) {
-            do {
-                if (cancelled.getAsBoolean()) return false;
-                if (validation.complete()) {
-                    definitions = previous;
-                    return complete = true;
+            while (!validation.complete()) {
+                if (!slice.take()) {
+                    validation.pause();
+                    validationPauses++;
+                    return false;
                 }
                 if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
                 operations++;
+                validationOperations++;
                 if (!validation.advance(world)) {
                     previous = null;
                     validation = null;
-                    return false;
+                    break;
                 }
-            } while (--slice > 0 && System.nanoTime() < deadline);
-            validation.pause();
-            return false;
+            }
+            if (previous != null) {
+                definitions = previous;
+                return complete = true;
+            }
         }
-        do {
-            if (cancelled.getAsBoolean()) return false;
+        while (slice.take()) {
             if (balances != null) {
                 if (balances.hasNext()) {
                     if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
@@ -227,7 +231,7 @@ public final class CraftingSnapshot {
             candidates = List.of();
             cursor = service.getCraftingFor(key).iterator();
             extras = temporary.getOrDefault(key, List.of()).iterator();
-        } while (--slice > 0 && System.nanoTime() < deadline);
+        }
         return false;
     }
 

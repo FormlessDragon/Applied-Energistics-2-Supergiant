@@ -566,7 +566,7 @@ final class CraftingTestNetwork {
         this.service.setRecursiveIngredientReserveAmount(amount);
     }
 
-    private ICraftingSimulationRequester requester() {
+    ICraftingSimulationRequester requester() {
         var node = proxy(IGridNode.class, (method, args) -> method.getName().equals("grid") ? this.grid : null);
         return new ICraftingSimulationRequester() {
             @Override

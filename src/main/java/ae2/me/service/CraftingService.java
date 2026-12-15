@@ -18,6 +18,7 @@
 
 package ae2.me.service;
 
+import ae2.crafting.planning.PlanningSlice;
 import ae2.api.networking.crafting.PlanningPolicy;
 import ae2.api.crafting.CraftingTaskPatterns;
 import ae2.api.config.Actionable;
@@ -475,8 +476,8 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         return craftingProviders.prepareCandidates(key);
     }
 
-    public boolean preparePlanningIndex(int slice, long deadline) {
-        if (!craftingProviders.advanceInitialization(slice, deadline)) return false;
+    public boolean preparePlanningIndex(PlanningSlice slice) {
+        if (!craftingProviders.advanceInitialization(slice)) return false;
         long revision = craftingProviders.getRevision();
         if (graphCacheRevision != revision) {
             graphCache.clear();
@@ -601,10 +602,10 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
 
     @Override
     public void onServerEndTick() {
-        boolean published = this.interestManager.isEmpty() || craftingProviders.advanceInitialization(
+        boolean published = this.interestManager.isEmpty() || craftingProviders.advanceInitialization(new PlanningSlice(
             Math.min(planningLimits.sliceOperations(), PlanningPolicy.DEFAULT.sliceOperations()),
             System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
-                ae2.core.AEConfig.instance().getCraftingCalculationTimePerTick()));
+                ae2.core.AEConfig.instance().getCraftingCalculationTimePerTick()), () -> false));
         if (this.interestManager.isEmpty()) {
             this.currentlyCraftable.clear();
             this.lastProcessedCraftablesVersion = -1;

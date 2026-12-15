@@ -1,5 +1,6 @@
 package ae2.me.service.helpers;
 
+import ae2.crafting.planning.PlanningSlice;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.GridFlags;
 import ae2.api.networking.IGrid;
@@ -80,10 +81,10 @@ class NetworkCraftingProvidersTest {
         var provider = new TestProvider(List.of(removed, removed));
         providers.addProvider(provider);
         providers.addProvider(new TestProvider(List.of(kept)));
-        assertFalse(providers.advanceInitialization(2, Long.MAX_VALUE));
+        assertFalse(providers.advanceInitialization(new PlanningSlice(2, Long.MAX_VALUE, () -> false)));
         assertEquals(0, providers.getRevision());
         providers.removeProvider(provider);
-        assertFalse(providers.advanceInitialization(1, Long.MAX_VALUE));
+        assertFalse(providers.advanceInitialization(new PlanningSlice(1, Long.MAX_VALUE, () -> false)));
         providers.ensureInitialized();
         assertEquals(1, providers.getRevision());
         assertNull(providers.findPatternDefinition(removed.getDefinition()));

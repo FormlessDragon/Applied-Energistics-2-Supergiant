@@ -62,6 +62,7 @@ class CraftingDebugTreeBenchmarkTest extends CraftingPlanningTestSupport {
         recording.enable("jdk.GarbageCollection");
         recording.enable("jdk.GCHeapSummary");
         recording.enable(Sample.class);
+        recording.enable(ae2.crafting.planning.RequestTrace.class);
         recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(2));
         recording.enable("jdk.Compilation").withThreshold(java.time.Duration.ZERO);
         recording.enable("jdk.ObjectAllocationSample").with("throttle", "2000/s").withStackTrace();

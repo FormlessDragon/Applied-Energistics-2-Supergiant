@@ -20,7 +20,10 @@ public interface PlanningPolicy {
         }
     }
 
-    PlanningPolicy DEFAULT = new PlanningPolicy() {};
+    PlanningPolicy DEFAULT = new PlanningPolicy() {
+        // Capture checks the tick deadline per operation. VM checkpoints use a separate interval.
+        @Override public int captureOperations() { return Integer.MAX_VALUE; }
+    };
 
     @FunctionalInterface
     interface Selector {
@@ -32,6 +35,7 @@ public interface PlanningPolicy {
 
     default Selector selector() { return Selector.IDENTITY; }
 
+    default int captureOperations() { return sliceOperations(); }
     default int sliceOperations() { return 4096; }
     default long operationBudget() { return 50_000_000; }
     /** Times are elapsed nanoseconds per active scope. Unsupported allocation counters report -1. */

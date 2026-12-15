@@ -1,5 +1,6 @@
 package ae2.me.service.helpers;
 
+import ae2.crafting.planning.PlanningSlice;
 import ae2.api.config.FuzzyMode;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.IGridNode;
@@ -89,7 +90,7 @@ public class NetworkCraftingProviders {
      * Initializes the index on its owning server thread, before any asynchronous calculation can read it.
      */
     public void ensureInitialized() {
-        while (!advanceInitialization(Integer.MAX_VALUE, Long.MAX_VALUE)) {
+        while (!advanceInitialization(new PlanningSlice(Integer.MAX_VALUE, Long.MAX_VALUE, () -> false))) {
             // Synchronous API readers require a fully published index.
         }
     }
@@ -97,7 +98,7 @@ public class NetworkCraftingProviders {
     private InitialIndex pending;
 
     /** A shared cursor keeps provider reads on the owning thread and hides incomplete indexes. */
-    public boolean advanceInitialization(int operations, long deadline) {
+    public boolean advanceInitialization(PlanningSlice slice) {
         if (initialized) return true;
         if (Thread.currentThread() != ownerThread)
             throw initializationFailure("Uninitialized pattern index read from a worker thread");
@@ -108,7 +109,7 @@ public class NetworkCraftingProviders {
         initializing = true;
         try {
             if (pending == null) pending = new InitialIndex();
-            do {
+            while (slice.take()) {
                 boolean complete = pending.advance();
                 if (pending.version != registrationsRevision)
                     throw initializationFailure("Provider registrations changed during initialization");
@@ -120,7 +121,7 @@ public class NetworkCraftingProviders {
                     }
                     return true;
                 }
-            } while (--operations > 0 && System.nanoTime() < deadline);
+            }
             return false;
         } catch (RuntimeException | Error failure) {
             discardIndex();
