@@ -57,6 +57,8 @@ import ae2.core.network.serverbound.SwitchGuisPacket;
 import ae2.me.service.CraftingService;
 import ae2.crafting.CraftingAmountOverflow;
 import ae2.crafting.CraftingCalculationFailure;
+import ae2.crafting.display.CraftingMachines;
+import ae2.crafting.display.CycleDisplay;
 import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
 import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.items.tools.powered.WirelessTerminals;
@@ -556,7 +558,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
                 if (this.job == job) {
                     this.job = null;
                 }
-                failCalculation(failure);
+                failCalculation(failure, grid);
                 return;
             }
             if (!isCalculationCurrent(generation, grid)) {
@@ -650,7 +652,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         this.cancelPendingCalculations();
     }
 
-    private void failCalculation(Exception failure) {
+    private void failCalculation(Exception failure, IGrid grid) {
         if (failure instanceof InterruptedException) {
             Thread.currentThread().interrupt();
         }
@@ -665,7 +667,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         Throwable cause = failure instanceof ExecutionException && failure.getCause() != null
             ? failure.getCause() : failure;
         if (cause instanceof CraftingCalculationFailure calculationFailure && calculationFailure.getCycle() != null) {
-            for (var line : calculationFailure.getCycle().describe()) {
+            for (var line : CycleDisplay.describe(calculationFailure.getCycle(), new CraftingMachines(grid.getCraftingService()))) {
                 player.sendMessage(line);
             }
         }

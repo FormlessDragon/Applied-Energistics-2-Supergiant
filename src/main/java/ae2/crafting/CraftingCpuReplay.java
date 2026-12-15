@@ -262,7 +262,7 @@ final class CraftingCpuReplay {
             if (execution == null) {
                 if (++attempts > MAX_SHORTAGE_ATTEMPTS) {
                     throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingShortageResolutionLimit,
-                        plan.finalOutput().what().getDisplayName().createCopy(), Long.toString(plan.finalOutput().amount()),
+                        plan.finalOutput().what(), Long.toString(plan.finalOutput().amount()),
                         Integer.toString(MAX_SHORTAGE_ATTEMPTS));
                 }
                 execution = new Execution(plan, calculation, extra, false);
@@ -283,15 +283,15 @@ final class CraftingCpuReplay {
             }
             if (replay.passLimitReached) {
                 throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingReplayLimit,
-                    plan.finalOutput().what().getDisplayName().createCopy(), Long.toString(plan.finalOutput().amount()),
+                    plan.finalOutput().what(), Long.toString(plan.finalOutput().amount()),
                     Integer.toString(MAX_PASSES));
             }
             var shortages = replay.shortages();
             if (shortages.isEmpty()) {
                 var pending = CollectionLoops.findFirst(replay.tasks, task -> task.remaining > 0).orElseThrow();
                 throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingRecipeStalled,
-                    plan.finalOutput().what().getDisplayName().createCopy(), Long.toString(plan.finalOutput().amount()),
-                    pending.pattern.getPrimaryOutput().what().getDisplayName().createCopy(), Long.toString(pending.remaining));
+                    plan.finalOutput().what(), Long.toString(plan.finalOutput().amount()),
+                    pending.pattern.getPrimaryOutput().what(), Long.toString(pending.remaining));
             }
             extra.addAll(shortages);
             return null;

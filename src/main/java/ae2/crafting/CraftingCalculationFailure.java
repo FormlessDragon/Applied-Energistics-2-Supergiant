@@ -1,5 +1,6 @@
 package ae2.crafting;
 
+import ae2.api.stacks.AEKey;
 import ae2.core.localization.PlayerMessages;
 
 import net.minecraft.util.text.ITextComponent;
@@ -43,6 +44,11 @@ public class CraftingCalculationFailure extends RuntimeException {
     }
 
     public ITextComponent getLocalizedMessageComponent() {
-        return this.messageKey.text(this.messageArguments);
+        var arguments = messageArguments.clone();
+        for (int i = 0; i < arguments.length; i++) {
+            if (arguments[i] instanceof AEKey key) arguments[i] = key.getDisplayName().createCopy();
+            else if (arguments[i] instanceof PlayerMessages reason) arguments[i] = reason.text();
+        }
+        return messageKey.text(arguments);
     }
 }

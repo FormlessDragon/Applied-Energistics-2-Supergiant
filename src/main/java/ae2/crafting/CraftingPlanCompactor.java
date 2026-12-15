@@ -868,8 +868,8 @@ final class CraftingPlanCompactor {
         }
         AELog.info("Refusing an unbalanced crafting plan for %s", plan.finalOutput());
         throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingPlanUnbalanced,
-            plan.finalOutput().what().getDisplayName().createCopy(), Long.toString(plan.finalOutput().amount()),
-            this.keys.get(this.unbalancedKey).getDisplayName().createCopy(),
+            plan.finalOutput().what(), Long.toString(plan.finalOutput().amount()),
+            this.keys.get(this.unbalancedKey),
             BigInteger.valueOf(this.unbalancedAmount).negate().toString());
     }
 

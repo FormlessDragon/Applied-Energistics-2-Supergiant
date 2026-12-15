@@ -68,7 +68,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     private final long intermediateFinalOutputAmount;
     private final Object2LongMap<IPatternDetails> patternTimes;
     private final List<ICraftingProvider> temporaryProviders;
-    private final @Nullable CraftingGraphDisplaySnapshot graphSnapshot;
+    private final @Nullable CraftingGraphDisplaySnapshot.Builder sealedGraph;
     private final Map<AEKey, CraftBranchFailure> failures;
     private final CraftingAttemptMetrics attemptMetrics;
     private volatile @Nullable CraftingPlanDisplay display;
@@ -118,8 +118,6 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         Iterator<Object2LongMap.Entry<AEKey>> entries;
         KeyCounter destination;
         int section;
-        CraftingGraphDisplaySnapshot.Builder.Freeze graph;
-        CraftingGraphDisplaySnapshot snapshot;
         DisplayRecipes.Capture capture;
         DisplayRecipes recipes;
         boolean published;
@@ -136,7 +134,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                 destination = KeyCounter.saturating();
                 (section == 0 ? inputs : remainders).put(entry.getKey(), destination);
                 entries = entry.getValue().iterator();
-            } else if (section < 4) {
+            } else if (section < 3) {
                 switch (section++) {
                     case 0 -> allocations = evidence.remainders.entrySet().iterator();
                     case 1 -> {
@@ -147,12 +145,8 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                         destination = reserves;
                         entries = evidence.reserves.iterator();
                     }
-                    case 3 -> {
-                        if (evidence.graph != null) graph = evidence.graph.new Freeze();
-                    }
                 }
-            } else if (graph != null && snapshot == null) snapshot = graph.advance();
-            else if (keys.hasNext()) {
+            } else if (keys.hasNext()) {
                 var key = keys.next();
                 var reason = unavailableReason(key);
                 if (reason != null) reasons.put(key, reason);
@@ -181,7 +175,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         intermediateFinalOutputAmount = source.intermediateFinalOutputAmount;
         patternTimes = source.patternTimes;
         temporaryProviders = source.temporaryProviders;
-        graphSnapshot = sealed.snapshot;
+        sealedGraph = sealed.evidence.graph;
         attemptMetrics = source.attemptMetrics;
         failures = Collections.unmodifiableMap(sealed.reasons);
         display = new CraftingPlanDisplay(finalOutput, patternTimes, usedItems, emittedItems, missingItems,
@@ -204,7 +198,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         intermediateFinalOutputAmount = source.intermediateFinalOutputAmount;
         patternTimes = source.patternTimes;
         temporaryProviders = source.temporaryProviders;
-        graphSnapshot = source.graphSnapshot;
+        sealedGraph = source.sealedGraph;
         attemptMetrics = new CraftingAttemptMetrics();
         failures = source.failures;
         display = source.display.fresh(attemptMetrics);
@@ -232,7 +226,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         this.intermediateFinalOutputAmount = intermediateFinalOutputAmount;
         this.patternTimes = ae2.crafting.planning.FrozenPatternCounts.copyOf(patternTimes);
         this.temporaryProviders = List.copyOf(temporaryProviders);
-        graphSnapshot = null;
+        sealedGraph = null;
         this.attemptMetrics = attemptMetrics;
         failures = Map.of();
         receipt = null;
@@ -391,11 +385,12 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     }
 
     boolean hasGraph() {
-        return draft == null ? graphSnapshot != null : draft.graph != null;
+        return draft == null ? sealedGraph != null : draft.graph != null;
     }
 
     public @Nullable CraftingGraphDisplaySnapshot graphSnapshot() {
-        return draft == null ? graphSnapshot : draft.graph == null ? null : draft.graph.build();
+        var graph = draft == null ? sealedGraph : draft.graph;
+        return graph == null ? null : graph.build();
     }
 
     public CraftingAttemptMetrics.Snapshot attemptMetrics() {

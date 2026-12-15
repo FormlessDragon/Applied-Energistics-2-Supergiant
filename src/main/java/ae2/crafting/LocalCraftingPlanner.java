@@ -676,7 +676,7 @@ final class LocalCraftingPlanner {
             if (key.equals(next)) {
                 path.add(next);
                 job.unavailable(key, 0, new CraftBranchFailure(key, result.missing().get(key),
-                    PlayerMessages.CraftingNoNetOutput, NoNetOutputCycle.of(path, patterns)));
+                    PlayerMessages.CraftingNoNetOutput, new NoNetOutputCycle(path, patterns)));
             }
         }
 

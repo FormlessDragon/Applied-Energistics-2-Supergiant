@@ -104,7 +104,7 @@ final class GraphCraftingPlanner {
         if (rebuild) {
             if (valid) return candidate;
             throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingPlanRebuildFailed,
-                job.output.getDisplayName().createCopy(), Long.toString(lower));
+                job.output, Long.toString(lower));
         }
         if (valid) lower = current.amount;
         else upper = current.amount - 1;
@@ -598,7 +598,7 @@ final class GraphCraftingPlanner {
                 if (!progressed) {
                     job.stalledMaterial = first;
                     throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingLocalPlanningLimit,
-                        job.output.getDisplayName().createCopy(), Long.toString(productionAmount), Integer.toString(pass + 1));
+                        job.output, Long.toString(productionAmount), Integer.toString(pass + 1));
                 }
                 changes = null;
                 demands = null;
@@ -625,7 +625,7 @@ final class GraphCraftingPlanner {
                     if (!graph.advanceCompilation()) return null;
                     if (pass >= job.MAX_GRAPH_REPLANS)
                         throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingLocalPlanningLimit,
-                            job.output.getDisplayName().createCopy(), Long.toString(productionAmount), Integer.toString(pass));
+                            job.output, Long.toString(productionAmount), Integer.toString(pass));
                     if (pass > 0) {
                         resetAttemptState();
                         graph.resetForReuse();
@@ -822,7 +822,7 @@ final class GraphCraftingPlanner {
             } else if (discovered) {
                 if (round == job.MAX_GRAPH_REPLANS - 1)
                     throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingLocalPlanningLimit,
-                        job.output.getDisplayName().createCopy(), Long.toString(productionAmount), Integer.toString(job.MAX_GRAPH_REPLANS));
+                        job.output, Long.toString(productionAmount), Integer.toString(job.MAX_GRAPH_REPLANS));
                 if (resetIndex < nodes.size()) {
                     nodes.get(resetIndex++).resetPlanningAmounts();
                 } else {

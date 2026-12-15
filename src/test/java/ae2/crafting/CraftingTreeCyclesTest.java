@@ -314,7 +314,11 @@ class CraftingTreeCyclesTest {
         assertEquals(cycle.items().getFirst(), cycle.items().getLast(), "around and back: " + cycle.items());
         assertTrue(cycle.items().contains(key("p")) && cycle.items().contains(key("q")), cycle.items().toString());
         assertEquals(cycle.items().size() - 1, cycle.patterns().size(), "a pattern between each two items");
-        assertEquals(1 + cycle.patterns().size(), cycle.describe().size(), "the cycle, then each pattern");
+        assertEquals(0, net.machineReads);
+        var machines = new ae2.crafting.display.CraftingMachines(net.grid().getCraftingService());
+        var lines = ae2.crafting.display.CycleDisplay.describe(cycle, machines);
+        assertEquals(1 + cycle.patterns().size(), lines.size());
+        assertEquals(cycle.patterns().size(), net.machineReads);
     }
 
     @Test

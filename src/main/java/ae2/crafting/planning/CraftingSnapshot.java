@@ -77,7 +77,7 @@ public final class CraftingSnapshot {
             var slots = source.getInputs();
             if (index == inputs.length) {
                 var outputs = source.getOutputs();
-                return slots.length == index && outputs.size() == 1 && output.equals(outputs.getFirst());
+                return slots.length == index && outputs.size() == 1 && (output == outputs.getFirst() || output.equals(outputs.getFirst()));
             }
             if (slots.length != inputs.length) return false;
             var slot = slots[index];
@@ -85,7 +85,7 @@ public final class CraftingSnapshot {
             var expected = inputs[index];
             ae2.crafting.matching.MatchingMetrics.check();
             return slot.match() == IPatternDetails.IInput.Match.EXACT && options.length == 1
-                && expected.equals(options[0]) && multipliers[index] == slot.getMultiplier()
+                && (expected == options[0] || expected.equals(options[0])) && multipliers[index] == slot.getMultiplier()
                 && slot.getRemainingKey(expected.what()) == null && slot.isValid(expected.what(), world);
         }
     }

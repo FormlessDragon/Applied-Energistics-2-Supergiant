@@ -18,7 +18,6 @@
 
 package ae2.crafting;
 
-import ae2.crafting.display.CraftingMachines;
 import ae2.api.networking.crafting.PlanningPolicy;
 import ae2.crafting.planning.PlanningSession;
 import ae2.api.networking.crafting.CraftingRoute;
@@ -191,7 +190,6 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     private int localReplans;
     Reference2LongOpenHashMap<IPatternDetails> minimumPatternCrafts = new Reference2LongOpenHashMap<>();
     private @Nullable Map<AEKey, List<IPatternDetails>> additionalPatternsByOutput;
-    private CraftingMachines machines;
     boolean memoReplayEnabled = true;
     @Nullable CraftingGraph graph;
     boolean simulate = false;
@@ -670,11 +668,6 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             } else return true;
             return false;
         }
-    }
-
-    private CraftingMachines.MachineInfo getMachineInfo(IPatternDetails pattern) {
-        if (machines == null) machines = new CraftingMachines(craftingService);
-        return machines.lookup(pattern);
     }
 
     private void startPerformanceListener() {
@@ -1171,21 +1164,18 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         return targets;
     }
 
-    // The failure the player is told about, with where the machines of a cycle without net output are
     CraftingCalculationFailure reported(CraftBranchFailure failure) {
         CraftingCalculationFailure reported;
         if (!failure.hasExplicitMessageKey()) {
             var reason = failure.getDiagnosticReason();
             reported = reason == null
                 ? CraftingCalculationFailure.withDetails(PlayerMessages.CraftingMissingIngredient,
-                    failure.getWhat().getDisplayName().createCopy(), Long.toString(failure.getMissingAmount()))
+                    failure.getWhat(), Long.toString(failure.getMissingAmount()))
                 : CraftingCalculationFailure.withDetails(PlayerMessages.CraftingBranchFailed,
-                    failure.getWhat().getDisplayName().createCopy(), Long.toString(failure.getMissingAmount()),
-                    reason.text());
+                    failure.getWhat(), Long.toString(failure.getMissingAmount()),
+                    reason);
         } else {
-            var cycle = failure.getCycle();
-            reported = new CraftingCalculationFailure(failure.getLocalizedMessageKey(),
-                cycle == null ? null : cycle.locate(pattern -> runOnMainThread(() -> getMachineInfo(pattern))));
+            reported = new CraftingCalculationFailure(failure.getLocalizedMessageKey(), failure.getCycle());
         }
         reported.initCause(failure);
         return reported;
@@ -1769,7 +1759,6 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             this.watch.start();
             this.time = micros;
             this.running = true;
-            if (!managed) machines = null;
 
             AELog.craftingDebug("main thread is now going to sleep");
 
