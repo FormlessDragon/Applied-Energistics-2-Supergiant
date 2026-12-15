@@ -98,7 +98,7 @@ class CraftingStackRequestTest extends CraftingPlanningTestSupport {
         var plan = (CraftingPlan) net.plan("ingot", 1);
         pattern.getOutputs().clear();
         pattern.getInputs()[0] = null;
-        var tree = plan.requestDisplayTree().join();
+        var tree = plan.requestDisplayTree(null).join();
         assertEquals(new GenericStack(key("ingot"), 1), tree.output());
         assertEquals(new GenericStack(key("ore"), 2), tree.inputs().getFirst().inputs().getFirst().output());
     }

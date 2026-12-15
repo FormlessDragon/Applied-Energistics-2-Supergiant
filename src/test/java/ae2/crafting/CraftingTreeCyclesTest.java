@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CraftingTreeCyclesTest {
 
     static LiteCraftTreeNode tree(ICraftingPlan plan) throws Exception {
-        return ((CraftingPlanDisplaySource) plan).requestDisplayTree().get(30, TimeUnit.SECONDS);
+        return ((CraftingPlanDisplaySource) plan).requestDisplayTree(null).get(30, TimeUnit.SECONDS);
     }
 
     private static void walk(LiteCraftTreeNode node, Consumer<LiteCraftTreeNode> nodes,

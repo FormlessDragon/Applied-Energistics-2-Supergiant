@@ -4,7 +4,6 @@ import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
-import ae2.crafting.CraftingCalculation;
 import ae2.crafting.display.DisplayRecipes;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
@@ -76,8 +75,8 @@ public final class CraftingPlanTree {
 
     public static LiteCraftTreeNode build(GenericStack output, Object2LongMap<IPatternDetails> times,
                                           KeyCounter used, KeyCounter emitted, KeyCounter missing,
-                                          CraftingCalculation calculation, Map<IPatternDetails, KeyCounter> allocations) {
-        return buildFrozen(output, times, used, emitted, missing, new DisplayRecipes.Capture(times, allocations, calculation).finish(), Map.of());
+                                          Map<IPatternDetails, KeyCounter> allocations) {
+        return buildFrozen(output, times, used, emitted, missing, new DisplayRecipes.Capture(times, allocations).finish(), Map.of());
     }
 
     public static LiteCraftTreeNode buildFrozen(GenericStack output, Object2LongMap<IPatternDetails> times,

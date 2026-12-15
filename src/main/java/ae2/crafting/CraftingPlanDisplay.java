@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.crafting.display.TreeMachineSession;
+
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
@@ -64,7 +66,7 @@ public final class CraftingPlanDisplay {
                                Map<IPatternDetails, KeyCounter> remainderAllocations) {
         this(output, patternTimes, usedItems, emittedItems, missingItems,
             calculation == null ? graphDisplayBuilder : null, attemptMetrics,
-            new DisplayRecipes.Capture(patternTimes, inputAllocations, calculation).finish(), remainderAllocations);
+            new DisplayRecipes.Capture(patternTimes, inputAllocations).finish(), remainderAllocations);
     }
 
     CraftingPlanDisplay(GenericStack output, Object2LongMap<IPatternDetails> patternTimes,
@@ -88,27 +90,30 @@ public final class CraftingPlanDisplay {
             null, metrics, recipes, remainderAllocations);
     }
 
-    public CompletableFuture<LiteCraftTreeNode> requestTree() {
+    public CompletableFuture<LiteCraftTreeNode> requestTree(TreeMachineSession session) {
+        if (session != null) return session.capture(recipes).thenCompose(this::render);
+
         var current = this.tree;
         if (current != null) return current;
 
         var created = new CompletableFuture<LiteCraftTreeNode>();
         if (!TREE.compareAndSet(this, null, created)) return this.tree;
-        try {
-            ExecutorHolder.INSTANCE.execute(() -> {
-                try {
-                    created.complete(materialize());
-                } catch (RuntimeException failure) {
-                    created.completeExceptionally(failure);
-                }
-            });
-        } catch (RuntimeException failure) {
-            created.completeExceptionally(failure);
-        }
+        render(recipes).whenComplete((root, failure) -> {
+            if (failure != null) created.completeExceptionally(failure);
+            else created.complete(root);
+        });
         return created;
     }
 
-    private LiteCraftTreeNode materialize() {
+    private CompletableFuture<LiteCraftTreeNode> render(DisplayRecipes frozen) {
+        try {
+            return CompletableFuture.supplyAsync(() -> materialize(frozen), ExecutorHolder.INSTANCE);
+        } catch (RuntimeException failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
+
+    private LiteCraftTreeNode materialize(DisplayRecipes recipes) {
         long start = System.nanoTime();
         try {
             var builder = this.graphDisplayBuilder;

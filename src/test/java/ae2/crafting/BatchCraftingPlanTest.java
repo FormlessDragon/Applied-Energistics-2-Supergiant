@@ -149,7 +149,7 @@ class BatchCraftingPlanTest {
 
         var plan = BatchCraftingPlan.combine(new GenericStack(mainOutput, 4), List.of(subPlan), List.of());
 
-        var root = plan.requestDisplayTree().join();
+        var root = plan.requestDisplayTree(null).join();
         assertEquals(new GenericStack(mainOutput, 4), root.output());
         assertEquals(1, root.inputs().size(), "the ordered material is a sub-tree of the batch");
         assertEquals(materialTree, root.inputs().getFirst().inputs().getFirst());
@@ -218,7 +218,7 @@ class BatchCraftingPlanTest {
         }
 
         @Override
-        public CompletableFuture<LiteCraftTreeNode> requestDisplayTree() {
+        public CompletableFuture<LiteCraftTreeNode> requestDisplayTree(ae2.crafting.display.TreeMachineSession session) {
             if (displayTree == null) {
                 throw new UnsupportedOperationException("This test plan has no display tree");
             }

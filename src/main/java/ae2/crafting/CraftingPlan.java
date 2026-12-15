@@ -18,6 +18,8 @@
 
 package ae2.crafting;
 
+import ae2.crafting.display.TreeMachineSession;
+
 import ae2.crafting.display.CraftingPlanDisplaySource;
 import ae2.crafting.display.DisplayRecipes;
 import java.util.Iterator;
@@ -154,7 +156,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                 var key = keys.next();
                 var reason = unavailableReason(key);
                 if (reason != null) reasons.put(key, reason);
-            } else if (capture == null) capture = new DisplayRecipes.Capture(patternTimes, inputs, evidence.calculation);
+            } else if (capture == null) capture = new DisplayRecipes.Capture(patternTimes, inputs);
             else if (recipes == null) recipes = capture.advance();
             else {
                 published = true;
@@ -401,7 +403,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     }
 
     @Override
-    public CompletableFuture<LiteCraftTreeNode> requestDisplayTree() {
+    public CompletableFuture<LiteCraftTreeNode> requestDisplayTree(TreeMachineSession session) {
         var display = this.display;
         if (display == null) {
             synchronized (this) {
@@ -412,6 +414,6 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                 }
             }
         }
-        return display.requestTree();
+        return display.requestTree(session);
     }
 }

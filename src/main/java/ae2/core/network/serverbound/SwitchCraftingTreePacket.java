@@ -81,7 +81,7 @@ public class SwitchCraftingTreePacket extends ServerboundPacket {
         fakeFuture.run();
         int windowId = craftingTree.windowId;
         int requestId = CraftingTreeDataPacket.nextRequestId();
-        displaySource.requestDisplayTree()
+        displaySource.requestDisplayTree(craftingTree.openMachineSession())
                      .thenCompose(CraftingTreeDataPacket::encodeAsync)
                      .whenComplete((payload, failure) -> player.getServerWorld().addScheduledTask(() -> {
                          if (player.openContainer != craftingTree || craftingTree.windowId != windowId) {

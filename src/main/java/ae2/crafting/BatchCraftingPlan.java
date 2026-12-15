@@ -18,6 +18,8 @@
 
 package ae2.crafting;
 
+import ae2.crafting.display.TreeMachineSession;
+
 import ae2.crafting.display.CraftingPlanDisplaySource;
 import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
 import ae2.crafting.provider.TemporaryProviderCarrier;
@@ -238,11 +240,11 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
      * sub-trees, because that is how the job is handed to the CPU.
      */
     @Override
-    public CompletableFuture<LiteCraftTreeNode> requestDisplayTree() {
+    public CompletableFuture<LiteCraftTreeNode> requestDisplayTree(TreeMachineSession session) {
         var trees = new ObjectArrayList<CompletableFuture<LiteCraftTreeNode>>(this.subPlans.size());
         for (var subPlan : this.subPlans) {
             if (subPlan instanceof CraftingPlanDisplaySource source) {
-                trees.add(source.requestDisplayTree());
+                trees.add(source.requestDisplayTree(session));
             }
         }
 

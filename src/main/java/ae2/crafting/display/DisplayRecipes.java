@@ -3,7 +3,6 @@ package ae2.crafting.display;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
-import ae2.crafting.CraftingCalculation;
 import ae2.integration.data.CraftingTreeStackRegistry;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
@@ -12,14 +11,13 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Captures display data while the request still owns its calculation and provider context. */
+/** Captures display data independently of live machine metadata. */
 public final class DisplayRecipes {
     private static final CraftingMachines.MachineInfo EMPTY = new CraftingMachines.MachineInfo(List.of(), Map.of());
     private final Map<IPatternDetails, Recipe> recipes;
 
     /** Freeze slot quantities while the pattern is owned. Build variant maps only for an opened tree. */
-    private record Recipe(List<GenericStack> outputs, KeyCounter allocation, GenericStack[] slots,
-                          CraftingMachines.MachineInfo machines) {
+    private record Recipe(List<GenericStack> outputs, KeyCounter allocation, GenericStack[] slots) {
         KeyCounter inputs() {
             if (allocation != null) return allocation.copyPositive();
             var result = new KeyCounter();
@@ -28,38 +26,38 @@ public final class DisplayRecipes {
         }
     }
 
-    private DisplayRecipes(Map<IPatternDetails, Recipe> recipes) { this.recipes = recipes; }
+    private final Map<IPatternDetails, CraftingMachines.MachineInfo> machines;
+
+    DisplayRecipes(Map<IPatternDetails, Recipe> recipes, Map<IPatternDetails, CraftingMachines.MachineInfo> machines) {
+        this.recipes = recipes;
+        this.machines = machines;
+    }
+
+    java.util.Iterator<IPatternDetails> patterns() { return recipes.keySet().iterator(); }
+
+    DisplayRecipes withMachines(Map<IPatternDetails, CraftingMachines.MachineInfo> machines) {
+        return new DisplayRecipes(recipes, machines);
+    }
 
     public static final class Capture {
         private final Map<IPatternDetails, Recipe> recipes = new IdentityHashMap<>();
         private final java.util.Iterator<Object2LongMap.Entry<IPatternDetails>> entries;
         private final Map<IPatternDetails, KeyCounter> allocations;
-        private final CraftingCalculation calculation;
-        private final Map<IPatternDetails, CraftingMachines.MachineInfo> machines = new IdentityHashMap<>();
-        private final java.util.Iterator<IPatternDetails> providers;
         private IPatternDetails pattern;
         private KeyCounter inputs;
         private GenericStack[] slots;
         private long times;
         private int slot;
 
-        public Capture(Object2LongMap<IPatternDetails> counts, Map<IPatternDetails, KeyCounter> allocations,
-                       CraftingCalculation calculation) {
+        public Capture(Object2LongMap<IPatternDetails> counts, Map<IPatternDetails, KeyCounter> allocations) {
             entries = counts.size() > CraftingTreeStackRegistry.MAX_TREE_PROCESSES
                 ? java.util.Collections.emptyIterator() : counts.object2LongEntrySet().iterator();
             this.allocations = allocations;
-            this.calculation = calculation;
-            providers = calculation == null || !entries.hasNext()
-                ? java.util.Collections.emptyIterator() : counts.keySet().iterator();
         }
 
         public DisplayRecipes advance() {
-            if (providers.hasNext()) {
-                calculation.captureMachines(providers, machines);
-                return null;
-            }
             if (pattern == null) {
-                if (!entries.hasNext()) return new DisplayRecipes(recipes);
+                if (!entries.hasNext()) return new DisplayRecipes(recipes, Map.of());
                 var entry = entries.next();
                 pattern = entry.getKey();
                 times = entry.getLongValue();
@@ -75,8 +73,7 @@ public final class DisplayRecipes {
                         LongMath.saturatedMultiply(stack.amount(), input.getMultiplier())));
                 }
             } else {
-                recipes.put(pattern, new Recipe(List.copyOf(pattern.getOutputs()), inputs, slots,
-                    machines.getOrDefault(pattern, EMPTY)));
+                recipes.put(pattern, new Recipe(List.copyOf(pattern.getOutputs()), inputs, slots));
                 pattern = null;
             }
             return null;
@@ -91,5 +88,5 @@ public final class DisplayRecipes {
 
     public List<GenericStack> outputs(IPatternDetails pattern) { return recipes.get(pattern).outputs(); }
     public KeyCounter inputs(IPatternDetails pattern) { return recipes.get(pattern).inputs(); }
-    public CraftingMachines.MachineInfo machines(IPatternDetails pattern) { return recipes.get(pattern).machines(); }
+    public CraftingMachines.MachineInfo machines(IPatternDetails pattern) { return machines.getOrDefault(pattern, EMPTY); }
 }

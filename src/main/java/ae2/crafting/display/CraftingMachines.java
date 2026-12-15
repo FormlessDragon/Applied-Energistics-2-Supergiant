@@ -19,7 +19,8 @@
 package ae2.crafting.display;
 
 import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
-import ae2.crafting.CraftingCalculation;
+import ae2.crafting.execution.CraftingSupplierLocator;
+import java.util.IdentityHashMap;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.networking.IGrid;
@@ -43,11 +44,22 @@ import java.util.Map;
 
 /** Provider locations associated with a pattern in the confirmation view. */
 public final class CraftingMachines {
-    private CraftingMachines() {}
+    private final ICraftingService craftingService;
+    private final Map<ICraftingProvider, MachineInfo> cache = new IdentityHashMap<>();
+    private final Map<ICraftingProvider, CraftingSupplierLocation> locations = new IdentityHashMap<>();
+    private final Map<IPatternDetails, MachineInfo> patterns = new IdentityHashMap<>();
+
+    public CraftingMachines(ICraftingService craftingService) {
+        this.craftingService = craftingService;
+    }
+
+    public MachineInfo lookup(IPatternDetails pattern) {
+        return patterns.computeIfAbsent(pattern, this::collect);
+    }
+
     private static final Comparator<PatternContainerGroup> MACHINE_GROUP_COMPARATOR =
         Comparator.comparing(group -> group.name().getFormattedText().toLowerCase(Locale.ROOT));
-    public static MachineInfo collectMachineInfo(CraftingCalculation calculation, ICraftingService craftingService,
-                                          IPatternDetails details, Map<ICraftingProvider, MachineInfo> cache) {
+    private MachineInfo collect(IPatternDetails details) {
         if (!(craftingService instanceof CraftingService service)) {
             return new MachineInfo(List.of(), Map.of());
         }
@@ -64,7 +76,7 @@ public final class CraftingMachines {
             PatternContainerGroup group = getMachineGroup(provider);
             if (group != null) {
                 locationsByGroup.computeIfAbsent(group, ignored -> new ObjectLinkedOpenHashSet<>(1));
-                CraftingSupplierLocation location = getMachineLocation(calculation, grid, provider);
+                CraftingSupplierLocation location = getMachineLocation(grid, provider);
                 if (location != null) {
                     locationsByGroup.get(group).add(location);
                 }
@@ -101,12 +113,13 @@ public final class CraftingMachines {
     }
 
     @Nullable
-    private static CraftingSupplierLocation getMachineLocation(CraftingCalculation calculation, IGrid grid,
+    private CraftingSupplierLocation getMachineLocation(IGrid grid,
                                                                ICraftingProvider provider) {
         if (provider instanceof TemporaryPseudoCraftingProvider) {
             return null;
         }
-        return calculation.resolveMachineLocation(grid, provider);
+        if (!locations.containsKey(provider)) locations.put(provider, CraftingSupplierLocator.resolveLocation(grid, provider));
+        return locations.get(provider);
     }
     public record MachineInfo(List<PatternContainerGroup> groups,
                               Map<PatternContainerGroup, List<CraftingSupplierLocation>> locations) {

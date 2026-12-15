@@ -18,6 +18,26 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
     @Test
+    void onlyTheOpenTreeReadsMachineMetadata() {
+        memo(10_000);
+        var net = new CraftingTestNetwork();
+        net.pattern("plate", of("ore", 2), of("plate", 1));
+        net.pattern("root", of("plate", 1), of("result", 1));
+        net.store("ore", 2);
+        net.plan("result", 1);
+        var plan = (CraftingPlan) net.plan("result", 1);
+        var session = new ae2.crafting.display.TreeMachineSession(net.grid().getService(
+            ae2.api.networking.crafting.ICraftingService.class));
+        var tree = plan.requestDisplayTree(session);
+        assertEquals(0, net.machineReads);
+        assertEquals(false, session.advance(0));
+        assertEquals(1, net.machineReads);
+        assertEquals(true, session.advance(0));
+        assertEquals(2, net.machineReads);
+        assertNotNull(tree.join());
+    }
+
+    @Test
     void staticProofIsSharedOnlyWithinTheSameInventoryAndProviderGeneration() {
         memo(10_000);
         var net = new CraftingTestNetwork();
@@ -27,7 +47,7 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
         var warm = (CraftingPlan) net.plan("plate", 2);
         assertSame(cold.patternTimes(), warm.patternTimes());
         assertNotEquals(cold.receipt.requestId(), warm.receipt.requestId());
-        assertNotSame(cold.requestDisplayTree(), warm.requestDisplayTree());
+        assertNotSame(cold.requestDisplayTree(null), warm.requestDisplayTree(null));
         net.stock.getFirstEntry().setValue(1L);
         materials(net.plan("plate", 2).missingItems(), "ore", 3);
         net.setStock("ore", 4);

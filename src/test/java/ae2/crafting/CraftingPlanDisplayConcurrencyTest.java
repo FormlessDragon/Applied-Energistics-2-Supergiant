@@ -42,11 +42,11 @@ class CraftingPlanDisplayConcurrencyTest {
         if (throughPlan) {
             var plan = new CraftingPlan(output, 0, false, false, new KeyCounter(), new KeyCounter(), new KeyCounter(),
                 0, new Object2LongOpenHashMap<>(), List.of(), null, metrics, null);
-            requestTree = plan::requestDisplayTree;
+            requestTree = () -> plan.requestDisplayTree(null);
         } else {
             var display = new CraftingPlanDisplay(output, new Object2LongOpenHashMap<>(), new KeyCounter(),
                 new KeyCounter(), null, metrics, null);
-            requestTree = display::requestTree;
+            requestTree = () -> display.requestTree(null);
         }
         assertEquals(0, metrics.snapshot().displayMaterializationNanos());
         var start = new CountDownLatch(1);

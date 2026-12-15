@@ -57,7 +57,7 @@ class CraftingAdversarialTreeTest extends CraftingPlanningTestSupport {
         var times = new Object2LongOpenHashMap<IPatternDetails>();
         times.put(pattern, 1);
         assertThrows(IllegalArgumentException.class, () -> CraftingPlanTree.build(output, times,
-            new KeyCounter(), new KeyCounter(), new KeyCounter(), net.calculation(output.what(), 1), Map.of()));
+            new KeyCounter(), new KeyCounter(), new KeyCounter(), Map.of()));
     }
 
     @ParameterizedTest(name = "memo={0}, seed={1}")

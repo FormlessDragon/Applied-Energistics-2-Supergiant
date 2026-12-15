@@ -8,6 +8,8 @@ import ae2.api.storage.ITerminalHost;
 import ae2.container.AEBaseContainer;
 import ae2.container.PendingGridFills;
 import ae2.core.network.clientbound.CraftingTreeTransferAccumulator;
+import ae2.core.AEConfig;
+import ae2.crafting.display.TreeMachineSession;
 import ae2.integration.data.LiteCraftTreeNode;
 import net.minecraft.entity.player.InventoryPlayer;
 import org.jetbrains.annotations.Nullable;
@@ -33,6 +35,22 @@ public class ContainerCraftingTree extends AEBaseContainer {
 
     public ContainerCraftingTree(final InventoryPlayer ip, final ITerminalHost te) {
         super(ip, te);
+    }
+
+    private TreeMachineSession machineSession;
+
+    public TreeMachineSession openMachineSession() {
+        machineSession = new TreeMachineSession(calculationGrid.getCraftingService());
+        return machineSession;
+    }
+
+    @Override
+    public void detectAndSendChanges() {
+        super.detectAndSendChanges();
+        if (machineSession != null && machineSession.advance(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
+                AEConfig.instance().getCraftingCalculationTimePerTick()))) {
+            machineSession = null;
+        }
     }
 
     public Future<ICraftingPlan> getJob() {

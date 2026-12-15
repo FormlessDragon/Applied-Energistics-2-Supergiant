@@ -795,7 +795,15 @@ final class CraftingTestNetwork {
         }
     }
 
-    private static final class Provider implements ICraftingProvider {
+    int machineReads;
+
+    private final class Provider implements ICraftingProvider {
+        @Override
+        public ae2.api.implementations.blockentities.PatternContainerGroup getTerminalGroup() {
+            machineReads++;
+            return ICraftingProvider.super.getTerminalGroup();
+        }
+
         private final IPatternDetails pattern;
         private int priority;
 

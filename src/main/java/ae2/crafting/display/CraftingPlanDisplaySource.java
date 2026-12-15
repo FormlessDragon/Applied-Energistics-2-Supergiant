@@ -27,8 +27,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface CraftingPlanDisplaySource {
     /**
+     * A null session builds a detached tree without querying the network.
      * Requests the display tree of this plan. The tree is materialized on a background thread, so the caller has to
      * handle the result asynchronously.
      */
-    CompletableFuture<LiteCraftTreeNode> requestDisplayTree();
+    CompletableFuture<LiteCraftTreeNode> requestDisplayTree(TreeMachineSession session);
 }

@@ -41,8 +41,6 @@ import ae2.api.storage.AEKeyFilter;
 import ae2.core.AEConfig;
 import ae2.core.AELog;
 import ae2.core.localization.PlayerMessages;
-import ae2.crafting.execution.CraftingSupplierLocation;
-import ae2.crafting.execution.CraftingSupplierLocator;
 import ae2.crafting.execution.InputTemplate;
 import ae2.crafting.graph.CraftingGraph;
 import ae2.crafting.graph.CraftingGraphNode;
@@ -193,11 +191,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     private int localReplans;
     Reference2LongOpenHashMap<IPatternDetails> minimumPatternCrafts = new Reference2LongOpenHashMap<>();
     private @Nullable Map<AEKey, List<IPatternDetails>> additionalPatternsByOutput;
-    private @Nullable Reference2ObjectOpenHashMap<IPatternDetails, CraftingMachines.MachineInfo> machineInfoCache;
-    private final java.util.IdentityHashMap<ICraftingProvider, CraftingMachines.MachineInfo> providerDisplays =
-        new java.util.IdentityHashMap<>();
-    private @Nullable Reference2ObjectOpenHashMap<ICraftingProvider, CraftingSupplierLocation> machineLocationCache;
-    private @Nullable IGrid machineLocationCacheGrid;
+    private CraftingMachines machines;
     boolean memoReplayEnabled = true;
     @Nullable CraftingGraph graph;
     boolean simulate = false;
@@ -525,23 +519,6 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         return this.craftingService.getFuzzyCraftable(what, filter);
     }
 
-    /** Each provider stays on the tick thread. Stop between providers when either slice limit expires. */
-    public void captureMachines(Iterator<IPatternDetails> patterns,
-                                Map<IPatternDetails, CraftingMachines.MachineInfo> machines) {
-        int slice = Math.min(limits.sliceOperations(), Math.max(1, planningPolicy.sliceOperations()));
-        runOnMainThread(() -> {
-            int count = 0;
-            do {
-                if (count > 0 && managed) remainingFrameBudget = remainingFrameBudget() - 1;
-                var pattern = patterns.next();
-                machines.put(pattern, getMachineInfo(craftingService, pattern));
-                count++;
-            } while (count < slice && patterns.hasNext() && !cancelled
-                && (!managed || watch.elapsed(TimeUnit.MICROSECONDS) < time));
-            return null;
-        });
-    }
-
     public boolean hasFixedAssemblerResult(IPatternDetails pattern) {
         return !(pattern instanceof IAssemblerPattern assembler)
             || assemblerSimulation(assembler).hasFixedResultWithoutRemainders();
@@ -597,13 +574,6 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
 
     public Preview<LocalComponentPlan> startComponent(List<CraftingGraphNode> nodes, CraftingSimulationState parent) {
         return localPlanner.new Component(nodes, parent);
-    }
-
-    private void updateMachineLocationCacheGrid(@Nullable IGrid grid) {
-        if (this.machineLocationCacheGrid != grid) {
-            invalidateMachineLocationCaches();
-            this.machineLocationCacheGrid = grid;
-        }
     }
 
     Map<AEKey, List<IPatternDetails>> restrictedPatterns = Map.of();
@@ -702,32 +672,9 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         }
     }
 
-    CraftingMachines.MachineInfo getMachineInfo(ICraftingService craftingService, IPatternDetails pattern) {
-        var grid = craftingService instanceof CraftingService service ? service.getGrid() : null;
-        updateMachineLocationCacheGrid(grid);
-
-        if (this.machineInfoCache == null) this.machineInfoCache = new Reference2ObjectOpenHashMap<>(1);
-        var machineInfo = this.machineInfoCache.get(pattern);
-        if (machineInfo == null) {
-            machineInfo = CraftingMachines.collectMachineInfo(this, craftingService, pattern, providerDisplays);
-            this.machineInfoCache.put(pattern, machineInfo);
-        }
-        return machineInfo;
-    }
-
-    @Nullable
-    public CraftingSupplierLocation resolveMachineLocation(IGrid grid, ICraftingProvider provider) {
-        updateMachineLocationCacheGrid(grid);
-
-        if (this.machineLocationCache == null) this.machineLocationCache = new Reference2ObjectOpenHashMap<>(1);
-        var location = this.machineLocationCache.get(provider);
-        if (location != null || this.machineLocationCache.containsKey(provider)) {
-            return location;
-        }
-
-        location = CraftingSupplierLocator.resolveLocation(grid, provider);
-        this.machineLocationCache.put(provider, location);
-        return location;
+    private CraftingMachines.MachineInfo getMachineInfo(IPatternDetails pattern) {
+        if (machines == null) machines = new CraftingMachines(craftingService);
+        return machines.lookup(pattern);
     }
 
     private void startPerformanceListener() {
@@ -745,12 +692,6 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         } finally {
             program.discard();
         }
-    }
-
-    private void invalidateMachineLocationCaches() {
-        providerDisplays.clear();
-        if (this.machineInfoCache != null) this.machineInfoCache.clear();
-        if (this.machineLocationCache != null) this.machineLocationCache.clear();
     }
 
     List<InputTemplate> collectValidTemplates(Iterable<InputTemplate> templates) {
@@ -1244,7 +1185,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         } else {
             var cycle = failure.getCycle();
             reported = new CraftingCalculationFailure(failure.getLocalizedMessageKey(),
-                cycle == null ? null : cycle.locate(pattern -> runOnMainThread(() -> getMachineInfo(craftingService, pattern))));
+                cycle == null ? null : cycle.locate(pattern -> runOnMainThread(() -> getMachineInfo(pattern))));
         }
         reported.initCause(failure);
         return reported;
@@ -1828,7 +1769,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             this.watch.start();
             this.time = micros;
             this.running = true;
-            if (!managed) invalidateMachineLocationCaches();
+            if (!managed) machines = null;
 
             AELog.craftingDebug("main thread is now going to sleep");
 
