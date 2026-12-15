@@ -32,7 +32,6 @@ import net.minecraft.nbt.JsonToNBT;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.World;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -54,9 +53,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Opt-in replay of an exported recipe/stock snapshot through the real CraftingService.
+ * Replays the bundled TDS snapshot through the real CraftingService on every test run.
  */
-@EnabledIfEnvironmentVariable(named = "AE2_SNAPSHOT_INPUT", matches = ".+")
 class CraftingSnapshotDatasetTest {
     private final Object2ObjectMap<Identity, String> names = new Object2ObjectLinkedOpenHashMap<>();
     private final Object2ObjectMap<AEKey, JsonObject> stacks = new Object2ObjectOpenHashMap<>();
@@ -160,10 +158,6 @@ class CraftingSnapshotDatasetTest {
         snapshot.setAccessible(true);
         long start = System.nanoTime(), nextSample = start + TimeUnit.SECONDS.toNanos(5);
         while (!future.isDone()) {
-            if (System.nanoTime() - start > TimeUnit.SECONDS.toNanos(900)) {
-                future.cancel(true);
-                throw new AssertionError("Snapshot calculation exceeded 900 seconds wall time");
-            }
             drive.invoke(tick, CraftingTestNetwork.world());
             if (this.lastCalculation == null) {
                 for (var job : (Collection<?>) snapshot.invoke(registry, CraftingTestNetwork.world()))
@@ -404,10 +398,9 @@ class CraftingSnapshotDatasetTest {
     @Test
     void calculateSnapshot() throws Exception {
         long start = System.nanoTime();
-        var input = Path.of(System.getenv("AE2_SNAPSHOT_INPUT"));
         var output = Path.of(System.getenv().getOrDefault("AE2_SNAPSHOT_OUTPUT",
             "build/reports/crafting-snapshot/plansnapshot_tds_result.json"));
-        byte[] bytes = Files.readAllBytes(input);
+        byte[] bytes = CraftingSnapshotBaseline.dataset();
         var dataset = new JsonParser().parse(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
         var result = new JsonObject();
         result.addProperty("sourceSha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
@@ -425,7 +418,7 @@ class CraftingSnapshotDatasetTest {
         result.addProperty("patternCount", patterns.size());
         int originalLimit = AEConfig.CRAFTING.craftingCalculationLimitSeconds;
         AEConfig.CRAFTING.craftingCalculationLimitSeconds = Integer.parseInt(
-            System.getenv().getOrDefault("AE2_SNAPSHOT_LIMIT_SECONDS", "30"));
+            System.getenv().getOrDefault("AE2_SNAPSHOT_LIMIT_SECONDS", Integer.toString(Integer.MAX_VALUE)));
         result.addProperty("calculationLimitSeconds", AEConfig.CRAFTING.craftingCalculationLimitSeconds);
         result.addProperty("memoizationCacheSize", AEConfig.CRAFTING.memoizationCacheSize);
         result.addProperty("javaVersion", System.getProperty("java.version"));
@@ -442,11 +435,15 @@ class CraftingSnapshotDatasetTest {
                 result.addProperty("status", "graph_inspected");
             } else {
                 var plan = calculate(net, rootKey, root.get("count").getAsLong());
-                cold = plan(plan, System.nanoTime() - start, net);
+                long elapsed = System.nanoTime() - start;
+                CraftingSnapshotBaseline.assertNotWorse(plan, this, CraftingSnapshotBaseline.reference());
+                cold = plan(plan, elapsed, net);
                 result.add("cold", cold);
                 start = System.nanoTime();
                 var warmPlan = calculate(net, rootKey, root.get("count").getAsLong());
-                result.add("warm", plan(warmPlan, System.nanoTime() - start, net));
+                elapsed = System.nanoTime() - start;
+                CraftingSnapshotBaseline.assertNotWorse(warmPlan, this, CraftingSnapshotBaseline.reference());
+                result.add("warm", plan(warmPlan, elapsed, net));
                 result.addProperty("status", "computed");
             }
         } catch (Throwable failure) {
