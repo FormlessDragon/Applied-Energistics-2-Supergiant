@@ -220,6 +220,18 @@ public final class PlanningSession<K, P> {
     public long attempts() { return attempts; }
     public long rollbacks() { return rollbacks; }
 
+    /** A rejected schedule leaves the demand stack untouched and consumes the same request budget. */
+    public Boolean replay(int slice, Supplier<Boolean> instruction) {
+        for (int i = 0; i < slice && !cancelled; i++) {
+            if (budget <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
+            budget--;
+            operations++;
+            var result = instruction.get();
+            if (result != null) return result;
+        }
+        return null;
+    }
+
     public synchronized State step(int slice) {
         long start = operations;
         while (state == State.YIELDED && operations - start < slice) {

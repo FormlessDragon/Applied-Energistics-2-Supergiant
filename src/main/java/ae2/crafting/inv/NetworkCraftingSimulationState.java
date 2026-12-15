@@ -45,6 +45,8 @@ public class NetworkCraftingSimulationState extends CraftingSimulationState {
         }
     }
 
+    public Object generation() { return groups.generation(); }
+
     public void protect(AEKey key, long amount) {
         protectedKey = key;
         protectedAmount = amount;

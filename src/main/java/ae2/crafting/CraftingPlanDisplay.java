@@ -83,6 +83,11 @@ public final class CraftingPlanDisplay {
         this.remainderAllocations = remainderAllocations;
     }
 
+    CraftingPlanDisplay fresh(CraftingAttemptMetrics metrics) {
+        return new CraftingPlanDisplay(output, patternTimes, usedItems, emittedItems, missingItems,
+            null, metrics, recipes, remainderAllocations);
+    }
+
     public CompletableFuture<LiteCraftTreeNode> requestTree() {
         var current = this.tree;
         if (current != null) return current;

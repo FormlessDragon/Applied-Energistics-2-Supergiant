@@ -17,7 +17,16 @@ public final class DisplayRecipes {
     private static final CraftingMachines.MachineInfo EMPTY = new CraftingMachines.MachineInfo(List.of(), Map.of());
     private final Map<IPatternDetails, Recipe> recipes;
 
-    private record Recipe(List<GenericStack> outputs, KeyCounter inputs, CraftingMachines.MachineInfo machines) {}
+    /** Freeze slot quantities while the pattern is owned. Build variant maps only for an opened tree. */
+    private record Recipe(List<GenericStack> outputs, KeyCounter allocation, GenericStack[] slots,
+                          CraftingMachines.MachineInfo machines) {
+        KeyCounter inputs() {
+            if (allocation != null) return allocation.copyPositive();
+            var result = new KeyCounter();
+            for (var stack : slots) if (stack != null) result.add(stack.what(), stack.amount());
+            return result;
+        }
+    }
 
     private DisplayRecipes(Map<IPatternDetails, Recipe> recipes) { this.recipes = recipes; }
 
@@ -28,6 +37,7 @@ public final class DisplayRecipes {
         private final CraftingCalculation calculation;
         private IPatternDetails pattern;
         private KeyCounter inputs;
+        private GenericStack[] slots;
         private long times;
         private int slot;
 
@@ -47,18 +57,18 @@ public final class DisplayRecipes {
                 times = entry.getLongValue();
                 inputs = allocations.get(pattern);
                 slot = inputs == null ? 0 : -1;
-                if (inputs == null) inputs = new KeyCounter();
-            } else if (slot >= 0 && slot < pattern.getInputs().length) {
+                slots = inputs == null ? new GenericStack[pattern.getInputs().length] : null;
+            } else if (slots != null && slot < slots.length) {
                 var input = pattern.getInputs()[slot++];
                 var candidates = input.possibleInputs();
                 if (candidates.length > 0) {
                     var stack = candidates[0];
-                    inputs.add(stack.what(), LongMath.saturatedMultiply(times,
+                    slots[slot - 1] = new GenericStack(stack.what(), LongMath.saturatedMultiply(times,
                         LongMath.saturatedMultiply(stack.amount(), input.getMultiplier())));
                 }
             } else {
                 var machines = calculation == null ? EMPTY : calculation.getMachineInfo(pattern);
-                recipes.put(pattern, new Recipe(List.copyOf(pattern.getOutputs()), inputs, machines));
+                recipes.put(pattern, new Recipe(List.copyOf(pattern.getOutputs()), inputs, slots, machines));
                 pattern = null;
             }
             return null;

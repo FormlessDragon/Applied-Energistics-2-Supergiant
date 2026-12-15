@@ -37,7 +37,7 @@ public final class CraftingSnapshot {
     private final ArrayDeque<AEKey> queue = new ArrayDeque<>();
     private final List<Demand<AEKey>> demands = new ArrayList<>();
     private final Map<IPatternDetails, Recipe<AEKey, IPatternDetails>> recipes = new IdentityHashMap<>();
-    private final Map<AEKey, List<IPatternDetails>> patterns =
+    private Map<AEKey, List<IPatternDetails>> patterns =
         new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>();
     private final HashSet<AEKey> emitters = new HashSet<>();
     private java.util.Iterator<IPatternDetails> cursor = java.util.Collections.emptyIterator();
@@ -49,6 +49,60 @@ public final class CraftingSnapshot {
     private long operations;
     private boolean complete;
     private boolean transferred;
+    private boolean reusable = true;
+    private boolean graph;
+    private final ArrayList<IPatternDetails> deferred = new ArrayList<>();
+    private int materialized;
+    private final PlanningPolicy.Selector selector;
+
+    private final List<Shape> shapes = new ArrayList<>();
+    private Index previous;
+    private int recipeIndex, inputIndex;
+
+    /** An indexed DAG may reuse its dependency table after every non-static slot has been checked. */
+    public static final class Index {
+        private final Map<AEKey, List<IPatternDetails>> patterns;
+        private final List<Shape> shapes;
+
+        private Index(CraftingSnapshot snapshot) {
+            patterns = java.util.Collections.unmodifiableMap(snapshot.patterns);
+            shapes = snapshot.shapes;
+        }
+
+        public boolean immutable() { return shapes.isEmpty(); }
+    }
+
+    private record Shape(IPatternDetails source, GenericStack output, GenericStack[] inputs, long[] multipliers) {
+        boolean matches(int index, World world) {
+            var slots = source.getInputs();
+            if (index == inputs.length) {
+                var outputs = source.getOutputs();
+                return slots.length == index && outputs.size() == 1 && output.equals(outputs.getFirst());
+            }
+            if (slots.length != inputs.length) return false;
+            var slot = slots[index];
+            var options = slot.possibleInputs();
+            var expected = inputs[index];
+            ae2.crafting.matching.MatchingMetrics.check();
+            return slot.match() == IPatternDetails.IInput.Match.EXACT && options.length == 1
+                && expected.equals(options[0]) && multipliers[index] == slot.getMultiplier()
+                && slot.getRemainingKey(expected.what()) == null && slot.isValid(expected.what(), world);
+        }
+    }
+
+    public Index index() {
+        if (previous != null && complete) return previous;
+        if (!complete || !reusable || !graph || !emitters.isEmpty()) return null;
+        return new Index(this);
+    }
+
+    public void validate(Index index) { previous = index; }
+
+    public boolean reusedIndex() { return previous != null && complete; }
+
+    public Object inventoryGeneration() { return inventory.generation(); }
+
+    public boolean hasTemporaryPatterns() { return !temporary.isEmpty(); }
 
     public CraftingSnapshot(World world, IGrid grid, ICraftingSimulationRequester requester,
             List<GenericStack> targets, CalculationStrategy strategy, PlanningPolicy policy) {
@@ -70,6 +124,9 @@ public final class CraftingSnapshot {
             }
         }
         route = requester.getRoute();
+        selector = policy.selector();
+        graph = targets.size() == 1 && selector == PlanningPolicy.Selector.IDENTITY;
+        for (var path : route.choices().keySet()) if (path.size() > 1) graph = false;
         for (var target : targets) {
             queue.add(target.what());
             demands.add(new Demand<>(target.what(), target.amount(), PlanningSession.Mode.PRODUCE));
@@ -83,12 +140,30 @@ public final class CraftingSnapshot {
         int slice = Math.min(limits.sliceOperations(), Math.max(1, policy.sliceOperations()));
         do {
             if (cancelled.getAsBoolean()) return false;
+            if (previous != null) {
+                if (recipeIndex == previous.shapes.size()) {
+                    patterns = previous.patterns;
+                    return complete = true;
+                }
+                if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
+                operations++;
+                var shape = previous.shapes.get(recipeIndex);
+                if (!shape.matches(inputIndex, world)) {
+                    previous = null;
+                    if (service instanceof ae2.me.service.CraftingService nativeService)
+                        nativeService.takeCachedGraph(demands.getFirst().key());
+                } else if (inputIndex++ == shape.inputs.length) {
+                    inputIndex = 0;
+                    recipeIndex++;
+                }
+                continue;
+            }
             if (patternCursor == null && !cursor.hasNext() && !extras.hasNext()) {
                 if (currentKey != null) {
                     patterns.put(currentKey, candidates.size() <= 1 ? candidates : java.util.Collections.unmodifiableList(candidates));
                     currentKey = null;
                 }
-                if (queue.isEmpty()) return complete = true;
+                if (queue.isEmpty() && (graph || materialized == deferred.size())) return complete = true;
             }
             if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
             operations++;
@@ -106,7 +181,21 @@ public final class CraftingSnapshot {
                     if (candidates.size() == 1) candidates = new ArrayList<>(candidates);
                     candidates.add(pattern);
                 }
-                if (!recipes.containsKey(pattern)) patternCursor = new PatternCursor(pattern);
+                if (graph && pattern instanceof IPatternDetails.DemandAware) graph = false;
+                if (!recipes.containsKey(pattern)) {
+                    recipes.put(pattern, null);
+                    boolean fixed = graph && !(pattern instanceof ae2.api.crafting.IAssemblerPattern)
+                        && !ae2.helpers.patternprovider.PseudoPatternDetails.isPseudo(pattern);
+                    reusable &= fixed;
+                    if (candidates.size() > 1) reusable = false;
+                    if (fixed) deferred.add(pattern);
+                    patternCursor = new PatternCursor(pattern, fixed);
+                }
+                continue;
+            }
+            // A demand-aware source requires the stack planner, including the already visited prefix.
+            if (queue.isEmpty()) {
+                patternCursor = new PatternCursor(deferred.get(materialized++), false);
                 continue;
             }
             var key = queue.element();
@@ -132,24 +221,65 @@ public final class CraftingSnapshot {
     private final class PatternCursor {
         final IPatternDetails pattern;
         final IPatternDetails.IInput[] slots;
-        final List<Ingredient<AEKey>> inputs = new ArrayList<>();
-        final List<Choice<AEKey>> outputs = new ArrayList<>();
+        final List<Ingredient<AEKey>> inputs;
+        int index;
+        Shape shape;
+        final List<Choice<AEKey>> outputs;
         final java.util.Iterator<GenericStack> products;
         java.util.Iterator<GenericStack> declared;
         List<Choice<AEKey>> choices;
         HashSet<GenericStack> seen;
         boolean dynamic;
 
-        PatternCursor(IPatternDetails pattern) {
+        PatternCursor(IPatternDetails pattern, boolean dependenciesOnly) {
             this.pattern = pattern;
             slots = pattern.getInputs();
-            products = pattern.getOutputs().iterator();
+            if (dependenciesOnly && reusable && !pattern.supportsStaticExecution()) {
+                if (pattern.getOutputs().size() != 1) reusable = false;
+                else {
+                    shape = new Shape(pattern, pattern.getPrimaryOutput(), new GenericStack[slots.length], new long[slots.length]);
+                    shapes.add(shape);
+                }
+            }
+            inputs = dependenciesOnly ? null : new ArrayList<>(slots.length);
+            outputs = dependenciesOnly ? null : new ArrayList<>();
+            products = dependenciesOnly ? null : pattern.getOutputs().iterator();
         }
 
         boolean advance() {
+            // The graph consumes provider patterns directly and needs only their reachable keys.
+            if (inputs == null) {
+                if (index == slots.length) return true;
+                var slot = slots[index];
+                if (declared == null) {
+                    if (slot.match() == IPatternDetails.IInput.Match.EXACT) {
+                        var options = slot.possibleInputs();
+                        if (options.length == 0) { reusable = false; return true; }
+                        if (shape != null) {
+                            shape.inputs[index] = options[0];
+                            shape.multipliers[index] = slot.getMultiplier();
+                            if (options.length != 1 || slot.getRemainingKey(options[0].what()) != null) reusable = false;
+                        }
+                        queue.add(options[0].what());
+                        return ++index == slots.length;
+                    }
+                    reusable = false;
+                    declared = InputMatching.declared(slot).iterator();
+                    if (!declared.hasNext()) return true;
+                }
+                var candidate = declared.next();
+                if (slot.getRemainingKey(candidate.what()) != null) reusable = false;
+                queue.add(candidate.what());
+                if (!declared.hasNext()) {
+                    declared = null;
+                    index++;
+                }
+                return index == slots.length;
+            }
             if (inputs.size() < slots.length) {
                 var slot = slots[inputs.size()];
                 if (declared == null) {
+                    reusable &= slot.match() == IPatternDetails.IInput.Match.EXACT;
                     var options = InputMatching.declared(slot);
                     if (options.isEmpty()) return true;
                     declared = options.iterator();
@@ -182,7 +312,7 @@ public final class CraftingSnapshot {
     public PlanningSession<AEKey, IPatternDetails> session(ae2.crafting.CraftingCalculation calculation) {
         if (!complete || transferred) throw new IllegalStateException("Snapshot not available");
         transferred = true;
-        var selector = policy.selector();
+
         var session = new PlanningSession<AEKey, IPatternDetails>(stock, demands, (key, remaining, parent, slot) -> {
             var raw = patterns.getOrDefault(key, List.of());
             var ordered = selector.select(key, remaining, parent, slot, raw);
@@ -212,9 +342,10 @@ public final class CraftingSnapshot {
         session.bind(route.choices(), route.locked(), IPatternDetails::sourceOf);
         session.limitCycles(limits.cycles());
         // Only a closed, context-independent component can share the graph's single balance per key.
-        if (demands.size() == 1 && selector == PlanningPolicy.Selector.IDENTITY && closedComponent(recipes)) {
+        if (graph) {
             // The graph owns the candidate table exclusively after handoff.
             recipes.clear();
+            deferred.clear();
             var root = demands.getFirst().key();
             var choice = route.choices().get(List.of(root));
             if (choice != null) {
@@ -236,12 +367,6 @@ public final class CraftingSnapshot {
             }, inventory::getAvailableAmount);
         }
         return session;
-    }
-
-    private boolean closedComponent(Map<IPatternDetails, Recipe<AEKey, IPatternDetails>> recipes) {
-        for (var path : route.choices().keySet()) if (path.size() > 1) return false;
-        for (var pattern : recipes.keySet()) if (pattern instanceof IPatternDetails.DemandAware) return false;
-        return true;
     }
 
     /** Reuse captured substitutions. Only counts may change when a request scales a recipe. */

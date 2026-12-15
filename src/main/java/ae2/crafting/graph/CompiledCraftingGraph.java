@@ -5,6 +5,7 @@ import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyAmounts;
+import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.inv.CraftingSimulationState;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
@@ -22,7 +23,7 @@ public final class CompiledCraftingGraph {
     private final CraftingGraphNode[] nodes;
     private final AEKey[] materials;
     private final int[] order, nodeMaterials, offsets, inputMaterials, producers;
-    private final long[] amounts;
+    private final long[] amounts, units;
     private final CraftingGraphEdge[] edges;
     private final int root;
     private final Reference2IntOpenHashMap<IPatternDetails> patternNodes;
@@ -36,6 +37,7 @@ public final class CompiledCraftingGraph {
         inputMaterials = c.inputMaterials;
         producers = c.producers;
         amounts = c.amounts;
+        units = c.units;
         edges = c.edges;
         materials = c.materials;
         order = c.order;
@@ -49,7 +51,7 @@ public final class CompiledCraftingGraph {
         final Reference2IntOpenHashMap<IPatternDetails> patternNodes = new Reference2IntOpenHashMap<>();
         final CraftingGraphNode[] nodes;
         final int[] order, nodeMaterials, offsets, inputMaterials, producers;
-        final long[] amounts;
+        final long[] amounts, units;
         final CraftingGraphEdge[] edges;
         AEKey[] materials;
         int index, n, edge, key;
@@ -67,6 +69,7 @@ public final class CompiledCraftingGraph {
             inputMaterials = new int[size];
             producers = new int[size];
             amounts = new long[size];
+            units = new long[count];
             edges = new CraftingGraphEdge[size];
         }
 
@@ -81,6 +84,7 @@ public final class CompiledCraftingGraph {
                     || !node.getOutputs().getFirst().what().equals(node.getWhat()) || ids.containsKey(node.getWhat()))
                     return true;
                 nodes[index] = node;
+                units[index] = node.getOutputPerCraft();
                 order[index] = graph.getTopologicalOrder().get(index).getOrdinal();
                 patternNodes.put(pattern, index);
                 nodeMaterials[index] = material(ids, keys, node.getWhat());
@@ -121,6 +125,57 @@ public final class CompiledCraftingGraph {
         return new Attempt(calculation, inventory);
     }
 
+    /** Immutable numeric program. Replaying it never touches the graph's mutable nodes or the prior job. */
+    public static final class Schedule {
+        private final AEKey[] materials;
+        private final int[] order, outputs, offsets, inputs;
+        private final long[] amounts, planning, units;
+        private final int target;
+
+        private Schedule(CompiledCraftingGraph graph, long[] planning) {
+            materials = graph.materials;
+            order = graph.order;
+            outputs = graph.nodeMaterials;
+            offsets = graph.offsets;
+            inputs = graph.inputMaterials;
+            amounts = graph.amounts;
+            units = graph.units;
+            this.planning = planning;
+            target = outputs[graph.root];
+        }
+
+        /** A fresh ledger verifies every withdrawal, production and delivery in execution order. */
+        public final class Replay {
+            private final long[] held = new long[materials.length];
+            private final KeyCounter used;
+            private int material, position = order.length, node = -1, input;
+
+            public Replay(KeyCounter used) { this.used = used; }
+
+            public Boolean advance(long requested) {
+                if (material < materials.length) {
+                    held[material] = used.get(materials[material]);
+                    material++;
+                } else if (node < 0) {
+                    if (position == 0) return held[target] >= requested;
+                    node = order[--position];
+                    input = offsets[node];
+                } else if (input < offsets[node + 1]) {
+                    int id = inputs[input];
+                    long needed = KeyAmounts.multiply(materials[id], amounts[input++], planning[node * 2 + 1]);
+                    if (held[id] < needed) return false;
+                    held[id] -= needed;
+                } else {
+                    int id = outputs[node];
+                    long made = KeyAmounts.multiply(materials[id], units[node], planning[node * 2 + 1]);
+                    held[id] = KeyAmounts.add(materials[id], held[id], made);
+                    node = -1;
+                }
+                return null;
+            }
+        }
+    }
+
     public final class Attempt {
         private final CraftingCalculation calculation;
         private final long[] initial = new long[materials.length];
@@ -138,6 +193,11 @@ public final class CompiledCraftingGraph {
             this.calculation = calculation;
             this.inventory = inventory;
             planning[root * 2] = nodes[root].getDemandAmount();
+        }
+
+        public Schedule schedule() {
+            if (!completed()) throw new IllegalStateException("Uncommitted graph");
+            return new Schedule(CompiledCraftingGraph.this, planning);
         }
 
         public boolean prepared() { return phase == Phase.PREPARED; }

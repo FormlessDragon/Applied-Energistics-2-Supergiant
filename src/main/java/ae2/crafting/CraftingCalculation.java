@@ -112,6 +112,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     final ICraftingSimulationRequester simRequester;
     final ICraftingService craftingService;
     final NetworkCraftingSimulationState networkInv;
+    boolean customInventorySubset;
     private final World level;
     final Set<CraftingPlan> plansKnownToRun = new ReferenceOpenHashSet<>();
     final KeyCounter recursiveMissingSeeds = KeyCounter.checked();
@@ -401,7 +402,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         return Math.max(networkAvailable, localAvailable) >= requiredAmount;
     }
 
-    private static int memoizationCacheSize() {
+    static int memoizationCacheSize() {
         try {
             return AEConfig.instance().getMemoizationCacheSize();
         } catch (IllegalStateException ignored) {
@@ -470,6 +471,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         var closure = service == null ? null : service.peekSimulationClosure(this.output);
 
         var requestedSubset = this.simRequester.getSimulationSubset(this.output);
+        customInventorySubset = requestedSubset != null;
         if (requestedSubset != null && !requestedSubset.isEmpty() && requestedSubset.size() < cached.size()) {
             // Without a remembered closure the substitution behavior is unknown, so keep the whole group of each key.
             var fuzzyKeys = closure != null ? closure.fuzzyKeysOf(requestedSubset) : Set.copyOf(requestedSubset);
@@ -596,8 +598,8 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     public List<IPatternDetails> getCraftingFor(AEKey what) {
         var restriction = restrictedPatterns.get(what);
         if (restriction != null) return restriction;
+        if (capturedEmitters != null) return patternCache.getOrDefault(what, List.of());
         return this.patternCache.computeIfAbsent(what, key -> {
-            if (capturedEmitters != null) return new ObjectArrayList<>();
             var networkPatterns = this.craftingService.getCraftingFor(key);
             var additionalPatterns = this.getAdditionalPatternsByOutput().get(key);
             var patterns = new ObjectArrayList<IPatternDetails>(networkPatterns.size()

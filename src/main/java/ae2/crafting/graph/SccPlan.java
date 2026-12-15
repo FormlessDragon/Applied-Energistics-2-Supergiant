@@ -5,6 +5,7 @@ import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2LongMap;
 import it.unimi.dsi.fastutil.objects.Reference2LongMaps;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
@@ -81,29 +82,50 @@ public final class SccPlan {
             Reference2ObjectMaps.emptyMap(), boundaryDemands);
     }
 
-    public static SccPlan localPlan(int componentId, List<CraftingGraphNode> nodes,
-                                    KeyCounter boundaryDemands,
-                                    CraftingCalculation.CalculationDelta delta) {
-        var seeds = new Reference2ObjectLinkedOpenHashMap<CraftingGraphEdge, SeedLedger>();
-        var assignedKeys = new ObjectOpenHashSet<AEKey>();
-        for (var node : nodes) {
-            for (var edge : node.getInputs()) {
-                if (edge.producer() == null || !nodes.contains(edge.producer())) continue;
-                var key = edge.inputKey();
-                if (assignedKeys.contains(key)) continue;
-                long missing = delta.recursiveMissingSeeds().get(key);
-                long reserve = delta.recursiveReserveCandidates().get(key);
-                boolean allocatedSeed = delta.realRecursiveSeeds().contains(key);
-                if (missing <= 0 && reserve <= 0 && !allocatedSeed) continue;
-                long allocated = allocatedSeed ? edge.amountPerCraft() : 0;
-                long required = KeyAmounts.add(key, allocated, missing);
-                seeds.put(edge, new SeedLedger(required, allocated, missing, reserve));
-                assignedKeys.add(key);
-            }
+    /** Seed ownership follows component order. Each step indexes one node or inspects one edge. */
+    public static final class LocalSeeds {
+        private final List<CraftingGraphNode> nodes;
+        private final KeyCounter demands;
+        private final CraftingCalculation.CalculationDelta delta;
+        private final ReferenceOpenHashSet<CraftingGraphNode> members = new ReferenceOpenHashSet<>();
+        private final Reference2ObjectLinkedOpenHashMap<CraftingGraphEdge, SeedLedger> seeds =
+            new Reference2ObjectLinkedOpenHashMap<>();
+        private final ObjectOpenHashSet<AEKey> assigned = new ObjectOpenHashSet<>();
+        private int indexed, node, input;
+
+        public LocalSeeds(List<CraftingGraphNode> nodes, KeyCounter demands, CraftingCalculation.CalculationDelta delta) {
+            this.nodes = nodes;
+            this.demands = demands;
+            this.delta = delta;
         }
-        var result = new SccPlan(componentId, true, nodes, emptyLongMap(), emptyLongMap(), seeds, boundaryDemands);
-        result.restorePlanning();
-        return result;
+
+        public SccPlan advance(int componentId) {
+            if (indexed < nodes.size()) {
+                members.add(nodes.get(indexed++));
+                return null;
+            }
+            if (node == nodes.size())
+                return new SccPlan(componentId, true, nodes, emptyLongMap(), emptyLongMap(), seeds, demands);
+            var inputs = nodes.get(node).getInputs();
+            if (input == inputs.size()) {
+                node++;
+                input = 0;
+                return null;
+            }
+            var edge = inputs.get(input++);
+            if (!members.contains(edge.producer())) return null;
+            var key = edge.inputKey();
+            if (!assigned.add(key)) return null;
+            long missing = delta.recursiveMissingSeeds().get(key);
+            long reserve = delta.recursiveReserveCandidates().get(key);
+            boolean supplied = delta.realRecursiveSeeds().contains(key);
+            if (missing <= 0 && reserve <= 0 && !supplied) return null;
+            long allocated = supplied ? edge.amountPerCraft() : 0;
+            var seed = new SeedLedger(KeyAmounts.add(key, allocated, missing), allocated, missing, reserve);
+            seeds.put(edge, seed);
+            restore(edge, seed);
+            return null;
+        }
     }
 
     private static Reference2LongMap<CraftingGraphNode> emptyLongMap() {
@@ -152,12 +174,14 @@ public final class SccPlan {
     public void restorePlanning() {
         for (var it = Reference2ObjectMaps.fastIterator(seeds); it.hasNext(); ) {
             var entry = it.next();
-            var edge = entry.getKey();
-            var seed = entry.getValue();
-            edge.markCycleCut(seed.required());
-            edge.recordSeedResult(seed.allocated(), seed.missing());
-            edge.setReserveDemand(seed.reserve());
+            restore(entry.getKey(), entry.getValue());
         }
+    }
+
+    private static void restore(CraftingGraphEdge edge, SeedLedger seed) {
+        edge.markCycleCut(seed.required());
+        edge.recordSeedResult(seed.allocated(), seed.missing());
+        edge.setReserveDemand(seed.reserve());
     }
 
     public record SeedLedger(long required, long allocated, long missing, long reserve) {

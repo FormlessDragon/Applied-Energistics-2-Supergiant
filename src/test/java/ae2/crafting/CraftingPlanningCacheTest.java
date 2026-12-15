@@ -2,6 +2,7 @@ package ae2.crafting;
 
 import ae2.api.crafting.IPatternDetails;
 import ae2.util.IterationTestData;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -10,10 +11,48 @@ import static ae2.crafting.CraftingTestNetwork.crafts;
 import static ae2.crafting.CraftingTestNetwork.of;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
+    @Test
+    void staticProofIsSharedOnlyWithinTheSameInventoryAndProviderGeneration() {
+        memo(10_000);
+        var net = new CraftingTestNetwork();
+        net.pattern("plate", of("ore", 2), of("plate", 1)).staticExecution = true;
+        net.store("ore", 4);
+        var cold = (CraftingPlan) net.plan("plate", 2);
+        var warm = (CraftingPlan) net.plan("plate", 2);
+        assertSame(cold.patternTimes(), warm.patternTimes());
+        assertNotEquals(cold.receipt.requestId(), warm.receipt.requestId());
+        assertNotSame(cold.requestDisplayTree(), warm.requestDisplayTree());
+        net.stock.getFirstEntry().setValue(1L);
+        materials(net.plan("plate", 2).missingItems(), "ore", 3);
+        net.setStock("ore", 4);
+        var restored = net.plan("plate", 2);
+        assertNotSame(warm.patternTimes(), restored.patternTimes());
+        net.pattern("free", 10, of("ore", 1), of("plate", 2)).staticExecution = true;
+        materials(net.plan("plate", 2).usedItems(), "ore", 1);
+    }
+
+    @Test
+    void indexedReplayRechecksMutableSlotsAndHonorsDisabledMemo() {
+        var net = new CraftingTestNetwork();
+        var source = net.pattern("plate", of("ore", 2), of("plate", 1));
+        net.store("ore", 4);
+        memo(10_000);
+        var first = net.plan("plate", 1);
+        assertSame(first.patternTimes(), net.plan("plate", 1).patternTimes());
+        var options = source.getInputs()[0].possibleInputs();
+        options[0] = new ae2.api.stacks.GenericStack(options[0].what(), 3);
+        materials(net.plan("plate", 1).usedItems(), "ore", 3);
+        source.staticExecution = true;
+        memo(0);
+        assertNotSame(net.plan("plate", 1).patternTimes(), net.plan("plate", 1).patternTimes());
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {0, 10_000})
     void deferredDisplayKeepsEarlierAmountsAfterTheCachedGraphWasReused(int cache) {

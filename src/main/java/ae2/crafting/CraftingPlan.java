@@ -186,6 +186,28 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
             null, attemptMetrics, sealed.recipes, proof.remainders);
     }
 
+    /** Only sealed evidence is shared. Each request owns its submission, metrics and GUI future. */
+    CraftingPlan(CraftingPlan source, CraftingRequests.Receipt receipt) {
+        if (source.proof == null || source.simulation) throw new IllegalArgumentException("Unverified plan");
+        this.receipt = receipt;
+        draft = null;
+        proof = source.proof;
+        finalOutput = source.finalOutput;
+        bytes = source.bytes;
+        simulation = false;
+        multiplePaths = source.multiplePaths;
+        usedItems = source.usedItems;
+        emittedItems = source.emittedItems;
+        missingItems = source.missingItems;
+        intermediateFinalOutputAmount = source.intermediateFinalOutputAmount;
+        patternTimes = source.patternTimes;
+        temporaryProviders = source.temporaryProviders;
+        graphSnapshot = source.graphSnapshot;
+        attemptMetrics = new CraftingAttemptMetrics();
+        failures = source.failures;
+        display = source.display.fresh(attemptMetrics);
+    }
+
     @Nullable CraftBranchFailure unavailableReason(AEKey what) {
         if (draft == null) return failures.get(what);
         return draft.calculation == null || missingItems.get(what) == 0 ? null : draft.calculation.unavailableReason(what);
@@ -239,6 +261,10 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
 
     void recordRequiredItems(KeyCounter required) {
         writable().required = required;
+    }
+
+    CompiledCraftingGraph.Schedule schedule() {
+        return draft.indexed == null ? null : draft.indexed.schedule();
     }
 
     void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt attempt) {

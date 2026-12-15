@@ -619,6 +619,7 @@ final class GraphCraftingPlanner {
             var previousMinimums = job.minimumPatternCrafts;
             job.minimumPatternCrafts = minimums;
             try {
+                if (deficitScan != null) return deficitScan.advance();
                 if (changes != null) return expand();
                 if (round == null) {
                     if (!graph.advanceCompilation()) return null;
@@ -657,38 +658,72 @@ final class GraphCraftingPlanner {
                     return withMaterialDeficits(beforeIncrease, previousDeficits);
                 beforeIncrease = plan;
                 previousDeficits = deficits;
-                boolean changed = false;
-                for (var deficit : deficits) {
-                    for (var node : graph.getAllNodes()) {
-                        var pattern = node.getPattern();
-                        if (pattern == null || (node.isLocalUnit() && !"alternative-producers".equals(node.getLocalReason()))
-                            || node.getWhat().equals(deficit.getKey())) continue;
-                        long net = job.getPatternOutputCount(pattern, deficit.getKey());
-                        for (var input : pattern.getInputs()) {
-                            var options = input.possibleInputs();
-                            if (options.length != 1) {
-                                net = 0;
-                                break;
-                            }
-                            var first = options[0];
-                            if (first.what().equals(deficit.getKey()))
-                                net = LongMath.saturatedSubtract(net, KeyAmounts.multiply(first.what(), first.amount(), input.getMultiplier()));
-                        }
-                        if (net <= 0) continue;
-                        long required = KeyAmounts.add(deficit.getKey(), plan.patternTimes().getLong(pattern),
-                            divideCeil(deficit.getLongValue(), net));
-                        if (required <= job.minimumPatternCrafts.getLong(pattern)) continue;
-                        job.minimumPatternCrafts.put(pattern, required);
-                        changed = true;
-                        break;
-                    }
-                }
-                if (changed) return retry();
-                // A non-productive conversion component can only consume a finite real seed. Its residual
-                // material deficit is an external shortage, not a reason to restart the request as a tree.
-                return withMaterialDeficits(plan, deficits);
+                deficitScan = new DeficitScan(deficits);
+                return null;
             } finally {
                 job.minimumPatternCrafts = previousMinimums;
+            }
+        }
+
+        private DeficitScan deficitScan;
+
+        /** A nested alternative retains its own deficit, producer and input positions across VM slices. */
+        private final class DeficitScan {
+            final KeyCounter deficits;
+            final Iterator<Object2LongMap.Entry<AEKey>> cursor;
+            AEKey key;
+            long amount, net;
+            int node, slot;
+            IPatternDetails pattern;
+            boolean changed;
+
+            DeficitScan(KeyCounter deficits) {
+                this.deficits = deficits;
+                cursor = deficits.iterator();
+            }
+
+            CraftingPlan advance() {
+                if (key == null) {
+                    if (!cursor.hasNext()) {
+                        deficitScan = null;
+                        return changed ? retry() : withMaterialDeficits(beforeIncrease, deficits);
+                    }
+                    var deficit = cursor.next();
+                    key = deficit.getKey();
+                    amount = deficit.getLongValue();
+                    node = 0;
+                } else if (pattern == null) {
+                    var nodes = graph.getAllNodes();
+                    if (node == nodes.size()) {
+                        key = null;
+                        return null;
+                    }
+                    var candidate = nodes.get(node++);
+                    if (candidate.getWhat().equals(key) || candidate.isLocalUnit()
+                        && !"alternative-producers".equals(candidate.getLocalReason())) return null;
+                    pattern = candidate.getPattern();
+                    if (pattern != null) {
+                        net = job.getPatternOutputCount(pattern, key);
+                        slot = 0;
+                    }
+                } else if (slot < pattern.getInputs().length) {
+                    var input = pattern.getInputs()[slot++];
+                    var options = input.possibleInputs();
+                    if (options.length != 1) pattern = null;
+                    else if (options[0].what().equals(key))
+                        net = LongMath.saturatedSubtract(net, KeyAmounts.multiply(key, options[0].amount(), input.getMultiplier()));
+                } else {
+                    if (net > 0) {
+                        long required = KeyAmounts.add(key, beforeIncrease.patternTimes().getLong(pattern), divideCeil(amount, net));
+                        if (required > minimums.getLong(pattern)) {
+                            minimums.put(pattern, required);
+                            changed = true;
+                            key = null;
+                        }
+                    }
+                    pattern = null;
+                }
+                return null;
             }
         }
 

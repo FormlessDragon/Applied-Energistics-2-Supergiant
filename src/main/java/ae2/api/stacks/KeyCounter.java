@@ -267,6 +267,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public void clear() {
+        fullSnapshot = null;
         lists.values().removeIf(group -> group.shared);
         lists.values().forEach(VariantCounter::clear);
     }
@@ -284,6 +285,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
             throw new IllegalArgumentException("Cannot move counters with different overflow policies");
         }
         var previous = this.lists;
+        fullSnapshot = null;
         this.lists = prepared.lists;
         prepared.pinned |= pinned;
         pinned = prepared.pinned;
@@ -343,6 +345,11 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     /** A read-only group handle. Writers detach before changing a pinned group. */
     public static final class Snapshot {
+        // A cache can compare inventory generations without retaining the pinned groups.
+        private final Object generation = new Object();
+
+        public Object generation() { return generation; }
+
         private final Reference2ObjectMap<Object, VariantCounter> groups = new Reference2ObjectOpenHashMap<>();
 
         public long get(AEKey key) {
@@ -396,14 +403,19 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     /** Mutable entry views borrowed before capture must not be retained across capture. */
     public Snapshot snapshot(@Nullable Iterable<AEKey> probes) {
+        if (probes == null && fullSnapshot != null) return fullSnapshot;
         pinned = true;
         var result = new Snapshot();
-        if (probes == null) lists.forEach(result::pin);
+        if (probes == null) {
+            lists.forEach(result::pin);
+            fullSnapshot = result;
+        }
         else for (var probe : probes) result.pin(probe.getPrimaryKey(), getSubIndexOrNull(probe));
         return result;
     }
 
     private VariantCounter writable(Object primary, VariantCounter group) {
+        fullSnapshot = null;
         if (group != null && group.shared) {
             group = group.copy(overflowPolicy);
             lists.put(primary, group);
@@ -412,14 +424,17 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     private boolean pinned;
+    private Snapshot fullSnapshot;
 
     private void detachGroups() {
+        fullSnapshot = null;
         if (!pinned) return;
         pinned = false;
         Reference2ObjectMaps.fastForEach(lists, entry -> writable(entry.getKey(), entry.getValue()));
     }
 
     private VariantCounter getSubIndex(AEKey key) {
+        fullSnapshot = null;
         var primaryKey = key.getPrimaryKey();
         var result = lists.get(primaryKey);
         if (result instanceof VariantCounter.UnorderedVariantMap && result.size() >= PagedVariants.PROMOTION_SIZE) {

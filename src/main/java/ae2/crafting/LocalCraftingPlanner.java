@@ -695,7 +695,18 @@ final class LocalCraftingPlanner {
                     result.missing().getOrDefault(node.getWhat(), 0L), processes)));
         }
 
+        private SccPlan.LocalSeeds seeds;
+        private LocalComponentPlan completed;
+        private int componentId;
+
         private LocalComponentPlan finish() {
+            if (seeds != null) {
+                var ledger = seeds.advance(componentId);
+                if (ledger == null) return null;
+                job.graph.setSccPlan(componentId, ledger);
+                job.attemptMetrics.recordLocalComponentPlan();
+                return completed;
+            }
             var delta = tx.delta(marker, result);
             var plan = new LocalComponentPlan(entries, tx.inventory.getBoundaryDemands(), tx.inventory.freezeDiff(), delta);
             if (job.graph != null && !nodes.isEmpty()) {
@@ -703,7 +714,12 @@ final class LocalCraftingPlanner {
                 var demands = plan.boundaryDemands();
                 var previous = nodes.getFirst().getPlannedBoundaryDemands();
                 if (previous != null) previous.forEach((k, n) -> demands.set(k, Math.max(n, demands.get(k))));
-                if (id >= 0) job.graph.setSccPlan(id, SccPlan.localPlan(id, nodes, demands, delta));
+                if (id >= 0) {
+                    componentId = id;
+                    seeds = new SccPlan.LocalSeeds(nodes, demands, delta);
+                    completed = plan;
+                    return null;
+                }
             }
             job.attemptMetrics.recordLocalComponentPlan();
             return plan;
