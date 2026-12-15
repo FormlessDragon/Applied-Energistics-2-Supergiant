@@ -505,6 +505,45 @@ class TileMolecularAssemblerEscrowTest {
     }
 
     @Test
+    void loadedSlotsDecodeOncePerWorldAndCapacityChangesReuseActivePatterns() throws Exception {
+        var original = new SlotCountAssembler();
+        original.getPatternInventory().setItemDirect(0, new ItemStack(Items.PAPER));
+        original.getPatternInventory().setItemDirect(9, new ItemStack(Items.BOOK));
+        var data = new NBTTagCompound();
+        original.getPatternInventory().writeToNBT(data, "patterns");
+
+        var assembler = new SlotCountAssembler();
+        var inventory = assembler.getPatternInventory();
+        inventory.readFromNBT(data, "patterns");
+        assembler.setWorld(decoderWorld());
+        int[] decodes = {0};
+        withDecoder((stack, world) -> {
+            decodes[0]++;
+            return pushPattern();
+        }, () -> {
+            rebuildPatterns(assembler);
+            assertEquals(1, decodes[0]);
+            var saved = patterns(assembler).getFirst();
+            assertFalse(inventory.isItemValid(1, new ItemStack(Items.PAPER)));
+            assertFalse(inventory.isItemValid(1, new ItemStack(Items.BOOK)));
+            assertTrue(inventory.isItemValid(0, new ItemStack(Items.PAPER)));
+            assertEquals(1, decodes[0]);
+            assembler.slots = 18;
+            assembler.onUpgradesChanged();
+            assertEquals(2, decodes[0]);
+            Assertions.assertSame(saved, patterns(assembler).getFirst());
+            assertTrue(assembler.containsPattern(AEItemKey.of(Items.BOOK)));
+            assembler.slots = 9;
+            assembler.onUpgradesChanged();
+            assertFalse(assembler.containsPattern(AEItemKey.of(Items.BOOK)));
+            assertEquals(2, decodes[0]);
+            assembler.setWorld(decoderWorld());
+            rebuildPatterns(assembler);
+            assertEquals(3, decodes[0]);
+        });
+    }
+
+    @Test
     void nestedPatternEditPublishesLatestSnapshotWithoutOuterOverwrite() throws Exception {
         var assembler = new ActiveAssembler();
         assembler.getPatternInventory().setItemDirect(0, new ItemStack(Items.PAPER));

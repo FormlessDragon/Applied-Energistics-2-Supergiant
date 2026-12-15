@@ -1,11 +1,9 @@
 package ae2.container.me.patternencode;
 
-import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.networking.IGrid;
-import ae2.api.stacks.AEItemKey;
 import ae2.api.storage.ILinkStatus;
 import ae2.core.AELog;
 import ae2.core.localization.PlayerMessages;
@@ -14,11 +12,10 @@ import ae2.core.worlddata.PatternProviderMappingData.ProviderReference;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.IPatternTerminalGuiHost;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.helpers.patternprovider.PatternInventory;
+import ae2.helpers.patternprovider.PatternInventory.Transfer;
 import ae2.me.service.ActivePatternProviderDirectory;
-import ae2.me.service.ActivePatternProviderDirectory.ProviderDescriptor;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
-import ae2.util.inv.FilteredInternalInventory;
-import ae2.util.inv.filter.IAEItemFilter;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
@@ -69,15 +66,16 @@ public final class PatternProviderUploadService {
 
         Set<String> recipeTypes = new ObjectLinkedOpenHashSet<>();
         InternalInventory inventory = container.getTerminalPatternInventory();
-        for (int slot = 0; slot < inventory.size(); slot++) {
-            ItemStack stack = inventory.getStackInSlot(slot);
-            if (stack.isEmpty()) {
-                continue;
-            }
-
+        for (int slot = 0, size = inventory.size(); slot < size; slot++) {
             IPatternDetails details;
             try {
-                details = PatternDetailsHelper.decodePattern(stack, world);
+                if (inventory instanceof PatternInventory.Active active) {
+                    details = active.getPatternDetails(slot);
+                } else {
+                    ItemStack stack = inventory.getStackInSlot(slot);
+                    if (stack.isEmpty()) continue;
+                    details = PatternDetailsHelper.decodePattern(stack, world);
+                }
             } catch (RuntimeException e) {
                 warnProviderScanFailure(e, container, slot);
                 continue;
@@ -104,8 +102,10 @@ public final class PatternProviderUploadService {
         Objects.requireNonNull(grid, "grid");
 
         ActivePatternProviderDirectory directory = grid.getService(ActivePatternProviderDirectory.class);
-        List<ProviderMappingReplacement> replacements = new ObjectArrayList<>();
-        for (ProviderDescriptor descriptor : directory.getSelectableProviderDescriptors()) {
+        var descriptors = directory.getSelectableProviderDescriptors();
+        var replacements = new ObjectArrayList<ProviderMappingReplacement>(descriptors.size());
+        for (int i = 0, size = descriptors.size(); i < size; i++) {
+            var descriptor = descriptors.get(i);
             ProviderReference reference = descriptor.reference();
             PatternContainer container = directory.resolveSelectableProvider(descriptor.providerKey());
             if (reference != null && container != null) {
@@ -114,7 +114,9 @@ public final class PatternProviderUploadService {
             }
         }
 
-        for (ProviderMappingReplacement replacement : replacements) {
+        Object[] entries = replacements.elements();
+        for (int i = 0, size = replacements.size(); i < size; i++) {
+            var replacement = (ProviderMappingReplacement) entries[i];
             mappingData.replaceProviderMappings(replacement.reference(), replacement.recipeTypes());
         }
     }
@@ -136,23 +138,28 @@ public final class PatternProviderUploadService {
             return List.of();
         }
 
-        return processingUploadCandidates(grid, mappedReferences, false);
+        return Collections.unmodifiableList(processingUploadCandidates(grid, mappedReferences, false));
     }
 
     public static Iterable<PatternContainer> processingUploadCandidates(IGrid grid, World world, @Nullable String category) {
+        return Collections.unmodifiableList(processingTargets(grid, world, category));
+    }
+
+    static ObjectArrayList<PatternContainer> processingTargets(IGrid grid, World world, @Nullable String category) {
         var mappings = category != null && !category.isEmpty() && PatternProviderMappingData.isMappingEnabled()
             ? PatternProviderMappingData.get(world).getReferences(category) : List.<ProviderReference>of();
         return processingUploadCandidates(grid, mappings, true);
     }
 
-    private static List<PatternContainer> processingUploadCandidates(IGrid grid, List<ProviderReference> mappings,
-                                                                     boolean includeUnmapped) {
+    private static ObjectArrayList<PatternContainer> processingUploadCandidates(IGrid grid,
+                                                                                List<ProviderReference> mappings,
+                                                                                boolean includeUnmapped) {
         Set<ProviderReference> exact = mappings.isEmpty() ? Collections.emptySet() : new ObjectOpenHashSet<>(mappings);
         var preferred = new ObjectArrayList<PatternContainer>();
         var fallback = new ObjectArrayList<PatternContainer>();
         var directory = grid.getService(ActivePatternProviderDirectory.class);
         var descriptors = directory.getSelectableProviderDescriptors();
-        for (int i = 0; i < descriptors.size(); i++) {
+        for (int i = 0, size = descriptors.size(); i < size; i++) {
             var descriptor = descriptors.get(i);
             if (descriptor.emptySlots() == 0) continue;
             boolean mapped = descriptor.reference() != null && exact.contains(descriptor.reference());
@@ -163,16 +170,16 @@ public final class PatternProviderUploadService {
             }
         }
         preferred.addAll(fallback);
-        return Collections.unmodifiableList(preferred);
+        return preferred;
     }
 
     @SuppressWarnings("unused")
     public static boolean hasAvailableProvider(IGrid grid) {
         Objects.requireNonNull(grid, "grid");
 
-        for (ProviderDescriptor descriptor : grid.getService(ActivePatternProviderDirectory.class)
-                                                 .getSelectableProviderDescriptors()) {
-            if (descriptor.emptySlots() > 0) {
+        var descriptors = grid.getService(ActivePatternProviderDirectory.class).getSelectableProviderDescriptors();
+        for (int i = 0, size = descriptors.size(); i < size; i++) {
+            if (descriptors.get(i).emptySlots() > 0) {
                 return true;
             }
         }
@@ -256,57 +263,56 @@ public final class PatternProviderUploadService {
             return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_PROVIDER_TARGET);
         }
 
-        if (!PatternDetailsHelper.isEncodedPattern(encodedPattern)) {
+        if (encodedPattern.getCount() != 1 || !PatternDetailsHelper.isEncodedPattern(encodedPattern)) {
             player.sendStatusMessage(PlayerMessages.PatternUploadNoEncodedPattern.text(), false);
             return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_ENCODED_PATTERN);
         }
 
-        IPatternDetails details;
+        Transfer transfer;
         try {
-            details = PatternDetailsHelper.decodePattern(encodedPattern, player.world);
+            transfer = Transfer.decode(encodedPattern, player.world, grid);
         } catch (RuntimeException e) {
             warnProviderUploadFailure(e, container, "Failed to decode processing pattern before provider upload");
             player.sendStatusMessage(PlayerMessages.PatternUploadProcessingOnly.text(), false);
             return ProcessingPatternUploadPreparation.failure(
                 ProcessingPatternUploadResult.PROCESSING_PATTERN_REQUIRED);
         }
-        if (details == null || details instanceof IAssemblerPattern) {
+        if (transfer == null || transfer.isAssembler()) {
             player.sendStatusMessage(PlayerMessages.PatternUploadProcessingOnly.text(), false);
             return ProcessingPatternUploadPreparation.failure(
                 ProcessingPatternUploadResult.PROCESSING_PATTERN_REQUIRED);
         }
 
-        AEItemKey patternKey = AEItemKey.of(encodedPattern);
-        if (patternKey == null) {
-            player.sendStatusMessage(PlayerMessages.PatternUploadNoEncodedPattern.text(), false);
-            return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_ENCODED_PATTERN);
-        }
-
-        if (container.containsPattern(patternKey)) {
+        if (container.containsPattern(transfer.key())) {
             player.sendStatusMessage(PlayerMessages.PatternUploadDuplicateInContainer.text(), false);
             return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.DUPLICATE_IN_CONTAINER);
         }
 
-        InternalInventory inventory = container.getTerminalPatternInventory();
-        for (int slot = 0; slot < inventory.size(); slot++) {
-            if (!inventory.getStackInSlot(slot).isEmpty()) {
-                continue;
-            }
-
-            InternalInventory targetSlot = new FilteredInternalInventory(inventory.getSlotInv(slot),
-                new PatternSlotFilter(container, player.world));
-            try {
-                if (targetSlot.simulateAdd(encodedPattern.copy()).isEmpty()) {
-                    return ProcessingPatternUploadPreparation.ready(targetSlot, encodedPattern);
-                }
-            } catch (RuntimeException e) {
-                warnProviderUploadFailure(e, container,
-                    "Failed to simulate processing pattern insertion into provider");
-            }
-        }
-
+        var target = findUploadSlot(container, transfer);
+        if (target != null) return target;
         player.sendStatusMessage(PlayerMessages.PatternUploadNoProviderTarget.text(), false);
         return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_PROVIDER_TARGET);
+    }
+
+    @Nullable
+    static ProcessingPatternUploadPreparation findUploadSlot(PatternContainer container, Transfer transfer) {
+        if (container.isReadOnly() || container.isAssemblerPatternContainer() != transfer.isAssembler()) return null;
+        var inventory = container.getTerminalPatternInventory();
+        for (int slot = 0, size = inventory.size(); slot < size; slot++) {
+            if (!inventory.getStackInSlot(slot).isEmpty()) continue;
+            try {
+                boolean accepts = inventory instanceof PatternInventory.Active active
+                    ? active.canInsert(slot, transfer)
+                    : inventory.insertItem(slot, transfer.key().toStack(), true).isEmpty();
+                if (accepts) {
+                    return new ProcessingPatternUploadPreparation(ProcessingPatternUploadResult.SUCCESS,
+                        container, inventory, slot, transfer, transfer.key().getReadOnlyStack());
+                }
+            } catch (RuntimeException e) {
+                warnProviderUploadFailure(e, container, "Failed to simulate pattern insertion into provider");
+            }
+        }
+        return null;
     }
 
     public static ProviderMappingValidationResult validateProviderMapping(IGrid grid, ProviderKey providerKey,
@@ -383,10 +389,6 @@ public final class PatternProviderUploadService {
                 return true;
             }
         }
-    }
-
-    private static boolean isAcceptedByContainer(PatternContainer container, @Nullable IPatternDetails details) {
-        return details != null && (details instanceof IAssemblerPattern) == container.isAssemblerPatternContainer();
     }
 
     @SuppressWarnings("unused")
@@ -537,44 +539,36 @@ public final class PatternProviderUploadService {
         }
     }
 
-    private record PatternSlotFilter(PatternContainer container, World level) implements IAEItemFilter {
-
-        @Override
-        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-            return !this.container.isReadOnly()
-                && !stack.isEmpty()
-                && isAcceptedByContainer(this.container, PatternDetailsHelper.decodePattern(stack, this.level));
-        }
-    }
-
     public static final class ProcessingPatternUploadPreparation {
         private final ProcessingPatternUploadResult result;
-        @Nullable
-        private final InternalInventory targetSlot;
-        private final ItemStack originalTargetStack;
+        private final PatternContainer container;
+        private final InternalInventory inventory;
+        private final int slot;
+        private final Transfer transfer;
         private final ItemStack encodedPattern;
+        private boolean attempted;
 
-        private ProcessingPatternUploadPreparation(ProcessingPatternUploadResult result,
-                                                   @Nullable InternalInventory targetSlot,
-                                                   ItemStack originalTargetStack,
-                                                   ItemStack encodedPattern) {
-            this.result = Objects.requireNonNull(result, "result");
-            this.targetSlot = targetSlot;
-            this.originalTargetStack = Objects.requireNonNull(originalTargetStack, "originalTargetStack").copy();
-            this.encodedPattern = Objects.requireNonNull(encodedPattern, "encodedPattern").copy();
+        private ProcessingPatternUploadPreparation(ProcessingPatternUploadResult result, @Nullable PatternContainer container,
+                                                    @Nullable InternalInventory inventory, int slot,
+                                                    @Nullable Transfer transfer, ItemStack encodedPattern) {
+            this.result = result;
+            this.container = container;
+            this.inventory = inventory;
+            this.slot = slot;
+            this.transfer = transfer;
+            this.encodedPattern = encodedPattern;
         }
 
         public static ProcessingPatternUploadPreparation failure(ProcessingPatternUploadResult result) {
             if (result == ProcessingPatternUploadResult.SUCCESS) {
                 throw new IllegalArgumentException("Successful upload preparation requires a target slot");
             }
-            return new ProcessingPatternUploadPreparation(result, null, ItemStack.EMPTY, ItemStack.EMPTY);
+            return new ProcessingPatternUploadPreparation(result, null, null, 0, null, ItemStack.EMPTY);
         }
 
         public static ProcessingPatternUploadPreparation ready(InternalInventory targetSlot, ItemStack encodedPattern) {
-            Objects.requireNonNull(targetSlot, "targetSlot");
-            return new ProcessingPatternUploadPreparation(ProcessingPatternUploadResult.SUCCESS, targetSlot,
-                targetSlot.getStackInSlot(0), encodedPattern);
+            return new ProcessingPatternUploadPreparation(ProcessingPatternUploadResult.SUCCESS, null,
+                Objects.requireNonNull(targetSlot), 0, null, encodedPattern.copy());
         }
 
         public ProcessingPatternUploadResult result() {
@@ -582,24 +576,30 @@ public final class PatternProviderUploadService {
         }
 
         public boolean ready() {
-            return this.result == ProcessingPatternUploadResult.SUCCESS && this.targetSlot != null;
+            return this.inventory != null;
         }
 
         public boolean commit() {
             if (!ready()) {
                 throw new IllegalStateException("Cannot commit an unsuccessful provider upload preparation");
             }
-            return Objects.requireNonNull(this.targetSlot, "targetSlot").addItems(this.encodedPattern.copy()).isEmpty();
+            if (container != null && (container.isReadOnly() || container.getTerminalPatternInventory() != inventory
+                || container.isAssemblerPatternContainer() != transfer.isAssembler())) return false;
+            if (slot >= inventory.size() || !inventory.getStackInSlot(slot).isEmpty()) return false;
+            attempted = true;
+            if (transfer != null && inventory instanceof PatternInventory.Active active) {
+                return active.setPattern(slot, transfer, ItemStack.EMPTY);
+            }
+            return inventory.insertItem(slot, encodedPattern.copy(), false).isEmpty();
         }
 
         boolean containsUploadedPattern() {
-            return this.targetSlot != null && ItemStack.areItemStacksEqual(this.targetSlot.getStackInSlot(0), this.encodedPattern);
+            return attempted && ItemStack.areItemStacksEqual(inventory.getStackInSlot(slot), encodedPattern);
         }
 
         public void restoreTargetSlot() {
-            if (this.targetSlot != null) {
-                this.targetSlot.setItemDirect(0, this.originalTargetStack.copy());
-            }
+            // All uploads reserve an empty slot. A rejection must never remove a concurrent replacement.
+            if (containsUploadedPattern()) inventory.setItemDirect(slot, ItemStack.EMPTY);
         }
 
         public void restoreTargetSlotAfterFailure(RuntimeException originalFailure) {

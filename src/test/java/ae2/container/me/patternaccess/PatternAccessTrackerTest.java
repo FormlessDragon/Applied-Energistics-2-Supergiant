@@ -15,6 +15,7 @@ import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.text.TextComponentString;
+import net.minecraft.util.text.TextFormatting;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,6 +35,21 @@ class PatternAccessTrackerTest {
     @BeforeAll
     static void bootstrap() {
         Bootstrap.register();
+    }
+
+    @Test
+    void groupEqualityStillDistinguishesStyledNamesSiblingsAndTooltips() {
+        var name = new TextComponentString("Press");
+        var group = new PatternContainerGroup(null, name, List.of());
+        var equal = new PatternContainerGroup(null, name.createCopy(), List.of());
+        assertEquals(group, equal);
+        assertEquals(group.hashCode(), equal.hashCode());
+        var styled = name.createCopy();
+        styled.getStyle().setColor(TextFormatting.RED);
+        assertNotEquals(group, new PatternContainerGroup(null, styled, List.of()));
+        var split = new TextComponentString("Pr").appendText("ess");
+        assertNotEquals(group, new PatternContainerGroup(null, split, List.of()));
+        assertNotEquals(group, new PatternContainerGroup(null, name, List.of(styled)));
     }
 
     @Test
@@ -89,7 +106,7 @@ class PatternAccessTrackerTest {
             }
         };
         var directory = new PatternAccessSession.ProviderDirectoryEntry(provider, 0, 0, group, 2,
-            true, false, false, false, null, false, 0, 0, -1);
+            true, false, false, false, null);
         var decoded = new AtomicInteger();
         IPatternDetails pattern = new IPatternDetails() {
             public AEItemKey getDefinition() {
@@ -109,6 +126,7 @@ class PatternAccessTrackerTest {
             return pattern;
         }, 1);
         assertEquals(0, decoded.get());
+        assertNotNull(tracker.createFullPacket());
         tracker.synchronizeClientSnapshot();
         assertEquals(2, decoded.get());
         if (inventory instanceof VersionedInventory measured) {

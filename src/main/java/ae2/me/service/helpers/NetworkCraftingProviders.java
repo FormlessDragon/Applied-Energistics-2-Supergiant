@@ -388,6 +388,12 @@ public class NetworkCraftingProviders {
 
     public @Nullable IPatternDetails findPatternDefinition(AEItemKey definition) {
         ensureInitialized();
+        return findCachedPatternDefinition(definition);
+    }
+
+    /** Inventory edits must not trigger the initial scan of all providers. */
+    public @Nullable IPatternDetails findCachedPatternDefinition(AEItemKey definition) {
+        if (!initialized) return null;
         synchronized (lock) {
             var first = knownPatternDefinitions.get(definition);
             return first == null ? null : first.pattern;

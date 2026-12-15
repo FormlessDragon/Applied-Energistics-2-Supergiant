@@ -28,16 +28,13 @@ import ae2.api.config.PatternProviderOutputSideMode;
 import ae2.api.config.Setting;
 import ae2.api.config.Settings;
 import ae2.api.config.YesNo;
-import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.IPatternDetails.IInput;
 import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.implementations.blockentities.ICraftingMachine;
 import ae2.api.implementations.blockentities.IPatternProviderBatchTarget;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
-import ae2.api.inventories.BaseInternalInventory;
 import ae2.api.inventories.InternalInventory;
-import ae2.api.inventories.VersionedInternalInventory;
 import ae2.api.networking.GridFlags;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridConnection;
@@ -69,7 +66,6 @@ import ae2.core.definitions.AEItems;
 import ae2.core.localization.GuiText;
 import ae2.core.localization.PlayerMessages;
 import ae2.core.settings.TickRates;
-import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.InterfaceLogicHost;
 import ae2.helpers.WirelessTerminalActions;
 import ae2.helpers.patternprovider.PatternProviderMergeHelper.ExternalTarget;
@@ -77,7 +73,6 @@ import ae2.helpers.patternprovider.PatternProviderMergeHelper.TargetMatch;
 import ae2.me.helpers.MachineSource;
 import ae2.me.service.CraftingService;
 import ae2.parts.p2p.PatternProviderP2PTunnelPart;
-import ae2.util.CollectionLoops;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.InternalInventoryHost;
 import ae2.util.inv.PlayerInternalInventory;
@@ -92,6 +87,7 @@ import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
+import it.unimi.dsi.fastutil.objects.Reference2IntArrayMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
@@ -141,11 +137,12 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     private final IManagedGridNode mainNode;
     private final IActionSource actionSource;
     private final IConfigManager configManager;
-    private final AppEngInternalInventory patternInventory;
-    private final InternalInventory terminalPatternInventory = new ActivePatternInventory();
+    private final PatternInventory patternInventory;
+    private final InternalInventory terminalPatternInventory;
     private final IUpgradeInventory upgrades;
     private final List<GridLogicExtension> extensions;
     private final ObjectList<IPatternDetails> patterns = new ObjectArrayList<>();
+    private List<IPatternDetails> availablePatterns = this.patterns;
     private final ObjectSet<AEItemKey> patternKeys = new ObjectOpenHashSet<>();
     private final ObjectSet<AEKey> patternInputs = new ObjectOpenHashSet<>();
     private final ObjectList<PendingSend> pendingSendList = new ObjectArrayList<>();
@@ -195,7 +192,10 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
                                            .registerSetting(Settings.PATTERN_ACCESS_TERMINAL, YesNo.YES)
                                            .registerSetting(Settings.LOCK_CRAFTING_MODE, LockCraftingMode.NONE)
                                            .build();
-        this.patternInventory = new AppEngInternalInventory(this, patternInventorySize, 1, new PatternInventoryFilter());
+        this.patternInventory = new PatternInventory(this, patternInventorySize, false,
+            () -> host.getTileEntity().getWorld(), this::getGrid);
+        this.terminalPatternInventory = this.patternInventory.new Active(
+            this::getActivePatternSlots, () -> this.terminalContentsVersion);
         this.upgrades = new PatternProviderUpgradeInventory(machineType,
             UpgradeInventories.getMachineUpgradeSlots(machineType,
                 1 + AEConfig.instance().getPatternProviderExpansionCardLimit()));
@@ -298,10 +298,8 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     }
 
     private void onUpgradesChanged() {
-        this.host.saveChanges();
         this.updatePatterns();
-        ICraftingProvider.requestUpdate(this.mainNode);
-        for (int i = 0; i < this.extensions.size(); i++) {
+        for (int i = 0, size = this.extensions.size(); i < size; i++) {
             this.extensions.get(i).onUpgradesChanged();
         }
     }
@@ -408,7 +406,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             this.onUpgradesChanged();
             return;
         }
-        this.host.saveChanges();
         this.updatePatterns();
     }
 
@@ -423,49 +420,33 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     }
 
     private void rebuildPatterns() {
-        this.terminalContentsVersion++;
         this.patterns.clear();
         this.patternKeys.clear();
         this.patternInputs.clear();
 
         World level = this.host.getTileEntity().getWorld();
+        boolean pseudo = this.upgrades.isInstalled(AEItems.PSEUDO_CRAFTING_CARD.item());
+        this.availablePatterns = pseudo ? new ObjectArrayList<>() : this.patterns;
+        boolean keepLastPattern = false;
         for (int slot = 0, size = this.getActivePatternSlots(); slot < size; slot++) {
-            ItemStack stack = this.patternInventory.getStackInSlot(slot);
-            if (stack.isEmpty()) continue;
-            IPatternDetails details = PatternDetailsHelper.decodePattern(stack, level);
-            if (details == null || details instanceof IAssemblerPattern) {
-                continue;
-            }
-
-            this.patterns.add(details);
-            AEItemKey patternKey = AEItemKey.of(stack);
-            if (patternKey != null) {
-                this.patternKeys.add(patternKey);
-            }
-            for (IInput input : details.getInputs()) {
-                for (GenericStack candidate : input.possibleInputs()) {
-                    this.patternInputs.add(candidate.what().dropSecondary());
-                }
+            var entry = this.patternInventory.getPattern(slot, level);
+            if (entry == null) continue;
+            this.patterns.add(entry.details());
+            if (pseudo) this.availablePatterns.add(entry.pseudo());
+            this.patternKeys.add(entry.key);
+            for (var key : entry.inputs()) this.patternInputs.add(key);
+            if (this.hasLastSuccessfulPatternHash && getPatternHash(entry.details()) == this.lastSuccessfulPatternHash) {
+                keepLastPattern = true;
             }
         }
-
-        if (this.hasLastSuccessfulPatternHash
-            && CollectionLoops.noneMatch(this.patterns, pattern -> getPatternHash(pattern) == this.lastSuccessfulPatternHash)) {
-            this.hasLastSuccessfulPatternHash = false;
-        }
-
+        this.hasLastSuccessfulPatternHash = keepLastPattern;
+        this.terminalContentsVersion++;
         ICraftingProvider.requestUpdate(this.mainNode);
     }
 
     @Override
     public List<IPatternDetails> getAvailablePatterns() {
-        if (!this.mainNode.isOnline()) {
-            return Collections.emptyList();
-        }
-        if (!this.upgrades.isInstalled(AEItems.PSEUDO_CRAFTING_CARD.item())) {
-            return this.patterns;
-        }
-        return CollectionLoops.map(this.patterns, pattern -> pattern instanceof AEProcessingPattern ? PseudoPatternDetails.wrap(pattern) : pattern);
+        return this.mainNode.isOnline() ? this.availablePatterns : Collections.emptyList();
     }
 
     @Override
@@ -1435,25 +1416,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         }
     }
 
-    private boolean hasSamePatternInOtherSlot(InternalInventory inv, int slot, ItemStack stack) {
-        AEItemKey pattern = AEItemKey.of(stack);
-        if (pattern == null) {
-            return false;
-        }
-
-        for (int i = 0, size = inv.size(); i < size; i++) {
-            if (i == slot) {
-                continue;
-            }
-
-            AEItemKey otherPattern = AEItemKey.of(inv.getStackInSlot(i));
-            if (pattern.equals(otherPattern)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     private interface PendingMergePush {
         boolean matches(IPatternDetails patternDetails);
@@ -1635,20 +1597,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         }
     }
 
-    private class PatternInventoryFilter implements IAEItemFilter {
-        @Override
-        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-            if (stack.isEmpty() || PatternProviderLogic.this.host.getTileEntity().getWorld() == null) {
-                return false;
-            }
-
-            IPatternDetails details = PatternDetailsHelper.decodePattern(stack,
-                PatternProviderLogic.this.host.getTileEntity().getWorld());
-            return details != null
-                && !(details instanceof IAssemblerPattern)
-                && !hasSamePatternInOtherSlot(inv, slot, stack);
-        }
-    }
 
     private class Ticker implements IGridTickable {
         @Override
@@ -1670,61 +1618,10 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         }
     }
 
-    private class ActivePatternInventory extends BaseInternalInventory implements VersionedInternalInventory {
-        @Override
-        public long getContentsVersion() {
-            return terminalContentsVersion;
-        }
-
-        @Override
-        public int size() {
-            return getActivePatternSlots();
-        }
-
-        @Override
-        public ItemStack getStackInSlot(int slotIndex) {
-            if (!isPatternSlotEnabled(slotIndex)) {
-                return ItemStack.EMPTY;
-            }
-            return patternInventory.getStackInSlot(slotIndex);
-        }
-
-        @Override
-        public void setItemDirect(int slotIndex, ItemStack stack) {
-            if (isPatternSlotEnabled(slotIndex)) {
-                patternInventory.setItemDirect(slotIndex, stack);
-            }
-        }
-
-        @Override
-        public boolean isItemValid(int slot, ItemStack stack) {
-            return isPatternSlotEnabled(slot) && patternInventory.isItemValid(slot, stack);
-        }
-
-        @Override
-        public int getSlotLimit(int slot) {
-            return patternInventory.getSlotLimit(slot);
-        }
-
-        @Override
-        public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
-            if (!isPatternSlotEnabled(slot)) {
-                return stack;
-            }
-            return patternInventory.insertItem(slot, stack, simulate);
-        }
-
-        @Override
-        public ItemStack extractItem(int slot, int amount, boolean simulate) {
-            if (!isPatternSlotEnabled(slot)) {
-                return ItemStack.EMPTY;
-            }
-            return patternInventory.extractItem(slot, amount, simulate);
-        }
-    }
 
     private class PatternProviderUpgradeInventory extends AppEngInternalInventory implements IUpgradeInventory {
         private final Item item;
+        private Reference2IntArrayMap<Item> installed;
 
         PatternProviderUpgradeInventory(Item item, int slots) {
             super(PatternProviderLogic.this, slots, 1);
@@ -1739,13 +1636,29 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
         @Override
         public int getInstalledUpgrades(Item upgradeCard) {
-            int installed = 0;
-            for (ItemStack stack : this) {
-                if (!stack.isEmpty() && stack.getItem() == upgradeCard) {
-                    installed++;
+            if (installed == null) {
+                installed = new Reference2IntArrayMap<>();
+                for (int slot = 0, size = size(); slot < size; slot++) {
+                    var stack = getStackInSlot(slot);
+                    if (stack.isEmpty()) continue;
+                    var card = stack.getItem();
+                    int count = installed.getInt(card);
+                    if (count < getMaxInstalled(card)) installed.put(card, count + 1);
                 }
             }
-            return Math.min(installed, this.getMaxInstalled(upgradeCard));
+            return installed.getInt(upgradeCard);
+        }
+
+        @Override
+        protected void onContentsChanged(int slot) {
+            installed = null;
+            super.onContentsChanged(slot);
+        }
+
+        @Override
+        public void readFromNBT(NBTTagCompound data, String name) {
+            super.readFromNBT(data, name);
+            installed = null;
         }
 
         @Override

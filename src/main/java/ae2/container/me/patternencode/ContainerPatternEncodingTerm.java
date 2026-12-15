@@ -2,7 +2,6 @@ package ae2.container.me.patternencode;
 
 import ae2.api.config.Settings;
 import ae2.api.config.YesNo;
-import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.inventories.InternalInventory;
@@ -36,6 +35,7 @@ import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.IPatternTerminalGuiHost;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.helpers.patternprovider.PatternInventory.Transfer;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
 import ae2.parts.encoding.EncodingMode;
@@ -44,12 +44,10 @@ import ae2.parts.encoding.ProcessingPatternAmountHelper;
 import ae2.util.CollectionLoops;
 import ae2.util.ConfigGuiInventory;
 import ae2.util.ConfigInventory;
-import ae2.util.inv.FilteredInternalInventory;
-import ae2.util.inv.filter.IAEItemFilter;
+import ae2.util.ListIteration;
 import it.unimi.dsi.fastutil.ints.IntArraySet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.shorts.ShortSet;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.entity.player.EntityPlayer;
@@ -72,6 +70,8 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+
+import static ae2.container.me.patternencode.PatternProviderUploadService.findUploadSlot;
 
 public class ContainerPatternEncodingTerm extends ContainerProviderSelection
     implements PatternModifierPanel.Host {
@@ -167,7 +167,8 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
     private HeiProcessingRecipeSnapshot heiProcessingRecipeSnapshot;
     private boolean changingEncodedPatternSlotInternally;
     private boolean clearOnClose;
-    private ItemStack providerSelectionPattern = ItemStack.EMPTY;
+    @Nullable
+    private Transfer providerSelectionPattern;
     @GuiSync(SYNC_CRAFTING_OUTPUT)
     @Nullable
     private GenericStack syncedCraftingOutput;
@@ -222,16 +223,16 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
 
             @Override
             public ItemStack getEncodedPattern() {
-                return ItemStack.areItemStacksEqual(providerSelectionPattern, currentUploadPattern())
-                    ? providerSelectionPattern.copy() : ItemStack.EMPTY;
+                var current = currentUploadPattern();
+                return current != null && providerSelectionPattern != null && current.key().equals(providerSelectionPattern.key())
+                    ? current.key().toStack() : ItemStack.EMPTY;
             }
 
             @Override
             public boolean canUploadToAssembler(PatternContainer provider) {
-                var stack = providerSelectionPattern;
-                var key = AEItemKey.of(stack);
-                return mode != EncodingMode.PROCESSING && key != null && !provider.containsPattern(key)
-                    && findUploadSlot(provider, stack) != null;
+                return mode != EncodingMode.PROCESSING && providerSelectionPattern != null
+                    && !provider.containsPattern(providerSelectionPattern.key())
+                    && findUploadSlot(provider, providerSelectionPattern) != null;
             }
 
             @Override
@@ -368,10 +369,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             }
         }
         return processed;
-    }
-
-    private static boolean isAcceptedByContainer(PatternContainer container, @Nullable IPatternDetails details) {
-        return details != null && (details instanceof IAssemblerPattern) == container.isAssemblerPatternContainer();
     }
 
     private static boolean matchesSlots(ConfigInventory inventory, List<GenericStack> slots) {
@@ -838,17 +835,20 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         automaticUploadTarget = "";
         var grid = getProviderSelectionGrid();
         if (grid == null) return;
-        var encoded = currentUploadPattern();
-        if (encoded.isEmpty()) return;
-        var details = PatternDetailsHelper.decodePattern(encoded, getPlayer().world);
-        var key = AEItemKey.of(encoded);
-        if (details == null || details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(key))
+        var pattern = currentUploadPattern();
+        if (pattern == null) return;
+        ObjectArrayList<PatternContainer> candidates;
+        if (pattern.details() instanceof AEProcessingPattern processing) {
+            candidates = PatternProviderUploadService.processingTargets(grid, getPlayer().world, processing.getRecipeTypeUid());
+        } else if (pattern.isAssembler() && !grid.getCraftingService().isKnownPattern(pattern.key())) {
+            candidates = collectAssemblerPatternContainers(grid);
+        } else {
             return;
-        var candidates = details instanceof AEProcessingPattern processing
-            ? PatternProviderUploadService.processingUploadCandidates(grid, getPlayer().world, processing.getRecipeTypeUid())
-            : details instanceof IAssemblerPattern ? collectAssemblerPatternContainers(grid) : ObjectLists.<PatternContainer>emptyList();
-        for (var target : candidates) {
-            if (!target.containsPattern(key) && findUploadSlot(target, encoded) != null) {
+        }
+        Object[] entries = candidates.elements();
+        for (int i = 0, size = candidates.size(); i < size; i++) {
+            var target = (PatternContainer) entries[i];
+            if (!target.containsPattern(pattern.key()) && findUploadSlot(target, pattern) != null) {
                 automaticUploadTarget = target.getTerminalGroup().name().getFormattedText();
                 return;
             }
@@ -869,33 +869,31 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             return;
         }
 
-        ItemStack encodedPattern = currentUploadPattern();
-        if (chooseProvider) providerSelectionPattern = encodedPattern.copy();
+        var transfer = currentUploadPattern();
+        if (chooseProvider) providerSelectionPattern = transfer;
         if (this.mode == EncodingMode.PROCESSING && chooseProvider) {
-            var processing = PatternDetailsHelper.decodePattern(encodedPattern, getPlayer().world);
-            openProcessingPatternProviderSelection("", processing instanceof AEProcessingPattern pattern
+            openProcessingPatternProviderSelection("", transfer != null && transfer.details() instanceof AEProcessingPattern pattern
                 ? pattern.getRecipeTypeUid() : getValidHeiProcessingRecipeTypeUid());
             return;
         }
 
-        if (encodedPattern.isEmpty()) {
+        if (transfer == null) {
             getPlayer().sendStatusMessage(PlayerMessages.PatternUploadInvalidRecipe.text(), false);
             return;
         }
 
-        IPatternDetails details = PatternDetailsHelper.decodePattern(encodedPattern, getPlayer().world);
         IGrid grid = getProviderSelectionGrid();
         if (this.mode == EncodingMode.PROCESSING) {
-            if (!(details instanceof AEProcessingPattern processingPattern)) {
+            if (!(transfer.details() instanceof AEProcessingPattern processingPattern)) {
                 getPlayer().sendStatusMessage(PlayerMessages.PatternUploadProcessingOnly.text(), false);
                 return;
             }
 
-            uploadProcessingPattern(encodedPattern, processingPattern, grid);
+            uploadProcessingPattern(transfer, processingPattern, grid);
             return;
         }
 
-        if (!(details instanceof IAssemblerPattern)) {
+        if (!transfer.isAssembler()) {
             getPlayer().sendStatusMessage(PlayerMessages.PatternUploadAssemblerOnly.text(), false);
             return;
         }
@@ -908,35 +906,33 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         if (chooseProvider) {
             this.providerSelectionSession.open("", "", true);
         } else {
-            uploadAssemblerPattern(encodedPattern, grid);
+            uploadAssemblerPattern(transfer, grid);
         }
     }
 
-    private void uploadAssemblerPattern(ItemStack encodedPattern, IGrid grid) {
-        AEItemKey patternKey = AEItemKey.of(encodedPattern);
-        if (patternKey == null) {
-            getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoEncodedPattern.text(), false);
-            return;
-        }
-
+    private void uploadAssemblerPattern(Transfer transfer, IGrid grid) {
+        var patternKey = transfer.key();
+        var encodedPattern = patternKey.toStack();
         if (grid.getCraftingService().isKnownPattern(patternKey)) {
             handleDuplicateUploadFailure(encodedPattern, PlayerMessages.PatternUploadDuplicateInNetwork);
             return;
         }
 
-        List<PatternContainer> candidates = collectAssemblerPatternContainers(grid);
+        var candidates = collectAssemblerPatternContainers(grid);
         boolean duplicateInContainer = false;
         boolean nonDuplicateCandidateFound = false;
-        for (PatternContainer container : candidates) {
+        Object[] entries = candidates.elements();
+        for (int i = 0, size = candidates.size(); i < size; i++) {
+            var container = (PatternContainer) entries[i];
             if (container.containsPattern(patternKey)) {
                 duplicateInContainer = true;
                 continue;
             }
 
             nonDuplicateCandidateFound = true;
-            var slot = findUploadSlot(container, encodedPattern);
+            var slot = findUploadSlot(container, transfer);
             if (slot != null) {
-                commitUpload(ProcessingPatternUploadPreparation.ready(slot, encodedPattern), encodedPattern);
+                commitUpload(slot, encodedPattern);
                 return;
             }
         }
@@ -949,16 +945,18 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);
     }
 
-    private void uploadProcessingPattern(ItemStack encodedPattern, AEProcessingPattern processingPattern,
+    private void uploadProcessingPattern(Transfer transfer, AEProcessingPattern processingPattern,
                                          @Nullable IGrid grid) {
         if (grid != null) {
-            var key = AEItemKey.of(encodedPattern);
-            for (var provider : PatternProviderUploadService.processingUploadCandidates(grid, getPlayer().world,
-                processingPattern.getRecipeTypeUid())) {
-                if (provider.containsPattern(key)) continue;
-                var slot = findUploadSlot(provider, encodedPattern);
+            var candidates = PatternProviderUploadService.processingTargets(grid, getPlayer().world,
+                processingPattern.getRecipeTypeUid());
+            Object[] entries = candidates.elements();
+            for (int i = 0, size = candidates.size(); i < size; i++) {
+                var provider = (PatternContainer) entries[i];
+                if (provider.containsPattern(transfer.key())) continue;
+                var slot = findUploadSlot(provider, transfer);
                 if (slot == null) continue;
-                var result = tryCommitUpload(ProcessingPatternUploadPreparation.ready(slot, encodedPattern), encodedPattern);
+                var result = tryCommitUpload(slot, transfer.key().toStack());
                 if (result != ProcessingPatternUploadResult.NO_PROVIDER_TARGET) return;
             }
         }
@@ -978,10 +976,10 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
 
     private ProcessingPatternUploadResult uploadToProvider(ItemStack pattern, IGrid grid, PatternContainer target) {
         if (mode == EncodingMode.PROCESSING) return uploadProcessingPatternToProvider(pattern, grid, target);
-        var key = AEItemKey.of(pattern);
-        if (key != null && !target.containsPattern(key)) {
-            var slot = findUploadSlot(target, pattern);
-            if (slot != null) return commitUpload(ProcessingPatternUploadPreparation.ready(slot, pattern), pattern);
+        var transfer = Transfer.decode(pattern, getPlayer().world, grid);
+        if (transfer != null && !target.containsPattern(transfer.key())) {
+            var slot = findUploadSlot(target, transfer);
+            if (slot != null) return commitUpload(slot, pattern);
         }
         getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);
         return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
@@ -1051,36 +1049,13 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         return grid;
     }
 
-    private List<PatternContainer> collectAssemblerPatternContainers(IGrid grid) {
-        List<PatternContainer> containers = new ObjectArrayList<>();
-        for (Class<?> machineClass : grid.getMachineClasses()) {
-            if (!PatternContainer.class.isAssignableFrom(machineClass)) {
-                continue;
-            }
-
-            Class<? extends PatternContainer> containerClass = machineClass.asSubclass(PatternContainer.class);
-            for (PatternContainer container : grid.getActiveMachines(containerClass)) {
-                if (container.isVisibleInTerminal() && container.isAssemblerPatternContainer()) {
-                    containers.add(container);
-                }
-            }
-        }
+    private static ObjectArrayList<PatternContainer> collectAssemblerPatternContainers(IGrid grid) {
+        var containers = new ObjectArrayList<PatternContainer>();
+        ListIteration.forEach(grid.getService(ActivePatternProviderDirectory.class).getActiveProviders(), container -> {
+            if (container.isVisibleInTerminal() && container.isAssemblerPatternContainer()) containers.add(container);
+        });
         containers.sort(Comparator.comparingLong(PatternContainer::getTerminalSortOrder));
         return containers;
-    }
-
-    @Nullable
-    private InternalInventory findUploadSlot(PatternContainer container, ItemStack encodedPattern) {
-        if (container.isReadOnly()) return null;
-        InternalInventory inventory = container.getTerminalPatternInventory();
-        for (int slot = 0; slot < inventory.size(); slot++) {
-            if (inventory.getStackInSlot(slot).isEmpty()) {
-                InternalInventory target = new FilteredInternalInventory(inventory.getSlotInv(slot),
-                    new PatternSlotFilter(container, getPlayer().world));
-                if (target.simulateAdd(encodedPattern.copy()).isEmpty()) return target;
-            }
-        }
-        return null;
     }
 
     private void handleDuplicateUploadFailure(ItemStack encodedPattern, PlayerMessages message) {
@@ -1175,24 +1150,28 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         return null;
     }
 
-    private ItemStack currentUploadPattern() {
+    @Nullable
+    private Transfer currentUploadPattern() {
         ItemStack encoded = encodePattern();
-        if (encoded == null) return ItemStack.EMPTY;
+        if (encoded == null) return null;
         ItemStack output = encodedPatternSlot.getStack();
-        if (!ItemStack.areItemsEqual(encoded, output)) return encoded;
-        var details = PatternDetailsHelper.decodePattern(output, getPlayer().world);
+        var level = getPlayer().world;
+        var grid = getProviderSelectionGrid();
+        if (!ItemStack.areItemsEqual(encoded, output)) return Transfer.decode(encoded, level, grid);
+        var existing = Transfer.decode(output, level, grid);
+        var details = existing == null ? null : existing.details();
         if (details instanceof AEProcessingPattern processing) {
             String category = getValidHeiProcessingRecipeTypeUid();
             if ((category == null || category.equals(processing.getRecipeTypeUid()))
                 && matchesSlots(encodedInputsInv, processing.getSparseInputs())
-                && matchesSlots(encodedOutputsInv, processing.getSparseOutputs())) return output.copy();
+                && matchesSlots(encodedOutputsInv, processing.getSparseOutputs())) return existing;
         } else if (details instanceof AECraftingPattern) {
             var recipeTag = encoded.getTagCompound();
             var outputTag = output.getTagCompound();
             if (recipeTag != null && outputTag != null && CollectionLoops.allMatch(recipeTag.getKeySet(),
-                key -> Objects.equals(recipeTag.getTag(key), outputTag.getTag(key)))) return output.copy();
+                key -> Objects.equals(recipeTag.getTag(key), outputTag.getTag(key)))) return existing;
         }
-        return encoded;
+        return Transfer.decode(encoded, level, grid);
     }
 
     private void tryAutoFillBlankPatterns() {
@@ -1961,15 +1940,6 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             }
         }
         return null;
-    }
-
-    private record PatternSlotFilter(PatternContainer container, World level) implements IAEItemFilter {
-
-        @Override
-        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-            return !stack.isEmpty()
-                && isAcceptedByContainer(this.container, PatternDetailsHelper.decodePattern(stack, this.level));
-        }
     }
 
     @SuppressWarnings("ClassCanBeRecord")

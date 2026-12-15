@@ -7,6 +7,7 @@ import ae2.core.network.ClientboundPacket;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
@@ -41,7 +42,7 @@ public class PatternAccessTerminalPacket extends ClientboundPacket {
     private boolean canModifyTerminalVisibility;
     private boolean readOnly;
     private PatternContainerGroup group;
-    private Int2ObjectMap<ItemStack> slots = new Int2ObjectOpenHashMap<>();
+    private Int2ObjectMap<ItemStack> slots = Int2ObjectMaps.emptyMap();
 
     private boolean compressed;
     private int uncompressedLength;
@@ -239,10 +240,16 @@ public class PatternAccessTerminalPacket extends ClientboundPacket {
     }
 
     private void writeRaw(PacketBuffer packetBuffer) {
-        validateLogicalState();
+        int count = this.slots.size();
+        if (count > MAX_SLOT_UPDATES) {
+            throw new IllegalArgumentException("Invalid Pattern Access Terminal slot update count");
+        }
         packetBuffer.writeVarLong(this.inventoryId);
         packetBuffer.writeBoolean(this.fullUpdate);
         if (this.fullUpdate) {
+            if (this.inventorySize < 0 || this.inventorySize > MAX_INVENTORY_SIZE || this.group == null) {
+                throw new IllegalArgumentException("Invalid Pattern Access Terminal full update state");
+            }
             packetBuffer.writeVarInt(this.inventorySize);
             packetBuffer.writeVarLong(this.sortBy);
             packetBuffer.writeBoolean(this.canEditTerminalName);
@@ -251,9 +258,14 @@ public class PatternAccessTerminalPacket extends ClientboundPacket {
             this.group.writeToPacket(packetBuffer);
         }
 
-        packetBuffer.writeVarInt(this.slots.size());
-        for (var entry : this.slots.int2ObjectEntrySet()) {
-            packetBuffer.writeVarInt(entry.getIntKey());
+        packetBuffer.writeVarInt(count);
+        for (var it = Int2ObjectMaps.fastIterator(this.slots); it.hasNext(); ) {
+            var entry = it.next();
+            int slot = entry.getIntKey();
+            if (slot < 0 || (this.fullUpdate && slot >= this.inventorySize)) {
+                throw new IllegalArgumentException("Invalid Pattern Access Terminal slot index: " + slot);
+            }
+            packetBuffer.writeVarInt(slot);
             packetBuffer.writeItemStack(entry.getValue());
         }
     }
@@ -310,23 +322,6 @@ public class PatternAccessTerminalPacket extends ClientboundPacket {
                 this.slots.put(slot, packetBuffer.readItemStack());
             } catch (IOException e) {
                 throw new IllegalArgumentException("Could not read pattern access terminal slot", e);
-            }
-        }
-    }
-
-    private void validateLogicalState() {
-        if (this.slots == null || this.slots.size() > MAX_SLOT_UPDATES) {
-            throw new IllegalArgumentException("Invalid Pattern Access Terminal slot update count");
-        }
-        if (this.fullUpdate) {
-            if (this.inventorySize < 0 || this.inventorySize > MAX_INVENTORY_SIZE || this.group == null) {
-                throw new IllegalArgumentException("Invalid Pattern Access Terminal full update state");
-            }
-        }
-        for (var entry : this.slots.int2ObjectEntrySet()) {
-            int slot = entry.getIntKey();
-            if (slot < 0 || (this.fullUpdate && slot >= this.inventorySize)) {
-                throw new IllegalArgumentException("Invalid Pattern Access Terminal slot index: " + slot);
             }
         }
     }

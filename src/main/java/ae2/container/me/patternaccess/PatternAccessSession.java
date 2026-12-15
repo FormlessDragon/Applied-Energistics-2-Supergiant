@@ -8,9 +8,7 @@ import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.inventories.VersionedInternalInventory;
 import ae2.api.networking.IGrid;
-import ae2.api.stacks.AEItemKey;
 import ae2.container.AEBaseContainer;
-import ae2.core.AELog;
 import ae2.core.gui.PatternContainerGuiReturnContext;
 import ae2.core.network.ClientboundPacket;
 import ae2.core.network.clientbound.ClearPatternAccessTerminalPacket;
@@ -19,23 +17,25 @@ import ae2.core.network.clientbound.PatternAccessTerminalPacket;
 import ae2.core.worlddata.PatternProviderMappingData.ProviderReference;
 import ae2.helpers.InventoryAction;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.helpers.patternprovider.PatternInventory;
+import ae2.helpers.patternprovider.PatternInventory.Transfer;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.me.service.ActivePatternProviderDirectory;
+import ae2.me.service.CraftingService;
 import ae2.parts.AEBasePart;
-import ae2.util.CollectionLoops;
-import ae2.util.inv.AppEngInternalInventory;
-import ae2.util.inv.FilteredInternalInventory;
-import ae2.util.inv.filter.IAEItemFilter;
-import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntList;
+import ae2.util.ListIteration;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import net.minecraft.entity.player.EntityPlayer;
@@ -49,9 +49,7 @@ import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -73,13 +71,11 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
     private final Predicate<Slot> sourceSlotAllowed;
     private final Consumer<ClientboundPacket> packetSender;
     private final PlayerHandAccess playerHandAccess;
-    private final PatternDecoder patternDecoder;
     private final C ownerContainer;
-    private final Reference2ObjectMap<PatternContainer, ContainerTracker> diList = new Reference2ObjectLinkedOpenHashMap<>();
-    private final Long2ObjectOpenHashMap<ContainerTracker> byId = new Long2ObjectOpenHashMap<>();
+    private Reference2ObjectMap<PatternContainer, ContainerTracker> diList = new Reference2ObjectLinkedOpenHashMap<>();
+    private Long2ObjectOpenHashMap<ContainerTracker> byId = new Long2ObjectOpenHashMap<>();
     private final ReferenceSet<PatternContainer> pinnedHosts = new ReferenceOpenHashSet<>();
     private final Reference2LongOpenHashMap<PatternContainer> providerIdentityOrdinals = new Reference2LongOpenHashMap<>();
-    private List<ProviderStamp> providerDirectorySignature = List.of();
     @Nullable
     private IGrid observedGrid;
     @Nullable
@@ -101,16 +97,12 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         this.sourceSlotAllowed = sourceSlotAllowed;
         this.packetSender = packetSender;
         this.playerHandAccess = playerHandAccess;
-        this.patternDecoder = PatternDetailsHelper::decodePattern;
         this.ownerContainer = ownerContainer;
         this.providerIdentityOrdinals.defaultReturnValue(-1);
     }
 
     static boolean isVisibleInPatternAccess(PatternContainer container, ShowPatternProviders shownProviders,
                                             boolean pinned, ActivePatternProviderDirectory directory) {
-        Objects.requireNonNull(container, "container");
-        Objects.requireNonNull(shownProviders, "shownProviders");
-
         boolean visible = container.isVisibleInTerminal();
         if (container.isReadOnly() && container.getTerminalPatternInventory().isEmpty()) {
             return false;
@@ -121,14 +113,6 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
             case NOT_FULL -> visible && (pinned || directory.getEmptySlots(container) > 0);
             case ALL -> true;
         };
-    }
-
-    private static List<ProviderStamp> createProviderSignature(List<ProviderDirectoryEntry> providers) {
-        List<ProviderStamp> signature = new ObjectArrayList<>(providers.size());
-        for (int i = 0; i < providers.size(); i++) {
-            signature.add(new ProviderStamp(providers.get(i)));
-        }
-        return Collections.unmodifiableList(signature);
     }
 
     private static boolean isAcceptedByContainer(PatternContainer container, @Nullable IPatternDetails details) {
@@ -167,7 +151,7 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
     }
 
     @Nullable
-    private static ProviderLocation getProviderLocation(PatternContainer container) {
+    private static ProviderReference getProviderLocation(PatternContainer container) {
         if (container instanceof TileEntity tile) {
             return getProviderLocation(tile, null);
         }
@@ -181,21 +165,13 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
     }
 
     @Nullable
-    private static ProviderLocation getProviderLocation(@Nullable TileEntity tile, @Nullable EnumFacing side) {
+    private static ProviderReference getProviderLocation(@Nullable TileEntity tile, @Nullable EnumFacing side) {
         if (tile == null || tile.getWorld() == null) {
             return null;
         }
 
-        return new ProviderLocation(tile.getWorld().provider.getDimension(), tile.getPos().toLong(),
+        return new ProviderReference(tile.getWorld().provider.getDimension(), tile.getPos().toLong(),
             side == null ? -1 : side.ordinal());
-    }
-
-    @Nullable
-    private static Class<? extends PatternContainer> tryCastMachineToContainer(Class<?> machineClass) {
-        if (PatternContainer.class.isAssignableFrom(machineClass)) {
-            return machineClass.asSubclass(PatternContainer.class);
-        }
-        return null;
     }
 
     @SuppressWarnings("BooleanMethodIsAlwaysInverted")
@@ -204,35 +180,59 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
     }
 
     public void updateProviderVisibility() {
-        IGrid grid = this.gridSupplier.get();
-        updateProviderVisibility(grid == null ? null
-            : grid.getService(ActivePatternProviderDirectory.class).getActiveProviders());
+        updateProviderVisibility(this.gridSupplier.get(), null);
     }
 
-    private void updateDisconnectedDirectory(ShowPatternProviders shownProviders) {
-        boolean directoryChanged = this.observedGrid != null || !this.diList.isEmpty();
-        this.pinnedHosts.clear();
-        this.providerIdentityOrdinals.clear();
-        this.providerDirectorySignature = List.of();
-        this.observedGrid = null;
-        this.observedShownProviders = shownProviders;
-        this.ticksUntilProviderDirectoryScan = 0;
-        this.providerDirectoryInitialized = true;
-        if (directoryChanged) {
-            sendFullUpdate(null, List.of());
-        } else {
-            sendIncrementalUpdate();
+    public void updateProviderVisibility(@Nullable List<PatternContainer> discovery) {
+        updateProviderVisibility(discovery == null ? null : this.gridSupplier.get(), discovery);
+    }
+
+    private void updateProviderVisibility(@Nullable IGrid grid, @Nullable List<PatternContainer> discovery) {
+        if (grid == null) {
+            if (this.observedGrid != null) {
+                this.pinnedHosts.clear();
+                this.providerIdentityOrdinals.clear();
+                this.byId.clear();
+                this.diList.clear();
+                this.observedGrid = null;
+                this.packetSender.accept(new ClearPatternAccessTerminalPacket());
+            }
+            return;
         }
+
+        var shown = getShownProviders();
+        if (grid == this.observedGrid && shown == this.observedShownProviders
+            && --this.ticksUntilProviderDirectoryScan > 0 && sendIncrementalUpdate()) return;
+
+        var directory = grid.getService(ActivePatternProviderDirectory.class);
+        var providers = collectPatternAccessProviders(discovery == null ? directory.getActiveProviders() : discovery,
+            shown, directory);
+        boolean reset = grid != this.observedGrid || !this.providerDirectoryInitialized;
+        this.observedGrid = grid;
+        this.observedShownProviders = shown;
+        this.ticksUntilProviderDirectoryScan = PROVIDER_DIRECTORY_SCAN_INTERVAL_TICKS;
+        if (!reset && matchesDirectory(providers) && sendIncrementalUpdate()) return;
+
+        providers.sort(PatternAccessSession::compareProviderEntries);
+        synchronizeDirectory(providers, reset || !this.providerDirectoryInitialized);
+    }
+
+    private boolean matchesDirectory(ObjectArrayList<ProviderDirectoryEntry> providers) {
+        int size = providers.size();
+        if (size != this.diList.size()) return false;
+        Object[] entries = providers.elements();
+        for (int i = 0; i < size; i++) {
+            var provider = (ProviderDirectoryEntry) entries[i];
+            var previous = this.diList.get(provider.container());
+            if (previous == null || !previous.matches(provider)) return false;
+        }
+        return true;
     }
 
     public void openProvider(EntityPlayer player, long inventoryId) {
         ProviderActionContext actionContext = createProviderActionContext();
         ContainerTracker tracker = getCurrentProviderTracker(actionContext, inventoryId);
         if (tracker == null) {
-            return;
-        }
-        if (this.ownerContainer == null) {
-            AELog.warn("Cannot open pattern provider GUI without an owner container");
             return;
         }
 
@@ -252,7 +252,7 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         }
 
         tracker.container.setTerminalCustomName(name);
-        sendFullUpdate(actionContext.grid());
+        refreshDirectory();
     }
 
     public void renameGroup(long @Nullable [] inventoryIds, @Nullable String name) {
@@ -282,7 +282,7 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         }
 
         if (changedAny) {
-            sendFullUpdate(actionContext.grid());
+            refreshDirectory();
         }
     }
 
@@ -302,7 +302,7 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
 
         boolean visible = tracker.container.isVisibleInTerminal();
         tracker.container.setTerminalVisibility(!visible);
-        sendFullUpdate(actionContext.grid());
+        refreshDirectory();
     }
 
     public void renameProvider(@Nullable RenamePatternProviderPayload payload) {
@@ -313,87 +313,41 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
     }
 
     public boolean doAction(EntityPlayerMP player, InventoryAction action, int slot, long id) {
-        ProviderActionContext actionContext = createProviderActionContext();
-        ContainerTracker inv = getCurrentProviderTracker(actionContext, id);
-        if (inv == null) {
-            return false;
-        }
-        if (inv.container.isReadOnly()) {
-            return false;
-        }
-        if (slot < 0 || slot >= inv.server.size()) {
-            return true;
-        }
+        var context = createProviderActionContext();
+        var tracker = getCurrentProviderTracker(context, id);
+        if (tracker == null) return this.byId.containsKey(id);
+        var inventory = tracker.server;
+        if (tracker.container.isReadOnly() || slot < 0 || slot >= inventory.size()) return true;
 
-        ItemStack stackInSlot = inv.server.getStackInSlot(slot);
-        FilteredInternalInventory patternSlot = new FilteredInternalInventory(inv.server.getSlotInv(slot),
-            new PatternSlotFilter(inv.container, player.world, this.patternDecoder));
+        ItemStack inSlot = inventory.getStackInSlot(slot);
         ItemStack carried = this.playerHandAccess.getCarried();
-
         switch (action) {
-            case PICKUP_OR_SET_DOWN -> {
-                if (!carried.isEmpty()) {
-                    ItemStack inSlot = patternSlot.getStackInSlot(0);
-                    if (inSlot.isEmpty()) {
-                        this.playerHandAccess.setCarried(patternSlot.addItems(carried));
-                    } else {
-                        inSlot = inSlot.copy();
-                        ItemStack inHand = carried.copy();
-
-                        patternSlot.setItemDirect(0, ItemStack.EMPTY);
-                        this.playerHandAccess.setCarried(ItemStack.EMPTY);
-
-                        this.playerHandAccess.setCarried(patternSlot.addItems(inHand.copy()));
-
-                        if (this.playerHandAccess.getCarried().isEmpty()) {
-                            this.playerHandAccess.setCarried(inSlot);
-                        } else {
-                            this.playerHandAccess.setCarried(inHand);
-                            patternSlot.setItemDirect(0, inSlot);
-                        }
+            case PICKUP_OR_SET_DOWN, SPLIT_OR_PLACE_SINGLE -> {
+                boolean single = action == InventoryAction.SPLIT_OR_PLACE_SINGLE;
+                if (carried.isEmpty()) {
+                    if (!inSlot.isEmpty()) {
+                        int amount = single ? (inSlot.getCount() + 1) / 2 : inSlot.getCount();
+                        this.playerHandAccess.setCarried(inventory.extractItem(slot, amount, false));
                     }
-                } else {
-                    this.playerHandAccess.setCarried(patternSlot.getStackInSlot(0));
-                    patternSlot.setItemDirect(0, ItemStack.EMPTY);
+                } else if (inSlot.isEmpty() || !single && carried.getCount() == 1) {
+                    insertOrSwap(tracker, slot, player.world, context.grid, carried, inSlot, single);
                 }
             }
-            case SPLIT_OR_PLACE_SINGLE -> {
-                if (!carried.isEmpty()) {
-                    ItemStack extra = carried.splitStack(1);
-                    if (!extra.isEmpty()) {
-                        extra = patternSlot.addItems(extra);
-                    }
-                    if (!extra.isEmpty()) {
-                        carried.grow(extra.getCount());
-                    }
-                } else if (!stackInSlot.isEmpty()) {
-                    this.playerHandAccess.setCarried(patternSlot.extractItem(0, (stackInSlot.getCount() + 1) / 2,
-                        false));
-                }
-            }
-            case SHIFT_CLICK -> {
-                ItemStack stack = patternSlot.getStackInSlot(0).copy();
-                if (!player.inventory.addItemStackToInventory(stack)) {
-                    patternSlot.setItemDirect(0, stack);
-                } else {
-                    patternSlot.setItemDirect(0, ItemStack.EMPTY);
-                }
-            }
+            case SHIFT_CLICK, PICKUP_SINGLE ->
+                moveToPlayer(player, inventory, slot, action == InventoryAction.PICKUP_SINGLE);
             case MOVE_REGION -> {
-                for (int x = 0; x < inv.server.size(); x++) {
-                    FilteredInternalInventory slotInventory = new FilteredInternalInventory(inv.server.getSlotInv(x),
-                        new PatternSlotFilter(inv.container, player.world, this.patternDecoder));
-                    ItemStack slotStack = slotInventory.getStackInSlot(0);
-                    if (!player.inventory.addItemStackToInventory(slotStack)) {
-                        slotInventory.setItemDirect(0, slotStack);
-                    } else {
-                        slotInventory.setItemDirect(0, ItemStack.EMPTY);
-                    }
+                if (context.grid.getCraftingService() instanceof CraftingService crafting) {
+                    crafting.batchPatternChanges(() -> {
+                        moveRegion(player, inventory);
+                        return null;
+                    });
+                } else {
+                    moveRegion(player, inventory);
                 }
             }
             case CREATIVE_DUPLICATE -> {
                 if (player.capabilities.isCreativeMode && carried.isEmpty()) {
-                    this.playerHandAccess.setCarried(stackInSlot.isEmpty() ? ItemStack.EMPTY : stackInSlot.copy());
+                    this.playerHandAccess.setCarried(inSlot.copy());
                 }
             }
             default -> {
@@ -402,149 +356,131 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         return true;
     }
 
-    private void rememberProviderDirectory(IGrid grid, ShowPatternProviders shownProviders, List<ProviderStamp> signature) {
-        this.observedGrid = Objects.requireNonNull(grid, "grid");
-        this.observedShownProviders = Objects.requireNonNull(shownProviders, "shownProviders");
-        this.providerDirectorySignature = Collections.unmodifiableList(Objects.requireNonNull(signature, "signature"));
-        this.ticksUntilProviderDirectoryScan = PROVIDER_DIRECTORY_SCAN_INTERVAL_TICKS;
-        this.providerDirectoryInitialized = true;
+    private void insertOrSwap(ContainerTracker tracker, int slot, World level, IGrid grid, ItemStack carried,
+                              ItemStack inSlot, boolean single) {
+        var inventory = tracker.server;
+        var pattern = Transfer.decode(carried, level, grid);
+        if (pattern == null || pattern.isAssembler() != tracker.container.isAssemblerPatternContainer()) return;
+
+        if (inventory instanceof PatternInventory.Active active) {
+            if (!active.setPattern(slot, pattern, inSlot)) return;
+            if (carried.getCount() == 1) this.playerHandAccess.setCarried(inSlot);
+            else carried.shrink(1);
+        } else if (inSlot.isEmpty()) {
+            var remainder = inventory.insertItem(slot, single ? pattern.key().toStack() : carried, false);
+            if (single) {
+                if (remainder.isEmpty()) carried.shrink(1);
+            } else {
+                this.playerHandAccess.setCarried(remainder);
+            }
+        } else {
+            // Third-party inventories may enforce additional rules in insertItem.
+            inventory.setItemDirect(slot, ItemStack.EMPTY);
+            boolean inserted = false;
+            try {
+                inserted = inventory.insertItem(slot, carried, false).isEmpty();
+            } finally {
+                if (!inserted) inventory.setItemDirect(slot, inSlot);
+            }
+            if (inserted) this.playerHandAccess.setCarried(inSlot);
+        }
+    }
+
+    private static void moveRegion(EntityPlayerMP player, InternalInventory inventory) {
+        for (int slot = 0, size = inventory.size(); slot < size; slot++) {
+            moveToPlayer(player, inventory, slot, false);
+        }
+    }
+
+    private static void moveToPlayer(EntityPlayerMP player, InternalInventory inventory, int slot, boolean single) {
+        var stack = inventory.getStackInSlot(slot);
+        if (stack.isEmpty()) return;
+        var remainder = stack.copy();
+        int offered = single ? 1 : stack.getCount();
+        remainder.setCount(offered);
+        player.inventory.addItemStackToInventory(remainder);
+        int moved = offered - remainder.getCount();
+        if (moved == 0) return;
+        int left = stack.getCount() - moved;
+        if (left > 0) remainder.setCount(left);
+        inventory.setItemDirect(slot, left == 0 ? ItemStack.EMPTY : remainder);
     }
 
     private boolean sendIncrementalUpdate() {
-        for (ContainerTracker inv : this.diList.values()) {
-            PatternAccessTerminalPacket packet = inv.createUpdatePacket();
-            if (packet != null && !sendPatternAccessPacket(packet)) {
-                return false;
-            }
-            if (packet != null) {
-                inv.synchronizeClientSnapshot();
-            }
+        for (var it = Reference2ObjectMaps.fastIterator(this.diList); it.hasNext(); ) {
+            var tracker = it.next().getValue();
+            if (tracker.hasInventorySizeChanged()) return false;
+            var packet = tracker.createUpdatePacket();
+            if (packet == null) continue;
+            if (!sendPatternAccessPacket(packet)) return false;
+            tracker.synchronizeClientSnapshot();
         }
         return true;
     }
 
-    public void updateProviderVisibility(@Nullable List<PatternContainer> discovery) {
-        IGrid grid = this.gridSupplier.get();
-        ShowPatternProviders shownProviders = getShownProviders();
-        if (grid == null || discovery == null) {
-            updateDisconnectedDirectory(shownProviders);
-            return;
-        }
-
-        boolean rebuildTrackers = !this.providerDirectoryInitialized
-            || grid != this.observedGrid
-            || shownProviders != this.observedShownProviders
-            || hasTrackerInventorySizeChanged();
-        boolean scheduledScan = --this.ticksUntilProviderDirectoryScan <= 0;
-        if (!rebuildTrackers && !scheduledScan) {
-            if (sendIncrementalUpdate()) {
-                return;
-            }
-            rebuildTrackers = true;
-        }
-
-        List<ProviderDirectoryEntry> providers = collectPatternAccessProviders(discovery, shownProviders,
-            grid.getService(ActivePatternProviderDirectory.class));
-        List<ProviderStamp> signature = createProviderSignature(providers);
-        boolean directoryChanged = rebuildTrackers
-            || !this.providerDirectorySignature.equals(signature);
-        boolean resetClient = !this.providerDirectoryInitialized || grid != this.observedGrid;
-        rememberProviderDirectory(grid, shownProviders, signature);
-        if (directoryChanged) {
-            synchronizeDirectory(grid, providers, resetClient);
-            return;
-        }
-
-        if (!sendIncrementalUpdate()) {
-            sendFullUpdate(grid, providers);
-        }
-    }
-
     public void quickMovePattern(@Nullable EntityPlayerMP player, Slot sourceSlot, LongList allowedPatternContainerIds,
                                  LongList allowedPatternSlots) {
-        if (!this.sourceSlotAllowed.test(sourceSlot)) {
-            return;
-        }
-        ProviderActionContext actionContext = createProviderActionContext();
-        if (actionContext == null) {
+        if (!this.sourceSlotAllowed.test(sourceSlot)) return;
+        var context = createProviderActionContext();
+        if (context == null) return;
+
+        ItemStack stack = sourceSlot.getStack();
+        var pattern = Transfer.decode(stack, player != null ? player.world : this.worldSupplier.get(), context.grid);
+        if (pattern == null) return;
+        if (pattern.isAssembler()) {
+            quickMoveAssemblerPattern(context, sourceSlot, pattern);
             return;
         }
 
-        ItemStack sourceStack = sourceSlot.getStack();
-        World level = player != null ? player.world : this.worldSupplier.get();
-        IPatternDetails pattern = this.patternDecoder.decode(sourceStack, level);
-        if (pattern == null) {
-            return;
-        }
-        AEItemKey sourcePattern = AEItemKey.of(sourceStack);
-        if (sourcePattern == null) {
-            return;
-        }
-
-        boolean assemblerPattern = pattern instanceof IAssemblerPattern;
-        if (assemblerPattern) {
-            quickMoveAssemblerPattern(actionContext, player, sourceSlot, sourcePattern);
-            return;
-        }
-
-        List<QuickMoveTarget> targets = new ObjectArrayList<>();
-        int targetCount = Math.min(allowedPatternContainerIds.size(), allowedPatternSlots.size());
-        for (int i = 0; i < targetCount; i++) {
-            ContainerTracker targetInventory = getCurrentProviderTracker(actionContext,
-                allowedPatternContainerIds.getLong(i));
-            if (targetInventory != null
-                && targetInventory.container.isAssemblerPatternContainer() == assemblerPattern) {
-                targets.add(new QuickMoveTarget(targetInventory, (int) allowedPatternSlots.getLong(i)));
+        // Validate the entire visible group before moving anything. A provider normally spans several rows.
+        int count = Math.min(allowedPatternContainerIds.size(), allowedPatternSlots.size());
+        if (count == 0) return;
+        long[] ids = allowedPatternContainerIds instanceof LongArrayList list
+            ? list.elements() : allowedPatternContainerIds.toLongArray();
+        long[] slots = allowedPatternSlots instanceof LongArrayList list
+            ? list.elements() : allowedPatternSlots.toLongArray();
+        var targets = new ContainerTracker[count];
+        PatternContainerGroup group = null;
+        ContainerTracker target = null;
+        int limit = 0;
+        long previousId = 0;
+        for (int i = 0; i < count; i++) {
+            long id = ids[i];
+            if (i == 0 || id != previousId) {
+                previousId = id;
+                target = getCurrentProviderTracker(context, id);
+                if (target != null) {
+                    if (target.container.isAssemblerPatternContainer() || target.container.isReadOnly()) {
+                        target = null;
+                    } else if (group == null) {
+                        group = target.provider.group();
+                    } else if (!group.equals(target.provider.group())) {
+                        return;
+                    }
+                    if (target != null && containsPattern(target, pattern)) target = null;
+                    if (target != null) limit = target.server.size();
+                }
             }
+            if (slots[i] >= 0 && slots[i] < limit) targets[i] = target;
         }
 
-        if (targets.isEmpty() || CollectionLoops.anyMatch(targets, target -> !Objects.equals(target.container().group, targets.getFirst().container().group))) {
-            return;
-        }
-
-        ReferenceSet<ContainerTracker> usedContainers = new ReferenceOpenHashSet<>();
-        for (int i = 0; i < targets.size(); i++) {
-            QuickMoveTarget target = targets.get(i);
-            if (movePatternToTarget(player, sourceSlot, sourcePattern, usedContainers, target.container(),
-                target.slot())) {
-                return;
+        // Stackable third-party patterns may be distributed once per provider, even for interleaved ids.
+        var used = stack.getCount() > 1 ? new ReferenceOpenHashSet<ContainerTracker>() : null;
+        for (int i = 0; i < count; i++) {
+            target = targets[i];
+            if (target == null || used != null && used.contains(target)) continue;
+            int slot = (int) slots[i];
+            if (target.server.getStackInSlot(slot).isEmpty() && insertPattern(target.server, slot, pattern)) {
+                sourceSlot.decrStackSize(1);
+                if (used == null || sourceSlot.getStack().isEmpty()) return;
+                used.add(target);
             }
         }
     }
 
-    void sendFullUpdate(@Nullable IGrid grid) {
-        ShowPatternProviders shownProviders = getShownProviders();
-        if (grid == null) {
-            this.pinnedHosts.clear();
-            this.providerIdentityOrdinals.clear();
-            this.providerDirectorySignature = List.of();
-            this.observedGrid = null;
-            this.observedShownProviders = shownProviders;
-            this.ticksUntilProviderDirectoryScan = 0;
-            this.providerDirectoryInitialized = true;
-            sendFullUpdate(null, List.of());
-            return;
-        }
-
-        var directory = grid.getService(ActivePatternProviderDirectory.class);
-        List<ProviderDirectoryEntry> providers = collectPatternAccessProviders(
-            directory.getActiveProviders(), shownProviders, directory);
-        List<ProviderStamp> signature = createProviderSignature(providers);
-        rememberProviderDirectory(grid, shownProviders, signature);
-        sendFullUpdate(grid, providers);
-    }
-
-    private boolean hasTrackerInventorySizeChanged() {
-        for (ContainerTracker tracker : this.diList.values()) {
-            if (tracker.hasInventorySizeChanged()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void sendFullUpdate(@Nullable IGrid grid, List<ProviderDirectoryEntry> providers) {
-        synchronizeDirectory(grid, providers, true);
+    private void refreshDirectory() {
+        this.ticksUntilProviderDirectoryScan = 0;
+        updateProviderVisibility();
     }
 
     private void scheduleProviderDirectoryRebuild() {
@@ -552,35 +488,29 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         this.ticksUntilProviderDirectoryScan = 0;
     }
 
-    private void synchronizeDirectory(@Nullable IGrid grid, List<ProviderDirectoryEntry> providers, boolean reset) {
-        Objects.requireNonNull(providers, "providers");
-        if (grid == null) {
-            this.byId.clear();
-            this.diList.clear();
-            this.packetSender.accept(new ClearPatternAccessTerminalPacket());
-            return;
-        }
-
-        Reference2ObjectMap<PatternContainer, ContainerTracker> nextTrackers =
-            new Reference2ObjectLinkedOpenHashMap<>();
-        Long2ObjectOpenHashMap<ContainerTracker> nextTrackersById = new Long2ObjectOpenHashMap<>();
-        List<ContainerTracker> trackers = new ObjectArrayList<>(providers.size());
-        List<ClientboundPacket> packets = new ObjectArrayList<>();
-        for (int i = 0; i < providers.size(); i++) {
-            var provider = providers.get(i);
-            var previous = this.diList.get(provider.container());
-            long serverId = previous != null ? previous.serverId : inventorySerial++;
-            var tracker = reset ? null : this.diList.get(provider.container());
-            if (tracker == null || !tracker.matches(provider)) {
-                tracker = new ContainerTracker(provider, this.worldSupplier.get(), this.patternDecoder, serverId);
+    private void synchronizeDirectory(ObjectArrayList<ProviderDirectoryEntry> providers, boolean reset) {
+        int count = providers.size();
+        var nextTrackers = new Reference2ObjectLinkedOpenHashMap<PatternContainer, ContainerTracker>(count);
+        var nextTrackersById = new Long2ObjectOpenHashMap<ContainerTracker>(count);
+        var trackers = new ObjectArrayList<ContainerTracker>();
+        var packets = new ObjectArrayList<ClientboundPacket>();
+        Object[] entries = providers.elements();
+        for (int i = 0; i < count; i++) {
+            var provider = (ProviderDirectoryEntry) entries[i];
+            var tracker = this.diList.get(provider.container());
+            if (reset || tracker == null || !tracker.matches(provider)) {
+                long serverId = tracker == null ? inventorySerial++ : tracker.serverId;
+                tracker = new ContainerTracker(provider, this.worldSupplier.get(), PatternDetailsHelper::decodePattern, serverId);
                 trackers.add(tracker);
             }
             nextTrackers.put(provider.container(), tracker);
-            nextTrackersById.put(serverId, tracker);
+            nextTrackersById.put(tracker.serverId, tracker);
         }
 
-        for (int i = 0; i < trackers.size(); i++) {
-            var tracker = trackers.get(i);
+        Object[] updated = trackers.elements();
+        int updates = trackers.size();
+        for (int i = 0; i < updates; i++) {
+            var tracker = (ContainerTracker) updated[i];
             List<ClientboundPacket> updatePackets = PatternAccessTerminalPacket.createPackets(
                 tracker.createFullPacket(), this.ownerContainer.windowId);
             if (updatePackets == null) {
@@ -598,21 +528,19 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         if (reset) {
             this.packetSender.accept(new ClearPatternAccessTerminalPacket());
         } else {
-            for (var previous : this.diList.values()) {
+            for (var it = Reference2ObjectMaps.fastIterator(this.diList); it.hasNext(); ) {
+                var previous = it.next().getValue();
                 if (!nextTrackers.containsKey(previous.container)) {
                     this.packetSender.accept(new ClearPatternAccessTerminalPacket(previous.serverId));
                 }
             }
         }
-        this.byId.clear();
-        this.byId.putAll(nextTrackersById);
-        this.diList.clear();
-        this.diList.putAll(nextTrackers);
-        for (int i = 0; i < packets.size(); i++) {
-            this.packetSender.accept(packets.get(i));
-        }
-        for (int i = 0; i < trackers.size(); i++) {
-            trackers.get(i).synchronizeClientSnapshot();
+        this.providerDirectoryInitialized = true;
+        this.byId = nextTrackersById;
+        this.diList = nextTrackers;
+        ListIteration.forEach(packets, this.packetSender);
+        for (int i = 0; i < updates; i++) {
+            ((ContainerTracker) updated[i]).synchronizeClientSnapshot();
         }
         if (!reset && !sendIncrementalUpdate()) {
             scheduleProviderDirectoryRebuild();
@@ -626,9 +554,7 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
             scheduleProviderDirectoryRebuild();
             return false;
         }
-        for (int i = 0; i < packets.size(); i++) {
-            this.packetSender.accept(packets.get(i));
-        }
+        ListIteration.forEach(packets, this.packetSender);
         return true;
     }
 
@@ -643,36 +569,35 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
         return ordinal;
     }
 
-    private List<ProviderDirectoryEntry> collectPatternAccessProviders(List<PatternContainer> discoveredProviders,
-                                                                       ShowPatternProviders shownProviders,
-                                                                       ActivePatternProviderDirectory directory) {
-        Objects.requireNonNull(discoveredProviders, "discoveredProviders");
-        Objects.requireNonNull(shownProviders, "shownProviders");
+    private ObjectArrayList<ProviderDirectoryEntry> collectPatternAccessProviders(
+        List<PatternContainer> discoveredProviders, ShowPatternProviders shownProviders,
+        ActivePatternProviderDirectory directory) {
+        boolean pin = shownProviders == ShowPatternProviders.NOT_FULL;
+        if (!pin) this.pinnedHosts.clear();
 
-        if (shownProviders != ShowPatternProviders.NOT_FULL) {
-            this.pinnedHosts.clear();
-        }
-
-        List<ProviderDirectoryEntry> providers = new ObjectArrayList<>();
-        ReferenceSet<PatternContainer> activeProviders = new ReferenceOpenHashSet<>();
-        for (int i = 0; i < discoveredProviders.size(); i++) {
-            PatternContainer container = discoveredProviders.get(i);
-            activeProviders.add(container);
+        int size = discoveredProviders.size();
+        var providers = new ObjectArrayList<ProviderDirectoryEntry>(size);
+        ListIteration.forEach(discoveredProviders, container -> {
             long identityOrdinal = getOrCreateProviderIdentityOrdinal(container);
-            if (!isVisibleInPatternAccess(container, shownProviders, this.pinnedHosts.contains(container), directory)) {
-                continue;
+            if (isVisibleInPatternAccess(container, shownProviders, this.pinnedHosts.contains(container), directory)) {
+                providers.add(ProviderDirectoryEntry.of(container, identityOrdinal));
+                if (pin) this.pinnedHosts.add(container);
             }
+        });
 
-            providers.add(ProviderDirectoryEntry.of(container, identityOrdinal));
-            if (shownProviders == ShowPatternProviders.NOT_FULL) {
-                this.pinnedHosts.add(container);
+        // Every discovered host now has an ordinal. Only a removal can leave extra entries.
+        if (this.providerIdentityOrdinals.size() > size) {
+            Predicate<PatternContainer> removed;
+            if (discoveredProviders == directory.getActiveProviders()) {
+                removed = container -> !directory.isActiveProvider(container);
+            } else {
+                var discovered = new ReferenceOpenHashSet<>(discoveredProviders);
+                removed = container -> !discovered.contains(container);
             }
+            this.pinnedHosts.removeIf(removed);
+            this.providerIdentityOrdinals.keySet().removeIf(removed);
         }
-
-        this.pinnedHosts.removeIf(container -> !activeProviders.contains(container));
-        this.providerIdentityOrdinals.keySet().removeIf(container -> !activeProviders.contains(container));
-        providers.sort(PatternAccessSession::compareProviderEntries);
-        return Collections.unmodifiableList(providers);
+        return providers;
     }
 
     private ShowPatternProviders getShownProviders() {
@@ -686,80 +611,53 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
             return null;
         }
 
-        ReferenceSet<PatternContainer> activeProviders = new ReferenceOpenHashSet<>();
-        for (Class<?> machineClass : grid.getMachineClasses()) {
-            Class<? extends PatternContainer> containerClass = tryCastMachineToContainer(machineClass);
-            if (containerClass == null) {
-                continue;
-            }
-            activeProviders.addAll(grid.getActiveMachines(containerClass));
-        }
-        return new ProviderActionContext(grid, getShownProviders(), activeProviders);
+        return new ProviderActionContext(grid, getShownProviders(), grid.getService(ActivePatternProviderDirectory.class));
     }
 
     @Nullable
-    private ContainerTracker getCurrentProviderTracker(@Nullable ProviderActionContext actionContext,
-                                                       long inventoryId) {
-        if (actionContext == null) {
-            return null;
-        }
-        ContainerTracker tracker = this.byId.get(inventoryId);
-        if (tracker == null
-            || !actionContext.activeProviders().contains(tracker.container)
-            || !isVisibleInPatternAccess(tracker.container, actionContext.shownProviders(),
-            this.pinnedHosts.contains(tracker.container),
-            actionContext.grid().getService(ActivePatternProviderDirectory.class))) {
-            return null;
-        }
-        return tracker;
+    private ContainerTracker getCurrentProviderTracker(@Nullable ProviderActionContext context, long inventoryId) {
+        var tracker = this.byId.get(inventoryId);
+        return tracker != null && context != null && isCurrentProvider(context, tracker) ? tracker : null;
     }
 
-    private void quickMoveAssemblerPattern(ProviderActionContext actionContext,
-                                           @Nullable EntityPlayerMP player, Slot sourceSlot,
-                                           AEItemKey sourcePattern) {
-        ReferenceSet<ContainerTracker> usedContainers = new ReferenceOpenHashSet<>();
-        for (ContainerTracker targetInventory : this.diList.values()) {
-            if (getCurrentProviderTracker(actionContext, targetInventory.serverId) == null
-                || !targetInventory.container.isAssemblerPatternContainer()) {
+    private boolean isCurrentProvider(ProviderActionContext context, ContainerTracker tracker) {
+        var container = tracker.container;
+        return context.directory.isActiveProvider(container)
+            && tracker.server == container.getTerminalPatternInventory()
+            && isVisibleInPatternAccess(container, context.shownProviders, this.pinnedHosts.contains(container),
+            context.directory);
+    }
+
+    private void quickMoveAssemblerPattern(ProviderActionContext context, Slot sourceSlot, Transfer pattern) {
+        for (var it = Reference2ObjectMaps.fastIterator(this.diList); it.hasNext(); ) {
+            var tracker = it.next().getValue();
+            var container = tracker.container;
+            if (!container.isAssemblerPatternContainer() || container.isReadOnly()
+                || !isCurrentProvider(context, tracker) || containsPattern(tracker, pattern)) continue;
+
+            var inventory = tracker.server;
+            if (inventory instanceof VersionedInternalInventory && context.directory.getEmptySlots(container) == 0)
                 continue;
-            }
-            for (int slot = 0; slot < targetInventory.server.size(); slot++) {
-                if (movePatternToTarget(player, sourceSlot, sourcePattern, usedContainers, targetInventory, slot)) {
-                    return;
-                }
-                if (usedContainers.contains(targetInventory)) {
+            for (int slot = 0, size = inventory.size(); slot < size; slot++) {
+                if (inventory.getStackInSlot(slot).isEmpty() && insertPattern(inventory, slot, pattern)) {
+                    sourceSlot.decrStackSize(1);
+                    if (sourceSlot.getStack().isEmpty()) return;
                     break;
                 }
             }
         }
     }
 
-    private boolean movePatternToTarget(@Nullable EntityPlayerMP player, Slot sourceSlot, AEItemKey sourcePattern,
-                                        ReferenceSet<ContainerTracker> usedContainers, ContainerTracker container,
-                                        int slot) {
-        if (usedContainers.contains(container)) {
-            return false;
-        }
-        if (container.container.containsPattern(sourcePattern)) {
-            return false;
-        }
-        if (slot < 0 || slot >= container.server.size()) {
-            return false;
-        }
+    private static boolean containsPattern(ContainerTracker target, Transfer pattern) {
+        return target.server instanceof PatternInventory.Active active
+            ? active.contains(pattern.key()) : target.container.containsPattern(pattern.key());
+    }
 
-        World level = player != null ? player.world : this.worldSupplier.get();
-        FilteredInternalInventory targetSlot = new FilteredInternalInventory(
-            container.server.getSlotInv(slot),
-            new PatternSlotFilter(container.container, level, this.patternDecoder));
-        ItemStack movedPattern = sourceSlot.getStack().copy();
-        movedPattern.setCount(1);
-        if (!targetSlot.addItems(movedPattern).isEmpty()) {
-            return false;
+    private static boolean insertPattern(InternalInventory inventory, int slot, Transfer pattern) {
+        if (inventory instanceof PatternInventory.Active active) {
+            return active.setPattern(slot, pattern, ItemStack.EMPTY);
         }
-
-        sourceSlot.decrStackSize(1);
-        usedContainers.add(container);
-        return sourceSlot.getStack().isEmpty();
+        return inventory.insertItem(slot, pattern.key().toStack(), false).isEmpty();
     }
 
     public interface PlayerHandAccess {
@@ -780,19 +678,8 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
     public record RenamePatternGroupPayload(long[] inventoryIds, String name) {
     }
 
-    private record QuickMoveTarget(ContainerTracker container, int slot) {
-    }
-
     private record ProviderActionContext(IGrid grid, ShowPatternProviders shownProviders,
-                                         ReferenceSet<PatternContainer> activeProviders) {
-        private ProviderActionContext {
-            Objects.requireNonNull(grid, "grid");
-            Objects.requireNonNull(shownProviders, "shownProviders");
-            Objects.requireNonNull(activeProviders, "activeProviders");
-        }
-    }
-
-    private record ProviderLocation(int dimensionId, long pos, int side) {
+                                         ActivePatternProviderDirectory directory) {
     }
 
     record ProviderDirectoryEntry(PatternContainer container, long identityOrdinal, long sortBy,
@@ -800,192 +687,116 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
                                   boolean visibleInTerminal,
                                   boolean canEditTerminalName, boolean canModifyTerminalVisibility,
                                   boolean readOnly,
-                                  @Nullable ProviderReference reference, boolean hasLocation,
-                                  int locationDimension, long locationPos, int locationSide) {
-        ProviderDirectoryEntry {
-            Objects.requireNonNull(container, "container");
-            Objects.requireNonNull(group, "group");
-            if (inventorySize < 0) {
-                throw new IllegalArgumentException("inventorySize must not be negative");
-            }
-        }
+                                  @Nullable ProviderReference reference) {
 
         private static ProviderDirectoryEntry of(PatternContainer container, long identityOrdinal) {
-            Objects.requireNonNull(container, "container");
-
-            ProviderLocation location = getProviderLocation(container);
-            ProviderReference reference = location == null
-                ? null
-                : new ProviderReference(location.dimensionId(), location.pos(), location.side());
             InternalInventory inventory = container.getTerminalPatternInventory();
             return new ProviderDirectoryEntry(container, identityOrdinal, container.getTerminalSortOrder(),
                 container.getTerminalGroup(), inventory.size(),
                 container.isVisibleInTerminal(), container.canEditTerminalName(),
-                container.canModifyTerminalVisibility(), container.isReadOnly(), reference,
-                location != null, location == null ? 0 : location.dimensionId(),
-                location == null ? 0L : location.pos(), location == null ? -1 : location.side());
+                container.canModifyTerminalVisibility(), container.isReadOnly(), getProviderLocation(container));
         }
-    }
-
-    private record ProviderStamp(ProviderDirectoryEntry provider) {
-        private ProviderStamp(ProviderDirectoryEntry provider) {
-            this.provider = Objects.requireNonNull(provider, "provider");
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            if (this == other) {
-                return true;
-            }
-            if (!(other instanceof ProviderStamp(PatternAccessSession.ProviderDirectoryEntry right))) {
-                return false;
-            }
-            ProviderDirectoryEntry left = this.provider;
-            return left.container() == right.container()
-                && left.identityOrdinal() == right.identityOrdinal()
-                && left.sortBy() == right.sortBy()
-                && left.inventorySize() == right.inventorySize()
-                && left.visibleInTerminal() == right.visibleInTerminal()
-                && left.canEditTerminalName() == right.canEditTerminalName()
-                && left.canModifyTerminalVisibility() == right.canModifyTerminalVisibility()
-                && left.readOnly() == right.readOnly()
-                && left.hasLocation() == right.hasLocation()
-                && left.locationDimension() == right.locationDimension()
-                && left.locationPos() == right.locationPos()
-                && left.locationSide() == right.locationSide()
-                && Objects.equals(left.group(), right.group())
-                && Objects.equals(left.reference(), right.reference());
-        }
-
     }
 
     static final class ContainerTracker {
-        private final ProviderStamp stamp;
+        private final ProviderDirectoryEntry provider;
         private final ItemStack[] decodedStacks;
         private final boolean[] acceptedSlots;
         private final PatternContainer container;
-        private final long sortBy;
         private final long serverId;
-        private final PatternContainerGroup group;
-        private final InternalInventory client;
         private final InternalInventory server;
-        private final boolean canEditTerminalName;
-        private final boolean canModifyTerminalVisibility;
-        private final boolean readOnly;
-        private final boolean hasLocation;
-        private final int locationDimension;
-        private final long locationPos;
-        private final int locationSide;
+        private final ItemStack[] client;
+        private Int2ObjectMap<ItemStack> preparedSlots;
         @Nullable
         private final World level;
         private final PatternDecoder patternDecoder;
         private boolean contentsVersionKnown;
         private long contentsVersion;
         private long preparedVersion;
-        private boolean snapshotPrepared;
         private boolean assemblerContainer;
 
         ContainerTracker(ProviderDirectoryEntry provider,
                          @Nullable World level, PatternDecoder patternDecoder,
                          long serverId) {
             this.container = provider.container();
-            this.stamp = new ProviderStamp(provider);
+            this.provider = provider;
             this.serverId = serverId;
             this.server = provider.container().getTerminalPatternInventory();
-            this.client = new AppEngInternalInventory(this.server.size());
-            this.decodedStacks = new ItemStack[this.server.size()];
-            this.acceptedSlots = new boolean[this.server.size()];
+            int size = provider.inventorySize();
+            this.client = new ItemStack[size];
+            Arrays.fill(this.client, ItemStack.EMPTY);
+            boolean nativeInventory = this.server instanceof PatternInventory.Active;
+            this.decodedStacks = nativeInventory ? null : new ItemStack[size];
+            this.acceptedSlots = nativeInventory ? null : new boolean[size];
             this.assemblerContainer = this.container.isAssemblerPatternContainer();
-            this.group = provider.group();
-            this.sortBy = provider.sortBy();
-            this.canEditTerminalName = provider.canEditTerminalName();
-            this.canModifyTerminalVisibility = provider.canModifyTerminalVisibility();
-            this.readOnly = provider.readOnly();
-            this.hasLocation = provider.hasLocation();
-            this.locationDimension = provider.locationDimension();
-            this.locationPos = provider.locationPos();
-            this.locationSide = provider.locationSide();
             this.level = level;
             this.patternDecoder = patternDecoder;
         }
 
         private static boolean isDifferent(ItemStack a, ItemStack b) {
-            if (a.isEmpty() && b.isEmpty()) {
-                return false;
-            }
-
-            if (a.isEmpty() || b.isEmpty()) {
-                return true;
-            }
-
-            return a.getCount() != b.getCount() || !ItemStack.areItemsEqual(a, b) || !ItemStack.areItemStackTagsEqual(a, b);
+            return a != b && !ItemStack.areItemStacksEqual(a, b);
         }
 
         private boolean matches(ProviderDirectoryEntry provider) {
-            return this.stamp.equals(new ProviderStamp(provider))
+            return this.container == provider.container() && this.provider.equals(provider)
                 && this.server == provider.container().getTerminalPatternInventory();
         }
 
-        private PatternAccessTerminalPacket createFullPacket() {
+        PatternAccessTerminalPacket createFullPacket() {
             this.preparedVersion = currentContentsVersion();
-            Int2ObjectArrayMap<ItemStack> slots = new Int2ObjectArrayMap<>(this.server.size());
-            for (int i = 0; i < this.server.size(); i++) {
-                ItemStack stack = this.getVisibleStack(i);
-                if (!stack.isEmpty()) {
-                    slots.put(i, stack);
-                }
+            int size = this.client.length;
+            this.preparedSlots = new Int2ObjectOpenHashMap<>(size);
+            for (int i = 0; i < size; i++) {
+                ItemStack stack = getVisibleStack(i);
+                if (!stack.isEmpty()) this.preparedSlots.put(i, stack);
             }
-
-            this.snapshotPrepared = true;
-            return PatternAccessTerminalPacket.fullUpdate(this.serverId, this.server.size(), this.sortBy,
-                this.canEditTerminalName, this.canModifyTerminalVisibility, this.readOnly, this.group, slots);
+            return PatternAccessTerminalPacket.fullUpdate(this.serverId, size, provider.sortBy(),
+                provider.canEditTerminalName(), provider.canModifyTerminalVisibility(), provider.readOnly(),
+                provider.group(), this.preparedSlots);
         }
 
         @Nullable
         PatternAccessTerminalPacket createUpdatePacket() {
-            var versioned = this.server instanceof VersionedInternalInventory inventory
-                ? inventory : null;
-            long version = versioned == null ? 0 : versioned.getContentsVersion();
-            if (versioned != null && this.contentsVersionKnown && version == this.contentsVersion
-                && !hasInventorySizeChanged()
-                && this.assemblerContainer == this.container.isAssemblerPatternContainer()) {
+            long version = currentContentsVersion();
+            boolean assembler = this.container.isAssemblerPatternContainer();
+            if (assembler != this.assemblerContainer) {
+                if (this.decodedStacks != null) Arrays.fill(this.decodedStacks, null);
+                this.assemblerContainer = assembler;
+            } else if (this.contentsVersionKnown && version == this.contentsVersion) {
                 return null;
             }
-            IntList changedSlots = detectChangedSlots();
-            if (changedSlots == null) {
+
+            Int2ObjectMap<ItemStack> changes = null;
+            for (int i = 0; i < this.client.length; i++) {
+                var stack = getVisibleStack(i);
+                if (isDifferent(stack, this.client[i])) {
+                    if (changes == null) changes = new Int2ObjectOpenHashMap<>(2);
+                    changes.put(i, stack);
+                }
+            }
+            if (changes == null) {
                 this.contentsVersion = version;
-                this.contentsVersionKnown = versioned != null;
+                this.contentsVersionKnown = this.server instanceof VersionedInternalInventory;
                 return null;
             }
             this.preparedVersion = version;
-            this.snapshotPrepared = true;
-
-            Int2ObjectArrayMap<ItemStack> slots = new Int2ObjectArrayMap<>(changedSlots.size());
-            for (int i = 0; i < changedSlots.size(); i++) {
-                int slot = changedSlots.getInt(i);
-                ItemStack stack = this.acceptedSlots[slot] ? this.decodedStacks[slot] : ItemStack.EMPTY;
-                slots.put(slot, stack);
-            }
-
-            return PatternAccessTerminalPacket.incrementalUpdate(this.serverId, slots);
+            this.preparedSlots = changes;
+            return PatternAccessTerminalPacket.incrementalUpdate(this.serverId, changes);
         }
 
         private boolean hasInventorySizeChanged() {
-            return this.client.size() != this.server.size()
+            return this.client.length != this.server.size()
                 || this.server != this.container.getTerminalPatternInventory();
         }
 
         void synchronizeClientSnapshot() {
-            long version = this.snapshotPrepared ? this.preparedVersion : currentContentsVersion();
-            for (int i = 0; i < this.client.size(); i++) {
-                ItemStack stack = this.snapshotPrepared
-                    ? this.acceptedSlots[i] ? this.decodedStacks[i] : ItemStack.EMPTY
-                    : this.getVisibleStack(i);
-                this.client.setItemDirect(i, stack);
+            for (var it = Int2ObjectMaps.fastIterator(this.preparedSlots); it.hasNext(); ) {
+                var entry = it.next();
+                this.client[entry.getIntKey()] = entry.getValue();
             }
-            this.contentsVersion = version;
+            this.preparedSlots = null;
+            this.contentsVersion = this.preparedVersion;
             this.contentsVersionKnown = this.server instanceof VersionedInternalInventory;
-            this.snapshotPrepared = false;
         }
 
         private long currentContentsVersion() {
@@ -995,33 +806,16 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
 
         @Nullable
         private PatternAccessTerminalInfoPacket createInfoPacket() {
-            if (!this.hasLocation) {
-                return null;
-            }
-            EnumFacing face = this.locationSide < 0 ? null : EnumFacing.byIndex(this.locationSide);
-            return new PatternAccessTerminalInfoPacket(this.serverId, this.locationDimension,
-                BlockPos.fromLong(this.locationPos), face);
-        }
-
-        @Nullable
-        private IntList detectChangedSlots() {
-            IntList changedSlots = null;
-            for (int i = 0; i < this.server.size(); i++) {
-                if (isDifferent(this.getVisibleStack(i), this.client.getStackInSlot(i))) {
-                    if (changedSlots == null) {
-                        changedSlots = new IntArrayList();
-                    }
-                    changedSlots.add(i);
-                }
-            }
-            return changedSlots;
+            var reference = provider.reference();
+            if (reference == null) return null;
+            EnumFacing face = reference.side() < 0 ? null : EnumFacing.byIndex(reference.side());
+            return new PatternAccessTerminalInfoPacket(this.serverId, reference.dimension(),
+                BlockPos.fromLong(reference.pos()), face);
         }
 
         private ItemStack getVisibleStack(int slot) {
-            boolean assembler = this.container.isAssemblerPatternContainer();
-            if (assembler != this.assemblerContainer) {
-                Arrays.fill(this.decodedStacks, null);
-                this.assemblerContainer = assembler;
+            if (this.server instanceof PatternInventory.Active active) {
+                return active.getDisplayStack(slot, this.assemblerContainer);
             }
             ItemStack stack = this.server.getStackInSlot(slot);
             var previous = this.decodedStacks[slot];
@@ -1031,17 +825,6 @@ public final class PatternAccessSession<C extends AEBaseContainer & IPatternAcce
                     && isAcceptedByContainer(this.container, this.patternDecoder.decode(stack, this.level));
             }
             return this.acceptedSlots[slot] ? this.decodedStacks[slot] : ItemStack.EMPTY;
-        }
-    }
-
-    private record PatternSlotFilter(PatternContainer container, @Nullable World level,
-                                     PatternDecoder patternDecoder) implements IAEItemFilter {
-
-        @Override
-        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-            return !this.container.isReadOnly()
-                && !stack.isEmpty()
-                && isAcceptedByContainer(this.container, this.patternDecoder.decode(stack, this.level));
         }
     }
 

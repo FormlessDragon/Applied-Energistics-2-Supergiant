@@ -316,6 +316,10 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         return craftingProviders.findPatternDefinition(definition);
     }
 
+    public @Nullable IPatternDetails findCachedPatternDefinition(AEItemKey definition) {
+        return craftingProviders.findCachedPatternDefinition(definition);
+    }
+
     public @Nullable Set<AEKey> takeStarmapChanges() {
         return craftingProviders.takeStarmapChanges();
     }

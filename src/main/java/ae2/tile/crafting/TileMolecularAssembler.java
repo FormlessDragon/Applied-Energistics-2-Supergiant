@@ -8,9 +8,7 @@ import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
-import ae2.api.inventories.BaseInternalInventory;
 import ae2.api.inventories.InternalInventory;
-import ae2.api.inventories.VersionedInternalInventory;
 import ae2.api.networking.GridFlags;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
@@ -45,6 +43,7 @@ import ae2.core.network.clientbound.AssemblerAnimationPacket;
 import ae2.helpers.IPriorityHost;
 import ae2.helpers.externalstorage.GenericStackInv;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.helpers.patternprovider.PatternInventory;
 import ae2.helpers.patternprovider.PatternProviderCapacity;
 import ae2.me.helpers.MachineSource;
 import ae2.me.service.CraftingService;
@@ -53,7 +52,6 @@ import ae2.text.TextComponentItemStack;
 import ae2.tile.grid.AENetworkedTile;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.InternalInventoryHost;
-import ae2.util.inv.filter.IAEItemFilter;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -103,11 +101,11 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
                                                                .registerSetting(Settings.PATTERN_ACCESS_TERMINAL,
                                                                    YesNo.YES)
                                                                .build();
-    private final AppEngInternalInventory patternInventory = new AppEngInternalInventory(this,
+    private final PatternInventory patternInventory = new PatternInventory(this,
         PatternProviderCapacity.getMaxPatternSlots(AEConfig.instance().getMolecularAssemblerPatternExpansionCardLimit()),
-        1,
-        new PatternFilter());
-    private final InternalInventory terminalPatternInventory = new ActivePatternInventory();
+        true, this::getWorld, this::getGrid);
+    private final InternalInventory terminalPatternInventory = this.patternInventory.new Active(
+        this::getActivePatternSlots, () -> this.terminalContentsVersion);
     private final CraftOutputBuffer outputBuffer = new CraftOutputBuffer();
     private final IUpgradeInventory upgrades = new MolecularAssemblerUpgradeInventory(this);
     private final IActionSource actionSource = new MachineSource(this::getGridNode);
@@ -616,10 +614,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
 
     @Override
     public void onChangeInventory(AppEngInternalInventory inv, int slot) {
-        if (inv == this.patternInventory) {
-            this.updatePatterns();
-        }
-        this.saveChanges();
+        if (inv == this.patternInventory) this.updatePatterns();
     }
 
     @Override
@@ -763,33 +758,22 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         this.craftGeneration = new Object();
         World level = this.world;
         int activeSlots = this.getActivePatternSlots();
-        var stacks = new ItemStack[activeSlots];
-        for (int slot = 0; slot < activeSlots; slot++) {
-            stacks[slot] = this.patternInventory.getStackInSlot(slot).copy();
-        }
         ObjectList<IAssemblerPattern> preparedPatterns = new ObjectArrayList<>();
         var preparedKeys = new ObjectOpenHashSet<AEItemKey>();
         if (level != null) {
-            for (var stack : stacks) {
-                if (this.patternGeneration != generation || this.world != level) {
-                    return;
-                }
+            for (int slot = 0; slot < activeSlots; slot++) {
                 try {
-                    AEItemKey key = AEItemKey.of(stack);
-                    IPatternDetails details = PatternDetailsHelper.decodePattern(stack, level);
-                    if (details instanceof IAssemblerPattern pattern) {
-                        preparedPatterns.add(pattern);
-                        if (key != null) {
-                            preparedKeys.add(key);
-                        }
+                    var entry = this.patternInventory.getPattern(slot, level);
+                    if (this.patternGeneration != generation || this.world != level) return;
+                    if (entry != null) {
+                        preparedPatterns.add((IAssemblerPattern) entry.details());
+                        preparedKeys.add(entry.key);
                     }
                 } catch (RuntimeException failure) {
                     AELog.error(failure, "Failed to decode molecular assembler pattern at " + this.pos);
+                    if (this.patternGeneration != generation || this.world != level) return;
                 }
             }
-        }
-        if (this.patternGeneration != generation || this.world != level) {
-            return;
         }
         // No extension calls between publishing the complete list and its matching identity index.
         this.patterns = preparedPatterns;
@@ -1276,25 +1260,6 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         return this.getMainNode().getNode();
     }
 
-    private boolean hasSamePatternInOtherSlot(InternalInventory inv, int slot, ItemStack stack) {
-        AEItemKey pattern = AEItemKey.of(stack);
-        if (pattern == null) {
-            return false;
-        }
-
-        for (int i = 0, size = inv.size(); i < size; i++) {
-            if (i == slot) {
-                continue;
-            }
-
-            AEItemKey otherPattern = AEItemKey.of(inv.getStackInSlot(i));
-            if (pattern.equals(otherPattern)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     private record PreparedOutputs(GenericStackInv buffer, ArrayDeque<GenericStack> remaining, boolean moved) {
     }
@@ -1321,65 +1286,4 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         }
     }
 
-    private class PatternFilter implements IAEItemFilter {
-        @Override
-        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
-            return TileMolecularAssembler.this.world != null
-                && PatternDetailsHelper.decodePattern(stack, TileMolecularAssembler.this.world) instanceof IAssemblerPattern
-                && !hasSamePatternInOtherSlot(inv, slot, stack);
-        }
-    }
-
-    private class ActivePatternInventory extends BaseInternalInventory implements VersionedInternalInventory {
-        @Override
-        public long getContentsVersion() {
-            return terminalContentsVersion;
-        }
-
-        @Override
-        public int size() {
-            return getActivePatternSlots();
-        }
-
-        @Override
-        public ItemStack getStackInSlot(int slotIndex) {
-            if (!isPatternSlotEnabled(slotIndex)) {
-                return ItemStack.EMPTY;
-            }
-            return patternInventory.getStackInSlot(slotIndex);
-        }
-
-        @Override
-        public void setItemDirect(int slotIndex, ItemStack stack) {
-            if (isPatternSlotEnabled(slotIndex)) {
-                patternInventory.setItemDirect(slotIndex, stack);
-            }
-        }
-
-        @Override
-        public boolean isItemValid(int slot, ItemStack stack) {
-            return isPatternSlotEnabled(slot) && patternInventory.isItemValid(slot, stack);
-        }
-
-        @Override
-        public int getSlotLimit(int slot) {
-            return patternInventory.getSlotLimit(slot);
-        }
-
-        @Override
-        public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
-            if (!isPatternSlotEnabled(slot)) {
-                return stack;
-            }
-            return super.insertItem(slot, stack, simulate);
-        }
-
-        @Override
-        public ItemStack extractItem(int slot, int amount, boolean simulate) {
-            if (!isPatternSlotEnabled(slot)) {
-                return ItemStack.EMPTY;
-            }
-            return super.extractItem(slot, amount, simulate);
-        }
-    }
 }

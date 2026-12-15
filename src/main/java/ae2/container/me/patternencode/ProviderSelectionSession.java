@@ -616,7 +616,10 @@ public final class ProviderSelectionSession {
         default List<ProviderDescriptor> selectableProviders(ActivePatternProviderDirectory directory, boolean assemblers) {
             if (!assemblers) return directory.getSelectableProviderDescriptors();
             var available = new ObjectArrayList<ProviderDescriptor>();
-            for (var descriptor : directory.getSelectableProviderDescriptors(true)) {
+            var descriptors = directory.getSelectableProviderDescriptors(true);
+            for (int i = 0, size = descriptors.size(); i < size; i++) {
+                var descriptor = descriptors.get(i);
+                if (descriptor.emptySlots() == 0) continue;
                 var target = directory.resolveSelectableProvider(descriptor.providerKey(), true);
                 if (target != null && canUploadToAssembler(target)) available.add(descriptor);
             }

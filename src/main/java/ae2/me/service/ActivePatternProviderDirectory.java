@@ -17,13 +17,13 @@ import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.parts.AEBasePart;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.invoke.MethodHandles;
@@ -97,11 +97,6 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
 
     private static boolean isSelectableProvider(PatternContainer container) {
         return container.isVisibleInTerminal() && !container.isAssemblerPatternContainer();
-    }
-
-    private static String getProviderName(PatternContainer container) {
-        ITextComponent name = container.getTerminalGroup().name();
-        return name == null ? container.getClass().getSimpleName() : name.getUnformattedText();
     }
 
     /**
@@ -229,9 +224,13 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
      * Returns whether a live provider remains active and eligible for Provider Selection.
      */
     public boolean isSelectableActiveProvider(PatternContainer container) {
-        Objects.requireNonNull(container, "container");
+        return isActiveProvider(container) && isSelectableProvider(container);
+    }
+
+    /** Membership only. Access terminals also operate on hidden providers and assemblers. */
+    public boolean isActiveProvider(PatternContainer container) {
         refreshActiveProvidersIfNeeded();
-        return this.providerKeysByContainer.containsKey(container) && isSelectableProvider(container);
+        return this.providerKeysByContainer.containsKey(container);
     }
 
     /**
@@ -268,7 +267,8 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
     private void refreshActiveProviders() {
         var providers = new ObjectArrayList<PatternContainer>();
         Set<PatternContainer> seen = new ReferenceOpenHashSet<>();
-        for (var candidate : this.candidates.values()) {
+        for (var it = Reference2ObjectMaps.fastIterator(this.candidates); it.hasNext(); ) {
+            var candidate = it.next().getValue();
             if (candidate.active && seen.add(candidate.container)) {
                 providers.add(candidate.container);
             }
@@ -363,11 +363,12 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
             throw new IllegalStateException("Active pattern provider has no directory key");
         }
         ProviderLocation location = getProviderLocation(container);
-        return new ProviderDescriptor(providerKey, container.getTerminalSortOrder(), container.getTerminalGroup(),
+        var group = container.getTerminalGroup();
+        return new ProviderDescriptor(providerKey, container.getTerminalSortOrder(), group,
             getEmptySlots(container), !container.isAssemblerPatternContainer(),
             location == null ? null : new ProviderReference(location.dimensionId(), location.pos(), location.side()),
             location != null, location == null ? 0 : location.dimensionId(), location == null ? 0L : location.pos(),
-            location == null ? -1 : location.side(), getProviderName(container), container.getClass().getName());
+            location == null ? -1 : location.side(), group.name().getUnformattedText(), container.getClass().getName());
     }
 
     /**
