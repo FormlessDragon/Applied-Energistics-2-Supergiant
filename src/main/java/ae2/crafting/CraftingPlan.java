@@ -85,7 +85,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         KeyCounter required;
         KeyCounter reserves;
         List<CraftingDispatchOrder.Batch> order = List.of();
-        CompiledCraftingGraph.Attempt indexed;
+        CompiledCraftingGraph.OutputCheck indexed;
     }
 
     private record ReplayProof(Map<IPatternDetails, KeyCounter> inputs, Map<IPatternDetails, KeyCounter> remainders,
@@ -267,11 +267,11 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     }
 
     void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt attempt) {
-        writable().indexed = attempt;
+        writable().indexed = attempt.bindCounts(patternTimes);
     }
 
     boolean hasVerifiedOutputAmounts() {
-        return proof != null ? proof.verified : draft.indexed != null && draft.indexed.verifiesOutputAmounts(patternTimes);
+        return proof != null ? proof.verified : draft.indexed != null && draft.indexed.valid();
     }
 
     void recordDispatchOrder(List<CraftingDispatchOrder.Batch> order) {

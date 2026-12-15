@@ -60,7 +60,7 @@ public final class CompiledCraftingGraph {
         Compiler(CraftingGraph graph) {
             this.graph = graph;
             int count = graph.getNodeCount(), size = graph.getEdgeCount();
-            ids = new Object2IntOpenHashMap<>(count);
+            ids = new Object2IntOpenHashMap<>();
             ids.defaultReturnValue(-1);
             patternNodes = new Reference2IntOpenHashMap<>(count);
             patternNodes.defaultReturnValue(-1);
@@ -82,7 +82,7 @@ public final class CompiledCraftingGraph {
                     || pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)
                     || node.getOutputs().size() != 1 || node.getOutputPerCraft() <= 0
                     || node.getOutputs().getFirst().amount() != node.getOutputPerCraft()
-                    || !node.getOutputs().getFirst().what().equals(node.getWhat()) || ids.putIfAbsent(node.getWhat(), index) >= 0)
+                    || !node.getOutputs().getFirst().what().equals(node.getWhat()) || graph.getNodeFor(node.getWhat()) != node)
                     return true;
                 nodes[index] = node;
                 units[index] = node.getOutputPerCraft();
@@ -101,10 +101,14 @@ public final class CompiledCraftingGraph {
                     if (producer != null && producer.getWhat().equals(input.inputKey())) {
                         inputMaterials[edge] = producers[edge];
                     } else {
-                        int next = nodes.length + leaves.size();
-                        int id = ids.putIfAbsent(input.inputKey(), next);
-                        if (id < 0) leaves.add(input.inputKey());
-                        inputMaterials[edge] = id < 0 ? next : id;
+                        var known = graph.getNodeFor(input.inputKey());
+                        if (known != null) inputMaterials[edge] = known.getOrdinal();
+                        else {
+                            int next = nodes.length + leaves.size();
+                            int id = ids.putIfAbsent(input.inputKey(), next);
+                            if (id < 0) leaves.add(input.inputKey());
+                            inputMaterials[edge] = id < 0 ? next : id;
+                        }
                     }
                     amounts[edge++] = input.amountPerCraft();
                     if (edge == offsets[n + 1]) n++;
@@ -160,7 +164,6 @@ public final class CompiledCraftingGraph {
             planning[root * 2] = nodes[root].getDemandAmount();
         }
 
-        public CompiledCraftingGraph program() { return CompiledCraftingGraph.this; }
 
         public boolean prepared() { return phase == Phase.PREPARED; }
         public boolean completed() { return phase == Phase.DONE; }
@@ -293,18 +296,47 @@ public final class CompiledCraftingGraph {
          * Each distinct output's product was checked during apply. Reuse that fact only for these exact counts and outputs.
          */
         public boolean verifiesOutputAmounts(Object2LongMap<IPatternDetails> crafts) {
+            return verifyCounts(crafts, null);
+        }
+
+        /** Bind immutable counts to node ordinals. External recipe outputs are still read at each validation. */
+        public OutputCheck bindCounts(Object2LongMap<IPatternDetails> frozen) {
+            int[] ordinals = new int[activeNodes];
+            return verifyCounts(frozen, ordinals) ? new OutputCheck(ordinals) : null;
+        }
+
+        private boolean verifyCounts(Object2LongMap<IPatternDetails> crafts, int[] ordinals) {
+            int position = 0;
             if (!completed() || crafts.size() != activeNodes) return false;
             for (var iterator = Object2LongMaps.fastIterator(crafts); iterator.hasNext(); ) {
                 var entry = iterator.next();
                 var pattern = entry.getKey();
                 int n = patternNodes.getInt(pattern);
                 if (n < 0 || entry.getLongValue() <= 0 || entry.getLongValue() != planning[n * 2 + 1]) return false;
-                var node = nodes[n];
-                var outputs = pattern.getOutputs();
-                if (outputs.size() != 1) return false;
-                var output = outputs.getFirst();
-                if (output.amount() != node.getOutputPerCraft() || !output.what().equals(node.getWhat())) return false;
+                if (ordinals == null) {
+                    if (!matchesOutput(n)) return false;
+                } else ordinals[position++] = n;
             }
+            return true;
+        }
+    }
+
+    private boolean matchesOutput(int n) {
+        var outputs = nodes[n].getPattern().getOutputs();
+        if (outputs.size() != 1) return false;
+        var output = outputs.getFirst();
+        return output.amount() == units[n] && output.what().equals(materials[n]);
+    }
+
+    public final class OutputCheck {
+        private final int[] ordinals;
+
+        private OutputCheck(int[] ordinals) { this.ordinals = ordinals; }
+
+        public CompiledCraftingGraph program() { return CompiledCraftingGraph.this; }
+
+        public boolean valid() {
+            for (int n : ordinals) if (!matchesOutput(n)) return false;
             return true;
         }
     }
