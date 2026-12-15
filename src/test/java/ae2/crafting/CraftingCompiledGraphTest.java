@@ -5,7 +5,6 @@ import ae2.api.stacks.AmountOverflowException;
 import ae2.api.stacks.GenericStack;
 import ae2.core.AEConfig;
 import ae2.crafting.graph.CraftingGraph;
-import ae2.crafting.graph.CraftingGraph.NodeKey;
 import ae2.crafting.graph.CraftingGraphNode;
 import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
 import ae2.crafting.graph.DemandPropagation;
@@ -289,9 +288,8 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         var other = net.pattern("other", of("raw", 2), of("result", 1));
         var node = new CraftingGraphNode(key("extra"), other,
             List.of(other, graph.getRootNode().getPattern()), other.getOutputs(), 1, true, false);
-        var nodeKey = new NodeKey(node.getWhat(), other);
-        graph.putNode(nodeKey, node);
-        graph.putNode(nodeKey, node);
+        graph.putNode(node);
+        graph.putNode(node);
         assertEquals(3, graph.getPatternNodeCount());
         assertTrue(graph.hasMultiplePaths());
     }

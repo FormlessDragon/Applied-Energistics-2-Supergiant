@@ -2,6 +2,7 @@ package ae2.crafting.graph;
 
 import ae2.api.config.Actionable;
 import ae2.api.stacks.AmountOverflowException;
+import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
@@ -137,9 +138,48 @@ public class DemandPropagation {
 
         private ComponentSolver solver;
         private Boundary boundary;
-        private CraftingGraphNode pending;
+        private CraftingGraphNode pending, emitting;
+        private GenericStack byproduct;
+        private int outputIndex, inputIndex;
+        private long made;
+
+        /** Return byproducts before forwarding demand to any external producer. */
+        private void propagateNext() {
+            var node = emitting;
+            long times = node.getCraftTimes();
+            if (byproduct != null) {
+                if (inputIndex < node.getInputs().size()) {
+                    var edge = node.getInputs().get(inputIndex++);
+                    if (edge.inputKey().equals(byproduct.what()))
+                        made = KeyAmounts.subtract(byproduct.what(), made, edge.reusedForCrafts(times));
+                } else {
+                    inventory.insert(byproduct.what(), made, Actionable.MODULATE);
+                    byproduct = null;
+                    inputIndex = 0;
+                }
+            } else if (outputIndex < node.getOutputs().size()) {
+                var output = node.getOutputs().get(outputIndex++);
+                if (!output.what().equals(node.getWhat())) {
+                    byproduct = output;
+                    made = KeyAmounts.multiply(output.what(), output.amount(), times);
+                }
+            } else if (node.getLocalComponentId() >= 0 || inputIndex == node.getInputs().size()) {
+                emitting = null;
+            } else {
+                var edge = node.getInputs().get(inputIndex++);
+                if (!edge.cycleCut() && edge.producer() != null
+                    && !(topology.isCyclic(node) && topology.getComponentId(edge.producer()) == topology.getComponentId(node))) {
+                    edge.producer().addDemandAmount(edge.requiredForCrafts(times));
+                }
+                if (inputIndex == node.getInputs().size()) emitting = null;
+            }
+        }
 
         public boolean advance() throws InterruptedException {
+            if (emitting != null) {
+                propagateNext();
+                return true;
+            }
             if (boundary != null) {
                 if (!boundary.advance()) boundary = null;
                 return true;
@@ -181,57 +221,27 @@ public class DemandPropagation {
                 node.setCraftTimes(times);
             }
 
-            if (inventory != null && !node.isLocalUnit() && node.getPattern() != null && times > 0) {
-                for (var output : node.getOutputs()) {
-                    if (output.what().equals(node.getWhat())) continue;
-                    long made = KeyAmounts.multiply(output.what(), output.amount(), times);
-                    for (var edge : node.getInputs())
-                        if (edge.inputKey().equals(output.what()))
-                            made = KeyAmounts.subtract(output.what(), made, edge.reusedForCrafts(times));
-                    inventory.insert(output.what(), made, Actionable.MODULATE);
-                }
-            }
-
-            boolean cyclic = topology.isCyclic(node);
             var planned = node.isLocalUnit() ? node.getPlannedBoundaryDemands() : null;
-            if (planned != null && node.getProductionDemand() > 0)
-                boundary = new Boundary(List.of(node), topology, -1, planned);
-            if (node.getLocalComponentId() >= 0 || planned != null) return true;
-            for (var edge : node.getInputs()) {
-                // A solved component already planned what its nodes take from each other
-                if (!edge.cycleCut() && edge.producer() != null
-                    && !(cyclic && topology.getComponentId(edge.producer()) == topology.getComponentId(node))) {
-                    edge.producer().addDemandAmount(edge.requiredForCrafts(times));
-                }
+            if (planned != null) {
+                if (node.getProductionDemand() > 0) boundary = new Boundary(List.of(node), topology, -1, planned);
+                return true;
+            }
+            var outputs = node.getOutputs();
+            boolean returns = inventory != null && !node.isLocalUnit() && node.getPattern() != null && times > 0
+                && (outputs.size() > 1 || !outputs.isEmpty() && !outputs.getFirst().what().equals(node.getWhat()));
+            if (returns || node.getLocalComponentId() < 0 && !node.getInputs().isEmpty()) {
+                emitting = node;
+                inputIndex = 0;
+                outputIndex = returns ? 0 : outputs.size();
             }
             return true;
         }
     }
 
-    private void solveSelfLoop(CraftingGraph graph, CraftingGraphTopology topology,
-                               CraftingGraphTopology.Component component, CraftingSimulationState inventory) throws InterruptedException {
+    private void solveSelfLoop(CraftingGraph graph, CraftingGraphTopology.Component component,
+                               CraftingSimulationState inventory, CraftingGraphEdge feedback) throws InterruptedException {
         var node = component.nodes().getFirst();
         var pattern = node.getPattern();
-        if (pattern == null || node.isLocalUnit()) {
-            markLocalComponent(graph, component);
-            return;
-        }
-
-        CraftingGraphEdge feedback = null;
-        for (var edge : node.getInputs()) {
-            if (edge.producer() != null && topology.getComponentId(edge.producer()) == component.id()) {
-                if (feedback != null || !edge.inputKey().equals(node.getWhat())) {
-                    markLocalComponent(graph, component);
-                    return;
-                }
-                feedback = edge;
-            }
-        }
-        if (feedback == null) {
-            markLocalComponent(graph, component);
-            return;
-        }
-
         long totalDemand = Math.max(0, node.getDemandAmount());
         long demand = totalDemand;
         long stock = inventory == null ? 0 : inventory.extract(node.getWhat(), Long.MAX_VALUE, Actionable.SIMULATE);
@@ -296,7 +306,7 @@ public class DemandPropagation {
 
     /** Each instruction visits one node or edge. Iterates remain private until convergence. */
     private final class ComponentSolver {
-        enum Phase { START, CLASSIFY, LINK, STOCK, RING, SEED, FIXED, FLOW, UPDATE, WRITE, CUT, LOCAL, DONE }
+        enum Phase { START, FEEDBACK, CLASSIFY, LINK, STOCK, RING, SEED, FIXED, FLOW, UPDATE, WRITE, CUT, LOCAL, DONE }
 
         final CraftingGraph graph;
         final CraftingGraphTopology topology;
@@ -379,9 +389,21 @@ public class DemandPropagation {
                         graph.requireLegacyFallback();
                         begin(Phase.LOCAL);
                     } else if (size == 1) {
-                        solveSelfLoop(graph, topology, component, inventory);
-                        begin(Phase.DONE);
+                        begin(node.getPattern() == null || node.isLocalUnit() ? Phase.LOCAL : Phase.FEEDBACK);
                     } else begin(Phase.CLASSIFY);
+                }
+                case FEEDBACK -> {
+                    if (edgeIndex < node.getInputs().size()) {
+                        var edge = node.getInputs().get(edgeIndex++);
+                        if (internal(edge)) {
+                            if (ring[0] != null || !edge.inputKey().equals(node.getWhat())) begin(Phase.LOCAL);
+                            else ring[0] = edge;
+                        }
+                    } else if (ring[0] == null) begin(Phase.LOCAL);
+                    else {
+                        solveSelfLoop(graph, component, inventory, ring[0]);
+                        begin(Phase.DONE);
+                    }
                 }
                 case CLASSIFY -> classify(node);
                 case LINK -> {

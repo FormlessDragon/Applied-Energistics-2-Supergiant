@@ -13,6 +13,7 @@ import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2DoubleMap;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
@@ -69,8 +70,7 @@ public class GraphBuilder {
         return amount;
     }
 
-    private static long getRequestedOutputAmount(AEKey what, IPatternDetails pattern) {
-        var outputs = pattern.getOutputs();
+    private static long getRequestedOutputAmount(AEKey what, List<GenericStack> outputs) {
         long requestedOutputAmount = 0;
         for (var output : outputs) {
             if (output.amount() <= 0) {
@@ -220,8 +220,10 @@ public class GraphBuilder {
                 pending.remove().expand();
                 return false;
             }
-            if (coordination == null) coordination = new Coordination(graph);
-            if (!coordination.advance()) return false;
+            if (graph.hasLocalUnits()) {
+                if (coordination == null) coordination = new Coordination(graph);
+                if (!coordination.advance()) return false;
+            }
             if (trackPerformance) {
                 long total = System.nanoTime() - start;
                 calc.recordPerformanceCount("buildGraphNodes", nodeCount);
@@ -417,20 +419,18 @@ public class GraphBuilder {
         boolean root,
         boolean substitutable
     ) throws InterruptedException {
+        // A build uses one captured provider selection per key, including shared dependencies.
+        var indexed = graph.getNodeFor(what);
+        if (indexed != null && !indexed.isExternalLeaf()) return indexed;
         long emitStart = this.trackPerformance ? System.nanoTime() : 0;
         boolean canEmit = calc.canEmitFor(what);
         if (this.trackPerformance) {
             this.emitLookupNanos += System.nanoTime() - emitStart;
         }
         if (canEmit) {
-            var nodeKey = new CraftingGraph.NodeKey(what, null);
-            var existing = graph.getNode(nodeKey);
-            if (existing != null) {
-                return existing;
-            }
             graph.addClosureNode(what, MaterialClosure.Node.EMITTER);
             var emitter = new CraftingGraphNode(what, null, List.of(new GenericStack(what, 1)), 1);
-            graph.putNode(nodeKey, emitter);
+            graph.putNode(emitter);
             this.nodeCount++;
             return emitter;
         }
@@ -447,9 +447,8 @@ public class GraphBuilder {
             }
             graph.addClosureNode(what, new MaterialClosure.Node(false, substitute, List.of(), List.of()));
             if (root) {
-                var nodeKey = new CraftingGraph.NodeKey(what, null);
                 var leaf = new CraftingGraphNode(what, null, List.of(), 1, false, true);
-                graph.putNode(nodeKey, leaf);
+                graph.putNode(leaf);
                 this.nodeCount++;
                 return leaf;
             }
@@ -478,17 +477,9 @@ public class GraphBuilder {
             var pattern = patterns.get(patternIndex);
             graph.recordPatternDefinition(pattern.getDefinition());
         }
-        var nodeKey = new CraftingGraph.NodeKey(what, primaryPattern);
 
-        var existing = graph.getNode(nodeKey);
-        if (existing != null) {
-            return existing;
-        }
-
-        long outputAmount = getRequestedOutputAmount(what, primaryPattern);
-        if (outputAmount <= 0) {
-            throw invalidPattern("mismatched pattern outputs");
-        }
+        var outputs = primaryPattern.getOutputs();
+        long outputAmount = getRequestedOutputAmount(what, outputs);
         if ((!localUnit || "alternative-producers".equals(localReason)) && !isNativePattern(primaryPattern)) {
             localUnit = true;
             localReason = "unsupported-pattern-semantics";
@@ -503,9 +494,9 @@ public class GraphBuilder {
             ordered.addFirst(primaryPattern);
             orderedPatterns = ordered;
         }
-        var node = new CraftingGraphNode(what, primaryPattern, orderedPatterns, primaryPattern.getOutputs(), outputAmount,
+        var node = new CraftingGraphNode(what, primaryPattern, orderedPatterns, outputs, outputAmount,
             localUnit, false, localReason);
-        graph.putNode(nodeKey, node);
+        graph.putNode(node);
         this.nodeCount++;
 
         calc.handlePausing();
@@ -642,37 +633,40 @@ public class GraphBuilder {
             return;
         }
 
-        var amounts = new AEKey2LongMap.LinkdOpenHashMap();
-        var extractionUnits = new AEKey2LongMap.OpenHashMap();
+        // Keep first-slot order. Only duplicate keys need a new total or a smaller extraction unit.
+        var positions = new Object2IntOpenHashMap<AEKey>(slots.length);
+        positions.defaultReturnValue(-1);
+        var inputs = new ObjectArrayList<MaterialClosure.Input>(slots.length);
+        var units = new long[slots.length];
         for (var input : slots) {
             var stack = input.possibleInputs()[0];
             var key = stack.what();
             long amount = KeyAmounts.multiply(key, stack.amount(), input.getMultiplier());
-            KeyAmounts.add(key, amounts.addTo(key, amount), amount);
-            long previousUnit = extractionUnits.getLong(key);
-            extractionUnits.put(key, previousUnit == 0 ? stack.amount()
-                : LongMath.gcd(previousUnit, stack.amount()));
-        }
-        addExactClosure(node, graph, copyInputs(amounts));
-
-        // A single output can only be the requested key, which never counts as an input return.
-        AEKey2LongMap returned = null;
-        var outputs = node.getOutputs();
-        int outputCount = outputs.size();
-        if (outputCount > 1) {
-            returned = new AEKey2LongMap.CheckedOpenHashMap();
-            for (int i = 0; i < outputCount; i++) {
-                var output = outputs.get(i);
-                if (!output.what().equals(node.getWhat()) && amounts.containsKey(output.what())) {
-                    returned.addTo(output.what(), output.amount());
-                }
+            int previous = positions.putIfAbsent(key, inputs.size());
+            if (previous < 0) {
+                units[inputs.size()] = stack.amount();
+                inputs.add(new MaterialClosure.Input(key, amount));
+            } else {
+                var first = inputs.get(previous);
+                inputs.set(previous, new MaterialClosure.Input(first.key(), KeyAmounts.add(key, first.amount(), amount)));
+                units[previous] = LongMath.gcd(units[previous], stack.amount());
             }
         }
-        for (var iterator = Object2LongMaps.fastIterator(amounts); iterator.hasNext(); ) {
-            var input = iterator.next();
-            var key = input.getKey();
-            addExactEdge(node, graph, pending, key, input.getLongValue(), extractionUnits.getLong(key),
-                returned == null ? 0 : returned.getLong(key));
+        addExactClosure(node, graph, Collections.unmodifiableList(inputs));
+        var outputs = node.getOutputs();
+        long[] returned = null;
+        if (outputs.size() > 1) {
+            for (var output : outputs) {
+                if (output.what().equals(node.getWhat())) continue;
+                int i = positions.getInt(output.what());
+                if (i < 0) continue;
+                if (returned == null) returned = new long[inputs.size()];
+                returned[i] = KeyAmounts.add(output.what(), returned[i], output.amount());
+            }
+        }
+        for (int i = 0; i < inputs.size(); i++) {
+            var input = inputs.get(i);
+            addExactEdge(node, graph, pending, input.key(), input.amount(), units[i], returned == null ? 0 : returned[i]);
         }
     }
 

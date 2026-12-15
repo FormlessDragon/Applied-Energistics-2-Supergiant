@@ -67,8 +67,8 @@ class CraftingGraphDisplaySnapshotTest {
         var root = new CraftingGraphNode(AEItemKey.of(Items.APPLE), null, List.of(), 1);
         var child = new CraftingGraphNode(AEItemKey.of(Items.STICK), null, List.of(), 1);
         var graph = new CraftingGraph();
-        graph.putNode(new CraftingGraph.NodeKey(root.getWhat(), null), root);
-        graph.putNode(new CraftingGraph.NodeKey(child.getWhat(), null), child);
+        graph.putNode(root);
+        graph.putNode(child);
         graph.setRootNode(root);
         var edge = new CraftingGraphEdge(child.getWhat(), 2, child, false);
         root.addInput(edge);
@@ -119,8 +119,8 @@ class CraftingGraphDisplaySnapshotTest {
         var root = new CraftingGraphNode(AEItemKey.of(Items.APPLE), null, List.of(), 1);
         var producer = new CraftingGraphNode(primary, null, List.of(), 1);
         var graph = new CraftingGraph();
-        graph.putNode(new CraftingGraph.NodeKey(root.getWhat(), null), root);
-        graph.putNode(new CraftingGraph.NodeKey(primary, null), producer);
+        graph.putNode(root);
+        graph.putNode(producer);
         graph.setRootNode(root);
         var first = new CraftingGraphEdge(primary, 3, producer, false);
         var side = new CraftingGraphEdge(secondary, 2, producer, false);
@@ -156,7 +156,7 @@ class CraftingGraphDisplaySnapshotTest {
     void laterCycleDoesNotChangeEarlierOrdinaryEdge() {
         var root = new CraftingGraphNode(AEItemKey.of(Items.APPLE), null, List.of(), 1);
         var graph = new CraftingGraph();
-        graph.putNode(new CraftingGraph.NodeKey(root.getWhat(), null), root);
+        graph.putNode(root);
         graph.setRootNode(root);
         var edge = new CraftingGraphEdge(AEItemKey.of(Items.STICK), 1, null, false);
         root.addInput(edge);

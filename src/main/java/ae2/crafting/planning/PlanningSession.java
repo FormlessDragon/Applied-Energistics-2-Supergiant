@@ -280,6 +280,15 @@ public final class PlanningSession<K, P> {
         map.put(key, next);
     }
 
+    private long reserve(K key, long quantity) {
+        long produced = Math.min(quantity, surplus.getOrDefault(key, 0L));
+        change(surplus, key, -produced);
+        long stock = Math.min(quantity - produced, initial.getOrDefault(key, 0L));
+        change(initial, key, -stock);
+        change(used, key, stock);
+        return quantity - produced - stock;
+    }
+
     private abstract class Frame {
         abstract void advance();
         void finish(boolean accepted) {
@@ -289,11 +298,11 @@ public final class PlanningSession<K, P> {
         boolean rollback(int mark) {
             if (undo.size() == mark) return false;
             undo.removeLast().run();
-            return true;
+            return undo.size() > mark;
         }
     }
 
-    private enum DemandPhase { TAKE, SELECT, TRY, WAIT, REVERT }
+    private enum DemandPhase { TAKE, SELECT, FILTER, TRY, WAIT, REVERT }
     private final class DemandFrame extends Frame {
         final K key;
         final long requested;
@@ -312,6 +321,36 @@ public final class PlanningSession<K, P> {
         int mark;
         List<Recipe<K, P>> routes;
         DemandPhase phase = DemandPhase.TAKE;
+        List<Recipe<K, P>> filtered;
+        int inputIndex, optionIndex;
+
+        private void filterNext() {
+            var recipe = routes.get(index);
+            boolean accept = true;
+            if (!entered && inputIndex < recipe.inputs.size()) {
+                var input = recipe.inputs.get(inputIndex);
+                accept = !active.contains(input.options.get(optionIndex++).key);
+                if (accept) {
+                    if (optionIndex < input.options.size()) return;
+                    optionIndex = 0;
+                    if (++inputIndex < recipe.inputs.size()) return;
+                }
+            }
+            if (accept) filtered.add(recipe);
+            inputIndex = optionIndex = 0;
+            if (++index == routes.size()) {
+                routes = filtered;
+                filtered = null;
+                beginAttempts();
+            }
+        }
+
+        private void beginAttempts() {
+            alternatives |= routes.size() > 1;
+            index = 0;
+            batch = 0;
+            phase = DemandPhase.TRY;
+        }
 
         DemandFrame(K key, long quantity, boolean root, P parent, int slot, boolean diagnostic) {
             this.key = key;
@@ -336,17 +375,12 @@ public final class PlanningSession<K, P> {
                         return;
                     }
                     if (!root) {
-                        long produced = Math.min(left, surplus.getOrDefault(key, 0L));
-                        change(surplus, key, -produced);
-                        left -= produced;
-                        long stock = Math.min(left, initial.getOrDefault(key, 0L));
-                        change(initial, key, -stock);
-                        change(used, key, stock);
-                        left -= stock;
+                        left = reserve(key, left);
                     }
                     if (left == 0) complete(true);
                     else if (emitters.contains(key)) {
                         if (deferSupply) {
+                            parentFrame.deferred = true;
                             complete(false);
                             return;
                         }
@@ -370,20 +404,14 @@ public final class PlanningSession<K, P> {
                         if (locked && selected.isEmpty()) throw new IllegalStateException("Locked source unavailable");
                         routes = selected;
                     }
-                    if (!entered) {
-                        var starters = new ArrayList<Recipe<K, P>>();
-                        candidate: for (var recipe : routes) {
-                            for (var input : recipe.inputs) for (var option : input.options)
-                                if (active.contains(option.key)) continue candidate;
-                            starters.add(recipe);
-                        }
-                        routes = starters;
-                    }
-                    alternatives |= routes.size() > 1;
-                    index = 0;
-                    batch = 0;
-                    phase = DemandPhase.TRY;
+                    if (!entered && !routes.isEmpty()) {
+                        index = 0;
+                        filtered = new ArrayList<>();
+                        phase = DemandPhase.FILTER;
+                        filterNext();
+                    } else beginAttempts();
                 }
+                case FILTER -> filterNext();
                 case TRY -> {
                     if (local && routes.size() > 1 && index >= routes.size() && !diagnostic) {
                         diagnostic = true;
@@ -438,78 +466,89 @@ public final class PlanningSession<K, P> {
     /** A direct production cycle borrows one real seed and reuses it in every subsequent run. */
     private final class ComponentFrame extends Frame {
         final PatternFrame pattern;
-        int slot;
-        long seed;
+        int slot, optionIndex, outputIndex, inputIndex, sibling;
+        long seed, limit = Long.MAX_VALUE, netOutput;
+        Choice<K> output;
+        PatternFrame parent;
 
         ComponentFrame(PatternFrame pattern) {
             this.pattern = pattern;
         }
 
+        // Local candidates are captured before the session starts. A container can be refilled only after return.
+        private void constrain(Ingredient<K> ingredient, Choice<K> option, boolean feedback) {
+            boolean refill = option.remainder != null && !option.key.equals(option.remainder);
+            boolean fixed = ingredient.fixed() && !feedback;
+            if (!refill && !fixed) return;
+            boolean supplied = emitters.contains(option.key);
+            boolean capped = fixed && !pattern.diagnostic && pattern.owner.routes.size() > 1
+                && capacity.containsKey(option.key);
+            boolean producible = !supplied && (refill || !capped)
+                && !candidates.select(option.key, 1, pattern.recipe.pattern, 0).isEmpty();
+            long held = initial.getOrDefault(option.key, 0L) + surplus.getOrDefault(option.key, 0L);
+            if (refill && producible) limit = Math.min(limit, Math.max(1, held / option.amount / ingredient.count));
+            if (!fixed || !capped && (supplied || producible)) return;
+            long extra = capped ? Math.max(0, capacity.get(option.key) - emitted.getOrDefault(option.key, 0L)) : 0;
+            long available = extra > Long.MAX_VALUE - held ? Long.MAX_VALUE : held + extra;
+            limit = Math.min(limit, available / option.amount / ingredient.count);
+        }
+
         @Override void advance() {
             if (slot < pattern.recipe.inputs.size()) {
-                var ingredient = pattern.recipe.inputs.get(slot++);
-                pattern.needsAllocation |= !ingredient.fixed();
-                pattern.hasVariants |= ingredient.variants != null;
-                if (isSeed(ingredient, pattern.key)) {
-                    seed = Math.addExact(seed, Math.multiplyExact(ingredient.count, ingredient.options.getFirst().amount));
+                var ingredient = pattern.recipe.inputs.get(slot);
+                var option = ingredient.options.get(optionIndex);
+                boolean feedback = isSeed(ingredient, pattern.key);
+                if (optionIndex == 0) {
+                    pattern.needsAllocation |= !ingredient.fixed();
+                    pattern.hasVariants |= ingredient.variants != null;
+                    if (feedback) seed = Math.addExact(seed, Math.multiplyExact(ingredient.count, option.amount));
+                }
+                if (local && limit > 0) constrain(ingredient, option, feedback);
+                if (!local || limit == 0 || ++optionIndex == ingredient.options.size()) {
+                    slot++;
+                    optionIndex = 0;
                 }
                 return;
             }
-            long net = pattern.yield - seed;
-            if (net <= 0 || (!cycles && seed > 0)) {
-                pattern.owner.batch = 1;
-                finish(false);
+            if (parent == null) {
+                long net = pattern.yield - seed;
+                if (net <= 0 || (!cycles && seed > 0) || limit == 0) {
+                    pattern.owner.batch = 1;
+                    finish(false);
+                    return;
+                }
+                if (pattern.times == 0) pattern.times = 1 + (pattern.quantity - 1) / net;
+                pattern.times = Math.min(pattern.times, limit);
+                if (local && pattern.owner.batch == 0 && pattern.owner.parent != null && seed == 0
+                    && pattern.recipe.outputs.size() > 1 && pattern.owner.parentFrame != null
+                    && pattern.owner.parentFrame.cursor + 1 < pattern.owner.parentFrame.recipe.inputs.size()) {
+                    parent = pattern.owner.parentFrame;
+                }
+            }
+            if (parent != null && output != null) {
+                if (inputIndex < pattern.recipe.inputs.size()) {
+                    var input = pattern.recipe.inputs.get(inputIndex++);
+                    if (isSeed(input, output.key)) netOutput -= Math.multiplyExact(input.count, input.options.getFirst().amount);
+                } else if (netOutput > 0 && sibling < parent.recipe.inputs.size()) {
+                    var other = parent.recipe.inputs.get(sibling++);
+                    if (isSeed(other, output.key)) {
+                        long required = Math.multiplyExact(parent.times,
+                            Math.multiplyExact(other.count, other.options.getFirst().amount));
+                        long shortage = required - initial.getOrDefault(output.key, 0L) - surplus.getOrDefault(output.key, 0L);
+                        if (shortage > 0) pattern.times = Math.max(pattern.times, 1 + (shortage - 1) / netOutput);
+                    }
+                } else output = null;
                 return;
             }
-            if (pattern.times == 0) pattern.times = 1 + (pattern.quantity - 1) / net;
-            if (local) {
-                for (var ingredient : pattern.recipe.inputs) {
-                    // A refill changes the next selection. Do not reserve future containers before they return.
-                    for (var option : ingredient.options) {
-                        if (option.remainder != null && !option.key.equals(option.remainder)
-                            && !emitters.contains(option.key) && !candidates.select(option.key, 1,
-                                pattern.recipe.pattern, 0).isEmpty()) {
-                            long held = initial.getOrDefault(option.key, 0L) + surplus.getOrDefault(option.key, 0L);
-                            pattern.times = Math.min(pattern.times, Math.max(1, held / option.amount / ingredient.count));
-                        }
-                    }
-                    if (!ingredient.fixed() || isSeed(ingredient, pattern.key)) continue;
-                    var option = ingredient.options.getFirst();
-                    long held = initial.getOrDefault(option.key, 0L) + surplus.getOrDefault(option.key, 0L);
-                    long limit = Long.MAX_VALUE;
-                    if (!pattern.diagnostic && pattern.owner.routes.size() > 1 && capacity.containsKey(option.key)) {
-                        limit = Math.max(0, capacity.get(option.key) - emitted.getOrDefault(option.key, 0L));
-                    } else if (!emitters.contains(option.key) && candidates.select(option.key, 1,
-                        pattern.recipe.pattern, 0).isEmpty()) limit = 0;
-                    if (limit == Long.MAX_VALUE) continue;
-                    long available = limit > Long.MAX_VALUE - held ? Long.MAX_VALUE : held + limit;
-                    pattern.times = Math.min(pattern.times, available / option.amount / ingredient.count);
-                    if (pattern.times == 0) {
-                        pattern.owner.batch = 1;
-                        finish(false);
-                        return;
-                    }
+            if (parent != null && outputIndex < pattern.recipe.outputs.size()) {
+                var next = pattern.recipe.outputs.get(outputIndex++);
+                if (!next.key.equals(pattern.key)) {
+                    output = next;
+                    netOutput = next.amount;
+                    inputIndex = 0;
+                    sibling = parent.cursor + 1;
                 }
-            }
-            if (local && pattern.owner.batch == 0 && pattern.owner.parent != null && seed == 0) {
-                var parent = pattern.owner.parentFrame;
-                if (parent != null) {
-                    for (var output : pattern.recipe.outputs) {
-                        if (output.key.equals(pattern.key)) continue;
-                        long netOutput = output.amount;
-                        for (var slot : pattern.recipe.inputs) if (isSeed(slot, output.key))
-                            netOutput -= Math.multiplyExact(slot.count, slot.options.getFirst().amount);
-                        if (netOutput <= 0) continue;
-                        for (int i = parent.cursor + 1; i < parent.recipe.inputs.size(); i++) {
-                            var other = parent.recipe.inputs.get(i);
-                            if (!isSeed(other, output.key)) continue;
-                            long required = Math.multiplyExact(parent.times,
-                                Math.multiplyExact(other.count, other.options.getFirst().amount));
-                            long shortage = required - initial.getOrDefault(output.key, 0L) - surplus.getOrDefault(output.key, 0L);
-                            if (shortage > 0) pattern.times = Math.max(pattern.times, 1 + (shortage - 1) / netOutput);
-                        }
-                    }
-                }
+                return;
             }
             pattern.owner.reservedSeed = seed;
             pattern.owner.batch = pattern.times;
@@ -537,6 +576,7 @@ public final class PlanningSession<K, P> {
         long recycledInputs;
         boolean expanded;
         boolean boundary;
+        boolean deferred;
         int cursor;
         PatternPhase phase = PatternPhase.YIELD;
         boolean needsAllocation;
@@ -556,7 +596,9 @@ public final class PlanningSession<K, P> {
                     if (cursor < recipe.outputs.size()) {
                         var output = recipe.outputs.get(cursor++);
                         if (key.equals(output.key)) yield = Math.addExact(yield, output.amount);
-                    } else if (yield == 0) finish(false);
+                        if (cursor < recipe.outputs.size()) return;
+                    }
+                    if (yield == 0) finish(false);
                     else {
                         cursor = 0;
                         phase = PatternPhase.INPUT;
@@ -577,7 +619,7 @@ public final class PlanningSession<K, P> {
                     else if (!expanded && hasVariants) {
                         expanded = true;
                         stack.push(new AlternativeFrame(this, 0));
-                    } else if (local && !boundary && needsAllocation) {
+                    } else if (deferred && !boundary) {
                         boundary = true;
                         stack.push(new AlternativeFrame(this, 0));
                     } else finish(false);
@@ -592,14 +634,14 @@ public final class PlanningSession<K, P> {
                             recycledInputs -= recycled;
                         }
                         change(surplus, output.key, amount);
-                    } else phase = PatternPhase.RETURN;
+                        if (cursor < recipe.outputs.size()) return;
+                    }
+                    phase = returns == null || returns.isEmpty() ? PatternPhase.COMMIT : PatternPhase.RETURN;
                 }
                 case RETURN -> {
-                    if (returns == null || returns.isEmpty()) phase = PatternPhase.COMMIT;
-                    else {
-                        var remainder = returns.removeLast();
-                        change(surplus, remainder.key, remainder.amount);
-                    }
+                    var remainder = returns.removeLast();
+                    change(surplus, remainder.key, remainder.amount);
+                    if (returns.isEmpty()) phase = PatternPhase.COMMIT;
                 }
                 case COMMIT -> {
                     if (followsRoute && owner.branch != null && owner.branch.source != null
@@ -675,7 +717,13 @@ public final class PlanningSession<K, P> {
                     mark = undo.size();
                     returnMark = owner.returns == null ? 0 : owner.returns.size();
                     phase = OptionPhase.WAIT;
-                    var child = new DemandFrame(option.key, Math.multiplyExact(option.amount, attempt),
+                    long amount = Math.multiplyExact(option.amount, attempt);
+                    if (available >= attempt) {
+                        reserve(option.key, amount);
+                        success = true;
+                        return;
+                    }
+                    var child = new DemandFrame(option.key, amount,
                         false, owner.recipe.pattern, slot, owner.diagnostic && cursor + 1 == choices.size());
                     child.parentFrame = owner;
                     child.deferSupply = local && !owner.boundary && owner.needsAllocation;

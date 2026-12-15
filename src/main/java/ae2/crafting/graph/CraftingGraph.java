@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Objects;
 
 public class CraftingGraph {
-    private final Object2ObjectMap<NodeKey, CraftingGraphNode> nodes = new Object2ObjectOpenHashMap<>();
+    private Object2ObjectMap<NodeKey, CraftingGraphNode> additionalProducers;
     private final ObjectArrayList<CraftingGraphNode> nodesInCreationOrder = new ObjectArrayList<>();
     private final List<CraftingGraphNode> allNodes = ObjectLists.unmodifiable(nodesInCreationOrder);
     private final ObjectOpenHashSet<AEKey> cyclicKeys = new ObjectOpenHashSet<>();
@@ -38,7 +38,8 @@ public class CraftingGraph {
     private CraftingGraphTopology topology;
     private CompiledCraftingGraph compiled;
     private boolean compilationChecked;
-    private Object2ObjectMap<AEKey, CraftingGraphNode> nodeByWhat;
+    private final Object2ObjectMap<AEKey, CraftingGraphNode> nodeByWhat = new Object2ObjectOpenHashMap<>();
+    private boolean localUnits;
     private boolean requiresLegacyFallback;
     private boolean hasRecursion;
     private boolean hasAlternatives;
@@ -52,15 +53,20 @@ public class CraftingGraph {
 
     @Nullable
     public CraftingGraphNode getNode(NodeKey key) {
-        return nodes.get(key);
+        var first = nodeByWhat.get(key.what());
+        if (first != null && Objects.equals(first.getPattern(), key.pattern())) return first;
+        return additionalProducers == null ? null : additionalProducers.get(key);
     }
 
-    public void putNode(NodeKey key, CraftingGraphNode node) {
-        if (nodes.containsKey(key)) {
-            return;
+    public void putNode(CraftingGraphNode node) {
+        var first = nodeByWhat.putIfAbsent(node.getWhat(), node);
+        if (first != null) {
+            if (Objects.equals(first.getPattern(), node.getPattern())) return;
+            if (additionalProducers == null) additionalProducers = new Object2ObjectOpenHashMap<>();
+            if (additionalProducers.putIfAbsent(new NodeKey(node.getWhat(), node.getPattern()), node) != null) return;
         }
         node.assignOrdinal(nodesInCreationOrder.size());
-        nodes.put(key, node);
+        localUnits |= node.isLocalUnit();
         nodesInCreationOrder.add(node);
         if (node.getPattern() != null) patternNodeCount++;
         if (!node.isLocalUnit() && node.getPattern() instanceof IAssemblerPattern assembler) {
@@ -73,16 +79,17 @@ public class CraftingGraph {
         compiler = null;
         compiled = null;
         compilationChecked = false;
-        cyclicKeys.clear();
-        nodeByWhat = null;
+        if (!cyclicKeys.isEmpty()) cyclicKeys.clear();
     }
 
     public List<CraftingGraphNode> getAllNodes() {
         return allNodes;
     }
 
+    boolean hasLocalUnits() { return localUnits; }
+
     public int getNodeCount() {
-        return nodes.size();
+        return nodesInCreationOrder.size();
     }
 
     public int getPatternNodeCount() {
@@ -110,8 +117,7 @@ public class CraftingGraph {
         compiler = null;
         compiled = null;
         compilationChecked = false;
-        cyclicKeys.clear();
-        nodeByWhat = null;
+        if (!cyclicKeys.isEmpty()) cyclicKeys.clear();
     }
 
     public int getEdgeCount() {
@@ -306,7 +312,7 @@ public class CraftingGraph {
             return false;
         }
         if (key.pattern() != null) {
-            var node = nodes.get(key);
+            var node = getNode(key);
             return node != null && topology.isCyclic(node);
         }
         if (cyclicKeys.isEmpty()) {
@@ -351,12 +357,6 @@ public class CraftingGraph {
 
     @Nullable
     public CraftingGraphNode getNodeFor(AEKey what) {
-        if (nodeByWhat == null) {
-            nodeByWhat = new Object2ObjectOpenHashMap<>();
-            for (var node : nodesInCreationOrder) {
-                nodeByWhat.putIfAbsent(node.getWhat(), node);
-            }
-        }
         return nodeByWhat.get(what);
     }
 

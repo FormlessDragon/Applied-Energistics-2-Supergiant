@@ -105,6 +105,43 @@ public final class PlanningSessionCheck {
         }
     }
 
+    @org.junit.jupiter.api.Test
+    void localRetriesOnlyAfterDeferredSupply() {
+        var options = new Ingredient<>(List.of(new Choice<>("x", 1, null), new Choice<>("y", 1, null)), 1);
+        var route = recipe("make", "target", 1, options);
+        for (boolean supplied : List.of(false, true)) {
+            int[] probes = {0};
+            var vm = new PlanningSession<String, String>(Map.of(), List.of(new Demand<>("target", 1, Mode.PRODUCE)),
+                (key, left, parent, slot) -> {
+                    if (key.equals("target")) return List.of(route);
+                    if (key.equals("x")) probes[0]++;
+                    return List.of();
+                }, supplied ? Set.of("y") : Set.of(), false, 1000);
+            vm.constrainInternalShortages(Map.of());
+            while (vm.step(1) == State.YIELDED) continue;
+            check(probes[0] == (supplied ? 2 : 1));
+            check(vm.result().emitted().equals(supplied ? Map.of("y", 1L) : Map.of()));
+            check(vm.result().missing().equals(supplied ? Map.of() : Map.of("target", 1L)));
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void nestedByproductDemandSurvivesSingleInstructionSlices() {
+        var parent = recipe("parent", "result", 1, input("first", 1), input("second", 6));
+        var child = new Recipe<>("child", List.of(input("raw", 1)),
+            List.of(new Choice<>("first", 1, null), new Choice<>("second", 2, null)));
+        var routes = Map.of("result", List.of(parent), "first", List.of(child), "second", List.of(child));
+        for (int slice : List.of(1, 1000)) {
+            var vm = new PlanningSession<String, String>(Map.of("raw", 3L),
+                List.of(new Demand<>("result", 1, Mode.PRODUCE)),
+                (key, left, pattern, slot) -> routes.getOrDefault(key, List.of()), Set.of(), false, 1000);
+            vm.constrainInternalShortages(Map.of());
+            while (vm.step(slice) == State.YIELDED) continue;
+            check(vm.result().steps().equals(List.of(new Step<>("child", 3), new Step<>("parent", 1))));
+            check(vm.result().used().equals(Map.of("raw", 3L)));
+        }
+    }
+
     public static void main(String[] args) {
         var stock = Map.of("B", 5L, "D", 100L, "E", 10L);
         var vm = session(stock, false);

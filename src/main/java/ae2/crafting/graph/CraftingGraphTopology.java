@@ -86,14 +86,13 @@ public final class CraftingGraphTopology {
                 }
                 case ORDER -> {
                     if (current != null) {
+                        var producer = current.getInputs().get(edge++).producer();
+                        if (producer != null && --degree[producer.getOrdinal()] == 0) queue.add(producer);
                         if (edge == current.getInputs().size()) current = null;
-                        else {
-                            var producer = current.getInputs().get(edge++).producer();
-                            if (producer != null && --degree[producer.getOrdinal()] == 0) queue.add(producer);
-                        }
                     } else if (!queue.isEmpty()) {
                         current = queue.remove();
                         order.add(current);
+                        if (current.getInputs().isEmpty()) current = null;
                         edge = 0;
                     } else if (order.size() == nodes.size()) return result();
                     else {

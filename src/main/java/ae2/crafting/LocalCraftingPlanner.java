@@ -585,6 +585,9 @@ final class LocalCraftingPlanner {
         final ObjectOpenHashSet<AEKey> roots = new ObjectOpenHashSet<>();
         final ObjectArrayList<LocalComponentPlan.Entry> entries = new ObjectArrayList<>();
         int root, member;
+        Filter filter;
+        final Map<AEKey, List<Recipe<AEKey, IPatternDetails>>> producers = new HashMap<>();
+        final Map<AEKey, CraftingGraphNode> members = new HashMap<>();
         Iterator<Map.Entry<AEKey, List<Recipe<AEKey, IPatternDetails>>>> routes;
         Transaction.Capture capture;
         Transaction.Solve solve;
@@ -600,6 +603,7 @@ final class LocalCraftingPlanner {
         public LocalComponentPlan advance() throws InterruptedException, CraftBranchFailure {
             if (root < nodes.size()) {
                 var node = nodes.get(root++);
+                members.putIfAbsent(node.getWhat(), node);
                 if (node.getPattern() != null && node.getDemandAmount() > 0) {
                     tx.request(node.getWhat(), node.getDemandAmount());
                     roots.add(node.getWhat());
@@ -607,24 +611,21 @@ final class LocalCraftingPlanner {
             } else if (member < nodes.size()) {
                 var node = nodes.get(member);
                 if (node.getPattern() != null) {
-                    if (capture == null) capture = tx.new Capture(node.getWhat(), node.getPatternCandidates(), null);
-                    if (!capture.advance()) return null;
-                    capture = null;
-                    filter(node);
+                    if (filter == null) {
+                        if (capture == null) capture = tx.new Capture(node.getWhat(), node.getPatternCandidates(), null);
+                        if (!capture.advance()) return null;
+                        capture = null;
+                        filter = new Filter(node.getWhat());
+                    }
+                    if (!filter.advance()) return null;
+                    filter = null;
                 }
                 member++;
             } else if (routes == null) routes = tx.routes.entrySet().iterator();
             else if (routes.hasNext()) {
                 var entry = routes.next();
                 if (entry.getValue().isEmpty() && !roots.contains(entry.getKey())) {
-                    var alternatives = new ObjectArrayList<Recipe<AEKey, IPatternDetails>>();
-                    for (var list : tx.routes.values()) for (var recipe : list) {
-                        for (var output : recipe.outputs()) if (output.key().equals(entry.getKey())) {
-                            alternatives.add(recipe);
-                            break;
-                        }
-                    }
-                    entry.setValue(List.copyOf(alternatives));
+                    entry.setValue(producers.getOrDefault(entry.getKey(), List.of()));
                 }
             } else if (solve == null) solve = tx.new Solve();
             else if (result == null) {
@@ -636,24 +637,67 @@ final class LocalCraftingPlanner {
             return null;
         }
 
-        private void filter(CraftingGraphNode node) {
-            var allowed = new ObjectArrayList<Recipe<AEKey, IPatternDetails>>();
-            for (var recipe : tx.routes.get(node.getWhat())) {
-                var returned = new ObjectOpenHashSet<AEKey>();
-                for (var output : recipe.outputs()) returned.add(output.key());
-                var slots = new ObjectArrayList<Ingredient<AEKey>>();
-                for (var slot : recipe.inputs()) {
-                    var options = new ObjectArrayList<Choice<AEKey>>();
-                    for (var option : slot.options()) {
-                        if (!roots.contains(option.key()) || returned.contains(option.key())
-                            || option.key().equals(option.remainder())) options.add(option);
-                    }
-                    if (options.isEmpty()) break;
-                    slots.add(new Ingredient<>(options, slot.count(), slot.variants()));
-                }
-                if (slots.size() == recipe.inputs().size()) allowed.add(new Recipe<>(recipe.pattern(), slots, recipe.outputs(), recipe.runs()));
+        /** Filter one option at a time. Index each accepted recipe once per distinct output in route order. */
+        private final class Filter {
+            final AEKey key;
+            final Iterator<Recipe<AEKey, IPatternDetails>> source;
+            final List<Recipe<AEKey, IPatternDetails>> allowed = new ObjectArrayList<>();
+            final Set<AEKey> returned = new ObjectOpenHashSet<>();
+            Recipe<AEKey, IPatternDetails> recipe;
+            List<Ingredient<AEKey>> slots;
+            List<Choice<AEKey>> options;
+            Iterator<AEKey> keys;
+            int output, slot, option;
+
+            Filter(AEKey key) {
+                this.key = key;
+                source = tx.routes.get(key).iterator();
             }
-            tx.routes.put(node.getWhat(), List.copyOf(allowed));
+
+            boolean advance() {
+                if (keys != null) {
+                    if (keys.hasNext()) producers.computeIfAbsent(keys.next(), ignored -> new ObjectArrayList<>()).add(recipe);
+                    else {
+                        keys = null;
+                        recipe = null;
+                    }
+                } else if (recipe == null) {
+                    if (!source.hasNext()) {
+                        tx.routes.put(key, allowed);
+                        return true;
+                    }
+                    recipe = source.next();
+                    returned.clear();
+                    slots = null;
+                    output = slot = option = 0;
+                } else if (output < recipe.outputs().size()) {
+                    returned.add(recipe.outputs().get(output++).key());
+                } else if (slot < recipe.inputs().size()) {
+                    var input = recipe.inputs().get(slot);
+                    var candidate = input.options().get(option);
+                    if (roots.contains(candidate.key()) && !returned.contains(candidate.key())
+                        && !candidate.key().equals(candidate.remainder())) {
+                        if (options == null) options = new ObjectArrayList<>(input.options().subList(0, option));
+                    } else if (options != null) options.add(candidate);
+                    if (++option == input.options().size()) {
+                        if (options != null) {
+                            if (options.isEmpty()) recipe = null;
+                            else {
+                                if (slots == null) slots = new ObjectArrayList<>(recipe.inputs());
+                                slots.set(slot, new Ingredient<>(options, input.count(), input.variants()));
+                            }
+                            options = null;
+                        }
+                        slot++;
+                        option = 0;
+                    }
+                } else {
+                    if (slots != null) recipe = new Recipe<>(recipe.pattern(), slots, recipe.outputs(), recipe.runs());
+                    allowed.add(recipe);
+                    keys = returned.iterator();
+                }
+                return false;
+            }
         }
 
         private void diagnose(AEKey key) {
@@ -664,13 +708,13 @@ final class LocalCraftingPlanner {
                 path.add(next);
                 var current = next;
                 next = null;
-                for (var node : nodes) if (node.getWhat().equals(current)) {
+                var node = members.get(current);
+                if (node != null) {
                     for (var edge : node.getInputs()) if (tx.routes.containsKey(edge.inputKey())) {
                         next = edge.inputKey();
                         patterns.add(node.getPattern());
                         break;
                     }
-                    break;
                 }
             }
             if (key.equals(next)) {
