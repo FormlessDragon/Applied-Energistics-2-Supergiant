@@ -408,6 +408,8 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         Object2ObjectMap<AEItemKey, AutoCraftRequest> toAutoCraft = new Object2ObjectLinkedOpenHashMap<>();
         List<ICraftingGridContainer.GridFill> gridFills = new ObjectArrayList<>();
 
+        boolean hasMaterial = false;
+        boolean complete = true;
         int slotsToFill = Math.min(matrixSize, ingredients.size());
         for (int slot = 0; slot < slotsToFill; slot++) {
             Ingredient ingredient = ingredients.get(slot);
@@ -423,6 +425,7 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
             plannedItem = growIngredientFromPlayerPlan(container, player, reservedPlayerItems, playerTakes,
                 ingredient, plannedItem, targetAmount);
             plannedGrid.set(slot, plannedItem);
+            hasMaterial |= !plannedItem.isEmpty();
 
             int missingAmount = targetAmount - (!plannedItem.isEmpty() && ingredient.apply(plannedItem)
                 ? plannedItem.getCount()
@@ -431,27 +434,24 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
                 continue;
             }
 
-            boolean scheduledCraft = false;
-            if (this.craftMissing && !useTemporaryPseudoCraft && craftingService != null) {
+            complete = false;
+            if (useTemporaryPseudoCraft) {
+                addGridFill(gridFills, slot, ingredient, missingAmount, craftingService);
+            } else if (this.craftMissing && craftingService != null) {
                 Optional<AEItemKey> craftableKey = findCraftableKey(ingredient, craftingService);
                 if (craftableKey.isPresent()) {
                     AutoCraftRequest request = toAutoCraft.computeIfAbsent(craftableKey.get(),
                         ignored -> new AutoCraftRequest());
                     request.add(slot, missingAmount);
-                    scheduledCraft = true;
                 }
-            }
-            if (!scheduledCraft && !useTemporaryPseudoCraft) {
-                return null;
-            }
-            if (useTemporaryPseudoCraft) {
-                addGridFill(gridFills, slot, ingredient, missingAmount, craftingService);
             }
         }
 
+        // A partial transfer imports the available ingredients. An empty request must leave the old grid intact.
+        if (!hasMaterial && toAutoCraft.isEmpty() && gridFills.isEmpty()) return null;
         gridCache.removeIf(ItemStack::isEmpty);
         return new PlannedTransfer(plannedGrid, gridCache, networkRequests, playerTakes, toAutoCraft,
-            gridFills);
+            gridFills, complete);
     }
 
     /**
@@ -658,6 +658,7 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         InternalInventory craftMatrix = container.getCraftingMatrix();
         IPartitionList filter = ViewCellItem.createItemFilter(container.getViewCells());
         NonNullList<Ingredient> ingredients = getDesiredIngredients();
+        if (ingredients == null) return;
         boolean useTemporaryPseudoCraft = craftingService != null && this.craftMissing
             && !this.temporaryPseudoInputs.isEmpty()
             && !this.temporaryPseudoOutputs.isEmpty();
@@ -675,7 +676,7 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
 
         if (player.openContainer == baseContainer) {
             baseContainer.onCraftMatrixChanged(craftMatrix.toContainer());
-            if (this.recipeId != null && container instanceof ContainerCraftingTerm craftingTerm
+            if (plannedTransfer.complete && this.recipeId != null && container instanceof ContainerCraftingTerm craftingTerm
                 && !craftingTerm.applyHeiCraftingRecipe(this.recipeId)) {
                 AELog.warn("HEI recipe %s did not match the transferred crafting matrix; using deferred recipe lookup",
                     this.recipeId);
@@ -710,11 +711,15 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         }
     }
 
-    private NonNullList<Ingredient> getDesiredIngredients() {
+    private @Nullable NonNullList<Ingredient> getDesiredIngredients() {
         if (this.recipeId != null) {
             IRecipe recipe = CraftingManager.REGISTRY.getObject(this.recipeId);
             if (recipe != null) {
-                return CraftingRecipeUtil.ensure3by3CraftingMatrix(recipe);
+                int occupied = 0;
+                for (int i = 0; i < CRAFTING_GRID_SIZE; i++) {
+                    if (!this.ingredientTemplates.get(i).isEmpty()) occupied |= 1 << i;
+                }
+                return CraftingRecipeUtil.craftingMatrix(recipe, occupied);
             }
         }
 
@@ -777,7 +782,7 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
     private record PlannedTransfer(NonNullList<ItemStack> grid, List<ItemStack> gridCacheRemainders,
                                    KeyCounter networkRequests, List<PlayerTake> playerTakes,
                                    Object2ObjectMap<AEItemKey, AutoCraftRequest> toAutoCraft,
-                                   List<ICraftingGridContainer.GridFill> gridFills) {
+                                   List<ICraftingGridContainer.GridFill> gridFills, boolean complete) {
     }
 
     private record PlayerTake(int slot, int amount) {

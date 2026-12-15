@@ -7,11 +7,15 @@ package ae2.integration.modules.itemlists.transfer;
 
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongLists;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 
 import java.util.List;
@@ -45,114 +49,98 @@ public final class TransferQuantityPlanner {
             }
         }
 
-        var totalDemand = new AEKey2LongMap.SaturatingOpenHashMap(demands.size());
-        var totalAvailable = new AEKey2LongMap.SaturatingOpenHashMap(demands.size());
-        boolean capacitySufficient = true;
-        boolean demandExceedsStock = false;
-        for (int i = 0; i < demands.size(); i++) {
-            var demand = demands.get(i);
-            if (demand.amountPerSet() > demand.slotCapacity() || demand.existingAmount() > demand.slotCapacity()) {
-                capacitySufficient = false;
-            }
-            long stock = available.getLong(demand.key());
-            long existing = demand.existingAmount();
-            totalAvailable.putIfAbsent(demand.key(), stock);
-            totalAvailable.addTo(demand.key(), existing);
-            long previousDemand = totalDemand.addTo(demand.key(), demand.amountPerSet());
-            if (previousDemand > Long.MAX_VALUE - demand.amountPerSet()) {
-                demandExceedsStock = true;
-            }
-        }
-        ObjectIterator<Object2LongMap.Entry<AEKey>> totalDemandIterator = Object2LongMaps.fastIterator(totalDemand);
-        while (totalDemandIterator.hasNext()) {
-            var entry = totalDemandIterator.next();
-            if (entry.getLongValue() > totalAvailable.getLong(entry.getKey())) {
-                demandExceedsStock = true;
-                break;
-            }
-        }
-
-        long completeSets = demandExceedsStock ? 0 : Long.MAX_VALUE;
-        if (!demandExceedsStock) {
-            ObjectIterator<Object2LongMap.Entry<AEKey>> demandIterator = Object2LongMaps.fastIterator(totalDemand);
-            while (demandIterator.hasNext()) {
-                var entry = demandIterator.next();
-                long stock = totalAvailable.getLong(entry.getKey());
-                long stockSets = stock / entry.getLongValue();
-                completeSets = Math.min(completeSets, stockSets);
-            }
-        }
-        for (int i = 0; i < demands.size(); i++) {
-            var demand = demands.get(i);
+        int count = demands.size();
+        Object[] slots = demands instanceof ObjectArrayList<Demand> list ? list.elements() : demands.toArray();
+        var groups = new Object2ObjectOpenHashMap<AEKey, IntArrayList>(count);
+        long completeSets = count == 0 ? 0 : Long.MAX_VALUE;
+        for (int i = 0; i < count; i++) {
+            var demand = (Demand) slots[i];
+            groups.computeIfAbsent(demand.key(), ignored -> new IntArrayList(1)).add(i);
             completeSets = Math.min(completeSets, demand.slotCapacity() / demand.amountPerSet());
         }
-        if (demands.isEmpty()) {
-            completeSets = 0;
-        }
-        if (completeSets == Long.MAX_VALUE) {
-            completeSets = 0;
-        }
 
-        var missingAllocated = new AEKey2LongMap.SaturatingOpenHashMap(demands.size());
-        var missing = new AEKey2LongMap.SaturatingOpenHashMap(demands.size());
-        for (int i = 0; i < demands.size(); i++) {
-            var demand = demands.get(i);
-            long required = demand.remainingAmount();
-            long stock = Math.max(0, available.getLong(demand.key()) - missingAllocated.getLong(demand.key()));
-            long oneSetAvailable = Math.min(stock, required);
-            long oneSetMissing = required - oneSetAvailable;
-            if (oneSetMissing > 0) {
-                addSaturated(missing, demand.key(), oneSetMissing);
-            }
-            if (oneSetAvailable > 0) {
-                addSaturated(missingAllocated, demand.key(), oneSetAvailable);
-            }
-        }
-
-        var transferAllocated = new AEKey2LongMap.SaturatingOpenHashMap(demands.size());
-        var transfer = new AEKey2LongMap.SaturatingOpenHashMap(demands.size());
-        var transferPerDemand = new LongArrayList(demands.size());
-        for (int i = 0; i < demands.size(); i++) {
-            var demand = demands.get(i);
-            long required = demand.remainingAmount();
-            long stock = Math.max(0, available.getLong(demand.key()) - transferAllocated.getLong(demand.key()));
-            long oneSetAvailable = Math.min(stock, required);
-            long oneSetMissing = required - oneSetAvailable;
-            long capacity = Math.max(0, demand.slotCapacity() - demand.existingAmount());
-
-            long amount;
-            if (request.maxTransfer()) {
-                if (request.requireCompleteSets()) {
-                    long totalForSets = completeSets > demand.slotCapacity() / demand.amountPerSet()
-                        ? demand.slotCapacity() : demand.amountPerSet() * completeSets;
-                    long amountForSets = Math.max(0, totalForSets - demand.existingAmount());
-                    amount = Math.min(stock, Math.min(capacity, amountForSets));
-                } else {
-                    // JEI permits a partial final set when the handler does not require complete sets. Capacity is
-                    // applied per target slot, so a large stack is never silently expanded to 64 items.
-                    amount = Math.min(stock, capacity);
+        var missing = new AEKey2LongMap.SaturatingOpenHashMap(groups.size());
+        var transfer = new AEKey2LongMap.SaturatingOpenHashMap(groups.size());
+        var amounts = new long[count];
+        boolean independent = request.maxTransfer() && !request.requireCompleteSets();
+        for (var it = Object2ObjectMaps.fastIterator(groups); it.hasNext(); ) {
+            var entry = it.next();
+            var key = entry.getKey();
+            var indices = entry.getValue();
+            int[] ids = indices.elements();
+            int size = indices.size();
+            long stock = available.getLong(key);
+            long remaining = stock;
+            long rounds = 0;
+            for (int i = 0; i < size; i++) {
+                var demand = (Demand) slots[ids[i]];
+                long required = demand.remainingAmount();
+                long supplied = Math.min(remaining, required);
+                remaining -= supplied;
+                if (supplied < required) missing.addTo(key, required - supplied);
+                if (!request.maxTransfer()) {
+                    amounts[ids[i]] = request.craftMissing() || supplied == required ? supplied : 0;
                 }
-            } else {
-                amount = request.craftMissing() ? oneSetAvailable
-                    : (oneSetMissing == 0 ? required : 0);
-                amount = Math.min(amount, capacity);
+                rounds = Math.max(rounds, Math.ceilDiv(demand.slotCapacity(), demand.amountPerSet()));
             }
-            if (amount > 0) {
-                addSaturated(transfer, demand.key(), amount);
-                addSaturated(transferAllocated, demand.key(), amount);
+
+            // Surplus already in one slot cannot be used to fill another slot with the same ingredient.
+            long sets = affordableRounds(slots, ids, size, stock, independent ? rounds : completeSets);
+            completeSets = Math.min(completeSets, sets);
+            if (independent) {
+                // Fill equal rounds first, then share the final partial round in recipe order.
+                for (int i = 0; i < size; i++) {
+                    int id = ids[i];
+                    amounts[id] = ((Demand) slots[id]).neededFor(sets);
+                    stock -= amounts[id];
+                }
+                for (int i = 0; i < size && stock > 0 && sets < rounds; i++) {
+                    int id = ids[i];
+                    long extra = Math.min(stock, ((Demand) slots[id]).neededFor(sets + 1) - amounts[id]);
+                    amounts[id] += extra;
+                    stock -= extra;
+                }
             }
-            transferPerDemand.add(amount);
         }
 
-        boolean complete = capacitySufficient && missing.isEmpty();
-        if (!request.craftMissing() && request.maxTransfer() && request.requireCompleteSets()) {
-            complete = completeSets > 0;
+        boolean fillOne = request.maxTransfer() && request.requireCompleteSets() && completeSets == 0
+            && request.craftMissing();
+        for (int i = 0; i < count; i++) {
+            var demand = (Demand) slots[i];
+            var key = demand.key();
+            if (request.maxTransfer() && request.requireCompleteSets()) {
+                amounts[i] = fillOne
+                    ? Math.min(demand.remainingAmount(), available.getLong(key) - transfer.getLong(key))
+                    : demand.neededFor(completeSets);
+            }
+            amounts[i] = Math.min(amounts[i], Math.max(0, demand.slotCapacity() - demand.existingAmount()));
+            if (amounts[i] > 0) transfer.addTo(key, amounts[i]);
         }
-        return new Plan(transfer, missing, transferPerDemand, completeSets, complete);
+        return new Plan(transfer, missing, LongArrayList.wrap(amounts), completeSets, completeSets > 0);
     }
 
-    private static void addSaturated(AEKey2LongMap map, AEKey key, long amount) {
-        map.addTo(key, amount);
+    private static long affordableRounds(Object[] slots, int[] ids, int size, long stock, long limit) {
+        if (size == 1) {
+            var demand = (Demand) slots[ids[0]];
+            long total = Math.min(stock, Long.MAX_VALUE - demand.existingAmount()) + demand.existingAmount();
+            return total >= demand.slotCapacity() ? limit : Math.min(limit, total / demand.amountPerSet());
+        }
+        long low = 0;
+        long high = limit;
+        while (low < high) {
+            long mid = high - (high - low) / 2;
+            long remaining = stock;
+            for (int i = 0; i < size; i++) {
+                long needed = ((Demand) slots[ids[i]]).neededFor(mid);
+                if (needed > remaining) {
+                    high = mid - 1;
+                    break;
+                }
+                remaining -= needed;
+            }
+            if (high >= mid) low = mid;
+        }
+        return low;
     }
 
     public record Demand(AEKey key, long amountPerSet, long existingAmount, long slotCapacity) {
@@ -165,6 +153,11 @@ public final class TransferQuantityPlanner {
 
         public Demand(AEKey key, long amountPerSet, long slotCapacity) {
             this(key, amountPerSet, 0, slotCapacity);
+        }
+
+        private long neededFor(long sets) {
+            long target = sets > slotCapacity / amountPerSet ? slotCapacity : amountPerSet * sets;
+            return Math.max(0, target - existingAmount);
         }
 
         public long remainingAmount() {
@@ -207,7 +200,7 @@ public final class TransferQuantityPlanner {
 
         private static void validateNonNegative(LongList values) {
             Objects.requireNonNull(values, "transferAmountsPerDemand");
-            for (int i = 0; i < values.size(); i++) {
+            for (int i = 0, size = values.size(); i < size; i++) {
                 if (values.getLong(i) < 0) {
                     throw new IllegalArgumentException("Transfer amounts must not be negative");
                 }

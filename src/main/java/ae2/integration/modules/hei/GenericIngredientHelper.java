@@ -3,6 +3,9 @@ package ae2.integration.modules.hei;
 import ae2.api.integrations.hei.IngredientConverter;
 import ae2.api.integrations.hei.IngredientConverters;
 import ae2.api.stacks.GenericStack;
+import ae2.util.CollectionLoops;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import mezz.jei.api.gui.IGuiIngredient;
@@ -10,6 +13,7 @@ import mezz.jei.api.gui.IRecipeLayout;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -87,6 +91,32 @@ public final class GenericIngredientHelper {
         return result;
     }
 
+    record GuiSlot<T>(int index, IGuiIngredient<T> ingredient) {
+    }
+
+    /** GUI slot numbers define recipe order. Retain empty inputs because they occupy positions in shaped recipes. */
+    static <T> ObjectArrayList<GuiSlot<T>> orderedSlots(Map<Integer, ? extends IGuiIngredient<T>> ingredients,
+                                                       boolean input) {
+        var result = new ObjectArrayList<GuiSlot<T>>(ingredients.size());
+        if (ingredients instanceof Int2ObjectMap<? extends IGuiIngredient<T>> map) {
+            for (var it = Int2ObjectMaps.fastIterator(map); it.hasNext(); ) {
+                var entry = it.next();
+                var ingredient = entry.getValue();
+                if (ingredient != null && ingredient.isInput() == input) {
+                    result.add(new GuiSlot<>(entry.getIntKey(), ingredient));
+                }
+            }
+        } else {
+            ingredients.forEach((index, ingredient) -> {
+                if (index != null && ingredient != null && ingredient.isInput() == input) {
+                    result.add(new GuiSlot<>(index, ingredient));
+                }
+            });
+        }
+        result.sort(Comparator.comparingInt(GuiSlot::index));
+        return result;
+    }
+
     private static <T> void addIngredients(List<List<GenericStack>> result, IRecipeLayout recipeLayout,
                                            IngredientConverter<T> converter, boolean input, boolean craftingLayout,
                                            int craftingGridSize) {
@@ -101,28 +131,15 @@ public final class GenericIngredientHelper {
             return;
         }
 
-        for (var entry : ingredients.entrySet()) {
-            IGuiIngredient<T> guiIngredient = entry.getValue();
-            if (guiIngredient == null || guiIngredient.isInput() != input) {
-                continue;
-            }
+        var slots = orderedSlots(ingredients, input);
+        Object[] elements = slots.elements();
+        for (int i = 0, size = slots.size(); i < size; i++) {
+            @SuppressWarnings("unchecked")
+            var entry = (GuiSlot<T>) elements[i];
+            int slotIndex = craftingLayout ? entry.index() - 1 : processingSlot++;
+            if (craftingLayout && (slotIndex < 0 || slotIndex >= craftingGridSize)) continue;
 
-            int slotIndex;
-            if (craftingLayout) {
-                Integer guiSlotKey = entry.getKey();
-                if (guiSlotKey == null) {
-                    continue;
-                }
-                int guiSlot = guiSlotKey;
-                slotIndex = guiSlot - 1;
-                if (guiSlot == 0 || slotIndex < 0 || slotIndex >= craftingGridSize) {
-                    continue;
-                }
-            } else {
-                slotIndex = processingSlot++;
-            }
-
-            List<GenericStack> stacks = collectStacks(converter, guiIngredient);
+            List<GenericStack> stacks = collectStacks(converter, entry.ingredient());
             if (!stacks.isEmpty()) {
                 ensureSize(result, slotIndex + 1);
                 result.set(slotIndex, stacks);
@@ -138,9 +155,7 @@ public final class GenericIngredientHelper {
 
         List<T> allIngredients = guiIngredient.getAllIngredients();
         if (allIngredients != null) {
-            for (T ingredient : allIngredients) {
-                addConvertedStack(stacks, converter, ingredient);
-            }
+            CollectionLoops.forEach(allIngredients, ingredient -> addConvertedStack(stacks, converter, ingredient));
         }
         return stacks;
     }

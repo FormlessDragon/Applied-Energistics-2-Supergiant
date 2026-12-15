@@ -318,7 +318,8 @@ def syncDevResourcesToClasses = tasks.register('syncDevResourcesToClasses', Copy
     dependsOn(tasks.named('processResources'))
     doFirst {
         delete(fileTree(layout.buildDirectory.dir('classes/java/main')) {
-            exclude('**/*.class')
+            // CleanMix writes its per-mixin compatibility data to CLASS_OUTPUT during compilation.
+            exclude('**/*.class', 'cleanmix_version_compatibility.json')
         })
     }
     from(layout.buildDirectory.dir('resources/main')) {

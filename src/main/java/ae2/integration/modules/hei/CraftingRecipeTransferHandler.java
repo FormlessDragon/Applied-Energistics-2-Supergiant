@@ -14,7 +14,6 @@ import ae2.util.EmptyArrays;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import mezz.jei.api.gui.IGuiIngredient;
 import mezz.jei.api.gui.IRecipeLayout;
 import mezz.jei.api.ingredients.VanillaTypes;
 import mezz.jei.api.recipe.IRecipeCategory;
@@ -32,11 +31,7 @@ import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-
-import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 
 public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> implements IRecipeTransferHandler<T> {
     private static final int RECIPE_OUTPUT_SLOT = 0;
@@ -265,7 +260,6 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         return null;
     }
 
-    @SuppressWarnings("unchecked")
     private @Nullable ExtractedRecipe extractRecipe(IRecipeLayout recipeLayout) {
         var ingredientGroup = recipeLayout.getIngredientsGroup(VanillaTypes.ITEM);
         if (ingredientGroup == null) {
@@ -283,35 +277,15 @@ public class CraftingRecipeTransferHandler<T extends ContainerCraftingTerm> impl
         boolean tooLarge = false;
         int nextProcessingSlot = 0;
 
-        Map.Entry<Integer, IGuiIngredient<ItemStack>>[] entries;
-
-        if (guiIngredients instanceof Int2ObjectMap<? extends IGuiIngredient<ItemStack>> map) {
-            var a = map.int2ObjectEntrySet().toArray(Int2ObjectMap.Entry[]::new);
-            Arrays.sort(a, Comparator.comparingInt(Int2ObjectMap.Entry::getIntKey));
-            entries = a;
-        } else {
-            entries = guiIngredients.entrySet().toArray(Map.Entry[]::new);
-            Arrays.sort(entries, Comparator.comparingInt(Map.Entry::getKey));
-        }
-
-        for (var entry : entries) {
-            IGuiIngredient<ItemStack> guiIngredient = entry.getValue();
-            if (guiIngredient == null || !guiIngredient.isInput()) {
-                continue;
-            }
-
+        var entries = GenericIngredientHelper.orderedSlots(guiIngredients, true);
+        Object[] elements = entries.elements();
+        for (int i = 0, size = entries.size(); i < size; i++) {
+            @SuppressWarnings("unchecked")
+            var entry = (GenericIngredientHelper.GuiSlot<ItemStack>) elements[i];
+            var guiIngredient = entry.ingredient();
             int gridSlot;
             if (craftingLayout) {
-                int guiSlot;
-                if (entry instanceof Int2ObjectMap.Entry<IGuiIngredient<ItemStack>> e) {
-                    guiSlot = e.getIntKey();
-                } else {
-                    Integer guiSlotKey = entry.getKey();
-                    if (guiSlotKey == null) {
-                        continue;
-                    }
-                    guiSlot = guiSlotKey;
-                }
+                int guiSlot = entry.index();
                 gridSlot = guiSlot - 1;
                 if (guiSlot == RECIPE_OUTPUT_SLOT || gridSlot < 0) {
                     continue;

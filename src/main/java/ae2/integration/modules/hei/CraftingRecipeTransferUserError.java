@@ -7,8 +7,6 @@ import it.unimi.dsi.fastutil.ints.IntCollections;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import mezz.jei.api.gui.IRecipeLayout;
 import mezz.jei.api.recipe.transfer.IRecipeTransferError;
-import mezz.jei.gui.recipes.RecipeLayout;
-import mezz.jei.gui.recipes.RecipeTransferButton;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.text.TextFormatting;
 import net.minecraftforge.fml.client.config.GuiUtils;
@@ -76,8 +74,7 @@ final class CraftingRecipeTransferUserError implements IRecipeTransferError {
 
     @Override
     public @NotNull Type getType() {
-        updateTransferButton();
-        return Type.USER_FACING;
+        return RecipeTransferHighlightHelper.transferType(recipeLayout, transferEnabled);
     }
 
     @Override
@@ -91,17 +88,5 @@ final class CraftingRecipeTransferUserError implements IRecipeTransferError {
 
         GuiUtils.drawHoveringText(tooltip, mouseX, mouseY, screenWidth, screenHeight, 150,
             minecraft.fontRenderer);
-    }
-
-    private void updateTransferButton() {
-        if (!(this.recipeLayout instanceof RecipeLayout concreteLayout)) {
-            return;
-        }
-
-        RecipeTransferButton button = concreteLayout.getRecipeTransferButton();
-        if (button != null) {
-            button.enabled = this.transferEnabled;
-            button.visible = true;
-        }
     }
 }

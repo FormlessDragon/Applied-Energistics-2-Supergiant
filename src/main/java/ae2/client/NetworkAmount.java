@@ -221,8 +221,9 @@ public class NetworkAmount {
         baubleTerminals = baubles;
     }
 
-    public static void refreshWirelessTerminals(EntityPlayer player) {
+    public static boolean refreshWirelessTerminals(EntityPlayer player) {
         scanWirelessTerminals(player);
+        return hasWirelessTerminal();
     }
 
     private static long scanTerminals(EntityPlayer player, int slots, boolean isBaubleSlot) {

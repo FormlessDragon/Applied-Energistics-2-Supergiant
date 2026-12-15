@@ -1219,11 +1219,13 @@ server source, read-only availability view, quantity policy, target input protoc
 classes. Template/configuration handlers should keep using their existing write protocol and should not create a
 material source or a crafting request.
 
-JEI/HEI's standard `IRecipeTransferInfo` registrations are adapted at the transfer boundary. The client sends only the
-window id, mapped container slot numbers, actual per-slot recipe amounts, and item candidates; the server resolves the
-current source and validates the open window, carried stack, target slot contents, and capacity again. Material is
-inserted through the target container's normal `PICKUP` operation, so a configuration or ghost slot that accepts a
-copy without consuming the offered item leaves the source material in custody and does not deduct it a second time.
+For standard `IRecipeTransferInfo` registrations, JEI or HEI handles both preview and transfer when the player carries
+no wireless terminal. With a terminal, AE can supplement the player inventory from the network. Transfers involving
+other inventories, fluid inputs or rearranging occupied slots still use the installed handler.
+The client sends the window, mapped slots, recipe quantities, item candidates and any restrictions on player inventory
+slots. The server checks the open window, carried stack, accessible source slots, target contents and capacity.
+AE inserts items through the target container's normal `PICKUP` operation. If a configuration or ghost slot only
+copies the offered stack, AE returns the unconsumed items to the source.
 Holding Ctrl presents the missing-material calculation in an overlay in the target GUI. Confirming it starts the
 selected or automatic CPU job; cancelling clears only the pending delivery and keeps already inserted items. The same
 normal input operation is retried as materials become available, and the client receives translucent, non-interactive placeholders. A new transfer, changed window, rejected

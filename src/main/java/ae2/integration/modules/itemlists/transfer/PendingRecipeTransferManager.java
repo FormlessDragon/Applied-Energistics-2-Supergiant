@@ -28,7 +28,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.IntPredicate;
 
 /**
  * Delivers finite recipe-transfer materials to the original target after a crafting confirmation completes.
@@ -150,15 +149,7 @@ public final class PendingRecipeTransferManager {
 
         WirelessTerminalApi.TerminalContext wireless = WirelessTerminalApi.findUsableWirelessTermOfPlayer(player,
             ignored -> true);
-        IntPredicate allowedLocalSlot = ignored -> true;
-        if (wireless != null) {
-            Integer wirelessInventorySlot = wireless.locator().getPlayerInventorySlot();
-            if (wirelessInventorySlot != null) {
-                int excludedSlot = wirelessInventorySlot;
-                allowedLocalSlot = slot -> slot != excludedSlot;
-            }
-        }
-        RecipeTransferSource source = RecipeTransferSources.forPlayer(player, wireless, allowedLocalSlot);
+        RecipeTransferSource source = RecipeTransferSources.forPlayer(player, wireless, request.playerSlots());
         var context = new RecipeTransferContext(source);
         context.setSourceIdentity(wireless == null || wireless.node() == null
             ? player.inventory : wireless.node().grid());
@@ -183,7 +174,7 @@ public final class PendingRecipeTransferManager {
         }
 
         var views = request.views();
-        for (int i = 0; i < views.size(); i++) {
+        for (int i = 0, size = views.size(); i < size; i++) {
             PendingRecipeTransfer.SlotView view = views.get(i);
             Slot slot = findSlot(container, view.targetSlot());
             if (slot == null) {
@@ -199,11 +190,9 @@ public final class PendingRecipeTransferManager {
                 continue;
             }
 
-            int freeCapacity = Math.max(0, slot.getSlotStackLimit() - actualAmount);
-            int amount = Math.min(remainingAmount, freeCapacity);
-            if (view.key() instanceof AEItemKey itemKey) {
-                amount = Math.clamp(itemKey.getMaxStackSize() - actualAmount, 0, amount);
-            }
+            if (!(view.key() instanceof AEItemKey itemKey)) continue;
+            int capacity = Math.min(slot.getItemStackLimit(itemKey.getReadOnlyStack()), itemKey.getMaxStackSize());
+            int amount = Math.min(remainingAmount, capacity - actualAmount);
             if (amount <= 0) {
                 continue;
             }
@@ -217,7 +206,7 @@ public final class PendingRecipeTransferManager {
             if (extracted == null || extracted.isEmpty()) {
                 continue;
             }
-            if (!(view.key() instanceof AEItemKey itemKey) || !itemKey.equals(AEItemKey.of(extracted))) {
+            if (!itemKey.equals(AEItemKey.of(extracted))) {
                 refund(player, context.source(), extracted);
                 continue;
             }
@@ -268,8 +257,9 @@ public final class PendingRecipeTransferManager {
 
     public void sendState(EntityPlayerMP player, int windowId, PendingRecipeTransfer request) {
         var views = request.views();
-        var entries = new ObjectArrayList<RecipeTransferPendingSyncPacket.Entry>(views.size());
-        for (int i = 0; i < views.size(); i++) {
+        int size = views.size();
+        var entries = new ObjectArrayList<RecipeTransferPendingSyncPacket.Entry>(size);
+        for (int i = 0; i < size; i++) {
             var view = views.get(i);
             entries.add(new Entry(view.targetSlot(), view.key(), view.remainingAmount()));
         }

@@ -44,21 +44,24 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 
 /**
  * Server-side boundary for standard JEI/HEI recipe transfers.
  */
 public final class RecipeTransferPacket extends ServerboundPacket {
-    private static final int MAX_INPUTS = 128;
-    private static final int MAX_AMOUNT = 1_000_000;
+    public static final int MAX_INPUTS = 128;
+    public static final int MAX_CANDIDATES = 256;
+    // Keep the original packet format for transfers that use the whole player inventory.
+    private static final int HAS_PLAYER_SLOTS = 1 << 8;
+    public static final int MAX_AMOUNT = 1_000_000;
 
     private int windowId;
     private UUID transferId;
     private boolean maxTransfer;
     private boolean craftMissing;
     private boolean requireCompleteSets;
+    private long playerSlots = -1L;
     @Nullable
     private ResourceLocation recipeId;
     private List<GenericStack> pseudoOutputs = ObjectLists.emptyList();
@@ -70,11 +73,18 @@ public final class RecipeTransferPacket extends ServerboundPacket {
     public RecipeTransferPacket(int windowId, UUID transferId, boolean maxTransfer, boolean craftMissing,
                                 boolean requireCompleteSets, @Nullable ResourceLocation recipeId,
                                 List<GenericStack> pseudoOutputs, List<Input> inputs) {
+        this(windowId, transferId, maxTransfer, craftMissing, requireCompleteSets, recipeId, pseudoOutputs, inputs, -1L);
+    }
+
+    public RecipeTransferPacket(int windowId, UUID transferId, boolean maxTransfer, boolean craftMissing,
+                                boolean requireCompleteSets, @Nullable ResourceLocation recipeId,
+                                List<GenericStack> pseudoOutputs, List<Input> inputs, long playerSlots) {
         this.windowId = windowId;
         this.transferId = Objects.requireNonNull(transferId, "transferId");
         this.maxTransfer = maxTransfer;
         this.craftMissing = craftMissing;
         this.requireCompleteSets = requireCompleteSets;
+        this.playerSlots = playerSlots;
         this.recipeId = recipeId;
         this.pseudoOutputs = copyPseudoOutputs(pseudoOutputs);
         this.inputs = copyInputs(inputs);
@@ -149,7 +159,6 @@ public final class RecipeTransferPacket extends ServerboundPacket {
             ItemStack existing = slot.getStack();
             AEItemKey existingKey = AEItemKey.of(existing);
             int existingCount = existing.getCount();
-            int slotLimit = slot.getSlotStackLimit();
             missingAmounts[i] = Math.max(0, input.amount() - existingCount);
             var options = input.candidates();
             int optionCount = options.size();
@@ -160,7 +169,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                 if (existingKey != null && !candidate.equals(existingKey)) {
                     continue;
                 }
-                int capacity = Math.min(slotLimit, candidate.getMaxStackSize());
+                int capacity = Math.min(slot.getItemStackLimit(candidate.getReadOnlyStack()), candidate.getMaxStackSize());
                 if (input.amount() > capacity || existingCount > capacity) {
                     continue;
                 }
@@ -257,14 +266,6 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         return null;
     }
 
-    private static IntPredicate localSlotPredicate(@Nullable WirelessTerminalApi.TerminalContext wireless) {
-        if (wireless == null || wireless.locator().getPlayerInventorySlot() == null) {
-            return ignored -> true;
-        }
-        int terminalSlot = wireless.locator().getPlayerInventorySlot();
-        return slot -> slot != terminalSlot;
-    }
-
     @Override
     protected void read(ByteBuf buf) {
         try {
@@ -288,7 +289,8 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                 decodedOutputs.add(output);
             }
             this.pseudoOutputs = ObjectLists.unmodifiable(decodedOutputs);
-            int count = data.readVarInt();
+            int header = data.readVarInt();
+            int count = header & ~HAS_PLAYER_SLOTS;
             if (count <= 0 || count > MAX_INPUTS) {
                 throw new IllegalArgumentException("Invalid recipe transfer input count");
             }
@@ -298,7 +300,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                 int amount = data.readVarInt();
                 int candidateCount = data.readVarInt();
                 if (targetSlot < 0 || amount <= 0 || amount > MAX_AMOUNT || candidateCount <= 0
-                    || candidateCount > 256) {
+                    || candidateCount > MAX_CANDIDATES) {
                     throw new IllegalArgumentException("Invalid recipe transfer input");
                 }
                 var candidates = new ObjectArrayList<AEItemKey>(candidateCount);
@@ -311,6 +313,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                 }
                 decoded.add(new Input(targetSlot, amount, candidates));
             }
+            this.playerSlots = (header & HAS_PLAYER_SLOTS) != 0 ? data.readLong() : -1L;
             if (data.isReadable()) {
                 throw new IllegalArgumentException("Trailing recipe transfer payload");
             }
@@ -339,7 +342,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
             GenericStack.writeBuffer(this.pseudoOutputs.get(i), data);
         }
         int inputCount = this.inputs.size();
-        data.writeVarInt(inputCount);
+        data.writeVarInt(this.playerSlots == -1L ? inputCount : inputCount | HAS_PLAYER_SLOTS);
         for (int i = 0; i < inputCount; i++) {
             Input input = this.inputs.get(i);
             data.writeVarInt(input.targetSlot());
@@ -350,6 +353,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                 AEKey.writeKey(data, input.candidates().get(candidateIndex));
             }
         }
+        if (this.playerSlots != -1L) data.writeLong(this.playerSlots);
     }
 
     @Override
@@ -371,8 +375,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         PendingRecipeTransferManager.INSTANCE.clear(player);
         WirelessTerminalApi.TerminalContext wireless = WirelessTerminalApi.findUsableWirelessTermOfPlayer(player,
             ignored -> true);
-        IntPredicate allowedLocalSlot = localSlotPredicate(wireless);
-        var source = RecipeTransferSources.forPlayer(player, wireless, allowedLocalSlot);
+        var source = RecipeTransferSources.forPlayer(player, wireless, this.playerSlots);
         var context = new RecipeTransferContext(source);
         context.setSourceIdentity(wireless == null || wireless.node() == null
             ? player.inventory : wireless.node().grid());
@@ -422,7 +425,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                 return;
             }
             int existing = stack.getCount();
-            int capacity = Math.min(slot.getSlotStackLimit(), key.getMaxStackSize());
+            int capacity = Math.min(slot.getItemStackLimit(key.getReadOnlyStack()), key.getMaxStackSize());
             if (capacity <= 0 || existing > capacity) {
                 return;
             }
@@ -474,7 +477,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                 Object sourceIdentity = context.sourceIdentity();
                 PendingRecipeTransfer pending = new PendingRecipeTransfer(UUID.randomUUID(), container,
                     Objects.requireNonNull(sourceIdentity), PendingRecipeTransferManager.INSTANCE.nextVersion(),
-                    pendingSlots);
+                    pendingSlots, this.playerSlots);
                 PendingRecipeTransferManager.INSTANCE.replace(player, pending);
                 var targets = new ObjectArrayList<GenericStack>();
                 ObjectIterator<Object2LongMap.Entry<AEKey>> missingIterator =
@@ -504,7 +507,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
         public Input {
             Objects.requireNonNull(candidates, "candidates");
             int size = candidates.size();
-            if (targetSlot < 0 || amount <= 0 || amount > MAX_AMOUNT || size == 0 || size > 256) {
+            if (targetSlot < 0 || amount <= 0 || amount > MAX_AMOUNT || size == 0 || size > MAX_CANDIDATES) {
                 throw new IllegalArgumentException("Invalid recipe transfer input");
             }
             if (size == 1) {

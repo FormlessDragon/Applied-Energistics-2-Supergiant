@@ -20,8 +20,6 @@ import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
-import it.unimi.dsi.fastutil.objects.ObjectList;
-import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -57,17 +55,14 @@ public final class RecipeTransferExecutor {
             customization.customizeRecipeTransfer(context);
         }
 
-        var inputs = new ObjectArrayList<Input>();
-        var demands = new ObjectArrayList<TransferQuantityPlanner.Demand>();
-        var available = new AEKey2LongMap.OpenHashMap();
-        for (int i = 0; i < request.inputs().size(); i++) {
-            var input = request.inputs().get(i);
-            inputs.add(input);
+        var inputs = request.inputs();
+        int count = inputs.size();
+        var demands = new ObjectArrayList<TransferQuantityPlanner.Demand>(count);
+        var available = new AEKey2LongMap.OpenHashMap(count);
+        for (int i = 0; i < count; i++) {
+            var input = inputs.get(i);
             demands.add(new TransferQuantityPlanner.Demand(input.key(), input.amountPerSet(),
                 input.existingAmount(), input.slotCapacity()));
-        }
-        for (int i = 0; i < inputs.size(); i++) {
-            var input = inputs.get(i);
             available.computeIfAbsent(input.key(), ignored -> Math.max(0, context.available(input.key())));
         }
         var quantityRequest = new TransferQuantityPlanner.Request(
@@ -78,17 +73,19 @@ public final class RecipeTransferExecutor {
         var plan = TransferQuantityPlanner.plan(demands, available, quantityRequest);
 
         var custody = new TransferCustody();
-        var missing = new AEKey2LongMap.SaturatingOpenHashMap(request.inputs().size());
+        var missing = new AEKey2LongMap.SaturatingOpenHashMap(count);
         var rejectedTargetSlots = new IntOpenHashSet();
         long moved = 0;
         boolean rejected = false;
+        boolean complete = plan.complete();
         try {
-            for (int inputIndex = 0; inputIndex < inputs.size(); inputIndex++) {
+            for (int inputIndex = 0; inputIndex < count; inputIndex++) {
                 var input = inputs.get(inputIndex);
                 long wanted = plan.transferAmountsPerDemand().getLong(inputIndex);
                 if (wanted <= 0) {
-                    if (request.craftMissing()) {
-                        addSaturated(missing, input.key(), input.missingAmount());
+                    if (input.missingAmount() > 0) {
+                        complete = false;
+                        if (request.craftMissing()) missing.addTo(input.key(), input.missingAmount());
                     }
                     continue;
                 }
@@ -97,11 +94,13 @@ public final class RecipeTransferExecutor {
                 try {
                     extracted = context.source().extract(input.key(), Math.toIntExact(wanted));
                 } catch (RuntimeException e) {
-                    addMissingIfUnavailable(context, request, missing, input);
+                    complete = false;
+                    recordShortage(context, request, missing, input, wanted, 0);
                     continue;
                 }
                 if (extracted == null || extracted.isEmpty()) {
-                    addMissingIfUnavailable(context, request, missing, input);
+                    complete = false;
+                    recordShortage(context, request, missing, input, wanted, 0);
                     continue;
                 }
 
@@ -144,9 +143,12 @@ public final class RecipeTransferExecutor {
                 }
                 custody.settle(held, receipt);
                 moved += receipt.accepted();
-                boolean inputPartiallyRejected = receipt.accepted() < offered.getCount();
-                if (inputPartiallyRejected && input.targetSlot() >= 0) {
-                    rejectedTargetSlots.add(input.targetSlot());
+                // The source may have supplied less than requested even if the slot accepted the whole offer.
+                if (receipt.accepted() < wanted || receipt.accepted() < input.missingAmount()) complete = false;
+                boolean inputRejected = receipt.accepted() < extractedAmount || receipt.status() == InsertionReceipt.Status.FAILED;
+                if (inputRejected) {
+                    rejected = true;
+                    if (input.targetSlot() >= 0) rejectedTargetSlots.add(input.targetSlot());
                 }
                 if (receipt.accepted() > 0) {
                     ItemStack accepted = receipt.offered();
@@ -158,22 +160,14 @@ public final class RecipeTransferExecutor {
                         // must never be refunded merely because a source-side bookkeeping callback failed.
                     }
                 }
-                if (request.craftMissing() && !inputPartiallyRejected) {
-                    int missingAmount = Math.max(0, input.missingAmount() - receipt.accepted());
-                    if (missingAmount > 0) {
-                        addSaturated(missing, input.key(), missingAmount);
-                    }
-                }
-                if (receipt.accepted() == 0 && receipt.status() != InsertionReceipt.Status.ACCEPTED) {
-                    rejected = true;
-                }
+                if (!inputRejected) recordShortage(context, request, missing, input, wanted, receipt.accepted());
             }
         } catch (RuntimeException e) {
             rejected = true;
         }
 
         var unreturned = custody.refundAll();
-        boolean complete = !rejected && missing.isEmpty() && unreturned.isEmpty();
+        complete &= !rejected && missing.isEmpty() && unreturned.isEmpty();
         ResourceLocation recipeId = context.recipeId() != null ? context.recipeId() : request.recipeId();
         var result = new Result(recipeId, moved, missing, unreturned, rejectedTargetSlots, rejected, complete);
         if (customization != null) {
@@ -188,20 +182,22 @@ public final class RecipeTransferExecutor {
         return result;
     }
 
-    private static void addMissingIfUnavailable(RecipeTransferContext context, Request request,
-                                                AEKey2LongMap missing, Input input) {
-        if (!request.craftMissing()) {
-            return;
-        }
-        try {
-            // A source may fail an extraction because of energy or another transient constraint while still holding
-            // the item. That is not a shortage to submit as a crafting job.
-            if (context.available(input.key()) <= 0) {
-                addSaturated(missing, input.key(), input.missingAmount());
+    private static void recordShortage(RecipeTransferContext context, Request request, AEKey2LongMap missing,
+                                       Input input, long wanted, int accepted) {
+        if (!request.craftMissing() || accepted >= input.missingAmount()) return;
+        long deficit = input.missingAmount() - accepted;
+        if (accepted < wanted) {
+            // A short extraction (e.g. limited power) may leave items in the source. Keep any known planning
+            // deficit but don't ask the autocrafter to replace the stock that is still there.
+            try {
+                long retained = Math.min(wanted - accepted, Math.max(0, context.available(input.key())));
+                deficit -= retained;
+            } catch (RuntimeException ignored) {
+                // Only the shortage known before extraction is certain.
+                deficit -= wanted - accepted;
             }
-        } catch (RuntimeException ignored) {
-            // An unavailable inventory view is not evidence that crafting is needed.
         }
+        if (deficit > 0) missing.addTo(input.key(), deficit);
     }
 
     private static boolean validInsertion(RecipeTransferInsertion result, ItemStack offered) {
@@ -220,10 +216,6 @@ public final class RecipeTransferExecutor {
 
     private static boolean sameItem(ItemStack first, ItemStack second) {
         return ItemStack.areItemsEqual(first, second) && ItemStack.areItemStackTagsEqual(first, second);
-    }
-
-    private static void addSaturated(AEKey2LongMap map, AEKey key, long amount) {
-        map.addTo(key, amount);
     }
 
     public record Input(int targetSlot, AEKey key, int amountPerSet, int existingAmount, int slotCapacity,
@@ -255,26 +247,8 @@ public final class RecipeTransferExecutor {
                           boolean requireCompleteSets,
                           @Nullable ResourceLocation recipeId) {
         public Request {
-            inputs = immutableInputs(inputs);
-        }
-
-        private static List<Input> immutableInputs(List<Input> inputs) {
-            Objects.requireNonNull(inputs, "inputs");
-            for (int i = 0; i < inputs.size(); i++) {
-                Objects.requireNonNull(inputs.get(i), "input");
-            }
-            return wrapInputs(inputs);
-        }
-
-        private static List<Input> wrapInputs(List<Input> inputs) {
-            if (inputs instanceof ObjectList<?> objectList) {
-                @SuppressWarnings("unchecked")
-                ObjectList<? extends Input> typed = (ObjectList<? extends Input>) objectList;
-                return ObjectLists.unmodifiable(typed);
-            }
-            var copied = new ObjectArrayList<Input>(inputs.size());
-            copied.addAll(inputs);
-            return ObjectLists.unmodifiable(copied);
+            // Snapshot once before calling any source or insertion callbacks.
+            inputs = List.copyOf(inputs);
         }
     }
 
@@ -288,27 +262,12 @@ public final class RecipeTransferExecutor {
         public Result {
             var suppliedMissing = Objects.requireNonNull(missingForOneSet, "missingForOneSet");
             missingForOneSet = immutableMissing(suppliedMissing);
-            unreturned = immutableUnreturned(unreturned);
+            unreturned = List.copyOf(unreturned);
             rejectedTargetSlots = IntSets.unmodifiable(Objects.requireNonNull(rejectedTargetSlots,
                 "rejectedTargetSlots"));
             if (movedAmount < 0) {
                 throw new IllegalArgumentException("Moved amount must not be negative");
             }
-        }
-
-        private static List<ItemStack> immutableUnreturned(List<ItemStack> unreturned) {
-            Objects.requireNonNull(unreturned, "unreturned");
-            for (int i = 0; i < unreturned.size(); i++) {
-                Objects.requireNonNull(unreturned.get(i), "unreturned stack");
-            }
-            if (unreturned instanceof ObjectList<?> objectList) {
-                @SuppressWarnings("unchecked")
-                ObjectList<? extends ItemStack> typed = (ObjectList<? extends ItemStack>) objectList;
-                return ObjectLists.unmodifiable(typed);
-            }
-            var copied = new ObjectArrayList<ItemStack>(unreturned.size());
-            copied.addAll(unreturned);
-            return ObjectLists.unmodifiable(copied);
         }
 
         private static AEKey2LongMap immutableMissing(AEKey2LongMap supplied) {

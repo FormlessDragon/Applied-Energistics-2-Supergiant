@@ -5,6 +5,8 @@ import it.unimi.dsi.fastutil.ints.IntCollection;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import mezz.jei.api.gui.IGuiIngredient;
 import mezz.jei.api.gui.IRecipeLayout;
+import mezz.jei.api.recipe.transfer.IRecipeTransferError;
+import mezz.jei.gui.recipes.RecipeLayout;
 import net.minecraft.client.Minecraft;
 import net.minecraft.item.ItemStack;
 
@@ -15,6 +17,27 @@ final class RecipeTransferHighlightHelper {
     private static final Color MISSING_SLOT_COLOR = new Color(1.0f, 0.0f, 0.0f, 0.4f);
     private static final Color CRAFTABLE_SLOT_COLOR = new Color(0.2f, 0.45f, 1.0f, 0.4f);
     private static final Color NETWORK_SLOT_COLOR = new Color(0.2f, 0.8f, 0.2f, 0.4f);
+
+    private static final IRecipeTransferError.Type CLICKABLE = clickableType();
+
+    private static IRecipeTransferError.Type clickableType() {
+        // JEI 4.24 derives button state from COSMETIC. HEI only has USER_FACING and INTERNAL.
+        for (var type : IRecipeTransferError.Type.values()) {
+            if (type.name().equals("COSMETIC")) return type;
+        }
+        return IRecipeTransferError.Type.USER_FACING;
+    }
+
+    static IRecipeTransferError.Type transferType(IRecipeLayout layout, boolean enabled) {
+        if (CLICKABLE == IRecipeTransferError.Type.USER_FACING && layout instanceof RecipeLayout concrete) {
+            var button = concrete.getRecipeTransferButton();
+            if (button != null) {
+                button.enabled = enabled;
+                button.visible = true;
+            }
+        }
+        return enabled ? CLICKABLE : IRecipeTransferError.Type.USER_FACING;
+    }
 
     private RecipeTransferHighlightHelper() {
     }

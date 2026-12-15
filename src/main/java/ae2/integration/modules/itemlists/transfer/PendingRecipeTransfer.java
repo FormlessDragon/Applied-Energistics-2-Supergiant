@@ -24,12 +24,19 @@ public final class PendingRecipeTransfer {
     private final Object targetIdentity;
     private final Object sourceIdentity;
     private final long version;
+    private final long playerSlots;
     private final Int2ObjectLinkedOpenHashMap<Entry> entries = new Int2ObjectLinkedOpenHashMap<>();
     private long revision;
 
     public PendingRecipeTransfer(UUID requestId, Object targetIdentity, Object sourceIdentity, long version,
                                  List<SlotSpec> slots) {
+        this(requestId, targetIdentity, sourceIdentity, version, slots, -1L);
+    }
+
+    public PendingRecipeTransfer(UUID requestId, Object targetIdentity, Object sourceIdentity, long version,
+                                 List<SlotSpec> slots, long playerSlots) {
         this.requestId = Objects.requireNonNull(requestId, "requestId");
+        this.playerSlots = playerSlots;
         this.targetIdentity = Objects.requireNonNull(targetIdentity, "targetIdentity");
         this.sourceIdentity = Objects.requireNonNull(sourceIdentity, "sourceIdentity");
         if (version < 0) {
@@ -56,6 +63,10 @@ public final class PendingRecipeTransfer {
 
     public Object sourceIdentity() {
         return sourceIdentity;
+    }
+
+    long playerSlots() {
+        return playerSlots;
     }
 
     public long version() {

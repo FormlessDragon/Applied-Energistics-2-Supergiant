@@ -10,15 +10,17 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.client.NetworkAmount;
-import ae2.container.AEBaseContainer;
 import ae2.container.me.common.ContainerMEStorage;
 import ae2.container.me.common.GridInventoryEntry;
 import ae2.container.me.common.IClientRepo;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.serverbound.RecipeTransferPacket;
 import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.integration.modules.itemlists.transfer.RecipeTransferSources;
 import ae2.mixins.hei.AccessorRecipeLayout;
+import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
@@ -28,12 +30,15 @@ import mezz.jei.api.gui.IGuiIngredientGroup;
 import mezz.jei.api.gui.IRecipeLayout;
 import mezz.jei.api.ingredients.VanillaTypes;
 import mezz.jei.api.recipe.IRecipeWrapper;
+import mezz.jei.api.recipe.VanillaRecipeCategoryUid;
 import mezz.jei.api.recipe.transfer.IRecipeTransferError;
-import mezz.jei.api.recipe.transfer.IRecipeTransferHandler;
+import mezz.jei.api.recipe.transfer.IRecipeTransferHandlerHelper;
 import mezz.jei.api.recipe.transfer.IRecipeTransferInfo;
 import mezz.jei.api.recipe.wrapper.ICraftingRecipeWrapper;
 import mezz.jei.gui.recipes.RecipeLayout;
 import mezz.jei.gui.recipes.RecipeTransferButton;
+import mezz.jei.startup.StackHelper;
+import mezz.jei.transfer.BasicRecipeTransferHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.entity.player.EntityPlayer;
@@ -45,10 +50,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.RandomAccess;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
@@ -56,24 +61,26 @@ import java.util.WeakHashMap;
  * Adapter for the normal JEI/HEI slot contract. The adapter only serializes a recipe description; all material
  * ownership and slot mutation happen again on the server through {@link RecipeTransferPacket}.
  */
-public final class StandardRecipeTransferHandler<C extends Container> implements IRecipeTransferHandler<C> {
+public final class StandardRecipeTransferHandler<C extends Container> extends BasicRecipeTransferHandler<C> {
     private static final Map<RecipeLayout, WeakReference<Container>> ACTIVE_RECIPE_LAYOUTS = new WeakHashMap<>();
 
     private final IRecipeTransferInfo<C> info;
-    private final IRecipeTransferHandler<C> fallback;
 
-    public StandardRecipeTransferHandler(IRecipeTransferInfo<C> info, IRecipeTransferHandler<C> fallback) {
+    public StandardRecipeTransferHandler(StackHelper stackHelper, IRecipeTransferHandlerHelper handlerHelper,
+                                         IRecipeTransferInfo<C> info) {
+        super(stackHelper, handlerHelper, info);
         this.info = info;
-        this.fallback = fallback;
     }
 
     private static void trackRecipeLayout(IRecipeLayout recipeLayout, Container container) {
-        if (recipeLayout instanceof RecipeLayout concreteLayout) {
+        if (HeiCompat.isHei() && recipeLayout instanceof RecipeLayout concreteLayout) {
             ACTIVE_RECIPE_LAYOUTS.put(concreteLayout, new WeakReference<>(container));
         }
     }
 
     public static void refreshOpenRecipeTransferButtons() {
+        // Plain JEI updates the buttons every screen tick and has no RecipeTransferButton.init method.
+        if (!HeiCompat.isHei()) return;
         EntityPlayer player = Minecraft.getMinecraft().player;
         if (player == null || player.openContainer == null) {
             return;
@@ -101,73 +108,17 @@ public final class StandardRecipeTransferHandler<C extends Container> implements
         return wrapper instanceof ICraftingRecipeWrapper craftingWrapper ? craftingWrapper.getRegistryName() : null;
     }
 
-    private static void addCandidate(List<AEItemKey> candidates, AEItemKey candidate) {
-        if (candidate == null) {
-            return;
-        }
-        for (int i = 0; i < candidates.size(); i++) {
-            if (candidate.equals(candidates.get(i))) {
-                return;
-            }
-        }
-        candidates.add(candidate);
-    }
-
-    private static List<InputIngredient> inputIngredients(
-        Map<Integer, ? extends IGuiIngredient<ItemStack>> guiIngredients) {
-        var entries = new ObjectArrayList<Map.Entry<Integer, ? extends IGuiIngredient<ItemStack>>>(guiIngredients.size());
-        entries.addAll(guiIngredients.entrySet());
-        entries.sort(Comparator.comparingInt(Map.Entry::getKey));
-
-        var result = new ObjectArrayList<InputIngredient>(entries.size());
-        for (int i = 0; i < entries.size(); i++) {
-            var entry = entries.get(i);
-            IGuiIngredient<ItemStack> ingredient = entry.getValue();
-            if (ingredient != null && ingredient.isInput()) {
-                // Keep empty input positions. They still consume a target recipe slot and must not shift the next
-                // ingredient into it.
-                if (entry instanceof Int2ObjectMap.Entry<? extends IGuiIngredient<ItemStack>> e) {
-                    result.add(new InputIngredient(e.getIntKey(), ingredient));
-                } else {
-                    result.add(new InputIngredient(entry.getKey(), ingredient));
-                }
-            }
-        }
-        return result;
-    }
-
-    @Nullable
-    private static List<Slot> orderedRecipeSlots(List<Slot> slots) {
-        if (!(slots instanceof RandomAccess)) slots = new ObjectArrayList<>(slots);
-        boolean ordered = true;
-        int previous = -1;
-        Object[] elements = slots instanceof ObjectArrayList<Slot> list ? list.elements() : null;
-        for (int i = 0, size = slots.size(); i < size; i++) {
-            Slot slot = elements == null ? slots.get(i) : (Slot) elements[i];
-            if (slot == null || slot.slotNumber < 0) return null;
-            if (slot.slotNumber < previous) ordered = false;
-            previous = slot.slotNumber;
-        }
-        if (ordered) {
-            return slots;
-        }
-        var sorted = new ObjectArrayList<Slot>(slots.size());
-        sorted.addAll(slots);
-        sorted.sort(Comparator.comparingInt(slot -> slot.slotNumber));
-        return sorted;
-    }
-
     private static boolean hasFluidInputs(IRecipeLayout recipeLayout) {
-        IGuiIngredientGroup<?> fluids = recipeLayout.getIngredientsGroup(VanillaTypes.FLUID);
-        if (fluids == null || fluids.getGuiIngredients() == null) {
+        var group = recipeLayout.getIngredientsGroup(VanillaTypes.FLUID);
+        var fluids = group == null ? null : group.getGuiIngredients();
+        if (fluids == null || fluids.isEmpty()) return false;
+        if (fluids instanceof Int2ObjectMap<?> map) {
+            for (var it = Int2ObjectMaps.fastIterator(map); it.hasNext(); ) {
+                if (it.next().getValue() instanceof IGuiIngredient<?> ingredient && ingredient.isInput()) return true;
+            }
             return false;
         }
-        for (var ingredient : fluids.getGuiIngredients().values()) {
-            if (ingredient != null && ingredient.isInput()) {
-                return true;
-            }
-        }
-        return false;
+        return CollectionLoops.anyMatch(fluids.values(), ingredient -> ingredient != null && ingredient.isInput());
     }
 
     private static ItemStack displayedStack(IGuiIngredient<ItemStack> ingredient) {
@@ -179,20 +130,14 @@ public final class StandardRecipeTransferHandler<C extends Container> implements
         if (all == null) {
             return ItemStack.EMPTY;
         }
-        for (int i = 0; i < all.size(); i++) {
-            ItemStack stack = all.get(i);
-            if (stack != null && !stack.isEmpty()) {
-                return stack;
-            }
-        }
-        return ItemStack.EMPTY;
+        return CollectionLoops.findFirst(all, stack -> stack != null && !stack.isEmpty()).orElse(ItemStack.EMPTY);
     }
 
     private static List<GenericStack> pseudoOutputs(IRecipeLayout recipeLayout) {
         var bySlot = GenericIngredientHelper.getIngredients(recipeLayout, false, false,
             AEProcessingPattern.MAX_OUTPUT_SLOTS);
         var result = new ObjectArrayList<GenericStack>(Math.min(bySlot.size(), AEProcessingPattern.MAX_OUTPUT_SLOTS));
-        for (int i = 0; i < bySlot.size() && result.size() < AEProcessingPattern.MAX_OUTPUT_SLOTS; i++) {
+        for (int i = 0, size = bySlot.size(); i < size && result.size() < AEProcessingPattern.MAX_OUTPUT_SLOTS; i++) {
             var stacks = bySlot.get(i);
             if (!stacks.isEmpty()) {
                 result.add(stacks.getFirst());
@@ -201,45 +146,25 @@ public final class StandardRecipeTransferHandler<C extends Container> implements
         return result;
     }
 
-    private static AEKey2LongMap localAvailability(Container container, EntityPlayer player, Object[] inputs,
-                                                   AEItemKey[] targetKeys) {
+    private static AEKey2LongMap localAvailability(EntityPlayer player, long playerSlots) {
         var available = new AEKey2LongMap.SaturatingOpenHashMap();
-        for (int i = 0, size = player.inventory.mainInventory.size(); i < size; i++) {
-            if (container instanceof AEBaseContainer aeContainer && aeContainer.isPlayerInventorySlotLocked(i)) {
-                continue;
-            }
-            ItemStack stack = player.inventory.mainInventory.get(i);
-            if (stack == null || stack.isEmpty() || WirelessTerminalApi.ofStack(stack) != null) {
-                continue;
-            }
-            AEItemKey key = AEItemKey.of(stack);
-            if (key != null) {
-                available.addTo(key, stack.getCount());
-            }
-        }
-        for (int i = 0; i < targetKeys.length; i++) {
-            Slot slot = findSlot(container, ((RecipeTransferPacket.Input) inputs[i]).targetSlot());
-            if (slot == null) {
-                continue;
-            }
-            ItemStack stack = slot.getStack();
-            AEItemKey key = AEItemKey.of(stack);
-            targetKeys[i] = key;
-            if (key != null) {
-                available.addTo(key, stack.getCount());
-            }
+        while (playerSlots != 0) {
+            int index = Long.numberOfTrailingZeros(playerSlots);
+            playerSlots &= playerSlots - 1;
+            ItemStack stack = player.inventory.mainInventory.get(index);
+            if (stack.isEmpty() || WirelessTerminalApi.ofStack(stack) != null) continue;
+            available.addTo(AEItemKey.of(stack), stack.getCount());
         }
         return available;
     }
 
-    private static <C extends Container> CraftingRecipeTransferAnalysis analyzeAvailability(
-        C container, EntityPlayer player, ObjectArrayList<RecipeTransferPacket.Input> inputs, IntArrayList guiSlots) {
+    private static CraftingRecipeTransferAnalysis analyzeAvailability(
+        Container container, EntityPlayer player, long playerSlots, ObjectArrayList<RecipeTransferPacket.Input> inputs,
+        IntArrayList guiSlots, Slot[] targets) {
         int count = inputs.size();
         Object[] elements = inputs.elements();
         int[] guiSlotIds = guiSlots.elements();
-        // Count stock and resolve target restrictions from the same snapshot, once per slot.
-        var targetKeys = new AEItemKey[count];
-        AEKey2LongMap available = localAvailability(container, player, elements, targetKeys);
+        AEKey2LongMap available = localAvailability(player, playerSlots);
         var reservedLocal = new AEKey2LongMap.SaturatingOpenHashMap();
         var reservedNetwork = new AEKey2LongMap.SaturatingOpenHashMap();
         IntSet missing = new IntOpenHashSet();
@@ -247,15 +172,18 @@ public final class StandardRecipeTransferHandler<C extends Container> implements
         IntSet network = new IntOpenHashSet();
         boolean isMeGui = container instanceof ContainerMEStorage;
         IClientRepo repo = isMeGui ? ((ContainerMEStorage) container).getClientRepo() : null;
-        if (!isMeGui) {
-            NetworkAmount.refreshWirelessTerminals(player);
-        }
         boolean hasAvailableIngredients = false;
         boolean hasPendingNetworkQuery = false;
 
         for (int i = 0; i < count; i++) {
             var input = (RecipeTransferPacket.Input) elements[i];
-            AEItemKey existing = targetKeys[i];
+            ItemStack stack = targets[i].getStack();
+            AEItemKey existing = AEItemKey.of(stack);
+            int needed = Math.max(0, input.amount() - stack.getCount());
+            if (needed == 0) {
+                hasAvailableIngredients = true;
+                continue;
+            }
             AEItemKey selected = null;
             long bestAvailable = -1;
             long bestLocalAvailable = 0;
@@ -296,7 +224,7 @@ public final class StandardRecipeTransferHandler<C extends Container> implements
                 missing.add(guiSlotIds[i]);
                 continue;
             }
-            long supplied = Math.clamp(bestAvailable, 0, input.amount());
+            long supplied = Math.clamp(bestAvailable, 0, needed);
             if (supplied > 0) {
                 long suppliedLocally = Math.min(supplied, bestLocalAvailable);
                 hasAvailableIngredients |= suppliedLocally > 0;
@@ -311,11 +239,11 @@ public final class StandardRecipeTransferHandler<C extends Container> implements
             int guiSlot = guiSlotIds[i];
             boolean availableInNetwork = !isMeGui
                 && bestNetworkAvailable > 0
-                && bestLocalAvailable < input.amount();
+                && bestLocalAvailable < needed;
             if (availableInNetwork) {
                 network.add(guiSlot);
             }
-            if (supplied < input.amount()) {
+            if (supplied < needed) {
                 if (bestCraftable) {
                     craftable.add(guiSlot);
                 } else {
@@ -327,101 +255,107 @@ public final class StandardRecipeTransferHandler<C extends Container> implements
             hasAvailableIngredients, hasPendingNetworkQuery);
     }
 
-    @Nullable
-    private static Slot findSlot(Container container, int slotNumber) {
-        for (int i = 0, size = container.inventorySlots.size(); i < size; i++) {
-            Slot slot = container.inventorySlots.get(i);
-            if (slot != null && slot.slotNumber == slotNumber) {
-                return slot;
-            }
-        }
-        return null;
-    }
-
-    @Override
-    public @NotNull Class<C> getContainerClass() {
-        return info.getContainerClass();
-    }
-
     @Override
     public IRecipeTransferError transferRecipe(@NotNull C container,
                                                @NotNull IRecipeLayout recipeLayout,
                                                @NotNull EntityPlayer player,
                                                boolean maxTransfer,
                                                boolean doTransfer) {
-        if (!info.canHandle(container)) {
-            return fallback.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
-        }
-
-        if (hasFluidInputs(recipeLayout)) {
-            // Fluid and other non-item resources require their original protocol. Silently dropping them would report
-            // a successful item transfer for an incomplete recipe.
-            return fallback.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
+        // Both preview and click must see the current inventory, even between two periodic tooltip scans.
+        if (!NetworkAmount.refreshWirelessTerminals(player) || !info.canHandle(container) || hasFluidInputs(recipeLayout)) {
+            return super.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
         }
 
         IGuiIngredientGroup<ItemStack> group = recipeLayout.getIngredientsGroup(VanillaTypes.ITEM);
-        if (group == null || group.getGuiIngredients() == null) {
-            return fallback.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
+        var guiIngredients = group == null ? null : group.getGuiIngredients();
+        if (guiIngredients == null) {
+            return super.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
         }
 
-        List<InputIngredient> ingredients = inputIngredients(group.getGuiIngredients());
-        List<Slot> slots = info.getRecipeSlots(container);
-        if (slots == null || ingredients.isEmpty() || slots.isEmpty()) {
-            return fallback.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
-        }
-        slots = orderedRecipeSlots(slots);
-        if (slots == null) {
-            return fallback.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
+        var ingredients = GenericIngredientHelper.orderedSlots(guiIngredients, true);
+        var recipeSlots = info.getRecipeSlots(container);
+        var inventorySlots = info.getInventorySlots(container);
+        if (recipeSlots == null || ingredients.isEmpty() || recipeSlots.isEmpty() || inventorySlots == null
+            || CollectionLoops.anyMatch(inventorySlots, slot -> slot == null || slot.inventory != player.inventory)) {
+            // Only JEI knows how to extract from another machine's inventory or an attached chest.
+            return super.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
         }
 
-        int count = Math.min(slots.size(), ingredients.size());
-        var requests = new ObjectArrayList<RecipeTransferPacket.Input>(count);
-        var guiSlots = new IntArrayList(count);
-        for (int i = 0; i < count; i++) {
-            InputIngredient inputIngredient = ingredients.get(i);
-            IGuiIngredient<ItemStack> ingredient = inputIngredient.ingredient();
-            ItemStack stack = displayedStack(ingredient);
-            if (stack.isEmpty()) {
-                continue;
+        Slot[] slots = recipeSlots.toArray(Slot[]::new);
+        for (Slot slot : slots) {
+            if (slot == null || slot.slotNumber < 0 || slot.inventory == player.inventory) {
+                return super.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
             }
-
-            var candidates = new ObjectArrayList<AEItemKey>();
-            addCandidate(candidates, AEItemKey.of(stack));
-            List<ItemStack> all = ingredient.getAllIngredients();
-            if (all != null) {
-                for (int candidateIndex = 0; candidateIndex < all.size(); candidateIndex++) {
-                    ItemStack candidateStack = all.get(candidateIndex);
-                    if (candidateStack != null && !candidateStack.isEmpty()) {
-                        addCandidate(candidates, AEItemKey.of(candidateStack));
-                    }
-                }
-            }
-            if (candidates.isEmpty()) {
-                continue;
-            }
-
-            int amount = Math.max(1, stack.getCount());
-            Slot slot = slots.get(i);
-            requests.add(new RecipeTransferPacket.Input(slot.slotNumber, amount, candidates));
-            guiSlots.add(inputIngredient.guiSlot());
         }
-
-        if (requests.isEmpty()) {
-            return fallback.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
+        Arrays.sort(slots, Comparator.comparingInt(slot -> slot.slotNumber));
+        boolean grid = slots.length == 9 && VanillaRecipeCategoryUid.CRAFTING.equals(info.getRecipeCategoryUid());
+        var inputs = new ObjectArrayList<RecipeTransferPacket.Input>(slots.length);
+        var guiSlots = new IntArrayList(slots.length);
+        var targets = new Slot[slots.length];
+        if (!mapInputs(ingredients, slots, grid, inputs, guiSlots, targets)) {
+            return super.transferRecipe(container, recipeLayout, player, maxTransfer, doTransfer);
         }
+        long playerSlots = RecipeTransferSources.playerSlots(player, container, inventorySlots);
         if (!doTransfer) {
             trackRecipeLayout(recipeLayout, container);
-            CraftingRecipeTransferAnalysis analysis = analyzeAvailability(container, player, requests, guiSlots);
+            var analysis = analyzeAvailability(container, player, playerSlots, inputs, guiSlots, targets);
             return analysis.outcome() == CraftingRecipeTransferAnalysis.Outcome.READY
                 ? null : CraftingRecipeTransferUserError.create(recipeLayout, analysis, analysis.canTransfer());
         }
 
+        long allSlots = (1L << player.inventory.mainInventory.size()) - 1;
         InitNetwork.sendToServer(new RecipeTransferPacket(container.windowId, UUID.randomUUID(), maxTransfer,
             GuiScreen.isCtrlKeyDown(), info.requireCompleteSets(), recipeId(recipeLayout),
-            pseudoOutputs(recipeLayout), requests));
+            pseudoOutputs(recipeLayout), inputs, playerSlots == allSlots ? -1L : playerSlots));
         return null;
     }
 
-    private record InputIngredient(int guiSlot, IGuiIngredient<ItemStack> ingredient) {
+    private static boolean mapInputs(ObjectArrayList<GenericIngredientHelper.GuiSlot<ItemStack>> ingredients,
+                                     Slot[] slots, boolean grid,
+                                     ObjectArrayList<RecipeTransferPacket.Input> inputs, IntArrayList guiSlots,
+                                     Slot[] targets) {
+        Object[] elements = ingredients.elements();
+        int next = 0;
+        for (int i = 0, size = ingredients.size(); i < size; i++) {
+            @SuppressWarnings("unchecked")
+            var input = (GenericIngredientHelper.GuiSlot<ItemStack>) elements[i];
+            var ingredient = input.ingredient();
+            ItemStack stack = displayedStack(ingredient);
+            if (stack.isEmpty()) continue;
+
+            int index = grid ? input.index() - 1 : i;
+            if (index < next || index >= slots.length) return false;
+            // The wireless packet inserts into slots. Let JEI perform transfers requiring a grid reshuffle.
+            while (next < index) {
+                if (slots[next++].getHasStack()) return false;
+            }
+            Slot slot = slots[next++];
+            int target = inputs.size();
+            if (target >= RecipeTransferPacket.MAX_INPUTS || stack.getCount() > RecipeTransferPacket.MAX_AMOUNT) {
+                return false;
+            }
+            var all = ingredient.getAllIngredients();
+            var candidates = new ObjectArrayList<AEItemKey>();
+            candidates.add(AEItemKey.of(stack));
+            if (all != null) {
+                if (all.size() > RecipeTransferPacket.MAX_CANDIDATES) return false;
+                CollectionLoops.forEach(all, candidate -> {
+                    if (candidate == null || candidate.isEmpty() || candidate == stack) return;
+                    var key = AEItemKey.of(candidate);
+                    if (!key.equals(candidates.getFirst())) candidates.add(key);
+                });
+                if (candidates.size() > RecipeTransferPacket.MAX_CANDIDATES) return false;
+            }
+            if (slot.getHasStack() && !candidates.contains(AEItemKey.of(slot.getStack()))) {
+                return false;
+            }
+            targets[target] = slot;
+            inputs.add(new RecipeTransferPacket.Input(slot.slotNumber, stack.getCount(), candidates));
+            guiSlots.add(input.index());
+        }
+        while (next < slots.length) {
+            if (slots[next++].getHasStack()) return false;
+        }
+        return !inputs.isEmpty();
     }
 }

@@ -149,7 +149,77 @@ class RecipeTransferExecutorTest {
         assertEquals(1, source.available(key));
     }
 
-    private static final class Source implements RecipeTransferSource {
+    @Test
+    void shortExtractionIsIncompleteEvenWhenEveryOfferedItemWasAccepted() {
+        var key = AEItemKey.of(Items.IRON_INGOT);
+        var source = new Source(key, 15) {
+            @Override
+            public ItemStack extract(AEKey what, int amount) {
+                return super.extract(what, Math.min(4, amount));
+            }
+        };
+        var request = new RecipeTransferExecutor.Request(
+            List.of(new RecipeTransferExecutor.Input(key, 1, 64, InsertionReceipt::accepted)),
+            true, false, true, null);
+
+        var result = RecipeTransferExecutor.execute(new RecipeTransferContext(source), request, null);
+        assertFalse(result.complete());
+        assertFalse(result.receipt().complete());
+        assertFalse(result.inputRejected());
+        assertTrue(result.missingForOneSet().isEmpty());
+        assertEquals(4, result.movedAmount());
+        assertEquals(11, source.available(key));
+    }
+
+    @Test
+    void ctrlDoesNotOrderItemsStillInTheSourceAfterShortExtraction() {
+        var key = AEItemKey.of(Items.IRON_INGOT);
+        var source = new Source(key, 7) {
+            @Override
+            public ItemStack extract(AEKey what, int amount) {
+                return super.extract(what, Math.min(4, amount));
+            }
+        };
+        var request = new RecipeTransferExecutor.Request(
+            List.of(new RecipeTransferExecutor.Input(key, 9, 64, InsertionReceipt::accepted)),
+            false, true, true, null);
+        var result = RecipeTransferExecutor.execute(new RecipeTransferContext(source), request, null);
+        assertFalse(result.complete());
+        assertEquals(4, result.movedAmount());
+        assertEquals(3, source.available(key));
+        assertEquals(2, result.missingForOneSet().getLong(key));
+    }
+
+    @Test
+    void partialAcceptanceRefundsTheRemainderAndNeverRequestsItAsMissing() {
+        var key = AEItemKey.of(Items.IRON_INGOT);
+        var source = new Source(key, 9);
+        var request = new RecipeTransferExecutor.Request(
+            List.of(new RecipeTransferExecutor.Input(13, key, 6, 64, stack ->
+                new InsertionReceipt(stack, key.toStack(4), 2, InsertionReceipt.Status.PARTIAL))),
+            false, true, true, null);
+        var result = RecipeTransferExecutor.execute(new RecipeTransferContext(source), request, null);
+        assertFalse(result.complete());
+        assertTrue(result.inputRejected());
+        assertTrue(result.rejectedTargetSlots().contains(13));
+        assertTrue(result.missingForOneSet().isEmpty());
+        assertEquals(2, result.movedAmount());
+        assertEquals(7, source.available(key));
+    }
+
+    @Test
+    void insufficientStockWithoutCtrlDoesNotReportSuccessOrRequestCrafting() {
+        var key = AEItemKey.of(Items.IRON_INGOT);
+        var request = new RecipeTransferExecutor.Request(
+            List.of(new RecipeTransferExecutor.Input(key, 2, 64, InsertionReceipt::accepted)),
+            true, false, true, null);
+        var result = RecipeTransferExecutor.execute(new RecipeTransferContext(new Source(key, 1)), request, null);
+        assertFalse(result.complete());
+        assertEquals(0, result.movedAmount());
+        assertTrue(result.missingForOneSet().isEmpty());
+    }
+
+    private static class Source implements RecipeTransferSource {
         private final AEKey2LongMap amounts = new AEKey2LongMap.OpenHashMap();
 
         private Source(AEKey key, long amount) {
@@ -168,14 +238,14 @@ class RecipeTransferExecutorTest {
             if (extracted <= 0) {
                 return ItemStack.EMPTY;
             }
-            amounts.put(key, available - extracted);
+            amounts.addTo(key, -extracted);
             return ((AEItemKey) key).toStack(extracted);
         }
 
         @Override
         public ItemStack refund(ItemStack stack) {
             var key = AEItemKey.of(stack);
-            amounts.put(key, amounts.getLong(key) + stack.getCount());
+            amounts.addTo(key, stack.getCount());
             return ItemStack.EMPTY;
         }
     }

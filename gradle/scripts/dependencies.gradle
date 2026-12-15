@@ -70,9 +70,13 @@ dependencies {
     modCompileOnly "curse.maven:Hwyla-253449:2568751"
     // IndustrialCraft 2
     modCompileOnly "curse.maven:industrial-craft-242638:2746892"
-    // JEI
-    modImplementation 'mezz:jei:4.35.1'
-    //modRuntimeOnly 'curse.maven:jei-238222:8964563'
+    // Keep the HEI extensions on the compile classpath. Use -PplainJei=true to test or launch with JEI alone.
+    if (providers.gradleProperty('plainJei').map { it.toBoolean() }.getOrElse(Boolean.FALSE)) {
+        modCompileOnly 'mezz:jei:4.35.1'
+        modRuntimeOnly 'curse.maven:jei-238222:9728557'
+    } else {
+        modImplementation 'mezz:jei:4.35.1'
+    }
     // The One Probe
     modImplementation "curse.maven:the-one-probe-245211:2667280"
     //EIO

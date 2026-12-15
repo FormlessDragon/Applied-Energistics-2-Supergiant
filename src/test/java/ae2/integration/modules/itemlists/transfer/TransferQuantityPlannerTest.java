@@ -140,4 +140,46 @@ class TransferQuantityPlannerTest {
         assertEquals(Long.MAX_VALUE, plan.missingForOneSet().getLong(key));
         assertFalse(plan.complete());
     }
+
+    @Test
+    void stockAlreadyInOneSlotCannotBeMovedToAnother() {
+        var key = key(Items.IRON_INGOT);
+        var plan = TransferQuantityPlanner.plan(List.of(
+            new TransferQuantityPlanner.Demand(key, 1, 40, 64),
+            new TransferQuantityPlanner.Demand(key, 1, 64),
+            new TransferQuantityPlanner.Demand(key, 1, 64)),
+            available(key, 9), new TransferQuantityPlanner.Request(true, false, true));
+
+        assertEquals(4, plan.completeSets());
+        assertEquals(List.of(0L, 4L, 4L), plan.transferAmountsPerDemand());
+        assertEquals(8, plan.transferAmounts().getLong(key));
+    }
+
+    @Test
+    void partialLastRoundDoesNotStarveLaterSlots() {
+        var key = key(Items.IRON_INGOT);
+        var plan = TransferQuantityPlanner.plan(List.of(
+            new TransferQuantityPlanner.Demand(key, 1, 64),
+            new TransferQuantityPlanner.Demand(key, 1, 64),
+            new TransferQuantityPlanner.Demand(key, 1, 64)),
+            available(key, 11), new TransferQuantityPlanner.Request(true, false, false));
+
+        assertEquals(3, plan.completeSets());
+        assertEquals(List.of(4L, 4L, 3L), plan.transferAmountsPerDemand());
+        assertEquals(11, plan.transferAmounts().getLong(key));
+    }
+
+    @Test
+    void ctrlShiftFillsAvailablePartOfFirstSetBeforeRequestingMissingItems() {
+        var key = key(Items.IRON_INGOT);
+        var plan = TransferQuantityPlanner.plan(List.of(
+            new TransferQuantityPlanner.Demand(key, 2, 64),
+            new TransferQuantityPlanner.Demand(key, 2, 64)),
+            available(key, 3), new TransferQuantityPlanner.Request(true, true, true));
+
+        assertFalse(plan.complete());
+        assertEquals(0, plan.completeSets());
+        assertEquals(List.of(2L, 1L), plan.transferAmountsPerDemand());
+        assertEquals(1, plan.missingForOneSet().getLong(key));
+    }
 }

@@ -32,7 +32,7 @@ public final class InternalInventoryRecipeTransferSource implements RecipeTransf
             return 0;
         }
         long available = 0;
-        for (int slot = 0; slot < inventory.size(); slot++) {
+        for (int slot = 0, size = inventory.size(); slot < size; slot++) {
             if (!allowedSlot.test(slot)) {
                 continue;
             }
@@ -50,16 +50,24 @@ public final class InternalInventoryRecipeTransferSource implements RecipeTransf
         if (!(key instanceof AEItemKey itemKey) || amount <= 0) {
             return ItemStack.EMPTY;
         }
-        for (int slot = 0; slot < inventory.size(); slot++) {
+        ItemStack result = ItemStack.EMPTY;
+        for (int slot = 0, size = inventory.size(); slot < size && amount > 0; slot++) {
             if (!allowedSlot.test(slot)) {
                 continue;
             }
             ItemStack stack = inventory.getStackInSlot(slot);
-            if (!stack.isEmpty() && itemKey.equals(AEItemKey.of(stack))) {
-                return inventory.extractItem(slot, amount, false);
+            if (stack.isEmpty() || !itemKey.equals(AEItemKey.of(stack))) continue;
+
+            ItemStack part = inventory.extractItem(slot, amount, false);
+            if (part.isEmpty()) continue;
+            amount -= part.getCount();
+            if (result.isEmpty()) {
+                result = part;
+            } else {
+                result.grow(part.getCount());
             }
         }
-        return ItemStack.EMPTY;
+        return result;
     }
 
     @Override
@@ -68,7 +76,7 @@ public final class InternalInventoryRecipeTransferSource implements RecipeTransf
             return ItemStack.EMPTY;
         }
         ItemStack remainder = stack;
-        for (int slot = 0; slot < inventory.size() && !remainder.isEmpty(); slot++) {
+        for (int slot = 0, size = inventory.size(); slot < size && !remainder.isEmpty(); slot++) {
             if (allowedSlot.test(slot)) {
                 remainder = inventory.insertItem(slot, remainder, false);
             }
