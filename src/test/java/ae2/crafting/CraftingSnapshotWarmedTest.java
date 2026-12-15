@@ -122,7 +122,7 @@ class CraftingSnapshotWarmedTest extends CraftingPlanningTestSupport {
             return new Run(plan, calculation, wall - paused.getLong(calculation), cpuElapsed,
                 classes.getTotalLoadedClassCount() - loaded, gcCount() - collections, gcMillis() - collectionMillis);
         });
-        while (!future.isDone()) calculation.simulateFor(Integer.MAX_VALUE);
+        while (!future.isDone()) calculation.advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(Integer.MAX_VALUE));
         return future.get();
     }
 

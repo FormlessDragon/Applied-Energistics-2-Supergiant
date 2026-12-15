@@ -67,7 +67,7 @@ class CraftingOrdinaryGraphPerformanceTest extends CraftingPlanningTestSupport {
                 throw new CompletionException(e);
             }
         });
-        while (!future.isDone()) calculation.simulateFor(Integer.MAX_VALUE);
+        while (!future.isDone()) calculation.advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(Integer.MAX_VALUE));
         return future.join();
     }
 

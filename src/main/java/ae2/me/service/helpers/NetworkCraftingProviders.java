@@ -1,16 +1,15 @@
 package ae2.me.service.helpers;
 
 import ae2.crafting.planning.PlanningSlice;
+import ae2.crafting.planning.StaticRecipe;
 import ae2.crafting.planning.SnapshotTrace.Step;
 import ae2.crafting.planning.SnapshotTrace.WritePhase;
 import it.unimi.dsi.fastutil.objects.ObjectSets;
-import ae2.api.config.FuzzyMode;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
-import ae2.api.stacks.KeyCounter;
 import ae2.api.storage.AEKeyFilter;
 import ae2.core.AELog;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
@@ -29,6 +28,9 @@ import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ForkJoinPool;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
@@ -47,6 +49,7 @@ public class NetworkCraftingProviders {
     private final Object lock = new Object();
     private final Thread ownerThread = Thread.currentThread();
     private final Object network;
+    private final Executor indexExecutor;
     /**
      * Tracks state for crafting providers that may be provided without a grid node, such as by other grid services.
      */
@@ -56,12 +59,7 @@ public class NetworkCraftingProviders {
      */
     private final Reference2ObjectMap<IGridNode, ProviderState> craftingProviders = new Reference2ObjectLinkedOpenHashMap<>();
     private final Object2ObjectMap<IPatternDetails, MediumEntry> craftingMethods = new Object2ObjectOpenHashMap<>();
-    private final Object2ObjectMap<AEKey, OutputEntry> craftableItems = new Object2ObjectOpenHashMap<>();
-    private final Object2ObjectOpenHashMap<AEItemKey, ProviderHandle> knownPatternDefinitions = new Object2ObjectOpenHashMap<>();
-    /**
-     * Used for looking up craftable alternatives using fuzzy search (i.e. ignore NBT).
-     */
-    private final KeyCounter craftableItemsList = new KeyCounter();
+    private Index index = new Index();
     private final Object2IntOpenHashMap<AEKey> emitableItems = new Object2IntOpenHashMap<>();
     private final Long2ReferenceOpenHashMap<IGridNode> sourceNodes = new Long2ReferenceOpenHashMap<>();
     private final ReferenceLinkedOpenHashSet<IGridNode> deferredNodes = new ReferenceLinkedOpenHashSet<>();
@@ -80,11 +78,31 @@ public class NetworkCraftingProviders {
     private boolean batchModified;
     private ObjectSet<AEKey> changedStarmapOutputs;
 
+    /** Resolve the worker entry point and index types before the first server slice. */
+    public static void initializeRuntime() {
+        CompletableFuture.runAsync(() -> {
+            var lookup = java.lang.invoke.MethodHandles.lookup();
+            try {
+                for (var type : List.of(InitialIndex.class, Index.class, ProviderHandle.class, OutputPages.class,
+                        CraftableFuzzyIndex.class, Publication.class, Candidates.class, Symbols.class, Step.class)) {
+                    lookup.ensureInitialized(type);
+                }
+            } catch (IllegalAccessException error) {
+                throw new ExceptionInInitializerError(error);
+            }
+        }, ForkJoinPool.commonPool()).join();
+    }
+
     public NetworkCraftingProviders() {
         this("standalone pattern registry");
     }
 
     public NetworkCraftingProviders(Object network) {
+        this(network, ForkJoinPool.commonPool());
+    }
+
+    NetworkCraftingProviders(Object network, Executor indexExecutor) {
+        this.indexExecutor = Objects.requireNonNull(indexExecutor);
         this.network = Objects.requireNonNull(network);
         this.emitableItems.defaultReturnValue(0);
     }
@@ -99,7 +117,58 @@ public class NetworkCraftingProviders {
         }
     }
 
-    private InitialIndex pending;
+    private long observedRevision = -1, failedRevision = -1;
+    private PlanningSlice.Forecast backgroundForecast;
+    private long backgroundCpu, backgroundWall, longestBackground;
+    private int backgroundSlices;
+    private final java.util.concurrent.atomic.AtomicLong writerCpu = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Cumulative work, including any superseded generations. CPU is negative when unavailable. */
+    public record IndexCost(int slices, long wall, long longest, long ownerCpu, long writerCpu) {}
+
+    public IndexCost initialIndexCost() {
+        return new IndexCost(backgroundSlices, backgroundWall, longestBackground, backgroundCpu, writerCpu.get());
+    }
+
+    private static final java.lang.management.ThreadMXBean THREADS =
+        java.lang.management.ManagementFactory.getThreadMXBean();
+
+    private static long cpu() {
+        return THREADS.isCurrentThreadCpuTimeSupported() ? THREADS.getCurrentThreadCpuTime() : -1;
+    }
+
+    /** Wait for two matching owner observations. A failed generation retries only on demand or mutation. */
+    public void prepareStable(long deadline, int operations) {
+        if (initialized || batchDepth != 0 || failedRevision == registrationsRevision
+                || craftingProviders.isEmpty() && globalProviders.isEmpty()) return;
+        if (observedRevision != registrationsRevision) {
+            observedRevision = registrationsRevision;
+            return;
+        }
+        var cursor = pending;
+        if (cursor != null && cursor.complete && !cursor.writes.isDone()) return;
+        long start = System.nanoTime();
+        if (start >= deadline || operations <= 0) return;
+        long before = cpu();
+        try {
+            if (backgroundForecast == null) backgroundForecast = new PlanningSlice.Forecast();
+            advanceInitialization(new PlanningSlice(operations, deadline, () -> false, backgroundForecast));
+        } catch (RuntimeException failure) {
+            // advanceInitialization logs the provider failure and discards all partial state.
+            failedRevision = registrationsRevision;
+        } finally {
+            long after = cpu();
+            long duration = System.nanoTime() - start;
+            backgroundSlices++;
+            backgroundWall += duration;
+            longestBackground = Math.max(longestBackground, duration);
+            backgroundCpu = before < 0 || after < before || backgroundCpu < 0 ? -1 : backgroundCpu + after - before;
+            if (initialized || failedRevision == registrationsRevision) backgroundForecast = null;
+        }
+    }
+
+    private volatile InitialIndex pending;
+    private CompletableFuture<Void> publishedWrites;
 
     /** A shared cursor keeps provider reads on the owning thread and hides incomplete indexes. */
     public boolean advanceInitialization(PlanningSlice slice) {
@@ -113,16 +182,21 @@ public class NetworkCraftingProviders {
         initializing = true;
         try {
             slice.beginIndex();
-            if (pending == null) pending = new InitialIndex();
-            while (slice.take()) {
-                boolean complete = pending.advance(slice);
-                if (pending.version != registrationsRevision)
+            var cursor = pending;
+            if (cursor == null) {
+                if (initialized) return true;
+                pending = cursor = new InitialIndex();
+            }
+            while (cursor.complete || cursor.take(slice)) {
+                if (!cursor.complete) slice.label(cursor.step());
+                boolean complete = cursor.complete || cursor.advance(slice);
+                if (cursor.version != registrationsRevision)
                     throw initializationFailure("Provider registrations changed during initialization");
                 if (complete) {
+                    cursor.complete = true;
+                    if (!cursor.finish(slice)) return false;
                     synchronized (lock) {
-                        if (!craftingMethods.isEmpty() || !emitableItems.isEmpty()) markModified();
-                        pending = null;
-                        initialized = true;
+                        if (!initialized) publishInitial(cursor);
                     }
                     return true;
                 }
@@ -138,16 +212,35 @@ public class NetworkCraftingProviders {
         }
     }
 
+    /** The detached writer and the owner may race to commit the same completed generation. */
+    private void publishInitial(InitialIndex cursor) {
+        if (pending != cursor || !cursor.complete || !cursor.writes.isDone())
+            throw initializationFailure("Incomplete provider generation");
+        cursor.writes.join();
+        if (!craftingMethods.isEmpty() || !emitableItems.isEmpty()) markModified();
+        publishedWrites = cursor.writes;
+        initialized = true;
+        pending = null;
+    }
+
+    /** Publish only the generation captured by this request. A replaced index must be read by the owner. */
+    public Publication publishCompleted(CompletableFuture<Void> writes, AEKey root) {
+        synchronized (lock) {
+            if (initialized && publishedWrites == writes) return publication(root);
+            var cursor = pending;
+            if (cursor == null || cursor.writes != writes || !writes.isDone() || !cursor.complete) return null;
+            publishInitial(cursor);
+            return publication(root);
+        }
+    }
+
     private void discardIndex() {
         if (pending == null) return;
         for (var registration : craftingProviders.values()) registration.reset();
         for (var registration : globalProviders.values()) registration.reset();
         pending = null;
         craftingMethods.clear();
-        craftableItems.clear();
-        knownPatternDefinitions.clear();
-        craftableItemsList.clear();
-        craftableItemsList.removeEmptySubmaps();
+        index = new Index();
         emitableItems.clear();
         changedStarmapOutputs = null;
     }
@@ -164,12 +257,61 @@ public class NetworkCraftingProviders {
         Iterator<? extends IPatternDetails> patterns;
         Iterator<AEKey> emitters;
         int occurrence;
+        boolean complete, hasReadable, terminal;
+        final Index target = index;
+        private static final int PAGE = 256;
+        private ProviderHandle[] batch;
+        private int count;
+        private CompletableFuture<Void> writes = CompletableFuture.completedFuture(null);
+
+        /** Only detached handles enter this chain. A discarded generation cannot modify the live index. */
+        private void flush(PlanningSlice slice) {
+            if (count == 0) return;
+            var items = batch;
+            int end = count;
+            var grant = slice.indexWorker();
+            writes = writes.thenRunAsync(() -> {
+                long before = cpu();
+                grant.beginIndex();
+                try {
+                    for (int i = 0; i < end; i++) target.write(items[i], grant);
+                } finally {
+                    grant.finishIndex();
+                    long after = cpu();
+                    if (before < 0 || after < before) writerCpu.set(-1);
+                    else writerCpu.updateAndGet(total -> total < 0 ? -1 : total + (after - before));
+                }
+            }, indexExecutor);
+            count = 0;
+            batch = null;
+        }
+
+        boolean finish(PlanningSlice slice) {
+            flush(slice);
+            if (!writes.isDone() && slice.deadline() != Long.MAX_VALUE && batchDepth == 0) {
+                if (hasReadable) slice.awaitIndex(writes);
+                return false;
+            }
+            writes.join();
+            return true;
+        }
+
+        boolean take(PlanningSlice slice) {
+            if (current == null || emitters != null) return slice.take(step());
+            int left = current.patterns.length - occurrence;
+            return slice.takePattern(terminal ? left : Integer.MAX_VALUE, count + 1 == PAGE || terminal && left == 1);
+        }
+
+        Step step() {
+            return current == null ? Step.INDEX_PROVIDER : emitters != null ? Step.INDEX_EMITTER : Step.INDEX_PATTERN;
+        }
 
         boolean advance(PlanningSlice slice) {
             if (current == null) {
                 if (node == null && global == null) return true;
-                slice.label(Step.INDEX_PROVIDER);
                 current = global == null || node != null && node.order < global.order ? node : global;
+                terminal = node == current ? global == null && !nodes.hasNext()
+                    : node == null && !globals.hasNext();
                 available = current.provider.getAvailablePatterns();
                 patterns = available instanceof RandomAccess ? null : available.iterator();
                 var emitted = current.provider.getEmitableItems();
@@ -178,14 +320,23 @@ public class NetworkCraftingProviders {
                 current.patterns = new ProviderHandle[available.size()];
                 occurrence = 0;
             } else if (emitters != null) {
-                slice.label(Step.INDEX_EMITTER);
                 var key = emitters.next();
                 if (current.emitableItems.add(key)) emitableItems.addTo(key, 1);
             } else {
-                slice.label(Step.INDEX_PATTERN);
                 var pattern = patterns == null ? available.get(occurrence) : patterns.next();
                 current.capturePattern(occurrence, pattern, null);
-                addPattern(current.patterns[occurrence++], slice);
+                var handle = current.patterns[occurrence++];
+                hasReadable |= handle.snapshotReadable;
+                if (slice.deadline() == Long.MAX_VALUE && writes.isDone() && count == 0) {
+                    writes.join();
+                    addPattern(handle, slice);
+                } else {
+                    outputChanged(handle.primaryOutput);
+                    addMedium(handle, slice);
+                    if (batch == null) batch = new ProviderHandle[PAGE];
+                    batch[count++] = handle;
+                    if (count == PAGE) flush(slice);
+                }
             }
             if (emitters != null && !emitters.hasNext()) emitters = null;
             if (emitters != null || occurrence < current.patterns.length) return false;
@@ -420,29 +571,110 @@ public class NetworkCraftingProviders {
     public boolean isKnownPattern(AEItemKey patternDefinition) {
         ensureInitialized();
         synchronized (lock) {
-            return knownPatternDefinitions.containsKey(patternDefinition);
+            return index.knownPatternDefinitions.containsKey(patternDefinition);
         }
     }
 
     public @Nullable IPatternDetails findPatternDefinition(AEItemKey definition) {
         ensureInitialized();
         synchronized (lock) {
-            var first = knownPatternDefinitions.get(definition);
+            var first = index.knownPatternDefinitions.get(definition);
             return first == null ? null : first.pattern;
         }
     }
 
+    /** Stable dependency symbols are scoped to one published provider generation. */
+    private static final class Symbols {
+        final Object token = new Object();
+        final Object2IntOpenHashMap<AEKey> ids = new Object2IntOpenHashMap<>();
+    }
+
+    private Symbols symbols;
+    private Publication publication;
+
+    /** Only final fields of single producers are visible to readers. Groups are opaque owner boundaries. */
+    public static final class Publication {
+        private final OutputPages<OutputEntry> outputs;
+        private final Set<AEKey> emitters;
+        private final Symbols symbols;
+        public final long revision;
+
+        private Publication(NetworkCraftingProviders network) {
+            revision = network.revision;
+            outputs = network.index.craftableItems.pin();
+            emitters = Set.copyOf(network.emitableItems.keySet());
+            if (network.symbols == null) network.symbols = new Symbols();
+            symbols = network.symbols;
+        }
+
+        /** A missing producer is a leaf. An unsafe producer requires continuation on the owner. */
+        public boolean read(AEKey key, Candidates result) {
+            var entry = outputs.get(key);
+            if (emitters.contains(key) || entry != null && !eligible(entry)) return false;
+            result.symbols = symbols;
+            result.source = (ProviderHandle) entry;
+            result.patterns = entry == null ? List.of() : entry.candidates();
+            result.emitter = false;
+            return true;
+        }
+
+        private static boolean eligible(OutputEntry entry) {
+            return entry instanceof ProviderHandle handle && handle.snapshotReadable;
+        }
+    }
+
+    public @Nullable Publication publication(AEKey root) {
+        synchronized (lock) {
+            if (!initialized || !Publication.eligible(index.craftableItems.get(root)) || emitableItems.containsKey(root))
+                return null;
+            if (publication == null) publication = new Publication(this);
+            return publication;
+        }
+    }
+
     public static final class Candidates {
+        private Symbols symbols;
+
+        public Object generation() { return symbols.token; }
+
+        public int symbol(AEKey key) {
+            synchronized (symbols) {
+                int id = symbols.ids.size();
+                int existing = symbols.ids.putIfAbsent(key, id + 1);
+                return existing == 0 ? id : existing - 1;
+            }
+        }
+
         public List<IPatternDetails> patterns;
         public boolean emitter;
+        private ProviderHandle source;
+
+        public boolean owns(IPatternDetails pattern) {
+            return source != null && source.pattern == pattern;
+        }
+
+        public @Nullable StaticRecipe recipe(IPatternDetails pattern) {
+            if (!owns(pattern)) return null;
+            var recipe = source.recipe;
+            return recipe != null && recipe.generation() == generation() ? recipe : null;
+        }
+
+        public void publish(StaticRecipe recipe) {
+            if (!owns(recipe.pattern()) || !source.primaryOutput.equals(recipe.output().what()))
+                throw new IllegalStateException("Recipe does not belong to this provider slot");
+            source.recipe = recipe;
+        }
     }
 
     /** Read both properties from the same registration revision under one lock. */
     public boolean prepareCandidates(AEKey key, Candidates result) {
         synchronized (lock) {
             if (!initialized) throw initializationFailure("Candidate read before publication");
-            var group = craftableItems.get(key);
+            var group = index.craftableItems.get(key);
             if (group instanceof PatternsForKey multiple && !multiple.prepare()) return false;
+            if (symbols == null) symbols = new Symbols();
+            result.symbols = symbols;
+            result.source = group instanceof ProviderHandle single ? single : null;
             result.patterns = group == null ? List.of() : group.candidates();
             result.emitter = emitableItems.containsKey(key);
             return true;
@@ -452,7 +684,7 @@ public class NetworkCraftingProviders {
     public Collection<IPatternDetails> getCraftingFor(AEKey whatToCraft) {
         ensureInitialized();
         synchronized (lock) {
-            var patterns = this.craftableItems.get(whatToCraft);
+            var patterns = this.index.craftableItems.get(whatToCraft);
             if (patterns != null) {
                 return patterns.candidates();
             }
@@ -463,15 +695,12 @@ public class NetworkCraftingProviders {
     @Nullable
     public AEKey getFuzzyCraftable(AEKey whatToCraft, AEKeyFilter filter) {
         ensureInitialized();
-        var fuzzyCandidates = new ObjectArrayList<AEKey>();
+        List<AEKey> candidates;
         synchronized (lock) {
-            craftableItemsList.forEachFuzzy(whatToCraft, FuzzyMode.IGNORE_ALL,
-                (key, _) -> fuzzyCandidates.add(key));
+            candidates = index.fuzzyIndex.snapshot(whatToCraft);
         }
-        Object[] candidates = fuzzyCandidates.elements();
-        for (int i = 0, size = fuzzyCandidates.size(); i < size; i++) {
-            var fuzzy = (AEKey) candidates[i];
-            if (filter.matches(fuzzy)) {
+        for (var fuzzy : candidates) {
+            if (fuzzy.fuzzyEquals(whatToCraft, ae2.api.config.FuzzyMode.IGNORE_ALL) && filter.matches(fuzzy)) {
                 return fuzzy;
             }
         }
@@ -602,6 +831,9 @@ public class NetworkCraftingProviders {
     // Writers hold lock; volatile permits revision queries without taking that lock.
     @SuppressWarnings("NonAtomicOperationOnVolatileField")
     private void markModified() {
+        publishedWrites = null;
+        symbols = null;
+        publication = null;
         keySnapshotsDirty = true;
         if (batchDepth > 0) batchModified = true;
         else revision = Math.incrementExact(revision);
@@ -611,9 +843,10 @@ public class NetworkCraftingProviders {
         if (!keySnapshotsDirty) {
             return;
         }
-        if (!craftableKeysSnapshot.equals(craftableItems.keySet())
+        var keys = index.craftableItems.keys();
+        if (!craftableKeysSnapshot.equals(keys)
             || !emittableKeysSnapshot.equals(emitableItems.keySet())) {
-            craftableKeysSnapshot = Set.copyOf(craftableItems.keySet());
+            craftableKeysSnapshot = Set.copyOf(keys);
             emittableKeysSnapshot = Set.copyOf(emitableItems.keySet());
         }
         keySnapshotsDirty = false;
@@ -627,7 +860,9 @@ public class NetworkCraftingProviders {
         if (Thread.currentThread() != this.ownerThread) {
             throw initializationFailure("Pattern registration changed off the owning server thread");
         }
-        if (!initializing && pending != null) discardIndex();
+        if (!initializing && pending != null) {
+            synchronized (lock) { discardIndex(); }
+        }
         if (this.collecting || initializing) {
             this.registrationsRevision++;
             throw initializationFailure("Reentrant provider mutation while collecting patterns");
@@ -750,18 +985,19 @@ public class NetworkCraftingProviders {
             var pattern = handle.pattern;
             methods.outputChanged(handle.primaryOutput);
             if (handle.previousDefinition != null) handle.previousDefinition.nextDefinition = handle.nextDefinition;
-            else if (handle.nextDefinition == null) methods.knownPatternDefinitions.remove(handle.definition);
-            else methods.knownPatternDefinitions.put(handle.definition, handle.nextDefinition);
+            else if (handle.nextDefinition == null) methods.index.knownPatternDefinitions.remove(handle.definition);
+            else methods.index.knownPatternDefinitions.put(handle.definition, handle.nextDefinition);
             if (handle.nextDefinition != null) handle.nextDefinition.previousDefinition = handle.previousDefinition;
             handle.previousDefinition = handle.nextDefinition = null;
 
-            var output = methods.craftableItems.get(handle.primaryOutput);
+            var output = methods.index.craftableItems.get(handle.primaryOutput);
             if (output instanceof PatternsForKey group) {
                 group.remove(handle);
-                if (group.patterns.size() == 1) methods.craftableItems.put(handle.primaryOutput, group.patterns.first());
+                methods.index.fuzzyIndex.remove(handle, group.patterns.first());
+                if (group.patterns.size() == 1) methods.index.craftableItems.put(handle.primaryOutput, group.patterns.first());
             } else {
-                methods.craftableItems.remove(handle.primaryOutput);
-                methods.craftableItemsList.remove(handle.primaryOutput);
+                methods.index.craftableItems.remove(handle.primaryOutput);
+                methods.index.fuzzyIndex.remove(handle, null);
             }
 
             if (methods.craftingMethods.get(pattern) instanceof CraftingProviderList list) {
@@ -774,19 +1010,13 @@ public class NetworkCraftingProviders {
 
     /** Both indexes point at the same slot until the output or the medium needs a group. */
     private void addPattern(ProviderHandle slot, @Nullable PlanningSlice slice) {
-        if (slice != null) slice.indexPhase(WritePhase.INDEX_OUTPUT);
-        var key = slot.primaryOutput;
-        outputChanged(key);
-        var output = craftableItems.putIfAbsent(key, slot);
-        if (output instanceof ProviderHandle first) {
-            craftableItems.put(key, new PatternsForKey(first, slot));
-        } else if (output instanceof PatternsForKey group) {
-            group.add(slot);
-        }
+        outputChanged(slot.primaryOutput);
+        addMedium(slot, slice);
+        index.write(slot, slice);
+    }
 
-        if (slice != null) slice.indexPhase(WritePhase.INDEX_FUZZY);
-        if (output == null) craftableItemsList.add(key, 1);
-
+    /** Provider-defined equality and hashing stay on the server thread. */
+    private void addMedium(ProviderHandle slot, @Nullable PlanningSlice slice) {
         if (slice != null) slice.indexPhase(WritePhase.INDEX_MEDIUM);
         var medium = craftingMethods.putIfAbsent(slot.pattern, slot);
         if (medium instanceof ProviderHandle first) {
@@ -798,10 +1028,33 @@ public class NetworkCraftingProviders {
             list.add(slot);
         }
 
-        if (slice != null) slice.indexPhase(WritePhase.INDEX_DEFINITION);
-        slot.nextDefinition = knownPatternDefinitions.put(slot.definition, slot);
-        if (slot.nextDefinition != null) slot.nextDefinition.previousDefinition = slot;
         if (slice != null) slice.indexPhase(null);
+    }
+
+    /** An unpublished generation owns its output, fuzzy and definition writes exclusively. */
+    private static final class Index {
+        final OutputPages<OutputEntry> craftableItems = new OutputPages<>();
+        final Object2ObjectOpenHashMap<AEItemKey, ProviderHandle> knownPatternDefinitions = new Object2ObjectOpenHashMap<>();
+        final CraftableFuzzyIndex fuzzyIndex = new CraftableFuzzyIndex();
+
+        void write(ProviderHandle slot, @Nullable PlanningSlice slice) {
+            if (slice != null) slice.indexPhase(WritePhase.INDEX_OUTPUT);
+            var key = slot.primaryOutput;
+            var output = craftableItems.putIfAbsent(key, slot);
+            if (output instanceof ProviderHandle first) {
+                craftableItems.put(key, new PatternsForKey(first, slot));
+            } else if (output instanceof PatternsForKey group) {
+                group.add(slot);
+            }
+
+            if (slice != null) slice.indexPhase(WritePhase.INDEX_FUZZY);
+            if (output == null) fuzzyIndex.add(slot);
+
+            if (slice != null) slice.indexPhase(WritePhase.INDEX_DEFINITION);
+            slot.nextDefinition = knownPatternDefinitions.put(slot.definition, slot);
+            if (slot.nextDefinition != null) slot.nextDefinition.previousDefinition = slot;
+            if (slice != null) slice.indexPhase(null);
+        }
     }
 
     private sealed interface OutputEntry {
@@ -813,8 +1066,13 @@ public class NetworkCraftingProviders {
         List<ICraftingProvider> snapshot();
     }
 
-    private static final class ProviderHandle implements OutputEntry, MediumEntry {
-        private List<IPatternDetails> candidates;
+    private static final class ProviderHandle extends CraftableFuzzyIndex.Entry implements OutputEntry, MediumEntry {
+        @Override
+        AEKey output() { return primaryOutput; }
+
+        private volatile StaticRecipe recipe;
+        private volatile List<IPatternDetails> candidates;
+        private final boolean snapshotReadable;
         private List<ICraftingProvider> snapshot;
 
         @Override
@@ -855,6 +1113,8 @@ public class NetworkCraftingProviders {
             this.priority = state.priority;
             this.occurrence = occurrence;
             this.pattern = pattern;
+            snapshotReadable = !(pattern instanceof IPatternDetails.DemandAware)
+                && !(pattern instanceof ae2.api.crafting.IAssemblerPattern) && pattern.supportsSnapshotRead();
             this.definition = definition;
             this.primaryOutput = primaryOutput;
         }

@@ -31,6 +31,7 @@ import ae2.core.localization.PlayerMessages;
 import ae2.crafting.graph.CraftingGraph;
 import ae2.crafting.graph.CompiledCraftingGraph;
 import ae2.crafting.graph.CraftingGraphTopology;
+import ae2.crafting.planning.WorkerTrace;
 import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
 import ae2.crafting.graph.CraftingGraphNode;
 import ae2.crafting.graph.DemandPropagation;
@@ -652,6 +653,7 @@ final class GraphCraftingPlanner {
                         if (!job.continueComponent()) return null;
                     }
                     job.graphStage(null);
+                    job.workerPhase(WorkerTrace.Phase.DEMAND);
                     if (pass >= job.MAX_GRAPH_REPLANS)
                         throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingLocalPlanningLimit,
                             job.output, Long.toString(productionAmount), Integer.toString(pass));
@@ -838,6 +840,7 @@ final class GraphCraftingPlanner {
                 if (indexed.prepared()) {
                     job.recordPerformanceStage("propagateDemand", System.nanoTime() - stageStart);
                     stageStart = System.nanoTime();
+                    job.workerPhase(WorkerTrace.Phase.APPLY);
                     indexed.beginApply(graph, inventory);
                 } else if (!indexed.completed()) {
                     do {
@@ -847,6 +850,7 @@ final class GraphCraftingPlanner {
                     job.recordPerformanceStage("applyGraph", System.nanoTime() - stageStart);
                     job.recordPerformanceCount("compiledGraph", 1);
                     job.recordPerformanceCount("nativeUnits", nodes.size());
+                    job.workerPhase(WorkerTrace.Phase.SETTLE);
                     settlement = new Settlement(indexed.display());
                     return null;
                 }
@@ -895,10 +899,12 @@ final class GraphCraftingPlanner {
                 }
                 job.recordPerformanceCount("sccUnits", sccUnits);
                 stageStart = System.nanoTime();
+                job.workerPhase(WorkerTrace.Phase.APPLY);
                 execution = new GraphExecutor(job, graph).start(inventory);
             } else if (!execution.advance()) {
                 var display = execution.seal();
                 job.recordPerformanceStage("applyGraph", System.nanoTime() - stageStart);
+                job.workerPhase(WorkerTrace.Phase.SETTLE);
                 settlement = new Settlement(display);
             }
             return null;

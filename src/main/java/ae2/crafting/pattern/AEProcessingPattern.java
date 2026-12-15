@@ -203,6 +203,11 @@ public class AEProcessingPattern implements IPatternDetails {
     }
 
     @Override
+    public boolean supportsSnapshotRead() {
+        return getClass() == AEProcessingPattern.class;
+    }
+
+    @Override
     public boolean supportsStaticExecution() {
         return getClass() == AEProcessingPattern.class;
     }

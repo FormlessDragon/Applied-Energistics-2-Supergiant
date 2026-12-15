@@ -48,6 +48,7 @@ import java.util.function.ObjLongConsumer;
  * of their fuzzy groups the input accepts, in order until it has enough.
  */
 final class CraftingCpuReplay {
+    private static final int COMPONENT_PASS_LIMIT = 16_384;
     private static final int MAX_PASSES = 1_000_000;
     private static final int MAX_SHORTAGE_ATTEMPTS = 1024;
 
@@ -195,6 +196,7 @@ final class CraftingCpuReplay {
                 var replay = new CraftingCpuReplay(calculation, plan, KeyCounter.checked());
                 if (replay.orderFree()) return replay.balances(plan);
                 execution = new Execution(plan, calculation, KeyCounter.checked(), false);
+                execution.prepared = replay;
                 return null;
             }
             var replay = execution.advance();
@@ -362,7 +364,7 @@ final class CraftingCpuReplay {
         final CraftingCalculation calculation;
         final KeyCounter extra;
         final boolean required;
-        CraftingCpuReplay replay;
+        CraftingCpuReplay replay, prepared;
         PassCursor cursor;
         ComponentCursor components;
         boolean checked;
@@ -374,12 +376,20 @@ final class CraftingCpuReplay {
             this.required = required;
         }
 
+        /** The structural check only reads the initial inventory. A failed trial consumes its copy. */
+        private CraftingCpuReplay takeReplay() {
+            if (prepared == null) return new CraftingCpuReplay(calculation, plan, extra);
+            var initial = prepared;
+            prepared = null;
+            return initial;
+        }
+
         CraftingCpuReplay advance() throws InterruptedException {
             if (replay == null) {
                 if (!checked) {
                     checked = true;
                     if (!required && plan instanceof CraftingPlan concrete && staticProcessingPlan(plan))
-                        components = new CraftingCpuReplay(calculation, plan, extra).new ComponentCursor(concrete);
+                        components = takeReplay().new ComponentCursor(concrete);
                 }
                 if (components != null) {
                     try {
@@ -392,7 +402,7 @@ final class CraftingCpuReplay {
                     components = null;
                     return null;
                 }
-                replay = new CraftingCpuReplay(calculation, plan, extra);
+                replay = takeReplay();
                 replay.recordDispatchOrder = CollectionLoops.noneMatch(plan.patternTimes().keySet(),
                     pattern -> pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern));
                 cursor = replay.new PassCursor(required);
@@ -474,7 +484,7 @@ final class CraftingCpuReplay {
         CraftingFlow combined;
         ObjectArrayList<CraftingDispatchOrder.Step> recorded;
         long repeats;
-        boolean filtered;
+        boolean filtered, applied;
 
         private java.util.Iterator<Object> groupOrder() {
             if (!active.equals(windowActive)) {
@@ -677,6 +687,7 @@ final class CraftingCpuReplay {
         }
 
         void dispatch() {
+            applied = true;
             if (recordDispatchOrder) addDispatchBatch(new CraftingDispatchOrder.Batch(recorded, repeats, true));
             start(Phase.REQUIRE);
         }
@@ -888,12 +899,19 @@ final class CraftingCpuReplay {
             if (groups == null) {
                 recordDispatchOrder = true;
                 groups = seeds.producerOrder();
+                // A single component already owns the entire trial inventory and its task table.
+                if (groups.size() == 1 && groups.getFirst().size() == indexedTasks.length && indexedTasks.length > 1) {
+                    replay = CraftingCpuReplay.this;
+                    maximumPasses = COMPONENT_PASS_LIMIT;
+                    child = new StaticCursor();
+                }
                 return null;
             }
             if (child != null) {
                 var success = child.advance();
                 if (success == null) return null;
                 if (!success || !replay.exactCertificate) return false;
+                if (replay == CraftingCpuReplay.this) return true;
                 inventory.clear();
                 inventory.putAll(replay.inventory);
                 dispatchOrder.addAll(replay.dispatchOrder);
@@ -957,7 +975,7 @@ final class CraftingCpuReplay {
                     new CraftingAttemptMetrics(), calculation);
                 replay = new CraftingCpuReplay(calculation, subPlan, KeyCounter.checked());
                 replay.recordDispatchOrder = true;
-                replay.maximumPasses = 16_384;
+                replay.maximumPasses = COMPONENT_PASS_LIMIT;
                 child = replay.new StaticCursor();
             }
             return null;
@@ -968,6 +986,11 @@ final class CraftingCpuReplay {
     private final class StaticCursor {
         int component = -1, taskIndex, materialCount, pass, previous = -1;
         int remainingTasks = indexedTasks.length;
+        final int[] lastExecution = new int[indexedTasks.length];
+        boolean repeated;
+        private static final int INITIAL_INTERVAL = 8;
+        int interval = INITIAL_INTERVAL, nextWindow = INITIAL_INTERVAL;
+
         Object[] materials;
         long[] held;
         StaticWakeups wakeups;
@@ -976,6 +999,17 @@ final class CraftingCpuReplay {
         Boolean advance() throws InterruptedException {
             if (window != null) {
                 if (!window.advance()) return null;
+                if (!window.applied) {
+                    // An unsuccessful proof leaves both inventory and pending wakeups intact.
+                    interval = Math.min(HISTORY, interval * 2);
+                    nextWindow = ++pass + interval;
+                    previous = -1;
+                    window = null;
+                    wakeups.advance();
+                    return null;
+                }
+                interval = INITIAL_INTERVAL;
+                nextWindow = pass + 1 + interval;
                 window = null;
                 for (int i = 0; i < materialCount; i++) held[i] = inventory.getLong(materials[i]);
                 int remaining = 0;
@@ -1041,6 +1075,9 @@ final class CraftingCpuReplay {
                 task.remaining -= crafts;
                 if (task.remaining == 0) remainingTasks--;
                 else wakeups.next(i);
+                // A long single sweep has no observed repeating schedule to accelerate.
+                repeated |= task.remaining > 1 && lastExecution[i] > 0 && pass + 1 - lastExecution[i] < HISTORY;
+                lastExecution[i] = pass + 1;
                 passOrder.add(task.step(crafts));
                 return null;
             }
@@ -1048,7 +1085,8 @@ final class CraftingCpuReplay {
             addDispatchBatch(new CraftingDispatchOrder.Batch(passOrder, 1, true));
             recentPasses.add(new ReplayPass(passOrder, patternIds));
             if (recentPasses.size() > HISTORY) recentPasses.removeFirst();
-            if ((pass & 7) == 7) {
+            if (repeated && pass + 1 >= nextWindow) {
+                repeated = false;
                 storeStaticInventory(materials, held);
                 window = new WindowCursor();
                 return null;

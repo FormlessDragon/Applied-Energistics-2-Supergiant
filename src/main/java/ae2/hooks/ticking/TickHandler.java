@@ -230,6 +230,7 @@ public final class TickHandler {
         this.processQueueElementsProcessed = 0;
         this.processQueueElementsRemaining = 0;
         this.stopWatch.reset();
+        craftingSpent = 0;
         this.craftingJobs.openSessionIfClosed();
 
         this.grids.updateNetworks();
@@ -301,6 +302,9 @@ public final class TickHandler {
                 throw new ReportedException(crashReport);
             }
         }
+        // Registrations made during world callbacks can use only this world's unspent allowance.
+        long remaining = craftingBudget() - worldSpent;
+        if (remaining > 0) advanceLateJobs(level, remaining);
     }
 
     @SubscribeEvent
@@ -327,6 +331,7 @@ public final class TickHandler {
                 this.processQueueElementsRemaining);
         }
 
+        prepareStableNetworks();
         tickCounter++;
     }
 
@@ -339,7 +344,7 @@ public final class TickHandler {
     }
 
     public interface CraftingJob {
-        boolean simulateFor(int micros);
+        boolean advanceUntil(long deadline);
         void cancel();
     }
 
@@ -465,18 +470,90 @@ public final class TickHandler {
         }
     }
 
-    private void simulateCraftingJobs(World world) {
-        var jobs = this.craftingJobs.snapshot(world);
-        int count = jobs.size();
-        if (count == 0) return;
-        int microSecondsPerTick = AEConfig.instance().getCraftingCalculationTimePerTick() * 1000;
-        int simTime = Math.max(1, microSecondsPerTick / count);
-        for (int i = 0; i < count; i++) {
-            var job = jobs.get(i);
-            if (!job.simulateFor(simTime)) {
-                this.craftingJobs.unregister(world, job);
-            }
+    /** Separate CPU overruns from elapsed time lost to blocking or descheduling. */
+    static final class DeadlineGuard {
+        private static final java.lang.management.ThreadMXBean THREADS =
+            java.lang.management.ManagementFactory.getThreadMXBean();
+        private long operationReserve = -1, pauseReserve;
+
+        long deadline(long start, long budget) {
+            if (operationReserve < 0) operationReserve = budget / 2;
+            operationReserve = Math.clamp(operationReserve, budget / 32, budget / 2);
+            pauseReserve = Math.min(pauseReserve, budget / 2);
+            return start + budget - Math.min(budget / 2, operationReserve + pauseReserve);
         }
+
+        static long cpu() {
+            return THREADS.isCurrentThreadCpuTimeSupported() && THREADS.isThreadCpuTimeEnabled() ? THREADS.getCurrentThreadCpuTime() : -1;
+        }
+
+        void observe(long deadline, long finished, long offCpu) {
+            long overrun = Math.max(0, finished - deadline);
+            long paused = Math.clamp(offCpu, 0, overrun);
+            operationReserve = Math.max(overrun - paused, operationReserve - operationReserve / 4);
+            pauseReserve = Math.max(paused, pauseReserve / 2);
+        }
+    }
+
+    private final DeadlineGuard craftingGuard = new DeadlineGuard();
+
+    private long worldSpent, craftingSpent;
+    private int nextNetwork;
+
+    private static long craftingBudget() {
+        return TimeUnit.MILLISECONDS.toNanos(AEConfig.instance().getCraftingCalculationTimePerTick());
+    }
+
+    /** All stable networks share one background allowance, subordinate to active requests. */
+    private void prepareStableNetworks() {
+        var grids = this.grids.tickOrder();
+        if (grids.length == 0) return;
+        long remaining = craftingBudget() - craftingSpent;
+        if (remaining <= 0) return;
+        long deadline = System.nanoTime() + remaining / 2;
+        for (int i = 0; i < grids.length && System.nanoTime() < deadline; i++) {
+            if (nextNetwork >= grids.length) nextNetwork = 0;
+            var grid = grids[nextNetwork++];
+            if (grid.getPivot() != null && grid.getCraftingService() instanceof ae2.me.service.CraftingService service)
+                service.prepareStableIndex(deadline);
+        }
+    }
+
+    private void simulateCraftingJobs(World world) {
+        long start = System.nanoTime();
+        var jobs = craftingJobs.snapshot(world);
+        worldSpent = 0;
+        if (!jobs.isEmpty()) {
+            advanceJobs(world, jobs, start, craftingBudget());
+            worldSpent = System.nanoTime() - start;
+            craftingSpent += worldSpent;
+        }
+    }
+
+    private void advanceLateJobs(World world, long remaining) {
+        long start = System.nanoTime();
+        var jobs = craftingJobs.firstGrants(world);
+        if (!jobs.isEmpty()) {
+            advanceJobs(world, jobs, start, remaining);
+            craftingSpent += System.nanoTime() - start;
+        }
+    }
+
+    private void advanceJobs(World world, List<CraftingJob> jobs, long start, long budget) {
+        long end = craftingGuard.deadline(start, budget);
+        long cpuStart = DeadlineGuard.cpu();
+        long wallStart = System.nanoTime();
+        for (int i = 0; i < jobs.size(); i++) {
+            long now = System.nanoTime();
+            long share = (end - now) / (jobs.size() - i);
+            if (share <= 0) break;
+            var job = jobs.get(i);
+            if (!job.advanceUntil(now + share)) craftingJobs.unregister(world, job);
+        }
+        long finished = System.nanoTime();
+        long cpuEnd = DeadlineGuard.cpu();
+        long offCpu = cpuStart < 0 || cpuEnd < cpuStart ? 0 : finished - wallStart - (cpuEnd - cpuStart);
+        craftingGuard.observe(end, finished, offCpu);
     }
 
     private void readyBlockEntities(World world) {
@@ -509,6 +586,7 @@ public final class TickHandler {
     }
 
     static final class CraftingJobRegistry<T> {
+        private final Multimap<World, T> fresh = LinkedListMultimap.create();
         private final Multimap<World, T> jobs = LinkedListMultimap.create();
         private final Set<World> closedWorlds = new ReferenceOpenHashSet<>();
         private boolean accepting = true;
@@ -531,21 +609,38 @@ public final class TickHandler {
                 return false;
             }
             this.jobs.put(world, job);
+            fresh.put(world, job);
             return true;
         }
 
         synchronized void unregister(World world, T job) {
             this.jobs.remove(world, job);
+            fresh.remove(world, job);
+        }
+
+        synchronized List<T> firstGrants(World world) {
+            return fresh.containsKey(world) ? List.copyOf(fresh.removeAll(world)) : List.of();
         }
 
         synchronized List<T> snapshot(World world) {
-            return this.jobs.containsKey(world) ? List.copyOf(this.jobs.get(world)) : List.of();
+            if (fresh.containsKey(world)) fresh.removeAll(world);
+            if (!jobs.containsKey(world)) return List.of();
+            var pending = jobs.get(world);
+            var snapshot = List.copyOf(pending);
+            // Rotate the first grant so a slow callback cannot starve the same tail every tick.
+            if (snapshot.size() > 1) {
+                var first = snapshot.getFirst();
+                pending.remove(first);
+                pending.add(first);
+            }
+            return snapshot;
         }
 
         synchronized Collection<T> closeWorld(World world) {
             this.closedWorlds.add(world);
             var jobs = List.copyOf(this.jobs.get(world));
             this.jobs.removeAll(world);
+            fresh.removeAll(world);
             return jobs;
         }
 
@@ -554,6 +649,7 @@ public final class TickHandler {
             this.sessionEpoch++;
             var jobs = List.copyOf(this.jobs.values());
             this.jobs.clear();
+            fresh.clear();
             this.closedWorlds.clear();
             return jobs;
         }

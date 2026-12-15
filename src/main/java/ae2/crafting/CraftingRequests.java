@@ -1,5 +1,7 @@
 package ae2.crafting;
 
+import ae2.crafting.planning.SnapshotTrace.Preparation;
+
 import ae2.crafting.planning.PlanningSlice;
 import ae2.crafting.planning.RequestTrace;
 import ae2.crafting.planning.WorkerTrace;
@@ -80,6 +82,59 @@ public final class CraftingRequests {
         }
     }
 
+    /** Load planning entry points once per class loader, without creating a grid or a job. */
+    public static void initializeRuntime() {
+        RuntimeTypes.initialize();
+    }
+
+    private static final class RuntimeTypes {
+        static void initialize() {}
+
+        static {
+            long start = System.nanoTime();
+            ae2.me.service.helpers.NetworkCraftingProviders.initializeRuntime();
+            var roots = List.of(CraftingRequests.class, Capture.class, Ticket.class, CraftingCalculation.class, CraftingPlan.class,
+                CraftingPlanPruner.class, CraftingAmountOverflow.class,
+                CraftingCalculationFailure.class, ae2.api.stacks.KeyAmounts.class, KeyCounter.class,
+                ae2.api.networking.crafting.CraftingRoute.class, PlanningPolicy.class, IPatternDetails.class,
+                ae2.crafting.graph.LocalBoundaryChanged.class,
+                CraftingAttemptMetrics.class, CraftingPerformanceListener.class, GraphCraftingPlanner.class,
+                LocalCraftingPlanner.class, MatchingMetrics.class, CraftingSnapshot.class, PlanningSession.class,
+                PlanningSlice.class, PlanningSlice.Forecast.class, ae2.crafting.planning.FrozenPatternCounts.class,
+                ae2.crafting.planning.RecipeDefinitions.class, ae2.crafting.planning.StaticRecipe.class,
+                ae2.crafting.inv.ChildCraftingSimulationState.class, ae2.crafting.inv.NetworkCraftingSimulationState.class,
+                ae2.crafting.graph.GraphBuilder.class, ae2.crafting.graph.CraftingGraphTopology.class,
+                ae2.crafting.graph.CraftingGraph.class, ae2.crafting.graph.CraftingGraphNode.class,
+                ae2.crafting.graph.CompiledCraftingGraph.class,
+                ae2.crafting.graph.MaterialClosure.class);
+            // Resolve nested cursors used in the initial graph build before a server grant starts.
+            for (var root : List.of(CraftingSnapshot.class, RecipeDefinitions.class, GraphCraftingPlanner.class,
+                    ae2.crafting.graph.GraphBuilder.class, ae2.crafting.graph.CraftingGraphTopology.class,
+                    ae2.crafting.graph.CompiledCraftingGraph.class, PlanningSession.class, CraftingPlan.class)) {
+                root.getDeclaredClasses();
+            }
+            if (jdk.jfr.FlightRecorder.isInitialized()) {
+                for (var event : List.of(RequestTrace.class, RequestTrace.Tick.class, WorkerTrace.class, WorkerTrace.BuildStage.class,
+                        WorkerTrace.EdgeReads.class, ae2.crafting.planning.SnapshotTrace.class,
+                        ae2.crafting.planning.SnapshotTrace.IndexWrites.class, ae2.crafting.planning.SchedulingTrace.class)) {
+                    jdk.jfr.FlightRecorder.register(event);
+                }
+            }
+            try {
+                var lookup = java.lang.invoke.MethodHandles.lookup();
+                for (var type : List.of(CraftingCalculation.class, CraftingSnapshot.class, PlanningPolicy.Selector.class, PlanningPolicy.class,
+                        CompletableFuture.class, Capture.class,
+                        ae2.api.networking.crafting.CraftingRoute.class, MatchingMetrics.class)) {
+                    lookup.ensureInitialized(type);
+                }
+            } catch (IllegalAccessException error) {
+                throw new ExceptionInInitializerError(error);
+            }
+            ae2.core.AppEngBase.LOGGER.info("Loaded {} crafting runtime roots in {} us", roots.size(),
+                java.util.concurrent.TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start));
+        }
+    }
+
     public CraftingRequests(Executor executor) {
         this.executor = executor;
     }
@@ -95,139 +150,29 @@ public final class CraftingRequests {
         var policy = requester.planningPolicy();
         var future = new CompletableFuture<ICraftingPlan>();
         boolean observed = false;
-        var trace = RequestTrace.start(id);
+        var trace = jdk.jfr.FlightRecorder.isInitialized() ? RequestTrace.start(id) : null;
         try {
             policy.started(id);
-            var ticket = new Ticket(network, id, revision, targets, requester.protectedAmount());
-            if (trace != null) trace.amount = ticket.targets.getFirst().amount();
-            CraftingSnapshot snapshot;
-            try (var scope = ticket.metrics.enter(MatchingMetrics.Stage.SNAPSHOT)) {
-                snapshot = new CraftingSnapshot(world, grid, requester, ticket.targets, strategy, policy);
-            }
-            var providers = List.copyOf(requester.getAdditionalProviders());
             var epoch = TickHandler.instance().getCraftingSessionEpoch();
-            var verifier = new CraftingCalculation(world, grid, requester, ticket.targets.getFirst(), strategy, null, epoch);
-            verifier.manageByRequest();
-            boolean shareDefinitions = policy == PlanningPolicy.DEFAULT && placeholder == null && providers.isEmpty()
-                && !snapshot.hasTemporaryPatterns() && ticket.targets.size() == 1
-                && verifier.route.equals(ae2.api.networking.crafting.CraftingRoute.OPEN);
-            boolean cacheable = shareDefinitions && ticket.protectedAmount == 0
-                && !verifier.customInventorySubset && CraftingCalculation.memoizationCacheSize() > 0;
-            var capture = new TickHandler.CraftingJob() {
-                volatile PlanningSession<AEKey, IPatternDetails> vm;
-                volatile boolean submitted;
-                boolean indexed;
-                boolean checkedCache;
-
-                @Override public boolean simulateFor(int micros) {
-                    if (future.isDone()) return false;
-                    long deadline = System.nanoTime() + micros * 1000L;
-                    if (trace != null) trace.tick(!submitted);
-                    PlanningSlice slice = null;
-                    try (var scope = ticket.metrics.enter(submitted ? MatchingMetrics.Stage.TICK : MatchingMetrics.Stage.SNAPSHOT)) {
-                        if (submitted) {
-                            verifier.advanceUntil(deadline);
-                            return !future.isDone();
-                        }
-                        slice = new PlanningSlice(Math.min(verifier.limits.sliceOperations(),
-                            Math.max(1, policy.captureOperations())), deadline, future::isDone);
-                        if (trace != null) slice.trace(trace);
-                        return advance(slice);
-                    } catch (Throwable error) {
-                        future.completeExceptionally(error);
-                        return false;
-                    } finally {
-                        if (slice != null) slice.finishCapture(false);
-                        if (trace != null) trace.endTick(slice);
-                    }
-                }
-
-                private boolean advance(PlanningSlice slice) {
-                    if (grid.getCraftingService() instanceof CraftingService service) {
-                        if (!indexed) {
-                            if (!service.preparePlanningIndex(slice)) return !future.isDone();
-                            indexed = true;
-                            ticket.revision = service.planningRevision();
-                        } else if (service.planningRevision() != ticket.revision) {
-                            throw new IllegalStateException("Changed crafting network");
-                        }
-                        if (!checkedCache) {
-                            if (!slice.take()) return !future.isDone();
-                            slice.label(ae2.crafting.planning.SnapshotTrace.Step.CACHE);
-                            checkedCache = true;
-                            if (cacheable) {
-                                ticket.key = new RequestKey(epoch, ticket.revision, snapshot.inventoryGeneration(),
-                                    ticket.targets.getFirst(), strategy, verifier.limits, verifier.getRecursiveIngredientReserveAmount());
-                                var cached = lookup(world, ticket.key);
-                                if (cached != null) {
-                                    if (cached.index.immutable()) {
-                                        if (trace != null) trace.path = "staticPlan";
-                                        future.complete(new CraftingPlan(cached.plan, ticket.receipt()));
-                                        return false;
-                                    }
-                                    snapshot.validate(cached.index);
-                                    ticket.candidate = cached;
-                                }
-                            }
-                            if (ticket.candidate == null && shareDefinitions) {
-                                var graph = service.peekCachedGraph(ticket.targets.getFirst().what());
-                                if (graph != null && graph.cacheRevision() == ticket.revision && graph.definitions() != null)
-                                    snapshot.validate(graph.definitions());
-                            }
-                        }
-                    }
-                    if (!snapshot.advance(slice)) return !future.isDone();
-                    if (future.isDone()) return false;
-                    if (ticket.candidate != null) {
-                        // The request key pins inventory, providers and policy. A matching slot proof
-                        // leaves the sealed plan's withdrawals and delivery unchanged.
-                        if (snapshot.reusedIndex()) {
-                            if (!(grid.getCraftingService() instanceof CraftingService service)
-                                || service.planningRevision() != ticket.revision)
-                                throw new IllegalStateException("Changed crafting network");
-                            if (trace != null) trace.path = "validatedPlan";
-                            future.complete(new CraftingPlan(ticket.candidate.plan, ticket.receipt()));
-                            return false;
-                        }
-                        invalidate(ticket.candidate.index);
-                        ticket.candidate = null;
-                    }
-                    if (ticket.key != null) ticket.index = snapshot.index();
-                    slice.finishCapture(true);
-                    submitted = true;
-                    if (trace != null) trace.submit(snapshot.reusedIndex());
-                    boolean granted = !slice.exhaustedOperations() && verifier.grantUntil(slice.deadline());
-                    executor.execute(() -> {
-                        try {
-                            if (future.isDone()) return;
-                            if (trace != null) trace.worker();
-                            vm = snapshot.session(verifier);
-                            verifier.startTrace(WorkerTrace.start(trace));
-                            new Runner(verifier, vm, policy, ticket, future, providers, placeholder).run();
-                        } catch (Throwable error) {
-                            verifier.cancel();
-                            future.completeExceptionally(error);
-                        }
-                    });
-                    if (granted && !future.isDone()) verifier.awaitGrant();
-                    return !future.isDone();
-                }
-
-                @Override public void cancel() { future.cancel(false); }
-            };
+            var demands = List.copyOf(targets);
+            if (trace != null) trace.amount = demands.getFirst().amount();
+            var capture = new Capture(world, grid, requester, demands, strategy, placeholder, revision, id,
+                policy, future, trace, epoch);
             future.whenComplete((plan, error) -> {
                 TickHandler.instance().unregisterCraftingSimulation(world, capture);
                 var vm = capture.vm;
+                var verifier = capture.verifier;
+                var snapshot = capture.snapshot;
                 if (future.isCancelled()) {
                     if (vm != null) vm.cancel();
-                    verifier.cancel();
+                    if (verifier != null) verifier.cancel();
                 }
                 String status = future.isCancelled() ? "CANCELLED" : error instanceof BudgetExceeded ?
                     "BUDGET_EXHAUSTED" : error != null ? "FAILED" : plan.simulation() ? "MISSING" : "READY";
                 if (trace != null) trace.finish(status, snapshot, vm == null ? 0 : vm.operations(),
-                    verifier.workerPausedNanos(), verifier.callbackWaitNanos());
-                policy.matching(id, ticket.metrics.report());
-                policy.finished(id, status, snapshot.operations() + (vm == null ? 0 : vm.operations()),
+                    verifier == null ? 0 : verifier.workerPausedNanos(), verifier == null ? 0 : verifier.callbackWaitNanos());
+                policy.matching(id, capture.metrics.report());
+                policy.finished(id, status, (snapshot == null ? 0 : snapshot.operations()) + (vm == null ? 0 : vm.operations()),
                     vm == null ? 0 : vm.peakDepth(), vm == null ? 0 : vm.attempts(), vm == null ? 0 : vm.rollbacks());
             });
             observed = true;
@@ -241,6 +186,335 @@ public final class CraftingRequests {
             }
         }
         return future;
+    }
+
+    /** One owner of the resumable capture and its worker handoffs. */
+    private final class Capture implements TickHandler.CraftingJob {
+        private final World world;
+        private final IGrid grid;
+        private final ICraftingSimulationRequester requester;
+        private final List<GenericStack> demands;
+        private final CalculationStrategy strategy;
+        private final TemporaryPseudoCraftingProvider placeholder;
+        private final long revision;
+        private final UUID id;
+        private final PlanningPolicy policy;
+        private final CompletableFuture<ICraftingPlan> future;
+        private final RequestTrace trace;
+        private final long epoch;
+
+        Capture(World world, IGrid grid, ICraftingSimulationRequester requester,
+                List<GenericStack> demands, CalculationStrategy strategy, TemporaryPseudoCraftingProvider placeholder,
+                long revision, UUID id, PlanningPolicy policy,
+                CompletableFuture<ICraftingPlan> future, RequestTrace trace, long epoch) {
+            this.world = world;
+            this.grid = grid;
+            this.requester = requester;
+            this.demands = demands;
+            this.strategy = strategy;
+            this.placeholder = placeholder;
+            this.revision = revision;
+            this.id = id;
+            this.policy = policy;
+            this.future = future;
+            this.trace = trace;
+            this.epoch = epoch;
+        }
+
+        final MatchingMetrics metrics = new MatchingMetrics();
+        private PlanningSlice.Forecast forecast;
+        volatile Ticket ticket;
+        volatile CraftingSnapshot snapshot;
+        volatile CraftingCalculation verifier;
+        boolean shareDefinitions, cacheable;
+        volatile PlanningSession<AEKey, IPatternDetails> vm;
+        volatile boolean submitted;
+        volatile boolean resumeCapture;
+        boolean indexed, captured, workerCapture, publicationChecked;
+        boolean checkedCache;
+        KeyCounter.Snapshot balances;
+        boolean customSubset, checkedSubset;
+        KeyCounter.Snapshot.Projection projection;
+
+        /** Preparation runs on the world thread within the same grant as capture. */
+        private Iterator<GenericStack> pending;
+        private LinkedHashMap<AEKey, Long> amounts;
+        private ArrayList<GenericStack> merged;
+
+        private boolean prepare(PlanningSlice slice) {
+            slice.preparing(Preparation.TICKET);
+            long deadline = slice.deadline();
+            if (ticket == null && demands.size() > 1) {
+                if (pending == null) {
+                    pending = demands.iterator();
+                    amounts = new LinkedHashMap<>();
+                    merged = new ArrayList<>();
+                }
+                while (pending.hasNext()) {
+                    if (!slice.take()) return false;
+                    var demand = pending.next();
+                    amounts.merge(demand.what(), demand.amount(), Math::addExact);
+                }
+                while (!amounts.isEmpty()) {
+                    if (!slice.take()) return false;
+                    var entry = amounts.pollFirstEntry();
+                    merged.add(new GenericStack(entry.getKey(), entry.getValue()));
+                }
+            }
+            if (ticket == null) {
+                if (!slice.canStartColdOperation()) return false;
+                ticket = new Ticket(network, id, revision, demands.size() == 1 ? demands : List.copyOf(merged),
+                    requester.protectedAmount(), metrics);
+                if (trace != null) trace.amount = ticket.targets.getFirst().amount();
+            }
+            if (future.isDone() || System.nanoTime() >= deadline) return false;
+            if (snapshot == null) {
+                if (balances == null) {
+                    slice.preparing(Preparation.STORAGE);
+                    var storage = grid.getStorageService();
+                    var inventory = storage instanceof ae2.me.service.StorageService service
+                        ? service.captureInventory(slice::take) : storage.getCachedInventory();
+                    slice.preparing(Preparation.FREEZE);
+                    if (inventory != null && System.nanoTime() < deadline) balances = inventory.capture(slice::take);
+                    if (balances == null) return false;
+                }
+                slice.preparing(Preparation.SUBSET);
+                if (!checkedSubset) {
+                    if (!slice.canStartColdOperation()) return false;
+                    var subset = requester.getSimulationSubset(ticket.root);
+                    customSubset = subset != null;
+                    if (customSubset && !subset.isEmpty())
+                        projection = balances.new Projection(subset, ticket.root);
+                    checkedSubset = true;
+                }
+                if (projection != null) {
+                    var selected = projection.advance(slice::take);
+                    if (selected == null) return false;
+                    balances = selected;
+                    projection = null;
+                }
+                if (!slice.canStartColdOperation()) return false;
+                slice.preparing(Preparation.CONTEXT);
+                snapshot = new CraftingSnapshot(world, grid, requester, ticket.targets, strategy, policy,
+                    balances, ticket.protectedAmount);
+            } else slice.preparing(Preparation.CONTEXT);
+            if (future.isDone() || System.nanoTime() >= deadline) return false;
+            if (!snapshot.prepare(slice) || !slice.canStartColdOperation()) return false;
+            slice.preparing(Preparation.VERIFY);
+            var inventory = new ae2.crafting.inv.NetworkCraftingSimulationState(balances);
+            inventory.protect(ticket.root, ticket.protectedAmount);
+            verifier = new CraftingCalculation(world, grid, requester, ticket.targets.getFirst(), strategy, inventory, epoch);
+            verifier.customInventorySubset = customSubset;
+            verifier.manageByRequest();
+            shareDefinitions = policy == PlanningPolicy.DEFAULT && placeholder == null
+                && verifier.getTemporaryProviders().isEmpty() && !snapshot.hasTemporaryPatterns()
+                && ticket.targets.size() == 1 && !verifier.route.locked() && verifier.route.choices().isEmpty();
+            cacheable = shareDefinitions && ticket.protectedAmount == 0 && !verifier.customInventorySubset
+                && CraftingCalculation.memoizationCacheSize() > 0;
+            return true;
+        }
+
+        @Override public boolean advanceUntil(long deadline) {
+            if (future.isDone()) return false;
+            if (System.nanoTime() >= deadline) return true;
+            if (resumeCapture) {
+                resumeCapture = false;
+                workerCapture = submitted = false;
+                if (trace != null) trace.returnToOwner();
+                verifier.requireTickGrant();
+            }
+            if (trace != null) trace.tick(!submitted);
+            PlanningSlice slice = null;
+            try {
+                if (!submitted) {
+                    try (var scope = metrics.enter(MatchingMetrics.Stage.SNAPSHOT)) {
+                        var limits = grid.getCraftingService() instanceof CraftingService service
+                            ? service.planningLimits() : PlanningPolicy.Limits.DEFAULT;
+                        if (forecast == null) forecast = new PlanningSlice.Forecast();
+                        slice = new PlanningSlice(Math.min(limits.sliceOperations(),
+                            Math.max(1, policy.captureOperations())), deadline, future::isDone, forecast);
+                        if (trace != null) slice.trace(trace);
+                        if (verifier == null) {
+                            boolean prepared = prepare(slice);
+                            slice.preparing(null);
+                            if (!prepared) return !future.isDone();
+                        }
+                        if (future.isDone() || System.nanoTime() >= deadline) return !future.isDone();
+                        boolean pendingCapture = advance(slice);
+                        if (!submitted) return pendingCapture;
+                    }
+                }
+                if (future.isDone()) return false;
+                try (var scope = metrics.enter(MatchingMetrics.Stage.TICK)) {
+                    if (slice != null) dispatch(slice);
+                    else verifier.advanceUntil(deadline);
+                }
+                return !future.isDone();
+            } catch (Throwable error) {
+                future.completeExceptionally(error);
+                return false;
+            } finally {
+                if (slice != null) slice.finishCapture(false);
+                if (trace != null) trace.endTick(slice, submitted ? "worker" : verifier == null ? "prepare" : indexed ? "snapshot" : "index");
+            }
+        }
+
+        private boolean advance(PlanningSlice slice) {
+            if (grid.getCraftingService() instanceof CraftingService service) {
+                if (!indexed) {
+                    if (!service.preparePlanningIndex(slice)) {
+                        if (slice.indexWrites() != null && shareDefinitions && !verifier.customInventorySubset
+                                && snapshot.canPublish() && !slice.spent()) {
+                            workerCapture = submitted = true;
+                            slice.finishCapture(true);
+                            if (trace != null) {
+                                trace.directIndex = true;
+                                trace.submit(false);
+                            }
+                        }
+                        return !future.isDone();
+                    }
+                    indexed = true;
+                    ticket.revision = service.planningRevision();
+                } else if (service.planningRevision() != ticket.revision) {
+                    throw new IllegalStateException("Changed crafting network");
+                }
+                if (!checkedCache) {
+                    if (!slice.take(ae2.crafting.planning.SnapshotTrace.Step.CACHE)) return !future.isDone();
+                    slice.label(ae2.crafting.planning.SnapshotTrace.Step.CACHE);
+                    checkedCache = true;
+                    if (cacheable) {
+                        ticket.key = new RequestKey(epoch, ticket.revision, snapshot.inventoryGeneration(),
+                            ticket.targets.getFirst(), strategy, verifier.limits, verifier.getRecursiveIngredientReserveAmount());
+                        var cached = lookup(world, ticket.key);
+                        if (cached != null) {
+                            if (cached.index.immutable()) {
+                                if (trace != null) trace.path = "staticPlan";
+                                future.complete(new CraftingPlan(cached.plan, ticket.receipt()));
+                                return false;
+                            }
+                            snapshot.validate(cached.index);
+                            ticket.candidate = cached;
+                        }
+                    }
+                    if (ticket.candidate == null && shareDefinitions) {
+                        var graph = service.peekCachedGraph(ticket.targets.getFirst().what());
+                        if (graph != null && graph.cacheRevision() == ticket.revision && graph.definitions() != null)
+                            snapshot.validate(graph.definitions());
+                    }
+                }
+            }
+            if (!publicationChecked && shareDefinitions && !verifier.customInventorySubset
+                    && snapshot.canPublish() && grid.getCraftingService() instanceof CraftingService service) {
+                var publication = service.publication(ticket.root);
+                publicationChecked = true;
+                if (publication != null) {
+                    snapshot.bind(publication);
+                    workerCapture = true;
+                }
+            }
+            if (!workerCapture && !captured) {
+                captured = snapshot.advance(slice);
+                workerCapture = snapshot.workerRequested();
+                if (!captured && !workerCapture) return !future.isDone();
+            }
+            if (future.isDone()) return false;
+            if (ticket.candidate != null) {
+                // The request key pins inventory, providers and policy. A matching slot proof
+                // leaves the sealed plan's withdrawals and delivery unchanged.
+                if (snapshot.reusedIndex()) {
+                    if (!(grid.getCraftingService() instanceof CraftingService service)
+                        || service.planningRevision() != ticket.revision)
+                        throw new IllegalStateException("Changed crafting network");
+                    if (trace != null) trace.path = "validatedPlan";
+                    future.complete(new CraftingPlan(ticket.candidate.plan, ticket.receipt()));
+                    return false;
+                }
+                invalidate(ticket.candidate.index);
+                ticket.candidate = null;
+            }
+            if (ticket.key != null) ticket.index = snapshot.index();
+            if (slice.exhaustedOperations() || System.nanoTime() >= slice.deadline()) return true;
+            slice.finishCapture(true);
+            submitted = true;
+            if (trace != null) trace.submit(snapshot.reusedIndex());
+            return true;
+        }
+
+        private void dispatch(PlanningSlice slice) {
+            long deadline = slice.deadline();
+            boolean independent = workerCapture || !snapshot.mixed() && shareDefinitions && !verifier.customInventorySubset && snapshot.index() != null;
+            if (trace != null) trace.independent = independent;
+            if (independent) verifier.releaseSnapshotWorker();
+            boolean granted = !independent && verifier.grantUntil(deadline);
+            var writes = slice.indexWrites();
+            if (writes == null) {
+                executor.execute(this::runWorker);
+            } else {
+                var service = (CraftingService) grid.getCraftingService();
+                writes.thenRunAsync(() -> {
+                    if (future.isDone()) return;
+                    if (trace != null) trace.indexReady();
+                    var published = service.publishCompleted(writes, ticket.root);
+                    if (published == null) {
+                        resumeCapture = true;
+                        return;
+                    }
+                    ticket.revision = published.revision;
+                    indexed = checkedCache = publicationChecked = true;
+                    if (cacheable) ticket.key = new RequestKey(epoch, ticket.revision, snapshot.inventoryGeneration(),
+                        ticket.targets.getFirst(), strategy, verifier.limits, verifier.getRecursiveIngredientReserveAmount());
+                    snapshot.bind(published);
+                    runWorker();
+                }, executor).exceptionally(failure -> {
+                    verifier.cancel();
+                    future.completeExceptionally(failure);
+                    return null;
+                });
+            }
+            if (granted && !future.isDone()) verifier.awaitGrant();
+        }
+
+        private void runWorker() {
+            try {
+                if (future.isDone()) return;
+                if (trace != null) trace.worker();
+                verifier.yieldRequest();
+                if (future.isDone()) return;
+                if (workerCapture) {
+                    var thread = trace == null ? null : java.lang.management.ManagementFactory.getThreadMXBean();
+                    long start = thread != null && thread.isCurrentThreadCpuTimeSupported()
+                        ? thread.getCurrentThreadCpuTime() : -1;
+                    try (var scope = metrics.enter(MatchingMetrics.Stage.WORKER_CAPTURE)) {
+                        var grant = new PlanningSlice(Integer.MAX_VALUE, Long.MAX_VALUE, future::isDone);
+                        if (!snapshot.advance(grant, true) && !snapshot.ownerRequired()) {
+                            if (future.isDone()) return;
+                            throw new BudgetExceeded();
+                        }
+                    }
+                    if (trace != null) {
+                        trace.workerCapture = true;
+                        trace.workerCaptureCpu = start < 0 ? -1 : trace.workerCaptureCpu + thread.getCurrentThreadCpuTime() - start;
+                    }
+                    if (snapshot.ownerRequired() || snapshot.mixed()) {
+                        captured = !snapshot.ownerRequired();
+                        resumeCapture = true;
+                        return;
+                    }
+                    if (ticket.key != null) ticket.index = snapshot.index();
+                }
+                long sessionStart = trace == null ? 0 : RequestTrace.cpu();
+                vm = snapshot.session(verifier);
+                if (trace != null) trace.sessionCpu = sessionStart < 0 ? -1 : RequestTrace.cpu() - sessionStart;
+                verifier.startTrace(WorkerTrace.start(trace, verifier.workerPausedNanos()));
+                new Runner(verifier, vm, policy, ticket, future, verifier.getTemporaryProviders(), placeholder).run();
+            } catch (Throwable error) {
+                verifier.cancel();
+                future.completeExceptionally(error);
+            }
+        }
+
+        @Override public void cancel() { future.cancel(false); }
     }
 
     public static final class BudgetExceeded extends IllegalStateException {
@@ -259,7 +533,7 @@ public final class CraftingRequests {
         new java.util.WeakHashMap<>());
 
     private static final class Ticket {
-        final MatchingMetrics metrics = new MatchingMetrics();
+        final MatchingMetrics metrics;
         final UUID network;
         final UUID requestId;
         long revision;
@@ -276,15 +550,12 @@ public final class CraftingRequests {
             return new Receipt(network, requestId, revision, root, targets, protectedAmount, followsRoute);
         }
 
-        Ticket(UUID network, UUID id, long revision, List<GenericStack> demands, long protectedAmount) {
+        Ticket(UUID network, UUID id, long revision, List<GenericStack> demands, long protectedAmount, MatchingMetrics metrics) {
+            this.metrics = metrics;
             this.network = network;
             this.requestId = id;
             this.revision = revision;
-            var amounts = new java.util.LinkedHashMap<AEKey, Long>();
-            for (var demand : demands) amounts.merge(demand.what(), demand.amount(), Math::addExact);
-            var merged = new ArrayList<GenericStack>();
-            amounts.forEach((key, amount) -> merged.add(new GenericStack(key, amount)));
-            this.targets = List.copyOf(merged);
+            targets = demands;
             this.root = targets.getFirst().what();
 
             this.protectedAmount = protectedAmount;

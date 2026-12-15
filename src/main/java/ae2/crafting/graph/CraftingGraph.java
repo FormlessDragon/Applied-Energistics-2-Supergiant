@@ -147,7 +147,13 @@ public class CraftingGraph {
 
     public boolean advanceOrder() {
         if (topology != null) return true;
-        if (ordering == null) ordering = new CraftingGraphTopology.Cursor(this);
+        if (ordering == null) {
+            if (recipeEdges != null) {
+                topology = CraftingGraphTopology.certified(recipeEdges, allNodes);
+                if (topology != null) return true;
+            }
+            ordering = new CraftingGraphTopology.Cursor(this);
+        }
         topology = ordering.advance();
         if (topology != null) ordering = null;
         return topology != null;

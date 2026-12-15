@@ -58,7 +58,7 @@ import ae2.me.service.CraftingService;
 import ae2.util.CollectionLoops;
 import com.google.common.base.Stopwatch;
 import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
+import java.util.concurrent.Semaphore;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
@@ -119,7 +119,9 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     private final CraftingPerformanceListener performanceListener;
     final CraftingAttemptMetrics attemptMetrics = new CraftingAttemptMetrics();
     private final Reference2ObjectOpenHashMap<IPatternDetails, CraftingPatternStructure> patternStructures = new Reference2ObjectOpenHashMap<>();
-    private long tickDeadline;
+    private volatile long tickDeadline;
+    private final Semaphore tickSignal = new Semaphore(0);
+    private static final int CLOCK_INTERVAL = 64;
     final AEKey output;
     private final ObjectArrayList<AEKey> requestStack = new ObjectArrayList<>();
     private final ObjectArrayList<AEKey> availabilityStack = new ObjectArrayList<>();
@@ -136,7 +138,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     final Set<AEKey> realSeededRecursiveRequests = new ObjectOpenHashSet<>();
     final Set<AEKey> realRecursiveSeeds = new ObjectOpenHashSet<>();
     final Set<AEKey> realSeededRecursiveKeys = new ObjectOpenHashSet<>();
-    private final Cache<Object, Object> memoCache;
+    private final @Nullable Cache<Object, Object> memoCache;
     // Whether the memo cache can hold anything at all: recording a result copies the whole simulation state
     private final boolean memoCacheEnabled;
     final Set<AEKey> recursiveFinalOutputInputs = new ObjectOpenHashSet<>();
@@ -204,7 +206,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     boolean simulate = false;
     boolean allowMissing = false;
     private int missingSuppression = 0;
-    private boolean running = false;
+    private volatile boolean running;
     private boolean done = false;
     private volatile boolean cancelled = false;
     @Nullable
@@ -235,20 +237,21 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                         CraftingPerformanceListener performanceListener,
                         @Nullable Object sharedMemoCache) {
         this(level, grid, simRequester, output, strategy, performanceListener, sharedMemoCache,
-            TickHandler.instance().getCraftingSessionEpoch());
+            TickHandler.instance().getCraftingSessionEpoch(), null);
     }
 
-    public CraftingCalculation(World level, IGrid grid, ICraftingSimulationRequester simRequester,
-                               GenericStack output, CalculationStrategy strategy,
-                               @Nullable Object sharedMemoCache, long craftingSessionEpoch) {
-        this(level, grid, simRequester, output, strategy, createPerformanceListener(), sharedMemoCache,
-            craftingSessionEpoch);
+    CraftingCalculation(World level, IGrid grid, ICraftingSimulationRequester simRequester,
+                        GenericStack output, CalculationStrategy strategy,
+                        NetworkCraftingSimulationState inventory, long craftingSessionEpoch) {
+        this(level, grid, simRequester, output, strategy, createPerformanceListener(), null,
+            craftingSessionEpoch, inventory);
     }
 
     private CraftingCalculation(World level, IGrid grid, ICraftingSimulationRequester simRequester,
                                 GenericStack output, CalculationStrategy strategy,
                                 CraftingPerformanceListener performanceListener,
-                                @Nullable Object sharedMemoCache, long craftingSessionEpoch) {
+                                @Nullable Object sharedMemoCache, long craftingSessionEpoch,
+                                @Nullable NetworkCraftingSimulationState inventory) {
         this.level = level;
         this.output = output.what();
         this.requestedAmount = output.amount();
@@ -270,14 +273,13 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             Cache<Object, Object> cache = (Cache<Object, Object>) sharedMemoCache;
             this.memoCache = cache;
         } else {
-            this.memoCache = CacheBuilder.newBuilder().maximumSize(0).build();
+            this.memoCache = null;
         }
         this.memoCacheEnabled = sharedMemoCache instanceof Cache && memoizationCacheSize() > 0;
 
-        var storage = grid.getStorageService();
         var craftingService = grid.getCraftingService();
         this.craftingService = craftingService;
-        this.networkInv = createNetworkInventory(storage);
+        this.networkInv = inventory != null ? inventory : createNetworkInventory(grid.getStorageService());
         this.recursiveIngredientReserveAmount = Math.max(0, craftingService.getRecursiveIngredientReserveAmount());
 
     }
@@ -323,7 +325,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
 
     /**
      * Runs thread-affine recipe code on the tick thread that is driving this calculation. Scheduling through the
-     * server executor and waiting from the worker would deadlock: that tick is itself waiting in simulateFor().
+     * server executor and waiting from the worker would deadlock: that tick is itself waiting in advanceUntil().
      * Outside a calculation (including inside the callback on the tick thread), execution is immediate.
      */
     public static <T> T runOnMainThread(Supplier<T> action) {
@@ -540,7 +542,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
 
     @Nullable
     public AEKey getFuzzyCraftable(AEKey what, AEKeyFilter filter) {
-        return this.craftingService.getFuzzyCraftable(what, filter);
+        return runOnMainThread(() -> this.craftingService.getFuzzyCraftable(what, filter));
     }
 
     public boolean hasFixedAssemblerResult(IPatternDetails pattern) {
@@ -749,18 +751,30 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     }
 
     private void checkPause() throws InterruptedException {
+        // Standalone graph inspection has no scheduler to issue a grant.
+        if (!managed && workerThread == null) {
+            if (cancelled || Thread.interrupted()) throw new InterruptedException();
+            return;
+        }
         if (this.limitDeadline != Long.MAX_VALUE && (++this.limitChecks & 1023) == 0
             && Thread.currentThread() == this.workerThread && workerTime() > this.limitDeadline) {
             this.limitExceeded = true;
             throw new CraftingCalculationFailure(PlayerMessages.CraftingTooLong);
         }
-        if (this.incTime > AEConfig.CRAFTING.craftingCalculationPausingInterval) {
+        if (independent) {
+            if (cancelled || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            return;
+        }
+        if (this.incTime > Math.min(CLOCK_INTERVAL, AEConfig.CRAFTING.craftingCalculationPausingInterval)) {
             this.incTime = 0;
 
+            if (running && System.nanoTime() < tickDeadline && !cancelled && !Thread.currentThread().isInterrupted()) {
+                return;
+            }
             synchronized (this.monitor) {
                 if (this.running && System.nanoTime() >= tickDeadline) {
                     this.running = false;
-                    this.monitor.notify();
+                    tickSignal.release();
                 }
 
                 if (!this.running) {
@@ -769,7 +783,12 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                     long pauseStart = System.nanoTime();
                     this.workerPauses++;
                     try {
-                        while (!this.running && !this.cancelled) {
+                        while (!this.cancelled) {
+                            if (running && System.nanoTime() < tickDeadline) break;
+                            if (running) {
+                                running = false;
+                                tickSignal.release();
+                            }
                             this.monitor.wait();
                         }
                     } finally {
@@ -795,6 +814,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         synchronized (this.monitor) {
             this.running = false;
             this.done = true;
+            tickSignal.release();
             this.monitor.notifyAll();
         }
         if (!managed) TickHandler.instance().unregisterCraftingSimulation(this.level, this);
@@ -808,6 +828,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             }
             this.cancelled = true;
             this.running = false;
+            tickSignal.release();
             this.monitor.notifyAll();
             thread = this.workerThread;
         }
@@ -893,9 +914,28 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     }
     private CraftingPlan proof;
     private boolean managed;
+    private boolean independent;
+
+    /** A sealed exact graph needs no tick grant. World callbacks still rendezvous on the owner thread. */
+    void releaseSnapshotWorker() {
+        if (!managed) throw new IllegalStateException("Unowned snapshot");
+        independent = true;
+    }
+
+    /** Only called after the capture worker handed an unfinished snapshot back to the owner. */
+    void requireTickGrant() { independent = false; }
+
     private WorkerTrace workerTrace;
 
     public WorkerTrace workerTrace() { return workerTrace; }
+
+    public void workerPhase(WorkerTrace.Phase phase) {
+        if (workerTrace != null) workerTrace.transition(phase, workerPausedNanos, callbackWaitNanos, 0);
+    }
+
+    public WorkerTrace.EdgeReads edgeReads() {
+        return workerTrace == null ? null : workerTrace.edgeReads();
+    }
 
     public void graphStage(String phase) {
         if (workerTrace != null) workerTrace.stage(phase, workerPausedNanos + callbackWaitNanos);
@@ -940,18 +980,25 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 if (program == null) program = new GraphCraftingPlanner(this);
                 var candidate = program.advance();
                 if (candidate != null) {
-                    if (workerTrace != null)
-                        workerTrace.transition(WorkerTrace.Phase.VALIDATE, workerPausedNanos, callbackWaitNanos, 0);
+                    workerPhase(WorkerTrace.Phase.VALIDATE);
                     finalRepair = new Repair(candidate);
                     program = null;
                 }
                 return null;
             }
-            if (workerTrace != null) workerTrace.validation++;
+            if (workerTrace != null) {
+                workerTrace.validation++;
+                workerTrace.check(switch (finalRepair.phase) {
+                    case REPLAY -> WorkerTrace.Check.REPLAY;
+                    case COMPACT -> WorkerTrace.Check.COMPACT;
+                    case PRUNE -> WorkerTrace.Check.PRUNE;
+                    default -> WorkerTrace.Check.CHECK;
+                });
+            }
             var completed = performanceListener.isEnabled() ? timed("repair-plan", finalRepair::advance) : finalRepair.advance();
             if (completed != null) {
-                if (workerTrace != null)
-                    workerTrace.transition(WorkerTrace.Phase.PLAN, workerPausedNanos, callbackWaitNanos, 0);
+                if (workerTrace != null) workerTrace.check(null);
+                workerPhase(WorkerTrace.Phase.LEDGER);
                 finalRepair = null;
                 proof = completed;
                 settlement = new Settlement();
@@ -1400,7 +1447,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             if (this.cancelled) throw new CancellationException("Crafting calculation cancelled");
             long callbackStart = System.nanoTime();
             this.mainThreadTask = task;
-            this.monitor.notifyAll();
+            if (!independent) tickSignal.release();
             try {
                 while (!task.completed) {
                     if (this.cancelled && !task.started) {
@@ -1413,6 +1460,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                         interrupted = true;
                         this.cancelled = true;
                         this.running = false;
+                        tickSignal.release();
                         this.monitor.notifyAll();
                         // An already running callback must finish before the worker can unwind shared state.
                     }
@@ -1811,17 +1859,20 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         }
     }
 
-    /**
-     * returns true if this needs more simulation.
-     *
-     * @param micros microseconds of simulation
-     * @return true if this needs more simulation
-     */
-    public boolean simulateFor(int micros) {
-        return advanceUntil(System.nanoTime() + TimeUnit.MICROSECONDS.toNanos(micros));
-    }
-
-    boolean advanceUntil(long deadline) {
+    @Override
+    public boolean advanceUntil(long deadline) {
+        if (independent) {
+            MainThreadTask<?> task;
+            synchronized (monitor) {
+                if (done || cancelled) return false;
+                if (mainThreadTask == null || System.nanoTime() >= deadline) return true;
+                task = mainThreadTask;
+                mainThreadTask = null;
+                task.started = true;
+            }
+            completeCallback(task);
+            return !cancelled;
+        }
         if (grantUntil(deadline)) return awaitGrant();
         synchronized (monitor) { return !done && !cancelled; }
     }
@@ -1833,7 +1884,8 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 return false;
             }
 
-            if (managed && deadline <= System.nanoTime()) return false;
+            if (deadline <= System.nanoTime()) return false;
+            tickSignal.drainPermits();
             tickDeadline = deadline;
             this.running = true;
 
@@ -1853,32 +1905,37 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                     return !this.done && !this.cancelled;
                 }
                 long remaining = tickDeadline - System.nanoTime();
-                if (managed && remaining <= 0) {
+                if (remaining <= 0) {
                     // Only the worker owns speculative state. Pending callbacks remain queued for the next tick.
                     running = false;
                     return true;
                 }
                 task = this.mainThreadTask;
-                if (task == null) {
-                    try {
-                        if (managed) TimeUnit.NANOSECONDS.timedWait(monitor, remaining);
-                        else monitor.wait();
-                    } catch (InterruptedException e) {
-                        cancel();
-                        Thread.currentThread().interrupt();
-                        return false;
-                    }
-                    continue;
+                if (task != null) {
+                    this.mainThreadTask = null;
+                    task.started = true;
                 }
-                this.mainThreadTask = null;
-                task.started = true;
             }
-            // Never hold the monitor across external code. The worker awaits completion even if it is canceled.
-            task.execute();
-            synchronized (this.monitor) {
-                task.completed = true;
-                this.monitor.notifyAll();
+            if (task == null) {
+                try {
+                    tickSignal.tryAcquire(tickDeadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+                } catch (InterruptedException e) {
+                    cancel();
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+                continue;
             }
+            completeCallback(task);
+        }
+    }
+
+    /** External code runs without the monitor. Cancellation cannot unwind a started callback. */
+    private void completeCallback(MainThreadTask<?> task) {
+        task.execute();
+        synchronized (monitor) {
+            task.completed = true;
+            monitor.notifyAll();
         }
     }
 
@@ -2077,7 +2134,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
 
     @Nullable
     MemoResult getMemoResult(MemoKey key) {
-        return this.memoReplayEnabled ? (MemoResult) this.memoCache.getIfPresent(key) : null;
+        return isMemoRecording() ? (MemoResult) this.memoCache.getIfPresent(key) : null;
     }
 
     @FunctionalInterface

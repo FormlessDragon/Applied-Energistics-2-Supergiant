@@ -265,38 +265,51 @@ public class NetworkStorage implements MEStorageMonitor {
         out.addAll(this.cachedContents.get());
     }
 
-    /**
-     * Enumerates mounted storage directly. Only the owning storage service uses this to rebuild its aggregate cache.
-     *
-     * @return false if an active operation prevented enumeration; the caller must keep its previous cache
-     */
-    public boolean getAvailableStacksRaw(KeyCounter out) {
-        if (this.mountsInUse) {
-            AELog.error("Reentrant raw network storage enumeration; invalidating the storage cache.");
-            this.invalidationCallback.run();
-            return false;
-        }
-        this.mountsInUse = true;
-        try {
-            for (var bucket : priorityOrder()) {
-                bucket.compact();
-                Object[] mounts = bucket.mounts.elements();
-                for (int i = 0, size = bucket.liveMountCount; i < size; i++) {
-                    var inventory = ((MountedStorage) mounts[i]).inventory;
-                    if (isQueuedForRemoval(inventory)) {
-                        continue;
-                    }
-                    this.enumeratingInventory = inventory;
-                    inventory.getAvailableStacks(out);
-                    this.enumeratingInventory = null;
-                }
+    /** Owner-thread cursor. The owning service discards the cursor on mount or balance changes. */
+    public final class Scan {
+        private final MountBucket[] buckets = priorityOrder();
+        private int priority;
+        private int position;
+        private ae2.api.storage.MEStorage.Scan contents;
+
+        public boolean advance(KeyCounter out, java.util.function.BooleanSupplier take) {
+            if (mountsInUse) {
+                AELog.error("Reentrant raw network storage enumeration; invalidating the storage cache.");
+                invalidationCallback.run();
+                return false;
             }
-        } finally {
-            this.enumeratingInventory = null;
-            this.mountsInUse = false;
-            flushQueued();
+            mountsInUse = true;
+            try {
+                while (priority < buckets.length) {
+                    var bucket = buckets[priority];
+                    if (position == 0) bucket.compact();
+                    while (position < bucket.liveMountCount) {
+                        var inventory = bucket.mounts.get(position).inventory;
+                        if (contents == null) {
+                            if (!take.getAsBoolean()) return false;
+                            if (isQueuedForRemoval(inventory)) {
+                                position++;
+                                continue;
+                            }
+                            contents = inventory.openScan();
+                        }
+                        enumeratingInventory = inventory;
+                        if (contents == null) inventory.getAvailableStacks(out);
+                        else if (!contents.advance(out, take)) return false;
+                        enumeratingInventory = null;
+                        contents = null;
+                        position++;
+                    }
+                    priority++;
+                    position = 0;
+                }
+                return true;
+            } finally {
+                enumeratingInventory = null;
+                mountsInUse = false;
+                flushQueued();
+            }
         }
-        return true;
     }
 
     /**

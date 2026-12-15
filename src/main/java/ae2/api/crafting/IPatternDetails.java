@@ -120,6 +120,12 @@ public interface IPatternDetails {
         AEKey getRemainingKey(AEKey template);
     }
 
+    /**
+     * All outputs and exact input slots can be read concurrently without world access.
+     * Each slot has one positive choice, a positive multiplier and no remainder.
+     */
+    default boolean supportsSnapshotRead() { return false; }
+
     interface PatternInputSink {
         void pushInput(AEKey key, long amount);
     }

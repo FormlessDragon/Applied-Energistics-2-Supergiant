@@ -84,20 +84,33 @@ public class StorageService implements IStorageService, IGridServiceProvider {
         }
     }
 
+    private NetworkStorage.Scan scan;
+
     private void updateCachedStacks() {
+        updateCachedStacks(() -> true);
+    }
+
+    /** A partial scan stays private until the entire mount set has been enumerated. */
+    public KeyCounter captureInventory(java.util.function.BooleanSupplier take) {
+        if (cachedStacksNeedUpdate) updateCachedStacks(take);
+        return cachedStacksNeedUpdate || rebuildingCache ? null : cachedAvailableStacks;
+    }
+
+    private void updateCachedStacks(java.util.function.BooleanSupplier take) {
         if (this.rebuildingCache) {
             return;
         }
         this.rebuildingCache = true;
         this.cachedStacksNeedUpdate = false;
         try {
-            rebuildCachedStacks();
+            rebuildCachedStacks(take);
         } catch (RuntimeException exception) {
             this.cachedStacksNeedUpdate = true;
+            scan = null;
             AELog.error(exception, "Network storage cache rebuild or notification failed; scheduling another refresh.");
         } finally {
             try {
-                if (this.cachedStacksNeedUpdate) {
+                if (this.cachedStacksNeedUpdate && scan == null) {
                     this.storage.postListUpdate();
                 }
             } finally {
@@ -106,15 +119,19 @@ public class StorageService implements IStorageService, IGridServiceProvider {
         }
     }
 
-    private void rebuildCachedStacks() {
+    private void rebuildCachedStacks(java.util.function.BooleanSupplier take) {
         var previous = this.cachedAvailableStacks;
         var replacement = this.cachedAvailableScratch;
 
-        replacement.reset();
-        if (!this.storage.getAvailableStacksRaw(replacement) || this.cachedStacksNeedUpdate) {
+        if (scan == null) {
+            replacement.reset();
+            scan = storage.new Scan();
+        }
+        if (!scan.advance(replacement, take) || this.cachedStacksNeedUpdate) {
             this.cachedStacksNeedUpdate = true;
             return;
         }
+        scan = null;
         replacement.removeZeros();
         this.cachedAvailableStacks = replacement;
         this.cachedAvailableScratch = previous;
@@ -166,6 +183,7 @@ public class StorageService implements IStorageService, IGridServiceProvider {
             return;
         }
         if (this.cachedStacksNeedUpdate || !this.cacheInitialized) {
+            scan = null;
             return;
         }
 
@@ -316,6 +334,7 @@ public class StorageService implements IStorageService, IGridServiceProvider {
 
     @Override
     public void invalidateCache() {
+        scan = null;
         if (!this.cachedStacksNeedUpdate) {
             this.cachedStacksNeedUpdate = true;
             if (!this.rebuildingCache) {

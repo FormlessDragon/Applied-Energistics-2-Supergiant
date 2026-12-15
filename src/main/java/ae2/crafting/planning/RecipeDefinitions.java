@@ -22,11 +22,35 @@ public final class RecipeDefinitions {
         final IPatternDetails[] patterns = new IPatternDetails[PAGE];
         final long[] outputs = new long[PAGE];
         final int[] offsets = new int[PAGE];
+        StaticRecipe[] recipes;
     }
 
     private static final class Inputs {
-        final int[] ids = new int[PAGE];
-        final GenericStack[] stacks = new GenericStack[PAGE];
+        int[] ids;
+        private boolean shared;
+        private StaticRecipe anchor;
+
+        Inputs(StaticRecipe anchor) {
+            this.anchor = anchor;
+            ids = anchor == null ? null : anchor.dependencies();
+            shared = ids != null;
+            if (!shared) ids = new int[PAGE];
+        }
+
+        void project(int slot, int material) {
+            if (shared) {
+                if (ids[slot] == material) return;
+                ids = ids.clone();
+                shared = false;
+            }
+            ids[slot] = material;
+        }
+
+        void seal() {
+            if (anchor != null && !shared) anchor.publishDependencies(ids);
+            anchor = null;
+        }
+        GenericStack[] stacks;
         long[] multipliers;
     }
 
@@ -56,11 +80,20 @@ public final class RecipeDefinitions {
     public int slots(int id) { return inputOffset(id + 1) - inputOffset(id); }
     public int dependency(int id, int slot) { return edgeMaterial(inputOffset(id) + slot); }
 
-    public long inputUnit(int index) {
+    private StaticRecipe recipe(int owner) {
+        var rows = materials.get(owner / PAGE).recipes;
+        return rows == null ? null : rows[owner % PAGE];
+    }
+
+    public long inputUnit(int owner, int index) {
+        var shared = recipe(owner);
+        if (shared != null) return shared.input(index - inputOffset(owner)).amount();
         return inputs.get(index / PAGE).stacks[index % PAGE].amount();
     }
 
-    public long inputMultiplier(int index) {
+    public long inputMultiplier(int owner, int index) {
+        var shared = recipe(owner);
+        if (shared != null) return shared.multiplier(index - inputOffset(owner));
         return quantity(inputs.get(index / PAGE).multipliers, index);
     }
 
@@ -128,27 +161,79 @@ public final class RecipeDefinitions {
         private final IntArrayList dynamic = new IntArrayList();
         private int size, inputCount, start;
         private boolean distinct = true;
+        private int sharedPages;
+        private long pageBytes;
+        private final boolean measure = jdk.jfr.FlightRecorder.isInitialized()
+            && jdk.jfr.EventType.getEventType(RequestTrace.class).isEnabled();
 
-        void input(int material, GenericStack stack, long multiplier, boolean repeated) {
+        long pageBytes() { return measure ? pageBytes : -1; }
+
+        private void measured(long before) {
+            long after = WorkerTrace.BuildStage.bytes();
+            if (before < 0 || after < before) pageBytes = -1;
+            else if (pageBytes >= 0) pageBytes += after - before;
+        }
+
+        int sharedPages() { return sharedPages; }
+        int allocatedPages() { return inputs.size() - sharedPages; }
+        long allocatedBytes() { return (long) allocatedPages() * PAGE * Integer.BYTES; }
+
+        /** Static rows keep only request-specific material IDs in the slot pages. */
+        void dependency(int material, boolean repeated, StaticRecipe anchor) {
             int slot = inputCount % PAGE;
-            if (slot == 0) inputs.add(new Inputs());
-            var page = inputs.getLast();
-            page.ids[slot] = material;
-            // The immutable stack carries the captured quantity and allows an identity check before value comparison.
-            page.stacks[slot] = stack;
-            if (multiplier != 1) {
-                if (page.multipliers == null) page.multipliers = new long[PAGE];
-                page.multipliers[slot] = multiplier - 1;
+            if (slot == 0) {
+                long before = measure ? WorkerTrace.BuildStage.bytes() : 0;
+                inputs.add(new Inputs(anchor));
+                if (measure) measured(before);
             }
+            var page = inputs.getLast();
+            boolean copy = measure && page.shared && page.ids[slot] != material;
+            long before = copy ? WorkerTrace.BuildStage.bytes() : 0;
+            page.project(slot, material);
+            if (copy) measured(before);
+            if (slot == PAGE - 1) finishPage(page);
             inputCount++;
             distinct &= !repeated;
         }
+
+        void input(int material, GenericStack stack, long multiplier, boolean repeated) {
+            dependency(material, repeated, null);
+            int slot = (inputCount - 1) % PAGE;
+            var page = inputs.getLast();
+            if (page.stacks == null) {
+                long before = measure ? WorkerTrace.BuildStage.bytes() : 0;
+                page.stacks = new GenericStack[PAGE];
+                if (measure) measured(before);
+            }
+            page.stacks[slot] = stack;
+            if (multiplier != 1) {
+                if (page.multipliers == null) {
+                    long before = measure ? WorkerTrace.BuildStage.bytes() : 0;
+                    page.multipliers = new long[PAGE];
+                    if (measure) measured(before);
+                }
+                page.multipliers[slot] = multiplier - 1;
+            }
+        }
+
+        void share(StaticRecipe recipe) {
+            if (recipe.size() != inputCount - start) throw new IllegalStateException("Recipe slot mismatch");
+            row = recipe;
+        }
+
+        private StaticRecipe row;
 
         void finishMaterial(AEKey key, IPatternDetails pattern, long amount) {
             if (pattern != null && !pattern.supportsStaticExecution()) dynamic.add(size);
             int index = size % PAGE;
             if (index == 0) materials.add(new Materials());
             var page = materials.getLast();
+            if (row != null) {
+                if (row.pattern() != pattern) throw new IllegalStateException("Recipe owner mismatch");
+                if (page.recipes == null) page.recipes = new StaticRecipe[PAGE];
+                page.recipes[index] = row;
+                row = null;
+            }
             page.keys[index] = key;
             page.patterns[index] = pattern;
             page.outputs[index] = amount;
@@ -157,7 +242,13 @@ public final class RecipeDefinitions {
             size++;
         }
 
+        private void finishPage(Inputs page) {
+            if (page.shared) sharedPages++;
+            page.seal();
+        }
+
         RecipeDefinitions seal(Map<AEKey, List<IPatternDetails>> candidates) {
+            if (inputCount % PAGE != 0) finishPage(inputs.getLast());
             return new RecipeDefinitions(this, candidates);
         }
     }

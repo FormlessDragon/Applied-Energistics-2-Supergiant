@@ -1,14 +1,11 @@
 package ae2.crafting.graph;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntComparator;
-import it.unimi.dsi.fastutil.ints.IntHeapPriorityQueue;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.util.ArrayDeque;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -16,8 +13,11 @@ import java.util.List;
  * connected components and their condensation DAG are allocated only after Kahn's algorithm detects a cycle.
  */
 public final class CraftingGraphTopology {
-    private static final Comparator<CraftingGraphNode> NODE_ORDER =
-        Comparator.comparingInt(CraftingGraphNode::getOrdinal);
+    static CraftingGraphTopology certified(RecipeEdges edges, List<CraftingGraphNode> nodes) {
+        int[] order = edges.certifiedOrder();
+        return order == null ? null : new CraftingGraphTopology(nodes, List.of(), null, nodes,
+            edges.offsets, order, edges.size(), edges);
+    }
 
     private final List<CraftingGraphNode> topologicalOrder;
     private final List<Component> components;
@@ -40,12 +40,52 @@ public final class CraftingGraphTopology {
         this.edgeCount = edgeCount;
     }
 
+    /** Summary bits select the smallest ready ordinal without scanning empty words or moving heap entries. */
+    static final class ReadySet {
+        private final long[][] levels;
+
+        ReadySet(int capacity) {
+            int depth = 1;
+            for (int n = capacity; n > Long.SIZE; n = Math.ceilDiv(n, Long.SIZE)) depth++;
+            levels = new long[depth][];
+            for (int i = 0; i < depth; i++) {
+                capacity = Math.ceilDiv(capacity, Long.SIZE);
+                levels[i] = new long[Math.max(1, capacity)];
+            }
+        }
+
+        boolean isEmpty() { return levels[levels.length - 1][0] == 0; }
+
+        void add(int ordinal) {
+            for (long[] level : levels) {
+                int word = ordinal / Long.SIZE;
+                long previous = level[word];
+                level[word] = previous | (1L << ordinal);
+                if (previous != 0) break;
+                ordinal = word;
+            }
+        }
+
+        int removeFirst() {
+            int ordinal = 0;
+            for (int i = levels.length - 1; i >= 0; i--)
+                ordinal = ordinal * Long.SIZE + Long.numberOfTrailingZeros(levels[i][ordinal]);
+            int result = ordinal;
+            for (long[] level : levels) {
+                int word = ordinal / Long.SIZE;
+                if ((level[word] &= ~(1L << ordinal)) != 0) break;
+                ordinal = word;
+            }
+            return result;
+        }
+    }
+
     /** An edge, a DFS event or a single queue operation advances the dependency order. */
     static final class Cursor {
         enum Phase { INDEX, ORDER, DFS, GROUP, LINK, ROOTS, EMIT }
         final List<CraftingGraphNode> nodes;
         final ObjectArrayList<CraftingGraphNode> order;
-        final IntHeapPriorityQueue queue = new IntHeapPriorityQueue();
+        final ReadySet queue;
         int[] ids;
         final int[] offsets, ordinals;
         final RecipeEdges indexed;
@@ -55,7 +95,6 @@ public final class CraftingGraphTopology {
         int index, edge, count, member;
         int current = -1, edgeEnd;
         Tarjan dfs;
-        IntHeapPriorityQueue ready;
         int group = -1;
         final ObjectArrayList<Group> groups = new ObjectArrayList<>();
 
@@ -70,11 +109,12 @@ public final class CraftingGraphTopology {
         Cursor(CraftingGraph graph) {
             nodes = graph.getAllNodes();
             indexed = graph.recipeEdges;
+            queue = new ReadySet(nodes.size());
             order = new ObjectArrayList<>(nodes.size());
             degree = new int[nodes.size()];
             offsets = indexed == null ? new int[nodes.size() + 1] : indexed.offsets;
             if (indexed != null) count = indexed.size();
-            ordinals = new int[nodes.size()];
+            ordinals = indexed == null ? new int[nodes.size()] : indexed.takeOrderBuffer();
         }
 
         CraftingGraphTopology advance() {
@@ -86,7 +126,7 @@ public final class CraftingGraphTopology {
                     }
                     if (indexed != null) {
                         degree[index] = indexed.degree[index];
-                        if (degree[index] == 0) queue.enqueue(index);
+                        if (degree[index] == 0) queue.add(index);
                         index++;
                         break;
                     }
@@ -98,7 +138,7 @@ public final class CraftingGraphTopology {
                         degree[index] = node.parentCount();
                         index++;
                         offsets[index] = count;
-                        if (node.parentCount() == 0) queue.enqueue(node.getOrdinal());
+                        if (node.parentCount() == 0) queue.add(node.getOrdinal());
                         edge = 0;
                     }
                 }
@@ -110,10 +150,10 @@ public final class CraftingGraphTopology {
                             var source = nodes.get(current).getInputs().get(edge++ - offsets[current]).producer();
                             producer = source == null ? -1 : source.getOrdinal();
                         }
-                        if (producer >= 0 && --degree[producer] == 0) queue.enqueue(producer);
+                        if (producer >= 0 && --degree[producer] == 0) queue.add(producer);
                         if (edge == edgeEnd) current = -1;
                     } else if (!queue.isEmpty()) {
-                        current = queue.dequeueInt();
+                        current = queue.removeFirst();
                         ordinals[order.size()] = current;
                         order.add(nodes.get(current));
                         edge = offsets[current];
@@ -142,10 +182,11 @@ public final class CraftingGraphTopology {
                     else if (index < nodes.size()) {
                         // Creation order is already ordinal order, including inside an SCC.
                         var node = nodes.get(index++);
-                        groups.get(dfs.componentIds[node.getOrdinal()]).members.add(node);
+                        int id = dfs.componentIds[node.getOrdinal()];
+                        ids[node.getOrdinal()] = id;
+                        groups.get(id).members.add(node);
                     } else {
-                        ready = new IntHeapPriorityQueue((IntComparator) (a, b) -> NODE_ORDER.compare(
-                            groups.get(a).members.getFirst(), groups.get(b).members.getFirst()));
+                        // The drained Kahn queue orders components by their first member.
                         index = 0;
                         phase = Phase.LINK;
                     }
@@ -178,17 +219,17 @@ public final class CraftingGraphTopology {
                         index = 0;
                         phase = Phase.EMIT;
                     } else {
-                        if (groups.get(index).incoming == 0) ready.enqueue(index);
+                        if (groups.get(index).incoming == 0) queue.add(groups.get(index).members.getFirst().getOrdinal());
                         index++;
                     }
                 }
                 case EMIT -> {
                     if (group < 0) {
-                        if (ready.isEmpty()) {
+                        if (queue.isEmpty()) {
                             if (components.size() != groups.size()) throw new IllegalStateException("Cyclic condensation");
                             return result();
                         }
-                        group = ready.dequeueInt();
+                        group = ids[queue.removeFirst()];
                         member = edge = 0;
                     }
                     var part = groups.get(group);
@@ -201,7 +242,7 @@ public final class CraftingGraphTopology {
                         index++;
                     } else if (edge < part.dependencies.size()) {
                         int to = part.dependencies.getInt(edge++);
-                        if (--groups.get(to).incoming == 0) ready.enqueue(to);
+                        if (--groups.get(to).incoming == 0) queue.add(groups.get(to).members.getFirst().getOrdinal());
                     } else {
                         components.add(new Component(components.size(), part.members, part.cyclic));
                         group = -1;

@@ -39,7 +39,7 @@ public final class MatchingMetrics {
         if (request != null) request.checks++;
     }
 
-    public enum Stage { SNAPSHOT, TICK, WORKER }
+    public enum Stage { SNAPSHOT, TICK, WORKER_CAPTURE, WORKER }
 
     public Scope enter(Stage stage) { return new Scope(stage); }
 
@@ -62,8 +62,8 @@ public final class MatchingMetrics {
             long elapsed = System.nanoTime() - start;
             long delta = bytes() - before;
             synchronized (MatchingMetrics.this) {
-                if (stage == Stage.SNAPSHOT) capture += elapsed;
-                if (stage == Stage.WORKER) planning += elapsed;
+                if (stage == Stage.SNAPSHOT || stage == Stage.WORKER_CAPTURE) capture += elapsed;
+                if (stage == Stage.WORKER || stage == Stage.WORKER_CAPTURE) planning += elapsed;
                 else main += elapsed;
                 allocated += delta;
             }

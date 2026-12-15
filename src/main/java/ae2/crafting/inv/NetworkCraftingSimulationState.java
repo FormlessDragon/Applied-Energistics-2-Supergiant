@@ -34,7 +34,11 @@ public class NetworkCraftingSimulationState extends CraftingSimulationState {
     private long protectedAmount;
 
     public NetworkCraftingSimulationState(KeyCounter inventory) {
-        groups = inventory.snapshot(null);
+        this(inventory.snapshot(null));
+    }
+
+    public NetworkCraftingSimulationState(KeyCounter.Snapshot snapshot) {
+        groups = snapshot;
     }
 
     public NetworkCraftingSimulationState(KeyCounter inventory, Collection<AEKey> wantedKeys, Set<AEKey> fuzzyKeys) {

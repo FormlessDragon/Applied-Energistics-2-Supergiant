@@ -132,6 +132,8 @@ public final class AppEngBase implements AppEng {
 
     @Mod.EventHandler
     public void serverAboutToStart(FMLServerAboutToStartEvent event) {
+        ae2.crafting.planning.StallRecorder.start();
+        ae2.crafting.CraftingRequests.initializeRuntime();
         PendingGridFills.startSession();
         PendingRecipeTransferManager.INSTANCE.clearAll();
         ChunkLoadingService.getInstance().onServerAboutToStart();
@@ -163,6 +165,7 @@ public final class AppEngBase implements AppEng {
         LastCraftingRecipeTracker.clear();
         WirelessTerminalActions.clear();
         TickHandler.instance().shutdown();
+        ae2.crafting.planning.StallRecorder.stop();
     }
 
     public void postRegistrationInitialization() {

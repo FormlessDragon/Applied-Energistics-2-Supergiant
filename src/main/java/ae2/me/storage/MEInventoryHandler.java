@@ -104,6 +104,52 @@ public class MEInventoryHandler extends DelegatingMEInventory {
         return super.extract(what, amount, mode, source);
     }
 
+    /** Keep filtering behind a private tally so repeated keys have the same visibility as a full read. */
+    @Override
+    public Scan openScan() {
+        if (gettingAvailableContent || shouldFilterVisibleContents() && !allowExtraction) return (out, take) -> true;
+        gettingAvailableContent = true;
+        try {
+            var source = getDelegate().openScan();
+            if (source == null) return null;
+            var filtered = shouldFilterVisibleContents() ? new KeyCounter() : null;
+            return new Scan() {
+                private Scan visible;
+
+                @Override
+                public boolean advance(KeyCounter out, java.util.function.BooleanSupplier take) {
+                    if (gettingAvailableContent) return true;
+                    gettingAvailableContent = true;
+                    try {
+                        if (filtered == null) return source.advance(out, take);
+                        if (visible == null) {
+                            if (!source.advance(filtered, take)) return false;
+                            visible = scanVisible(filtered);
+                        }
+                        return visible.advance(out, take);
+                    } finally {
+                        gettingAvailableContent = false;
+                    }
+                }
+            };
+        } finally {
+            gettingAvailableContent = false;
+        }
+    }
+
+    protected final Scan scanVisible(KeyCounter contents) {
+        var entries = contents.iterator();
+        return (out, take) -> {
+            while (entries.hasNext()) {
+                if (!take.getAsBoolean()) return false;
+                var entry = entries.next();
+                if (entry.getLongValue() > 0 && isVisibleInAvailableStacks(entry.getKey()))
+                    out.add(entry.getKey(), entry.getLongValue());
+            }
+            return true;
+        };
+    }
+
     @Override
     public void getAvailableStacks(KeyCounter out) {
         if (this.gettingAvailableContent) {
@@ -189,7 +235,7 @@ public class MEInventoryHandler extends DelegatingMEInventory {
         return this.readPartitionFiltering || this.filterOnExtraction;
     }
 
-    private boolean shouldFilterVisibleContents() {
+    protected final boolean shouldFilterVisibleContents() {
         return this.readPartitionFiltering || this.filterAvailableContents;
     }
 

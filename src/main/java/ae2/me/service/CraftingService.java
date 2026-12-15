@@ -476,15 +476,38 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         return craftingProviders.prepareCandidates(key, result);
     }
 
+    public NetworkCraftingProviders.Publication publication(AEKey root) {
+        return craftingProviders.publication(root);
+    }
+
+    public void prepareStableIndex(long deadline) {
+        craftingProviders.prepareStable(deadline, Math.min(planningLimits.sliceOperations(),
+            PlanningPolicy.DEFAULT.sliceOperations()));
+    }
+
+    public NetworkCraftingProviders.IndexCost initialIndexCost() {
+        return craftingProviders.initialIndexCost();
+    }
+
     public boolean preparePlanningIndex(PlanningSlice slice) {
         if (!craftingProviders.advanceInitialization(slice)) return false;
+        refreshPlanningRevision();
+        return true;
+    }
+
+    public NetworkCraftingProviders.Publication publishCompleted(java.util.concurrent.CompletableFuture<Void> writes, AEKey root) {
+        var published = craftingProviders.publishCompleted(writes, root);
+        if (published != null) refreshPlanningRevision();
+        return published;
+    }
+
+    private synchronized void refreshPlanningRevision() {
         long revision = craftingProviders.getRevision();
         if (graphCacheRevision != revision) {
             graphCache.clear();
             simulationClosures.clear();
             graphCacheRevision = revision;
         }
-        return true;
     }
 
     public long planningRevision() { return craftingProviders.getRevision(); }

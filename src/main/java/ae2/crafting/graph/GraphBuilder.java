@@ -262,6 +262,7 @@ public class GraphBuilder {
         final CraftingGraphNode[] producers;
         final int[] positions;
         int next, owner, slot, start, end;
+        ae2.crafting.planning.WorkerTrace.EdgeReads reads;
 
         Captured(CraftingGraph graph, RecipeDefinitions materials, long requested) {
             this.graph = graph;
@@ -291,10 +292,19 @@ public class GraphBuilder {
                 }
                 return false;
             }
-            if (owner == materials.size()) return true;
+            if (owner == materials.size()) {
+                if (reads != null) {
+                    batch.flush();
+                    reads.commit();
+                }
+                return true;
+            }
             if (graph.recipeEdges == null) {
-                calc.graphStage("edges");
+                calc.graphStage("edgeAllocation");
                 graph.recipeEdges = new RecipeEdges(materials, graph.getAllNodes());
+                calc.graphStage("edges");
+                reads = calc.edgeReads();
+                if (reads != null) batch = new LinkBatch();
             }
             var node = producers[owner];
             if (node == null) {
@@ -308,25 +318,78 @@ public class GraphBuilder {
             }
             if (start + slot < end) {
                 int index = start + slot++;
+                long before = reads == null ? 0 : System.nanoTime();
                 int id = materials.edgeMaterial(index);
-                long unit = materials.inputUnit(index);
-                long amount = KeyAmounts.multiply(materials.key(id), unit, materials.inputMultiplier(index));
-                int previous = positions == null ? -1 : positions[id] - 1;
-                // Rows are contiguous, so an earlier row's position never needs clearing.
-                if (previous < edges.offsets[node.getOrdinal()]) {
-                    var producer = producers[id];
-                    edges.add(id, amount, unit, producer);
-                    if (positions != null) positions[id] = edges.size();
+                var key = materials.key(id);
+                long resolved = reads == null ? 0 : System.nanoTime();
+                long unit = materials.inputUnit(owner, index);
+                long multiplier = materials.inputMultiplier(owner, index);
+                if (reads == null) {
+                    link(node, id, key, unit, multiplier);
                 } else {
-                    edges.merge(previous, amount, unit);
+                    reads.material += resolved - before;
+                    reads.quantity += System.nanoTime() - resolved;
+                    batch.append(node, id, key, unit, multiplier);
+                    reads.slots++;
                 }
             }
             if (start + slot == end) {
-                edges.finish(node);
+                if (reads == null) edges.finish(node);
+                else batch.finish(node);
                 slot = 0;
                 owner++;
             }
             return false;
+        }
+
+        private void link(CraftingGraphNode node, int id, AEKey key, long unit, long multiplier) {
+            var edges = graph.recipeEdges;
+            long amount = KeyAmounts.multiply(key, unit, multiplier);
+            int previous = positions == null ? -1 : positions[id] - 1;
+            if (previous < edges.offsets[node.getOrdinal()]) {
+                edges.add(id, amount, unit, producers[id]);
+                if (positions != null) positions[id] = edges.size();
+            } else {
+                edges.merge(previous, amount, unit);
+            }
+        }
+
+        private LinkBatch batch;
+
+        /** Detailed profiling amortizes CPU clock reads over ordered link and row-end operations. */
+        private final class LinkBatch {
+            private static final int CAPACITY = 1024;
+            final CraftingGraphNode[] nodes = new CraftingGraphNode[CAPACITY];
+            final AEKey[] keys = new AEKey[CAPACITY];
+            final int[] ids = new int[CAPACITY];
+            final long[] units = new long[CAPACITY], multipliers = new long[CAPACITY];
+            int size;
+
+            void finish(CraftingGraphNode node) {
+                append(node, -1, null, 0, 0);
+            }
+
+            void append(CraftingGraphNode node, int id, AEKey key, long unit, long multiplier) {
+                nodes[size] = node;
+                ids[size] = id;
+                keys[size] = key;
+                units[size] = unit;
+                multipliers[size++] = multiplier;
+                if (size == CAPACITY) flush();
+            }
+
+            void flush() {
+                if (size == 0) return;
+                long start = System.nanoTime();
+                long before = reads.cpu();
+                for (int i = 0; i < size; i++) {
+                    if (ids[i] < 0) graph.recipeEdges.finish(nodes[i]);
+                    else link(nodes[i], ids[i], keys[i], units[i], multipliers[i]);
+                }
+                reads.linked(before);
+                reads.link += System.nanoTime() - start;
+                size = 0;
+            }
         }
     }
 

@@ -70,6 +70,14 @@ public abstract class ExternalStorageFacade implements MEStorage {
 
     abstract boolean acceptsMonitorKey(AEKey what);
 
+    @Override
+    public final void getAvailableStacks(KeyCounter out) {
+        openScan().advance(out, () -> true);
+    }
+
+    @Override
+    public abstract Scan openScan();
+
     public abstract int getSlots();
 
     @Nullable
@@ -364,29 +372,40 @@ public abstract class ExternalStorageFacade implements MEStorage {
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
-            for (int i = 0; i < handler.getSlots(); i++) {
-                // Skip resources that cannot be extracted if that filter was enabled
-                var stack = handler.getStackInSlot(i);
-                if (stack.isEmpty()) {
-                    continue;
-                }
+        public Scan openScan() {
+            int size = handler.getSlots();
+            return new Scan() {
+                private int position;
 
-                if (extractableOnly) {
-                    if (handler.extractItem(i, 1, true).isEmpty()) {
-                        if (handler.extractItem(i, stack.getCount(), true).isEmpty()) {
+                @Override
+                public boolean advance(KeyCounter out, java.util.function.BooleanSupplier take) {
+                    while (position < size) {
+                        if (!take.getAsBoolean()) return false;
+                        int i = position++;
+                        // Skip resources that cannot be extracted if that filter was enabled
+                        var stack = handler.getStackInSlot(i);
+                        if (stack.isEmpty()) {
                             continue;
                         }
-                    }
-                }
 
-                GenericStack packaged = GenericResourcePackageItem.unwrap(stack);
-                if (packaged != null) {
-                    out.add(packaged.what(), packaged.amount());
-                } else {
-                    out.add(AEItemKey.of(stack), stack.getCount());
+                        if (extractableOnly) {
+                            if (handler.extractItem(i, 1, true).isEmpty()) {
+                                if (handler.extractItem(i, stack.getCount(), true).isEmpty()) {
+                                    continue;
+                                }
+                            }
+                        }
+
+                        GenericStack packaged = GenericResourcePackageItem.unwrap(stack);
+                        if (packaged != null) {
+                            out.add(packaged.what(), packaged.amount());
+                        } else {
+                            out.add(AEItemKey.of(stack), stack.getCount());
+                        }
+                    }
+                    return true;
                 }
-            }
+            };
         }
     }
 
@@ -464,23 +483,34 @@ public abstract class ExternalStorageFacade implements MEStorage {
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
-            for (IFluidTankProperties tank : handler.getTankProperties()) {
-                // Skip resources that cannot be extracted if that filter was enabled
-                var stack = tank.getContents();
-                if (stack == null || stack.amount <= 0) {
-                    continue;
-                }
+        public Scan openScan() {
+            var tanks = handler.getTankProperties();
+            return new Scan() {
+                private int position;
 
-                if (extractableOnly) {
-                    var simulated = handler.drain(stack, false);
-                    if (simulated == null || simulated.amount <= 0) {
-                        continue;
+                @Override
+                public boolean advance(KeyCounter out, java.util.function.BooleanSupplier take) {
+                    while (position < tanks.length) {
+                        if (!take.getAsBoolean()) return false;
+                        var tank = tanks[position++];
+                        // Skip resources that cannot be extracted if that filter was enabled
+                        var stack = tank.getContents();
+                        if (stack == null || stack.amount <= 0) {
+                            continue;
+                        }
+
+                        if (extractableOnly) {
+                            var simulated = handler.drain(stack, false);
+                            if (simulated == null || simulated.amount <= 0) {
+                                continue;
+                            }
+                        }
+
+                        out.add(AEFluidKey.of(stack), stack.amount);
                     }
+                    return true;
                 }
-
-                out.add(AEFluidKey.of(stack), stack.amount);
-            }
+            };
         }
     }
 }

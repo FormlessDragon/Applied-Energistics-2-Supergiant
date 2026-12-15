@@ -45,6 +45,33 @@ class ExternalStoragePackageRecoveryTest {
     }
 
     @Test
+    void filteredCompositeResumesExternalSlotReads() {
+        var handler = new ItemStackHandler(4);
+        handler.setStackInSlot(0, new ItemStack(Items.APPLE, 3));
+        handler.setStackInSlot(2, new ItemStack(Items.PAPER, 1));
+        handler.setStackInSlot(3, new ItemStack(Items.APPLE, 2));
+        var source = ExternalStorageFacade.of(handler);
+        var view = new MEInventoryHandler(new CompositeStorage(java.util.Map.of(source.getKeyType(), source))) {
+            @Override protected boolean canExtract(ae2.api.stacks.AEKey key) {
+                return key.equals(AEItemKey.of(Items.APPLE));
+            }
+        };
+        view.setReadPartitionFiltering(true);
+        var scan = view.openScan();
+        var result = new ae2.api.stacks.KeyCounter();
+        for (int i = 0; i < 32; i++) {
+            var grant = new ae2.crafting.planning.PlanningSlice(1, Long.MAX_VALUE, () -> false);
+            if (scan.advance(result, grant::take)) {
+                org.junit.jupiter.api.Assertions.assertTrue(i >= handler.getSlots());
+                assertEquals(5, result.get(AEItemKey.of(Items.APPLE)));
+                assertEquals(0, result.get(AEItemKey.of(Items.PAPER)));
+                return;
+            }
+        }
+        throw new AssertionError("Scan did not finish");
+    }
+
+    @Test
     void failedLeftoverReturnRestoresTheOriginalPackage() {
         var key = AEItemKey.of(Items.APPLE);
         var handler = new RaceHandler(GenericResourcePackageItem.wrap(key, 10));

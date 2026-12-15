@@ -14,10 +14,15 @@ import jdk.jfr.Timespan;
 @StackTrace(false)
 public final class RequestTrace extends Event {
     public String requestId;
+    private transient UUID id;
     public String status;
     public String path = "capture";
     public long amount;
-    public int ticks;
+    public boolean independent;
+    public boolean workerCapture;
+    @Timespan public long workerCaptureCpu, sessionCpu;
+    public int ticks, ownerReturns;
+    private transient long priorCpu;
     public int operationYields;
     public int deadlineYields;
     public int validationPauses;
@@ -26,6 +31,14 @@ public final class RequestTrace extends Event {
     public long vmOperations;
     @Timespan public long firstTickWait;
     @Timespan public long betweenTicks;
+    @Timespan public long longestGap;
+    public int gapBeforeTick;
+    @Timespan public long longestSlice;
+    public int longestSliceTick;
+    public int sharedDependencyPages, allocatedDependencyPages;
+    public long allocatedDependencyBytes;
+    @jdk.jfr.DataAmount public long dependencyPageBytes;
+    private transient long sliceStart;
     @Timespan public long captureTime;
     @Timespan public long captureCpu;
     @Timespan public long workerQueue;
@@ -42,21 +55,58 @@ public final class RequestTrace extends Event {
         var event = new RequestTrace();
         if (!event.isEnabled()) return null;
         event.begin();
+        event.id = id;
         event.requestId = id.toString();
         return event;
     }
 
     public void registered() { registered = System.nanoTime(); }
 
+    /** One owner grant, including the gap since the preceding grant and its outgoing stage. */
+    @jdk.jfr.Name("ae2.CraftingTick")
+    @jdk.jfr.StackTrace(false)
+    public static final class Tick extends Event {
+        public String requestId, next;
+        public int number;
+        @Timespan public long gap, cpu;
+    }
+
+    private transient Tick current;
+    private transient SchedulingTrace ownerGap;
+
     public synchronized void tick(boolean capturing) {
         long now = System.nanoTime();
-        if (ticks++ == 0) firstTickWait = now - registered;
-        else betweenTicks += now - lastTick;
+        if (ownerGap != null) {
+            ownerGap.finish();
+            ownerGap = null;
+        }
+        sliceStart = now;
+        long gap = now - (ticks++ == 0 ? registered : lastTick);
+        current = new Tick();
+        current.requestId = requestId;
+        current.number = ticks;
+        current.gap = gap;
+        current.cpu = cpu();
+        current.begin();
+        if (ticks == 1) firstTickWait = gap;
+        else betweenTicks += gap;
+        if (gap > longestGap) {
+            longestGap = gap;
+            gapBeforeTick = ticks;
+        }
         if (capturing) {
             tickStart = now;
             captureThread = Thread.currentThread().threadId();
             captureCpuStart = cpu();
         }
+    }
+
+    public boolean directIndex;
+    @Timespan public long indexLatency;
+
+    public synchronized void indexReady() {
+        indexLatency = System.nanoTime() - queued;
+        queued += indexLatency;
     }
 
     private void closeCapture(long now) {
@@ -68,10 +118,21 @@ public final class RequestTrace extends Event {
         tickStart = 0;
     }
 
-    public synchronized void endTick(PlanningSlice slice) {
+    public synchronized void endTick(PlanningSlice slice, String next) {
         lastTick = System.nanoTime();
+        current.end();
+        current.next = finished ? "complete" : next;
+        current.cpu = current.cpu < 0 ? -1 : cpu() - current.cpu;
+        current.commit();
+        current = null;
         if (finished) return;
+        long sliceElapsed = lastTick - sliceStart;
+        if (sliceElapsed > longestSlice) {
+            longestSlice = sliceElapsed;
+            longestSliceTick = ticks;
+        }
         closeCapture(lastTick);
+        if (queued == 0) ownerGap = SchedulingTrace.start(requestId, "betweenGrants");
         if (slice != null && queued == 0) {
             if (slice.exhaustedOperations()) operationYields++;
             else deadlineYields++;
@@ -84,16 +145,27 @@ public final class RequestTrace extends Event {
         closeCapture(queued);
     }
 
-    private static long cpu() {
+    public static long cpu() {
         var bean = ManagementFactory.getThreadMXBean();
         return bean.isCurrentThreadCpuTimeSupported() ? bean.getCurrentThreadCpuTime() : -1;
     }
 
+    public synchronized void returnToOwner() {
+        ownerReturns++;
+        queued = 0;
+        workerStart = 0;
+        priorCpu = workerCaptureCpu;
+    }
+
     public synchronized void worker() {
         workerStart = System.nanoTime();
-        workerQueue = workerStart - queued;
+        workerQueue += workerStart - queued;
         workerThread = Thread.currentThread().threadId();
         cpuStart = cpu();
+    }
+
+    long workerCpuSinceStart(long stop) {
+        return cpuStart < 0 || stop < 0 ? -1 : stop - cpuStart;
     }
 
     public synchronized void finish(String result, CraftingSnapshot snapshot, long operations,
@@ -106,6 +178,7 @@ public final class RequestTrace extends Event {
         status = result;
         if (snapshot != null) {
             snapshotOperations = snapshot.operations();
+            snapshot.reportPages(this);
             validationOperations = snapshot.validationOperations();
             validationPauses = snapshot.validationPauses();
         }
@@ -115,8 +188,9 @@ public final class RequestTrace extends Event {
             workerPaused = paused;
             callbackWait = callbacks;
             long stop = workerThread == Thread.currentThread().threadId() ? cpu() : -1;
-            workerCpu = cpuStart < 0 || stop < 0 ? -1 : stop - cpuStart;
+            workerCpu = stop < 0 || cpuStart < 0 ? -1 : priorCpu + workerCpuSinceStart(stop);
         }
         commit();
+        StallRecorder.observe(id, Math.max(longestGap, longestSlice));
     }
 }

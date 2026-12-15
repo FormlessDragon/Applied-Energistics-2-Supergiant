@@ -264,6 +264,7 @@ public final class CompiledCraftingGraph {
                 case NODE -> {
                     if (trace != null) trace.node++;
                     if (position == 0) {
+                        if (trace != null) calculation.workerPhase(ae2.crafting.planning.WorkerTrace.Phase.BALANCES);
                         phase = changes == 0 ? Phase.SEAL : Phase.COMMIT;
                         return;
                     }

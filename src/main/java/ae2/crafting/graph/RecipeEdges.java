@@ -17,7 +17,21 @@ final class RecipeEdges {
     private final long[] units;
     final int[] degree;
     private final int[] last, previous;
-    private int count;
+    private int count, rows;
+    private boolean forward = true;
+    private int[] discoveryOrder;
+
+    /** Reuse the uncertified prefix as scratch space; published orders are never written again. */
+    int[] takeOrderBuffer() {
+        var buffer = discoveryOrder;
+        discoveryOrder = null;
+        return buffer == null ? new int[nodes.size()] : buffer;
+    }
+
+    /** Forward edges certify that the smallest ready ordinal is always the next row. */
+    int[] certifiedOrder() {
+        return forward && rows == nodes.size() ? discoveryOrder : null;
+    }
 
     RecipeEdges(RecipeDefinitions definitions, List<CraftingGraphNode> nodes) {
         this.definitions = definitions;
@@ -25,6 +39,7 @@ final class RecipeEdges {
         int capacity = definitions.inputCount();
         offsets = new int[nodes.size() + 1];
         degree = new int[nodes.size()];
+        discoveryOrder = new int[nodes.size()];
         last = new int[nodes.size()];
         previous = new int[capacity];
         outputs = new int[nodes.size()];
@@ -57,6 +72,7 @@ final class RecipeEdges {
         producers[count] = producer == null ? -1 : producer.getOrdinal();
         if (producer != null) {
             int ordinal = producer.getOrdinal();
+            forward &= ordinal > rows;
             degree[ordinal]++;
             previous[count] = last[ordinal];
             last[ordinal] = count + 1;
@@ -75,6 +91,9 @@ final class RecipeEdges {
     }
 
     void finish(CraftingGraphNode node) {
+        if (node.getOrdinal() != rows) throw new IllegalStateException("Noncontiguous recipe rows");
+        discoveryOrder[rows] = rows;
+        rows++;
         outputs[node.getOrdinal()] = node.materialId;
         offsets[node.getOrdinal() + 1] = count;
         node.bindInputs(this);
@@ -96,7 +115,7 @@ final class RecipeEdges {
         var input = new CraftingGraphEdge(key(edge), amounts[edge], producer(edge), false);
         input.assignOrdinal(edge);
         input.setExtractionUnit(units == null
-            ? definitions.inputUnit(edge) : units[edge]);
+            ? definitions.inputUnit(owner.materialId, edge) : units[edge]);
         input.attachTo(owner);
         return input;
     }

@@ -441,6 +441,13 @@ final class CraftingTestNetwork {
         return AEItemKey.of(stack);
     }
 
+    TestPattern published(String name, Object[] inputs, Object[] outputs) {
+        var pattern = new TestPattern(name, definition(), inputs, outputs, containers);
+        pattern.staticExecution = pattern.snapshotRead = true;
+        patterns.add(pattern);
+        return addPattern(pattern, -patterns.size());
+    }
+
     TestPattern pattern(String name, int priority, Object[] inputs, Object[] outputs) {
         var pattern = new TestPattern(name, definition(), inputs,
             outputs, containers);
@@ -533,7 +540,7 @@ final class CraftingTestNetwork {
                     throw new AssertionError("Crafting calculation did not finish");
                 }
                 long nextTick = System.nanoTime() + tickPeriodNanos;
-                simulateCraftingJobs.invoke(TickHandler.instance(), world);
+                tickPlanning();
                 while (tickPeriodNanos > 0 && !future.isDone()) {
                     long wait = nextTick - System.nanoTime();
                     if (wait <= 0) break;
@@ -716,6 +723,11 @@ final class CraftingTestNetwork {
         private final IInput[] inputs;
         private final List<GenericStack> outputs = new ArrayList<>();
         boolean staticExecution;
+        boolean snapshotRead;
+        volatile Thread reader;
+
+        @Override
+        public boolean supportsSnapshotRead() { return snapshotRead; }
         TestPattern(String name, AEItemKey definition, Object[] inputs, Object[] outputs,
                     Map<AEKey, AEKey> containers) {
             this.name = name;
@@ -757,6 +769,7 @@ final class CraftingTestNetwork {
 
         @Override
         public IInput[] getInputs() {
+            if (reader == null) reader = Thread.currentThread();
             return this.inputs;
         }
 

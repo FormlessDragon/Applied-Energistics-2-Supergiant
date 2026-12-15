@@ -21,6 +21,34 @@ public final class SnapshotTrace extends Event {
     @Timespan public long cpu, budgetLeft;
     @jdk.jfr.DataAmount public long allocated;
     public boolean submitted;
+    @Timespan public long inventoryTime, setupTime;
+    private transient long stageStart;
+
+    public enum Preparation { TICKET, STORAGE, FREEZE, SUBSET, CONTEXT, VERIFY }
+    @Timespan public long ticketTime, storageTime, freezeTime, subsetTime, contextTime, verifierTime;
+    @Timespan public long ticketCpu, storageCpu, freezeCpu, subsetCpu, contextCpu, verifierCpu;
+    private transient long stageCpu;
+
+    private transient Preparation phase;
+
+    void stage(Preparation next) {
+        long now = System.nanoTime();
+        long stop = cpuTime(), elapsed = now - stageStart;
+        long used = stageCpu < 0 || stop < stageCpu ? -1 : stop - stageCpu;
+        if (phase != null) switch (phase) {
+            case TICKET -> { ticketTime += elapsed; ticketCpu = used; }
+            case STORAGE -> { storageTime += elapsed; storageCpu = used; }
+            case FREEZE -> { freezeTime += elapsed; freezeCpu = used; }
+            case SUBSET -> { subsetTime += elapsed; subsetCpu = used; }
+            case CONTEXT -> { contextTime += elapsed; contextCpu = used; }
+            case VERIFY -> { verifierTime += elapsed; verifierCpu = used; }
+        }
+        inventoryTime = storageTime + freezeTime;
+        setupTime = ticketTime + subsetTime + contextTime + verifierTime;
+        phase = next;
+        stageCpu = stop;
+        stageStart = now;
+    }
     private static final java.lang.management.ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
     private transient long last;
     private transient Step step;

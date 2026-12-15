@@ -194,6 +194,72 @@ public class CompositeStorage implements MEStorageMonitor, ITickingMonitor {
         return changed ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
     }
 
+    /** Publish source and aggregate caches together after all nested scans complete. */
+    @Override
+    public Scan openScan() {
+        boolean monitored = !listeners.isEmpty();
+        if (monitored && cacheInitialized && !eventDirty && !legacyDirty) return copyEntries(cache);
+        return new Scan() {
+            private final java.util.Iterator<MEStorage> sources = storages.values().iterator();
+            private final KeyCounter events = KeyCounter.saturating();
+            private final KeyCounter legacy = KeyCounter.saturating();
+            private final KeyCounter total = KeyCounter.saturating();
+            private Scan active, copy;
+            private KeyCounter target;
+            private boolean merged;
+
+            @Override
+            public boolean advance(KeyCounter out, java.util.function.BooleanSupplier take) {
+                while (active != null || sources.hasNext()) {
+                    if (active == null) {
+                        if (!take.getAsBoolean()) return false;
+                        var source = sources.next();
+                        target = monitored && isEventDriven(source) ? events : legacy;
+                        active = source.openScan();
+                        if (active == null) {
+                            source.getAvailableStacks(target);
+                            continue;
+                        }
+                    }
+                    if (!active.advance(target, take)) return false;
+                    active = null;
+                }
+                if (copy == null) copy = copyEntries(events);
+                if (!merged) {
+                    if (!copy.advance(total, take)) return false;
+                    merged = true;
+                    copy = copyEntries(legacy);
+                }
+                if (target != total) {
+                    if (!copy.advance(total, take)) return false;
+                    target = total;
+                    copy = copyEntries(total);
+                }
+                if (!copy.advance(out, take)) return false;
+                if (monitored) {
+                    eventCache = events;
+                    legacyCache = legacy;
+                    eventDirty = legacyDirty = false;
+                }
+                cache = total;
+                cacheInitialized = true;
+                return true;
+            }
+        };
+    }
+
+    private static Scan copyEntries(KeyCounter source) {
+        var entries = source.iterator();
+        return (out, take) -> {
+            while (entries.hasNext()) {
+                if (!take.getAsBoolean()) return false;
+                var entry = entries.next();
+                if (entry.getLongValue() != 0) out.add(entry.getKey(), entry.getLongValue());
+            }
+            return true;
+        };
+    }
+
     @Override
     public void getAvailableStacks(KeyCounter out) {
         if (this.listeners.isEmpty()) {

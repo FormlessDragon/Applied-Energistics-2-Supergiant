@@ -255,6 +255,9 @@ public final class TileCraftingTreeTest extends AENetworkedTile implements ICraf
         }
 
         @Override
+        public boolean supportsSnapshotRead() { return true; }
+
+        @Override
         public AEItemKey getDefinition() {
             return this.definition;
         }

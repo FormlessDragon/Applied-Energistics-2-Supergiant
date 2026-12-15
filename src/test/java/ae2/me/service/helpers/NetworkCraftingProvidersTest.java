@@ -55,6 +55,78 @@ class NetworkCraftingProvidersTest {
     }
 
     @Test
+    void stablePreparationSharesTailWithTwoConsumers() {
+        var queue = new java.util.ArrayDeque<Runnable>();
+        var registry = new NetworkCraftingProviders("stable", queue::add);
+        var reads = new AtomicInteger();
+        var pattern = new TestPattern() {
+            @Override public boolean supportsSnapshotRead() { return true; }
+        };
+        registry.addProvider(new TestProvider(List.of(pattern)) {
+            @Override public List<? extends IPatternDetails> getAvailablePatterns() {
+                reads.incrementAndGet();
+                return super.getAvailablePatterns();
+            }
+        });
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        registry.prepareStable(end, 1);
+        registry.prepareStable(0, 1);
+        assertEquals(0, reads.get());
+        registry.prepareStable(end, 1);
+        assertEquals(1, reads.get());
+        assertTrue(queue.isEmpty());
+        registry.prepareStable(end, 1);
+        var a = new PlanningSlice(1, end, () -> false);
+        var b = new PlanningSlice(1, end, () -> false);
+        assertFalse(registry.advanceInitialization(a));
+        assertFalse(registry.advanceInitialization(b));
+        assertSame(a.indexWrites(), b.indexWrites());
+        assertEquals(1, queue.size());
+        queue.remove().run();
+        registry.prepareStable(end, 1);
+        assertEquals(3, registry.initialIndexCost().slices());
+        assertEquals(List.of(pattern), registry.getCraftingFor(output));
+        assertEquals(1, reads.get());
+    }
+
+    @Test
+    void fuzzyVariantsSurviveRepresentativeReplacementAndReentrantRemoval() {
+        var registry = new NetworkCraftingProviders();
+        var item = new Item();
+        var providers = new ArrayList<TestProvider>();
+        var keys = new ArrayList<AEItemKey>();
+        for (int i = 0; i < 4; i++) {
+            var stack = new net.minecraft.item.ItemStack(item);
+            var tag = new net.minecraft.nbt.NBTTagCompound();
+            tag.setInteger("id", i);
+            stack.setTagCompound(tag);
+            var key = AEItemKey.of(stack);
+            keys.add(key);
+            var provider = new TestProvider(List.of(new TestPattern() {
+                @Override public List<GenericStack> getOutputs() { return List.of(new GenericStack(key, 1)); }
+            }));
+            registry.addProvider(provider);
+            providers.add(provider);
+        }
+        registry.ensureInitialized();
+        var replacement = new TestProvider(providers.getFirst().patterns);
+        registry.addProvider(replacement);
+        registry.removeProvider(providers.getFirst());
+        registry.removeProvider(providers.get(2));
+        registry.removeProvider(providers.getLast());
+        var seen = new ArrayList<AEKey>();
+        assertNull(registry.getFuzzyCraftable(keys.getFirst(), key -> {
+            seen.add(key);
+            if (seen.size() == 1) registry.removeProvider(replacement);
+            return false;
+        }));
+        assertEquals(keys.subList(0, 2), seen);
+        assertEquals(keys.get(1), registry.getFuzzyCraftable(keys.getFirst(), key -> true));
+        registry.removeProvider(providers.get(1));
+        assertNull(registry.getFuzzyCraftable(keys.getFirst(), key -> true));
+    }
+
+    @Test
     void independentIndexPromotionPreservesFuzzyMembershipAndSnapshots() {
         var registry = new NetworkCraftingProviders();
         var first = new TestPattern();
@@ -616,6 +688,83 @@ class NetworkCraftingProvidersTest {
         assertEquals(0, providers.getRevision());
         providers.removeProvider(bad);
         assertEquals(List.of(good), providers.getMediumsSnapshot(pattern));
+    }
+
+    /** Initial publication is shared, but cannot cross a registration change or revive a discarded page. */
+    @Test
+    void detachedPublicationRequiresCurrentCompletedGeneration() throws Exception {
+        var queue = new java.util.ArrayDeque<Runnable>();
+        var registry = new NetworkCraftingProviders("detached", queue::add);
+        var pattern = new TestPattern() {
+            @Override public boolean supportsSnapshotRead() { return true; }
+        };
+        var source = new TestProvider(List.of(pattern));
+        registry.addProvider(source);
+        var discarded = new PlanningSlice(10, System.nanoTime() + TimeUnit.SECONDS.toNanos(10), () -> false);
+        assertFalse(registry.advanceInitialization(discarded));
+        var old = discarded.indexWrites();
+        assertNull(registry.publishCompleted(old, output));
+        registry.removeProvider(source);
+        queue.remove().run();
+        assertNull(registry.publishCompleted(old, output));
+        assertEquals(0, registry.getRevision());
+
+        registry.addProvider(source);
+        var active = new PlanningSlice(10, System.nanoTime() + TimeUnit.SECONDS.toNanos(10), () -> false);
+        assertFalse(registry.advanceInitialization(active));
+        var writes = active.indexWrites();
+        var publication = writes.thenApplyAsync(ready -> registry.publishCompleted(writes, output));
+        queue.remove().run();
+        var published = publication.get(10, TimeUnit.SECONDS);
+        assertEquals(1, published.revision);
+        assertSame(published, registry.publishCompleted(writes, output));
+        assertSame(published, registry.publication(output));
+        assertEquals(List.of(pattern), registry.getCraftingFor(output));
+        registry.removeProvider(source);
+        assertNull(registry.publishCompleted(writes, output));
+        assertTrue(registry.getCraftingFor(output).isEmpty());
+    }
+
+    @Test
+    void discardedAsyncPagesCannotRepopulateTheReplacementIndex() {
+        var owner = Thread.currentThread();
+        var registry = new NetworkCraftingProviders();
+        var patterns = new ArrayList<TestPattern>();
+        for (int i = 0; i < 600; i++) {
+            patterns.add(new TestPattern() {
+                @Override public AEItemKey getDefinition() {
+                    assertSame(owner, Thread.currentThread());
+                    return super.getDefinition();
+                }
+
+                @Override public List<GenericStack> getOutputs() {
+                    assertSame(owner, Thread.currentThread());
+                    return super.getOutputs();
+                }
+
+                @Override public int hashCode() {
+                    assertSame(owner, Thread.currentThread());
+                    return super.hashCode();
+                }
+            });
+        }
+        var abandoned = new TestProvider(patterns);
+        var retained = new TestProvider(List.of(patterns.getLast()));
+        registry.addProvider(abandoned);
+        registry.addProvider(retained);
+        assertFalse(registry.advanceInitialization(new PlanningSlice(400,
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(10), () -> false)));
+        registry.removeProvider(abandoned);
+        var replacement = new TestProvider(patterns);
+        registry.addProvider(replacement);
+        registry.advanceInitialization(new PlanningSlice(1000,
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(10), () -> false));
+        registry.ensureInitialized();
+        var expected = new ArrayList<TestPattern>();
+        expected.add(patterns.getLast());
+        expected.addAll(patterns.subList(0, patterns.size() - 1));
+        assertEquals(expected, registry.getCraftingFor(output));
+        assertEquals(List.of(retained, replacement), registry.getMediumsSnapshot(patterns.getLast()));
     }
 
     private static class TestProvider implements ICraftingProvider {

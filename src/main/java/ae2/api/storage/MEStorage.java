@@ -123,4 +123,12 @@ public interface MEStorage {
         return result;
     }
 
+
+    /** A scan belongs to one owner-thread mount generation. Discard on content or mount change. */
+    interface Scan {
+        boolean advance(KeyCounter out, java.util.function.BooleanSupplier take);
+    }
+
+    /** A null cursor indicates an indivisible external enumeration. */
+    default @org.jetbrains.annotations.Nullable Scan openScan() { return null; }
 }

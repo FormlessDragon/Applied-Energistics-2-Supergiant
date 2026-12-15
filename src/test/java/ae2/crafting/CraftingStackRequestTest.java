@@ -81,6 +81,37 @@ class CraftingStackRequestTest extends CraftingPlanningTestSupport {
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(10)
+    void snapshotWorkerRunsWithoutGrantsAndOnlyTheOwnerHandlesCallbacks() throws Exception {
+        var job = new CraftingTestNetwork().calculation(key("product"), 1);
+        job.manageByRequest();
+        job.releaseSnapshotWorker();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var callback = new java.util.concurrent.CompletableFuture<Thread>();
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var worker = executor.submit(() -> job.runScheduled(() -> {
+                job.yieldRequest();
+                entered.countDown();
+                callback.complete(CraftingCalculation.runOnMainThread(Thread::currentThread));
+                while (true) job.yieldRequest();
+            }));
+            try {
+                assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS));
+                job.advanceUntil(System.nanoTime());
+                assertFalse(callback.isDone());
+                while (!callback.isDone() && !worker.isDone()) {
+                    job.advanceUntil(System.nanoTime() + 1_000_000);
+                    Thread.sleep(1);
+                }
+                assertEquals(Thread.currentThread(), callback.getNow(null));
+            } finally {
+                job.cancel();
+            }
+            assertTrue(assertThrows(ExecutionException.class, worker::get).getCause() instanceof InterruptedException);
+        }
+    }
+
+    @Test
     void tickCanReturnWhileWorkerIsInsideAnInstruction() throws Exception {
         var net = new CraftingTestNetwork();
         var job = net.calculation(key("product"), 1);
@@ -97,12 +128,12 @@ class CraftingStackRequestTest extends CraftingPlanningTestSupport {
                 throw new java.util.concurrent.CancellationException();
             }));
             try {
-                while (entered.getCount() != 0 && !worker.isDone()) job.simulateFor(1000);
+                while (entered.getCount() != 0 && !worker.isDone()) job.advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(1000));
                 assertFalse(worker.isDone());
             } finally {
                 release.countDown();
             }
-            while (!worker.isDone()) job.simulateFor(1000);
+            while (!worker.isDone()) job.advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(1000));
             var error = assertThrows(ExecutionException.class, worker::get);
             assertTrue(error.getCause() instanceof RuntimeException);
             assertTrue(error.getCause().getCause() instanceof java.util.concurrent.CancellationException);

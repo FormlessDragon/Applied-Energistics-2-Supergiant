@@ -39,6 +39,53 @@ class NetworkStorageTest {
         });
     }
 
+    @Test
+    void aSingleMountedCursorYieldsBetweenEntriesWithoutReopening() {
+        var service = new StorageService(new EmptyGrid());
+        var starts = new AtomicInteger();
+        var source = new RecordingStorage("paged", new ArrayList<>()) {
+            @Override public Scan openScan() {
+                starts.incrementAndGet();
+                var remaining = new AtomicInteger(3);
+                return (out, take) -> {
+                    while (remaining.get() > 0) {
+                        if (!take.getAsBoolean()) return false;
+                        out.add(KEY, remaining.getAndDecrement());
+                    }
+                    return true;
+                };
+            }
+        };
+        service.addGlobalStorageProvider(mounts -> mounts.mount(source, 0));
+        for (int i = 0; i < 3; i++) {
+            var grant = new AtomicInteger(1);
+            Assertions.assertNull(service.captureInventory(() -> grant.getAndDecrement() > 0));
+        }
+        assertEquals(6, service.captureInventory(() -> true).get(KEY));
+        assertEquals(1, starts.get());
+    }
+
+    @Test
+    void budgetedScanRestartsOnChangesBetweenMounts() {
+        var service = new StorageService(new EmptyGrid());
+        var first = new RecordingStorage("first", new ArrayList<>());
+        var second = new RecordingStorage("second", new ArrayList<>());
+        first.available = 10;
+        second.available = 20;
+        service.addGlobalStorageProvider(mounts -> {
+            mounts.mount(first, 1);
+            mounts.mount(second, 0);
+        });
+        var permits = new AtomicInteger(1);
+        Assertions.assertNull(service.captureInventory(() -> permits.getAndDecrement() > 0));
+        first.available++;
+        first.listener.onStackChange(KEY, 1);
+        permits.set(1);
+        Assertions.assertNull(service.captureInventory(() -> permits.getAndDecrement() > 0));
+        permits.set(1);
+        assertEquals(31, service.captureInventory(() -> permits.getAndDecrement() > 0).get(KEY));
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {0, 1, 2})
     void failedListenerDoesNotInterruptAnOperationOrLaterParentNotifications(int failure) {
@@ -260,7 +307,7 @@ class NetworkStorageTest {
         storage.mount(0, removed);
         storage.mount(0, last);
         storage.unmount(removed);
-        storage.getAvailableStacksRaw(KeyCounter.saturating());
+        storage.new Scan().advance(KeyCounter.saturating(), () -> true);
 
         assertEquals(List.of("first:scan", "last:scan"), calls);
     }
@@ -590,7 +637,7 @@ class NetworkStorageTest {
         assertEquals(12, service.getCachedInventory().get(KEY));
     }
 
-    private static final class RecordingStorage implements MEStorageMonitor {
+    private static class RecordingStorage implements MEStorageMonitor {
         private final String name;
         private final List<String> calls;
         private Runnable onFirstExtract;

@@ -671,6 +671,32 @@ public class StorageBusPart extends UpgradeablePart
             return extracted;
         }
 
+        /** Only a complete enumeration replaces the bus cache. */
+        @Override
+        public Scan openScan() {
+            if (cacheInitialized && !cacheDirty) return scanVisible(targetCache);
+            var source = getDelegate().openScan();
+            if (source == null) return null;
+            return new Scan() {
+                private final KeyCounter pending = KeyCounter.saturating();
+                private Scan visible;
+
+                @Override
+                public boolean advance(KeyCounter out, java.util.function.BooleanSupplier take) {
+                    if (visible == null) {
+                        if (!source.advance(pending, take)) return false;
+                        visible = scanVisible(pending);
+                    }
+                    if (!visible.advance(out, take)) return false;
+                    targetScratch = targetCache;
+                    targetCache = pending;
+                    cacheInitialized = true;
+                    cacheDirty = false;
+                    return true;
+                }
+            };
+        }
+
         @Override
         public void getAvailableStacks(KeyCounter out) {
             ensureCache();

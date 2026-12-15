@@ -258,7 +258,7 @@ class CraftingCalculationThreadingTest {
             }
         });
         var tick = executor.submit(() -> {
-            while (!worker.isDone()) job.simulateFor(1_000);
+            while (!worker.isDone()) job.advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(1_000));
         });
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS));
@@ -285,7 +285,7 @@ class CraftingCalculationThreadingTest {
         });
         var job = net.calculation(AEItemKey.of(Items.CARROT), 1);
         job.cancel();
-        assertFalse(job.simulateFor(1_000));
+        assertFalse(job.advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(1_000)));
         assertThrows(InterruptedException.class, job::run);
         Thread.interrupted();
         assertEquals(0, calls.get());
@@ -298,7 +298,7 @@ class CraftingCalculationThreadingTest {
         var job = net.calculation(AEItemKey.of(Items.CARROT), 1);
         try {
             Thread.currentThread().interrupt();
-            assertFalse(job.simulateFor(1_000));
+            assertFalse(job.advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(1_000)));
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
@@ -327,8 +327,8 @@ class CraftingCalculationThreadingTest {
             var a = executor.submit(jobs.get(0)::run);
             var b = executor.submit(jobs.get(1)::run);
             while (!a.isDone() || !b.isDone()) {
-                jobs.get(0).simulateFor(1_000);
-                jobs.get(1).simulateFor(1_000);
+                jobs.get(0).advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(1_000));
+                jobs.get(1).advanceUntil(System.nanoTime() + java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(1_000));
             }
             assertEquals(1, a.get().finalOutput().amount());
             assertEquals(1, b.get().finalOutput().amount());

@@ -32,6 +32,42 @@ class KeyCounterTraversalTest {
         Bootstrap.register();
     }
 
+    @Test
+    void pausedPageTraversalReconcilesStructuralEditsAndOwnershipTransfer() {
+        var counter = new KeyCounter();
+        var keys = new ArrayList<AEItemKey>();
+        for (int i = 0; i < 512; i++) {
+            var key = AEItemKey.of(new net.minecraft.item.Item());
+            keys.add(key);
+            counter.add(key, i + 1);
+        }
+        var budget = new java.util.concurrent.atomic.AtomicInteger(200);
+        org.junit.jupiter.api.Assertions.assertNull(counter.capture(() -> budget.getAndDecrement() > 0));
+        for (int i = 0; i < keys.size(); i += 2) {
+            counter.remove(keys.get(i), i + 1);
+            counter.add(AEItemKey.of(new net.minecraft.item.Item()), 1);
+        }
+        var snapshot = counter.snapshot(null);
+        assertEquals(keys.size(), snapshot.size());
+        for (int i = 0; i < keys.size(); i++)
+            assertEquals(i % 2 == 0 ? 0 : i + 1, snapshot.get(keys.get(i)));
+        counter.removeZeros();
+        assertEquals(keys.size(), counter.size());
+        org.junit.jupiter.api.Assertions.assertNull(counter.capture(() -> false));
+        var moved = new KeyCounter();
+        moved.moveFrom(counter);
+        assertEquals(0, counter.snapshot(null).size());
+        var entries = moved.iterator();
+        while (entries.hasNext()) {
+            entries.next();
+            entries.hasNext();
+            entries.remove();
+        }
+        moved.removeEmptySubmaps();
+        assertTrue(moved.isEmpty());
+        assertEquals(512, snapshot.size());
+    }
+
     private static AEItemKey pickaxe(int damage) {
         return AEItemKey.of(new ItemStack(Items.IRON_PICKAXE, 1, damage));
     }

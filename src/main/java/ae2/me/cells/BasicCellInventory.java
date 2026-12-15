@@ -244,10 +244,20 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
-        for (var it = Object2LongMaps.fastIterator(cellItems); it.hasNext(); ) {
-            var entry = it.next();
-            out.add(entry.getKey(), entry.getLongValue());
-        }
+        openScan().advance(out, () -> true);
+    }
+
+    @Override
+    public Scan openScan() {
+        var entries = Object2LongMaps.fastIterator(cellItems);
+        return (out, take) -> {
+            while (entries.hasNext()) {
+                if (!take.getAsBoolean()) return false;
+                var entry = entries.next();
+                out.add(entry.getKey(), entry.getLongValue());
+            }
+            return true;
+        };
     }
 
     public KeyCounter getAvailableStacks() {

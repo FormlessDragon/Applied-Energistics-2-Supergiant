@@ -159,6 +159,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     public void removeEmptySubmaps() {
         if (lists.isEmpty()) return;
+        invalidateSnapshot();
         lists.values().removeIf(VariantCounter::isEmpty);
     }
 
@@ -244,6 +245,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         if (subIndex == null) return;
         subIndex.remove(key);
         if (subIndex.isEmpty()) {
+            structureChanged(key.getPrimaryKey());
             lists.remove(key.getPrimaryKey());
         }
     }
@@ -267,7 +269,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public void clear() {
-        fullSnapshot = null;
+        invalidateSnapshot();
         lists.values().removeIf(group -> group.shared);
         lists.values().forEach(VariantCounter::clear);
     }
@@ -285,7 +287,8 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
             throw new IllegalArgumentException("Cannot move counters with different overflow policies");
         }
         var previous = this.lists;
-        fullSnapshot = null;
+        invalidateSnapshot();
+        prepared.invalidateSnapshot();
         this.lists = prepared.lists;
         prepared.pinned |= pinned;
         pinned = prepared.pinned;
@@ -357,6 +360,31 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
             return group == null ? 0 : Math.max(0, group.get(key));
         }
 
+        /** Projects a requester closure from a fixed generation without re-reading live storage. */
+        public final class Projection {
+            private final Iterator<AEKey> probes;
+            private final Snapshot result = new Snapshot();
+
+            public Projection(Iterable<AEKey> keys, AEKey root) {
+                probes = keys.iterator();
+                include(root);
+            }
+
+            private void include(AEKey key) {
+                var primary = key.getPrimaryKey();
+                var group = groups.get(primary);
+                if (group != null) result.groups.put(primary, group);
+            }
+
+            public @Nullable Snapshot advance(java.util.function.BooleanSupplier take) {
+                while (probes.hasNext()) {
+                    if (!take.getAsBoolean()) return null;
+                    include(probes.next());
+                }
+                return result;
+            }
+        }
+
         /** Each iterator owns its position and exposes no mutable entries. */
         public Iterable<AEKey> variants(AEKey probe) {
             var group = groups.get(probe.getPrimaryKey());
@@ -403,19 +431,22 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     /** Mutable entry views borrowed before capture must not be retained across capture. */
     public Snapshot snapshot(@Nullable Iterable<AEKey> probes) {
-        if (probes == null && fullSnapshot != null) return fullSnapshot;
+        if (probes == null) return capture(() -> true);
         pinned = true;
         var result = new Snapshot();
-        if (probes == null) {
-            lists.forEach(result::pin);
-            fullSnapshot = result;
-        }
-        else for (var probe : probes) result.pin(probe.getPrimaryKey(), getSubIndexOrNull(probe));
+        for (var probe : probes) result.pin(probe.getPrimaryKey(), getSubIndexOrNull(probe));
         return result;
     }
 
     private VariantCounter writable(Object primary, VariantCounter group) {
-        fullSnapshot = null;
+        if (group == null) structureChanged(primary);
+        else {
+            fullSnapshot = null;
+            if (building != null && building.groups.containsKey(primary)) {
+                if (dirty == null) dirty = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
+                dirty.add(primary);
+            }
+        }
         if (group != null && group.shared) {
             group = group.copy(overflowPolicy);
             lists.put(primary, group);
@@ -425,16 +456,78 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     private boolean pinned;
     private Snapshot fullSnapshot;
+    private Snapshot building;
+    private Iterator<Reference2ObjectMap.Entry<Object, VariantCounter>> pending;
+
+    private it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<Object> dirty;
+
+    private boolean detached;
+
+    /** Freeze the pending key iterator once per capture. Values always come from the current map. */
+    private void structureChanged(Object primary) {
+        if (lists.size() >= PrimaryPages.PAGE_COUNT && !(lists instanceof PrimaryPages)) {
+            var pages = new PrimaryPages();
+            pages.putAll(lists);
+            lists = pages;
+        }
+        fullSnapshot = null;
+        if (building == null) return;
+        if (!detached) {
+            if (!(lists instanceof PrimaryPages)) lists = new Reference2ObjectOpenHashMap<>(lists);
+            detached = true;
+        }
+        if (dirty == null) dirty = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
+        dirty.add(primary);
+    }
+
+    private void invalidateSnapshot() {
+        if (lists instanceof PrimaryPages pages) pages.release();
+        dirty = null;
+        fullSnapshot = building = null;
+        pending = null;
+    }
+
+    /** Consume pending groups and reconcile changes before publishing one inventory generation. */
+    @ApiStatus.Internal
+    public @Nullable Snapshot capture(java.util.function.BooleanSupplier take) {
+        if (fullSnapshot != null) return fullSnapshot;
+        if (building == null) {
+            pinned = true;
+            building = new Snapshot();
+            detached = false;
+            pending = lists instanceof PrimaryPages pages ? pages.pin() : Reference2ObjectMaps.fastIterator(lists);
+        }
+        while (pending.hasNext()) {
+            if (!take.getAsBoolean()) return null;
+            var entry = pending.next();
+            building.pin(entry.getKey(), detached ? lists.get(entry.getKey()) : entry.getValue());
+        }
+        if (dirty != null) {
+            for (var it = dirty.iterator(); it.hasNext();) {
+                if (!take.getAsBoolean()) return null;
+                var primary = it.next();
+                var current = lists.get(primary);
+                if (current == null) building.groups.remove(primary);
+                else building.pin(primary, current);
+                it.remove();
+            }
+            dirty = null;
+        }
+        if (lists instanceof PrimaryPages pages) pages.release();
+        fullSnapshot = building;
+        building = null;
+        pending = null;
+        return fullSnapshot;
+    }
 
     private void detachGroups() {
-        fullSnapshot = null;
+        invalidateSnapshot();
         if (!pinned) return;
         pinned = false;
         Reference2ObjectMaps.fastForEach(lists, entry -> writable(entry.getKey(), entry.getValue()));
     }
 
     private VariantCounter getSubIndex(AEKey key) {
-        fullSnapshot = null;
         var primaryKey = key.getPrimaryKey();
         var result = lists.get(primaryKey);
         if (result instanceof VariantCounter.UnorderedVariantMap && result.size() >= PagedVariants.PROMOTION_SIZE) {
@@ -442,6 +535,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
             lists.put(primaryKey, result);
         }
         if (result != null) return writable(primaryKey, result);
+        structureChanged(primaryKey);
         ensureLists(1);
         result = key.getFuzzySearchMaxValue() > 0 ? new VariantCounter.FuzzyVariantMap(overflowPolicy)
             : new VariantCounter.UnorderedVariantMap(overflowPolicy);
