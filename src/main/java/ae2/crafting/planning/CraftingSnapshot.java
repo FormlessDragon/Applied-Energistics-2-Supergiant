@@ -243,7 +243,7 @@ public final class CraftingSnapshot {
         Shape shape;
         final List<Choice<AEKey>> outputs;
         final java.util.Iterator<GenericStack> products;
-        java.util.Iterator<GenericStack> declared;
+        InputMatching.Declarations declared;
         List<Choice<AEKey>> choices;
         HashSet<GenericStack> seen;
         boolean dynamic;
@@ -281,12 +281,14 @@ public final class CraftingSnapshot {
                         return ++index == slots.length;
                     }
                     reusable = false;
-                    declared = InputMatching.declared(slot).iterator();
+                    declared = new InputMatching.Declarations(slot);
                     if (!declared.hasNext()) return true;
                 }
-                var candidate = declared.next();
-                if (slot.getRemainingKey(candidate.what()) != null) reusable = false;
-                queue.add(candidate.what());
+                var candidate = declared.advance();
+                if (candidate != null) {
+                    if (slot.getRemainingKey(candidate.what()) != null) reusable = false;
+                    queue.add(candidate.what());
+                }
                 if (!declared.hasNext()) {
                     declared = null;
                     index++;
@@ -297,15 +299,15 @@ public final class CraftingSnapshot {
                 var slot = slots[inputs.size()];
                 if (declared == null) {
                     reusable &= slot.match() == IPatternDetails.IInput.Match.EXACT;
-                    var options = InputMatching.declared(slot);
-                    if (options.isEmpty()) return true;
-                    declared = options.iterator();
+                    declared = new InputMatching.Declarations(slot);
+                    if (!declared.hasNext()) return true;
                     choices = new ArrayList<>();
-                    seen = options.size() > 1 ? new HashSet<>() : null;
+                    seen = null;
                     dynamic = false;
                 }
-                var stack = declared.next();
-                if (seen == null || seen.add(stack)) {
+                var stack = declared.advance();
+                if (choices.isEmpty() && declared.hasNext()) seen = new HashSet<>();
+                if (stack != null && (seen == null || seen.add(stack))) {
                     choices.add(PlanningInputs.choice(slot, stack));
                     dynamic |= InputMatching.dynamic(slot, stack.what());
                     queue.add(stack.what());

@@ -1094,7 +1094,35 @@ final class CraftingCpuReplay {
             taken = new Taken(takenKeys, takenContainers);
         }
 
+        CraftingAssemblerBatch.Cursor assemblerBatch;
+        Task assemblerTask;
+
         Boolean advance() throws InterruptedException {
+            if (assemblerBatch != null) {
+                var batch = assemblerBatch.advance();
+                if (batch == null) return null;
+                var task = assemblerTask;
+                assemblerBatch = null;
+                assemblerTask = null;
+                if (task.consumed == null) {
+                    task.consumed = KeyCounter.checked();
+                    addEncodedInputs(task, task.consumed, task.total - task.remaining);
+                    if (inputAllocations == null) inputAllocations = new Object2ObjectOpenHashMap<>();
+                    inputAllocations.put(task.pattern, task.consumed);
+                }
+                task.consumed.addAll(batch.consumed);
+                batch.peak.forEach(CraftingCpuReplay.this::require);
+                batch.delta.forEach((key, amount) -> {
+                    index(key);
+                    inventory.addTo(key, amount);
+                });
+                if (!batch.returned.isEmpty())
+                    remainderAllocations.computeIfAbsent(task.pattern, p -> KeyCounter.checked())
+                                             .addAll(batch.returned);
+                task.remaining -= batch.crafts;
+                exact = false;
+                return null;
+            }
             if (window != null) {
                 if (window.advance()) window = null;
                 return null;
@@ -1160,24 +1188,8 @@ final class CraftingCpuReplay {
                 if (taskCount == 1 && task.lastAssemblerResult != null) {
                     var next = task.remaining > 0 ? task.assemblerSimulation.select(view(task), false, task.remaining) : null;
                     if (next != null) {
-                        var batch = CraftingAssemblerBatch.plan(task.assemblerSimulation, next, view(task), task.remaining);
-                        if (task.consumed == null) {
-                            task.consumed = KeyCounter.checked();
-                            addEncodedInputs(task, task.consumed, task.total - task.remaining);
-                            if (inputAllocations == null) inputAllocations = new Object2ObjectOpenHashMap<>();
-                            inputAllocations.put(task.pattern, task.consumed);
-                        }
-                        task.consumed.addAll(batch.consumed);
-                        batch.peak.forEach(CraftingCpuReplay.this::require);
-                        batch.delta.forEach((key, amount) -> {
-                            index(key);
-                            inventory.addTo(key, amount);
-                        });
-                        if (!batch.returned.isEmpty())
-                            remainderAllocations.computeIfAbsent(task.pattern, p -> KeyCounter.checked())
-                                                     .addAll(batch.returned);
-                        task.remaining -= batch.crafts;
-                        exact = false;
+                        assemblerBatch = new CraftingAssemblerBatch.Cursor(task.assemblerSimulation, next, view(task), task.remaining);
+                        assemblerTask = task;
                     }
                 }
                 return null;

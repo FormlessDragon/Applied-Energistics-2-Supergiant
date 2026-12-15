@@ -32,22 +32,31 @@ public final class PlanningInputs {
                 inventory::getAvailableAmount)));
     }
 
-    public static Ingredient<AEKey> local(IInput input, World world, CraftingSimulationState parent,
-                                           Map<AEKey, Long> stock) {
-        var choices = declared(input);
-        if (input.match() != IInput.Match.FUZZY) return new Ingredient<>(choices, input.getMultiplier());
-        return new Ingredient<>(choices, input.getMultiplier(), new Deferred(() ->
-            validate(input, world, InputMatching.candidates(input, parent::findFuzzyTemplates),
-                key -> stock.computeIfAbsent(key, parent::getAvailableAmount))));
-    }
+    /** Local recipes bind their deferred inventory only after all declarations have been captured. */
+    public static final class Local {
+        private final IInput input;
+        private final InputMatching.Declarations declarations;
+        private final List<Choice<AEKey>> choices = new ArrayList<>();
+        private HashSet<GenericStack> seen;
 
-    private static List<Choice<AEKey>> declared(IInput input) {
-        var stacks = InputMatching.declared(input);
-        if (stacks.size() == 1) return List.of(choice(input, stacks.getFirst()));
-        var result = new ArrayList<Choice<AEKey>>();
-        var seen = new HashSet<GenericStack>();
-        for (var stack : stacks) if (seen.add(stack)) result.add(choice(input, stack));
-        return result;
+        public Local(IInput input) {
+            this.input = input;
+            declarations = new InputMatching.Declarations(input);
+        }
+
+        public boolean empty() { return choices.isEmpty() && !declarations.hasNext(); }
+
+        public Ingredient<AEKey> advance(World world, CraftingSimulationState parent, Map<AEKey, Long> stock) {
+            if (!declarations.hasNext()) return null;
+            var stack = declarations.advance();
+            if (choices.isEmpty() && declarations.hasNext()) seen = new HashSet<>();
+            if (stack != null && (seen == null || seen.add(stack))) choices.add(choice(input, stack));
+            if (declarations.hasNext()) return null;
+            if (input.match() != IInput.Match.FUZZY) return new Ingredient<>(choices, input.getMultiplier());
+            return new Ingredient<>(choices, input.getMultiplier(), new Deferred(() ->
+                validate(input, world, InputMatching.candidates(input, parent::findFuzzyTemplates),
+                    key -> stock.computeIfAbsent(key, parent::getAvailableAmount))));
+        }
     }
 
     public static Choice<AEKey> choice(IInput input, GenericStack stack) {

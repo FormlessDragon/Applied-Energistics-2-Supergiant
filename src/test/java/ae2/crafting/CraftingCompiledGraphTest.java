@@ -184,7 +184,14 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
             var newDisplay = attempt.apply(graph, indexedInventory);
             var classic = CraftingSimulationState.buildCraftingPlan(classicInventory, classicCalculation, amount);
             var indexed = CraftingSimulationState.buildCraftingPlan(indexedInventory, indexedCalculation, amount);
-            indexed.recordIndexedOutputAmounts(attempt);
+            var binding = attempt.new CountCursor(indexed.patternTimes(), true);
+            int bound = 1;
+            while (!binding.advance()) bound++;
+            assertEquals(indexed.patternTimes().size(), bound);
+            indexed.recordIndexedOutputAmounts(binding);
+            var verification = indexed.new OutputVerification();
+            for (int i = 1; i < bound; i++) assertNull(verification.advance());
+            assertEquals(Boolean.TRUE, verification.advance());
             assertTrue(indexed.hasVerifiedOutputAmounts());
             CraftingCalculation.validateAmounts(indexed);
             assertEquals(classic.patternTimes(), indexed.patternTimes(), "trial=" + trial);
@@ -233,7 +240,9 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         attempt.propagate();
         var display = attempt.apply(graph, inventory);
         var plan = CraftingSimulationState.buildCraftingPlan(inventory, calculation, 2, display);
-        plan.recordIndexedOutputAmounts(attempt);
+        var binding = attempt.new CountCursor(plan.patternTimes(), true);
+        assertTrue(binding.advance());
+        plan.recordIndexedOutputAmounts(binding);
         assertTrue(plan.hasVerifiedOutputAmounts());
         assertDoesNotThrow(() -> CraftingCalculation.validateAmounts(plan));
 

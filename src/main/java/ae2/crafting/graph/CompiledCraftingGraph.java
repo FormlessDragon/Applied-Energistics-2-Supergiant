@@ -296,28 +296,42 @@ public final class CompiledCraftingGraph {
          * Each distinct output's product was checked during apply. Reuse that fact only for these exact counts and outputs.
          */
         public boolean verifiesOutputAmounts(Object2LongMap<IPatternDetails> crafts) {
-            return verifyCounts(crafts, null);
+            var cursor = new CountCursor(crafts, false);
+            while (!cursor.advance()) { }
+            return cursor.valid();
         }
 
-        /** Bind immutable counts to node ordinals. External recipe outputs are still read at each validation. */
-        public OutputCheck bindCounts(Object2LongMap<IPatternDetails> frozen) {
-            int[] ordinals = new int[activeNodes];
-            return verifyCounts(frozen, ordinals) ? new OutputCheck(ordinals) : null;
-        }
+        /** Settlement checks live outputs. Binding only associates immutable counts with node ordinals. */
+        public final class CountCursor {
+            private final java.util.Iterator<Object2LongMap.Entry<IPatternDetails>> iterator;
+            private final int[] ordinals;
+            private int position;
+            private boolean failed;
 
-        private boolean verifyCounts(Object2LongMap<IPatternDetails> crafts, int[] ordinals) {
-            int position = 0;
-            if (!completed() || crafts.size() != activeNodes) return false;
-            for (var iterator = Object2LongMaps.fastIterator(crafts); iterator.hasNext(); ) {
-                var entry = iterator.next();
-                var pattern = entry.getKey();
-                int n = patternNodes.getInt(pattern);
-                if (n < 0 || entry.getLongValue() <= 0 || entry.getLongValue() != planning[n * 2 + 1]) return false;
-                if (ordinals == null) {
-                    if (!matchesOutput(n)) return false;
-                } else ordinals[position++] = n;
+            public CountCursor(Object2LongMap<IPatternDetails> crafts, boolean bind) {
+                iterator = Object2LongMaps.fastIterator(crafts);
+                ordinals = bind ? new int[activeNodes] : null;
+                failed = !completed() || crafts.size() != activeNodes;
             }
-            return true;
+
+            public boolean advance() {
+                if (failed || !iterator.hasNext()) return true;
+                var entry = iterator.next();
+                int n = patternNodes.getInt(entry.getKey());
+                if (n < 0 || entry.getLongValue() <= 0 || entry.getLongValue() != planning[n * 2 + 1]
+                    || ordinals == null && !matchesOutput(n)) {
+                    failed = true;
+                    return true;
+                }
+                if (ordinals != null) ordinals[position] = n;
+                return ++position == activeNodes;
+            }
+
+            public boolean valid() { return !failed && position == activeNodes; }
+
+            public OutputCheck binding() {
+                return valid() && ordinals != null ? new OutputCheck(ordinals) : null;
+            }
         }
     }
 
@@ -335,9 +349,15 @@ public final class CompiledCraftingGraph {
 
         public CompiledCraftingGraph program() { return CompiledCraftingGraph.this; }
 
-        public boolean valid() {
-            for (int n : ordinals) if (!matchesOutput(n)) return false;
-            return true;
+        /** Each consumer independently rechecks mutable external recipe outputs. */
+        public final class Cursor {
+            private int position;
+
+            public Boolean advance() {
+                if (position == ordinals.length) return true;
+                if (!matchesOutput(ordinals[position++])) return false;
+                return position == ordinals.length ? Boolean.TRUE : null;
+            }
         }
     }
 }

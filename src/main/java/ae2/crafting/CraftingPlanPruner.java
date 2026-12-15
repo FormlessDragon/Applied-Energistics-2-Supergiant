@@ -6,7 +6,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.KeyCounter;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
-import ae2.util.CollectionLoops;
+import ae2.api.stacks.GenericStack;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
@@ -14,10 +14,9 @@ import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.math.BigInteger;
-import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 
 /**
@@ -37,7 +36,7 @@ final class CraftingPlanPruner {
 
     /** Retains the balance ledger and the reduction round until a replay proves a proposal. */
     static final class Cursor {
-        private enum Phase { START, STOCK, NETS, TARGETS, REDUCE, COMBINED, SINGLE }
+        private enum Phase { START, STOCK, NETS, INPUT, OUTPUT, BALANCE, TARGETS, REDUCE, LIMIT, APPLY, COMBINED, SINGLE }
 
         private final CraftingPlan plan;
         private final CraftingCalculation calculation;
@@ -54,6 +53,14 @@ final class CraftingPlanPruner {
         private int round, trials = 1;
         private boolean changed;
         private Removal trial;
+        private IPatternDetails pattern;
+        private IPatternDetails.IInput[] inputs;
+        private int slot;
+        private Iterator<GenericStack> outputs;
+        private Object2ObjectMap<AEKey, BigInteger> net;
+        private Iterator<Object2ObjectMap.Entry<AEKey, BigInteger>> deltas;
+        private long count;
+        private final java.util.Set<IPatternDetails> producers = new java.util.HashSet<>();
 
         Cursor(CraftingPlan plan, CraftingCalculation calculation) {
             this.plan = plan;
@@ -85,9 +92,53 @@ final class CraftingPlanPruner {
                     }
                 }
                 case NETS -> {
-                    if (patterns.hasNext()) return addPattern(patterns.next());
-                    stock = plan.recursiveReserveTargets().iterator();
-                    phase = Phase.TARGETS;
+                    if (!patterns.hasNext()) {
+                        stock = plan.recursiveReserveTargets().iterator();
+                        phase = Phase.TARGETS;
+                        break;
+                    }
+                    var entry = patterns.next();
+                    pattern = entry.getKey();
+                    if (pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)) return plan;
+                    count = entry.getLongValue();
+                    inputs = pattern.getInputs();
+                    slot = 0;
+                    net = new Object2ObjectOpenHashMap<>();
+                    phase = Phase.INPUT;
+                }
+                case INPUT -> {
+                    if (slot == inputs.length) {
+                        outputs = pattern.getOutputs().iterator();
+                        phase = Phase.OUTPUT;
+                        break;
+                    }
+                    var input = inputs[slot++];
+                    var options = input.possibleInputs();
+                    if (options.length != 1) return plan;
+                    var first = options[0];
+                    var amount = BigInteger.valueOf(first.amount()).multiply(BigInteger.valueOf(input.getMultiplier()));
+                    net.merge(first.what(), amount.negate(), BigInteger::add);
+                    long previous = units.getLong(first.what());
+                    units.put(first.what(), previous == 0 ? first.amount() : gcd(previous, first.amount()));
+                    var returned = input.getRemainingKey(first.what());
+                    if (returned != null) net.merge(returned, BigInteger.valueOf(input.getMultiplier()), BigInteger::add);
+                }
+                case OUTPUT -> {
+                    if (outputs.hasNext()) {
+                        var output = outputs.next();
+                        net.merge(output.what(), BigInteger.valueOf(output.amount()), BigInteger::add);
+                        if (output.what().equals(plan.finalOutput().what())) producers.add(pattern);
+                    } else {
+                        nets.put(pattern, net);
+                        deltas = Object2ObjectMaps.fastIterator(net);
+                        phase = Phase.BALANCE;
+                    }
+                }
+                case BALANCE, APPLY -> {
+                    if (deltas.hasNext()) {
+                        var change = deltas.next();
+                        balance.merge(change.getKey(), change.getValue().multiply(BigInteger.valueOf(count)), BigInteger::add);
+                    } else phase = phase == Phase.BALANCE ? Phase.NETS : Phase.REDUCE;
                 }
                 case TARGETS -> {
                     if (stock.hasNext()) {
@@ -100,11 +151,36 @@ final class CraftingPlanPruner {
                     }
                 }
                 case REDUCE -> {
-                    if (patterns.hasNext()) reduce(patterns.next());
+                    if (patterns.hasNext()) {
+                        var entry = patterns.next();
+                        pattern = entry.getKey();
+                        if (producers.contains(pattern) || !removals.containsKey(pattern)
+                            && removals.size() >= MAX_CHANGED_PATTERNS) break;
+                        count = entry.getLongValue() - removals.getLong(pattern);
+                        net = nets.get(pattern);
+                        deltas = Object2ObjectMaps.fastIterator(net);
+                        phase = Phase.LIMIT;
+                    }
                     else if (changed && ++round < MAX_ROUNDS) {
                         changed = false;
                         patterns = Object2LongMaps.fastIterator(plan.patternTimes());
                     } else phase = Phase.COMBINED;
+                }
+                case LIMIT -> {
+                    if (count <= 0) phase = Phase.REDUCE;
+                    else if (deltas.hasNext()) {
+                        var change = deltas.next();
+                        if (change.getValue().signum() <= 0) break;
+                        var spare = balance.getOrDefault(change.getKey(), BigInteger.ZERO)
+                            .subtract(targets.getOrDefault(change.getKey(), BigInteger.ZERO)).max(BigInteger.ZERO);
+                        count = spare.divide(change.getValue()).min(BigInteger.valueOf(count)).longValueExact();
+                    } else {
+                        removals.addTo(pattern, count);
+                        count = -count;
+                        changed = true;
+                        deltas = Object2ObjectMaps.fastIterator(net);
+                        phase = Phase.APPLY;
+                    }
                 }
                 case COMBINED -> {
                     if (removals.isEmpty()) return plan;
@@ -123,58 +199,11 @@ final class CraftingPlanPruner {
             return null;
         }
 
-        private CraftingPlan addPattern(Object2LongMap.Entry<IPatternDetails> entry) {
-            var pattern = entry.getKey();
-            if (pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)) return plan;
-            var net = new Object2ObjectOpenHashMap<AEKey, BigInteger>();
-            for (var input : pattern.getInputs()) {
-                var options = input.possibleInputs();
-                if (options.length != 1) return plan;
-                var first = options[0];
-                var amount = BigInteger.valueOf(first.amount()).multiply(BigInteger.valueOf(input.getMultiplier()));
-                net.merge(first.what(), amount.negate(), BigInteger::add);
-                long previousUnit = units.getLong(first.what());
-                units.put(first.what(), previousUnit == 0 ? first.amount() : gcd(previousUnit, first.amount()));
-                var returned = input.getRemainingKey(first.what());
-                if (returned != null) net.merge(returned, BigInteger.valueOf(input.getMultiplier()), BigInteger::add);
-            }
-            for (var output : pattern.getOutputs())
-                net.merge(output.what(), BigInteger.valueOf(output.amount()), BigInteger::add);
-            nets.put(pattern, net);
-            for (var netIterator = Object2ObjectMaps.fastIterator(net); netIterator.hasNext(); ) {
-                var change = netIterator.next();
-                balance.merge(change.getKey(), change.getValue().multiply(BigInteger.valueOf(entry.getLongValue())), BigInteger::add);
-            }
-            return null;
-        }
-
-        private void reduce(Object2LongMap.Entry<IPatternDetails> entry) {
-            var pattern = entry.getKey();
-            // The requested output is production, not permission to deliver an existing seed instead.
-            if (CollectionLoops.anyMatch(pattern.getOutputs(), output -> output.what().equals(plan.finalOutput().what())))
-                return;
-            if (!removals.containsKey(pattern) && removals.size() >= MAX_CHANGED_PATTERNS) return;
-            long removable = entry.getLongValue() - removals.getLong(pattern);
-            for (var netIterator = Object2ObjectMaps.fastIterator(nets.get(pattern)); netIterator.hasNext(); ) {
-                var net = netIterator.next();
-                if (net.getValue().signum() <= 0) continue;
-                var spare = balance.getOrDefault(net.getKey(), BigInteger.ZERO)
-                                   .subtract(targets.getOrDefault(net.getKey(), BigInteger.ZERO)).max(BigInteger.ZERO);
-                removable = spare.divide(net.getValue()).min(BigInteger.valueOf(removable)).longValueExact();
-            }
-            if (removable <= 0) return;
-            removals.addTo(pattern, removable);
-            var times = BigInteger.valueOf(removable);
-            for (var netIterator = Object2ObjectMaps.fastIterator(nets.get(pattern)); netIterator.hasNext(); ) {
-                var net = netIterator.next();
-                balance.merge(net.getKey(), net.getValue().multiply(times).negate(), BigInteger::add);
-            }
-            changed = true;
-        }
-
         /** A proposal owns its schedule and stock until every delivery is certified. */
         private final class Removal {
-            final Object2LongOpenHashMap<IPatternDetails> counts = new Object2LongOpenHashMap<>(plan.patternTimes());
+            final Object2LongOpenHashMap<IPatternDetails> counts = new Object2LongOpenHashMap<>(plan.patternTimes().size());
+            final Iterator<Object2LongMap.Entry<IPatternDetails>> original = Object2LongMaps.fastIterator(plan.patternTimes());
+            ScheduleEdit edit;
             final java.util.Iterator<Object2LongMap.Entry<IPatternDetails>> changes;
             List<CraftingDispatchOrder.Batch> order = plan.dispatchOrder();
             CraftingOrderReplay.Cursor replay;
@@ -189,12 +218,19 @@ final class CraftingPlanPruner {
             }
 
             boolean advance() {
-                if (changes.hasNext()) {
+                if (original.hasNext()) {
+                    var entry = original.next();
+                    counts.put(entry.getKey(), entry.getLongValue());
+                } else if (edit != null) {
+                    if (!edit.advance()) return false;
+                    order = edit.reversed.reversed();
+                    edit = null;
+                } else if (changes.hasNext()) {
                     var entry = changes.next();
                     var pattern = entry.getKey();
                     counts.addTo(pattern, -entry.getLongValue());
                     if (counts.getLong(pattern) == 0) counts.removeLong(pattern);
-                    order = removeLast(order, pattern, entry.getLongValue());
+                    edit = new ScheduleEdit(order, pattern, entry.getLongValue());
                 } else if (replay == null) {
                     var candidate = plan.withContents(plan.usedItems(), plan.emittedItems(), plan.missingItems(), counts, calculation);
                     replay = new CraftingOrderReplay.Cursor(candidate, order);
@@ -217,11 +253,11 @@ final class CraftingPlanPruner {
                     var key = entry.getKey();
                     var unit = BigInteger.valueOf(Math.max(1, units.getLong(key)));
                     var need = entry.getValue().add(unit.subtract(BigInteger.ONE)).divide(unit).multiply(unit);
-                    var supplied = BigInteger.valueOf(plan.usedItems().get(key)).add(BigInteger.valueOf(plan.missingItems().get(key)))
-                                             .add(BigInteger.valueOf(plan.emittedItems().get(key)));
+                    var supplied = BigInteger.valueOf(plan.usedAmount(key)).add(BigInteger.valueOf(plan.missingAmount(key)))
+                                             .add(BigInteger.valueOf(plan.emittedAmount(key)));
                     if (need.compareTo(supplied) > 0) return true;
-                    long extracted = need.subtract(BigInteger.valueOf(plan.emittedItems().get(key))).max(BigInteger.ZERO).longValueExact();
-                    long stocked = Math.min(extracted, plan.usedItems().get(key));
+                    long extracted = need.subtract(BigInteger.valueOf(plan.emittedAmount(key))).max(BigInteger.ZERO).longValueExact();
+                    long stocked = Math.min(extracted, plan.usedAmount(key));
                     if (stocked > 0) used.add(key, stocked);
                     if (extracted > stocked) missing.add(key, extracted - stocked);
                 } else {
@@ -235,47 +271,71 @@ final class CraftingPlanPruner {
         }
     }
 
-    private static List<CraftingDispatchOrder.Batch> removeLast(List<CraftingDispatchOrder.Batch> order,
-                                                                IPatternDetails pattern, long crafts) {
-        var reversed = new ObjectArrayList<CraftingDispatchOrder.Batch>();
-        for (int i = order.size() - 1; i >= 0; i--) {
-            var batch = order.get(i);
-            long perRepeat = 0;
-            for (var step : batch.steps())
-                if (step.pattern().equals(pattern)) perRepeat = Math.addExact(perRepeat, step.crafts());
-            if (crafts == 0 || perRepeat == 0) {
-                reversed.add(batch);
-                continue;
-            }
-            long removed = Math.min(crafts, Math.multiplyExact(perRepeat, batch.repetitions()));
-            long full = removed / perRepeat, partial = removed % perRepeat;
-            long prefix = batch.repetitions() - full - (partial == 0 ? 0 : 1);
-            if (full > 0) {
-                var steps = removeSteps(batch.steps(), pattern, perRepeat);
-                if (!steps.isEmpty()) reversed.add(new CraftingDispatchOrder.Batch(steps, full, true));
-            }
-            if (partial > 0)
-                reversed.add(new CraftingDispatchOrder.Batch(removeSteps(batch.steps(), pattern, partial), 1, true));
-            if (prefix > 0) reversed.add(new CraftingDispatchOrder.Batch(batch.steps(), prefix, true));
-            crafts -= removed;
-        }
-        if (crafts != 0) throw new IllegalStateException("Missing certified crafts to remove");
-        Collections.reverse(reversed);
-        return reversed;
-    }
+    /** Walk the certificate backwards without expanding repetitions or mutating a shared batch. */
+    static final class ScheduleEdit {
+        final List<CraftingDispatchOrder.Batch> reversed = new java.util.ArrayList<>();
+        private final List<CraftingDispatchOrder.Batch> order;
+        private final IPatternDetails pattern;
+        private int index, position;
+        private long crafts, perRepeat, full, partial, prefix;
+        private CraftingDispatchOrder.Batch batch;
+        private List<CraftingDispatchOrder.Step> whole, tail;
 
-    private static List<CraftingDispatchOrder.Step> removeSteps(List<CraftingDispatchOrder.Step> steps,
-                                                                IPatternDetails pattern, long crafts) {
-        var result = new ObjectArrayList<>(steps);
-        for (int i = result.size() - 1; i >= 0 && crafts > 0; i--) {
-            var step = result.get(i);
-            if (!step.pattern().equals(pattern)) continue;
-            long removed = Math.min(crafts, step.crafts());
-            if (removed == step.crafts()) result.remove(i);
-            else result.set(i, new CraftingDispatchOrder.Step(pattern, step.crafts() - removed));
-            crafts -= removed;
+        ScheduleEdit(List<CraftingDispatchOrder.Batch> order, IPatternDetails pattern, long crafts) {
+            this.order = order;
+            this.pattern = pattern;
+            this.crafts = crafts;
+            index = order.size();
         }
-        return result;
+
+        boolean advance() {
+            if (batch == null) {
+                if (index == 0) {
+                    if (crafts != 0) throw new IllegalStateException("Missing certified crafts to remove");
+                    return true;
+                }
+                var next = order.get(--index);
+                if (crafts == 0) reversed.add(next);
+                else {
+                    batch = next;
+                    position = 0;
+                    perRepeat = 0;
+                }
+            } else if (whole == null) {
+                if (position < batch.steps().size()) {
+                    var step = batch.steps().get(position++);
+                    if (step.pattern().equals(pattern)) perRepeat = Math.addExact(perRepeat, step.crafts());
+                } else if (perRepeat == 0) {
+                    reversed.add(batch);
+                    batch = null;
+                } else {
+                    long removed = Math.min(crafts, Math.multiplyExact(perRepeat, batch.repetitions()));
+                    crafts -= removed;
+                    full = removed / perRepeat;
+                    partial = removed % perRepeat;
+                    prefix = batch.repetitions() - full - (partial == 0 ? 0 : 1);
+                    whole = new java.util.ArrayList<>();
+                    tail = partial == 0 ? null : new java.util.ArrayList<>();
+                }
+            } else if (position > 0) {
+                var step = batch.steps().get(--position);
+                if (!step.pattern().equals(pattern)) whole.add(step);
+                else if (tail != null && partial > 0) {
+                    long removed = Math.min(partial, step.crafts());
+                    partial -= removed;
+                    if (removed == step.crafts()) return false;
+                    step = new CraftingDispatchOrder.Step(pattern, step.crafts() - removed);
+                }
+                if (tail != null) tail.add(step);
+            } else {
+                if (full > 0 && !whole.isEmpty()) reversed.add(new CraftingDispatchOrder.Batch(whole.reversed(), full, true));
+                if (tail != null) reversed.add(new CraftingDispatchOrder.Batch(tail.reversed(), 1, true));
+                if (prefix > 0) reversed.add(new CraftingDispatchOrder.Batch(batch.steps(), prefix, true));
+                batch = null;
+                whole = tail = null;
+            }
+            return false;
+        }
     }
 
     private static long gcd(long left, long right) {

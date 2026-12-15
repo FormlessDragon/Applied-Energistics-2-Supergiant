@@ -13,7 +13,6 @@ import ae2.api.stacks.KeyCounter;
 import ae2.core.AELog;
 import ae2.core.localization.PlayerMessages;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
-import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.ints.Int2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -35,6 +34,7 @@ import org.jetbrains.annotations.Nullable;
 import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -104,6 +104,8 @@ final class CraftingPlanCompactor {
         private CraftingCpuReplay.Proof proof;
         private CraftingPlan proposal;
         private long middle;
+        private Iterator<IPatternDetails> suppliedPatterns;
+        private Trim trim;
 
         private void prove(CraftingPlan candidate) {
             proposal = candidate;
@@ -157,11 +159,11 @@ final class CraftingPlanCompactor {
                 case CHECK -> {
                     if (plan.patternTimes().isEmpty()) {
                         var output = plan.finalOutput().what();
-                        long lacking = plan.finalOutput().amount() - plan.emittedItems().get(output)
-                            - plan.missingItems().get(output);
+                        long lacking = plan.finalOutput().amount() - plan.emittedAmount(output)
+                            - plan.missingAmount(output);
                         accept(lacking <= 0 ? plan : withMissing(plan, output, lacking, calculation));
                     } else {
-                        if (!plan.missingItems().isEmpty()) {
+                        if (plan.hasMissing()) {
                             if (lookup == null) lookup = calculation.new MissingProducers(plan.missingItems());
                             if (!lookup.advance()) break;
                             additional = lookup.result;
@@ -171,13 +173,15 @@ final class CraftingPlanCompactor {
                     }
                 }
                 case SUPPLIED -> {
-                    phase = Phase.ORIGINAL;
-                    if (!plan.missingItems().isEmpty()
-                        && CollectionLoops.anyMatch(plan.patternTimes().keySet(), IAssemblerPattern.class::isInstance)) {
-                        var supplied = plan.withContents(plan.usedItems(), plan.emittedItems(), KeyCounter.checked(),
-                            plan.patternTimes(), calculation);
-                        prove(supplied);
+                    if (plan.hasMissing()) {
+                        if (suppliedPatterns == null) suppliedPatterns = plan.patternTimes().keySet().iterator();
+                        if (suppliedPatterns.hasNext()) {
+                            if (!(suppliedPatterns.next() instanceof IAssemblerPattern)) break;
+                            prove(plan.withContents(plan.usedItems(), plan.emittedItems(), KeyCounter.checked(),
+                                plan.patternTimes(), calculation));
+                        }
                     }
+                    phase = Phase.ORIGINAL;
                 }
                 case ORIGINAL -> {
                     if (additional.isEmpty()) prove(plan);
@@ -246,7 +250,7 @@ final class CraftingPlanCompactor {
                     }
                 }
                 case CONVERT -> {
-                    if (!plan.missingItems().isEmpty()) {
+                    if (plan.hasMissing()) {
                         if (conversion == null) conversion = CraftingStockConversion.start(plan, calculation, false);
                         if (!conversion.advance()) break;
                         if (conversion.result() != null) plan = conversion.result();
@@ -255,7 +259,7 @@ final class CraftingPlanCompactor {
                     phase = Phase.RETURNS;
                 }
                 case RETURNS -> {
-                    if (plan.missingItems().isEmpty() || plan.remainderAllocations().isEmpty()) phase = Phase.TRIM;
+                    if (!plan.hasMissing() || plan.remainderAllocations().isEmpty()) phase = Phase.TRIM;
                     else if (returns == null) returns = plan.remainderAllocations().values().iterator();
                     else if (keys != null && keys.hasNext()) groups.add(keys.next().getPrimaryKey());
                     else if (returns.hasNext()) keys = returns.next().keySet().iterator();
@@ -269,7 +273,7 @@ final class CraftingPlanCompactor {
                     if (keys.hasNext()) {
                         var key = keys.next();
                         if (groups.contains(key.getPrimaryKey())) candidates.add(key);
-                        else withoutReturns.add(key, plan.missingItems().get(key));
+                        else withoutReturns.add(key, plan.missingAmount(key));
                     } else if (candidates.isEmpty()) phase = Phase.TRIM;
                     else {
                         var supplied = plan.withContents(plan.usedItems(), plan.emittedItems(), withoutReturns,
@@ -283,7 +287,7 @@ final class CraftingPlanCompactor {
                         else {
                             probe = keys.next();
                             low = 0;
-                            high = plan.missingItems().get(probe);
+                            high = plan.missingAmount(probe);
                         }
                         break;
                     }
@@ -297,7 +301,9 @@ final class CraftingPlanCompactor {
                     prove(supplied);
                 }
                 case TRIM -> {
-                    var trimmed = removeUnusedReturningStock(plan, calculation);
+                    if (trim == null) trim = new Trim(plan);
+                    var trimmed = trim.advance(calculation);
+                    if (trimmed == null) break;
                     if (trimmed != plan) prove(trimmed);
                     phase = Phase.FINISH;
                 }
@@ -307,36 +313,50 @@ final class CraftingPlanCompactor {
         }
     }
 
-    private static CraftingPlan removeUnusedReturningStock(CraftingPlan plan, CraftingCalculation calculation)
-        throws InterruptedException {
-        var required = plan.requiredItems();
-        // Once missing inputs arrive, substitutions can change. Keep the already staged stock in previews.
-        if (plan.simulation() || required == null || plan.remainderAllocations().isEmpty()) return plan;
-        var returnedGroups = new ObjectOpenHashSet<>();
-        for (var returns : plan.remainderAllocations().values()) {
-            for (var key : returns.keySet()) returnedGroups.add(key.getPrimaryKey());
+    /** Keep returned material groups, actual products and staged balances private until replay. */
+    private static final class Trim {
+        final CraftingPlan plan;
+        final KeyCounter required;
+        final ObjectOpenHashSet<Object> groups = new ObjectOpenHashSet<>();
+        final ObjectOpenHashSet<AEKey> products = new ObjectOpenHashSet<>();
+        final KeyCounter used = KeyCounter.checked();
+        final Iterator<KeyCounter> remainders;
+        final Iterator<IPatternDetails> patterns;
+        final Iterator<Object2LongMap.Entry<AEKey>> stock;
+        Iterator<AEKey> keys;
+        Iterator<GenericStack> outputs;
+        boolean changed;
+
+        Trim(CraftingPlan plan) {
+            this.plan = plan;
+            required = plan.requiredItems();
+            remainders = plan.remainderAllocations().values().iterator();
+            patterns = plan.patternTimes().keySet().iterator();
+            stock = plan.usedItems().iterator();
         }
-        var primaryOutputs = new ObjectOpenHashSet<AEKey>();
-        for (var pattern : plan.patternTimes().keySet()) {
-            for (var output : pattern.getOutputs()) primaryOutputs.add(output.what());
-        }
-        var used = KeyCounter.checked();
-        boolean changed = false;
-        for (var entry : plan.usedItems()) {
-            var key = entry.getKey();
-            long amount = entry.getLongValue();
-            if (returnedGroups.contains(key.getPrimaryKey()) && !primaryOutputs.contains(key)) {
-                long needed = Math.max(0, required.get(key) - plan.missingItems().get(key) - plan.emittedItems().get(key));
-                if (needed < amount) {
-                    amount = needed;
-                    changed = true;
+
+        CraftingPlan advance(CraftingCalculation calculation) {
+            if (plan.simulation() || required == null || plan.remainderAllocations().isEmpty()) return plan;
+            if (keys != null && keys.hasNext()) groups.add(keys.next().getPrimaryKey());
+            else if (remainders.hasNext()) keys = remainders.next().keySet().iterator();
+            else if (outputs != null && outputs.hasNext()) products.add(outputs.next().what());
+            else if (patterns.hasNext()) outputs = patterns.next().getOutputs().iterator();
+            else if (stock.hasNext()) {
+                var entry = stock.next();
+                var key = entry.getKey();
+                long amount = entry.getLongValue();
+                if (groups.contains(key.getPrimaryKey()) && !products.contains(key)) {
+                    long needed = Math.max(0, required.get(key) - plan.missingAmount(key) - plan.emittedAmount(key));
+                    if (needed < amount) {
+                        amount = needed;
+                        changed = true;
+                    }
                 }
-            }
-            if (amount > 0) used.add(key, amount);
+                if (amount > 0) used.add(key, amount);
+            } else return changed ? plan.withContents(used, plan.emittedItems(), plan.missingItems(),
+                plan.patternTimes(), calculation) : plan;
+            return null;
         }
-        if (!changed) return plan;
-        var trimmed = plan.withContents(used, plan.emittedItems(), plan.missingItems(), plan.patternTimes(), calculation);
-        return trimmed;
     }
 
     private static CraftingPlan withMissing(CraftingPlan plan, AEKey what, long amount,
@@ -471,7 +491,7 @@ final class CraftingPlanCompactor {
                     int key = keyIndex.getInt(variant.what());
                     // A variant absent from both stock and planned outputs can never steal another input.
                     if (possible.size() == 1 || available[key] > 0 || !producers.get(key).isEmpty()
-                        || plan.missingItems().get(variant.what()) > 0) {
+                        || plan.missingAmount(variant.what()) > 0) {
                         included.add(key);
                     }
                 }

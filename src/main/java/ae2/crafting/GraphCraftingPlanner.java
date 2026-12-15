@@ -35,6 +35,7 @@ import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
 import ae2.crafting.graph.CraftingGraphNode;
 import ae2.crafting.graph.DemandPropagation;
 import ae2.crafting.graph.GraphBuilder;
+import ae2.crafting.matching.InputMatching;
 import ae2.crafting.graph.GraphExecutor;
 import ae2.crafting.graph.LocalBoundaryChanged;
 import ae2.crafting.graph.LocalComponentPlan;
@@ -962,7 +963,12 @@ final class GraphCraftingPlanner {
         /** Reconcile byproducts before the reserve VM can change the shortage ledger. */
         final class Settlement {
             final CraftingGraphDisplaySnapshot.Builder display;
-            final boolean exact = indexed != null && indexed.verifiesOutputAmounts(inventory.getCrafts());
+            CompiledCraftingGraph.Attempt.CountCursor counts =
+                indexed == null ? null : indexed.new CountCursor(inventory.getCrafts(), false);
+            boolean exact;
+            IPatternDetails.IInput[] inputs;
+            int slot;
+            InputMatching.Declarations declarations;
             final Iterator<Object2LongMap.Entry<AEKey>> missing = job.missing.iterator();
             Iterator<Object2LongMap.Entry<IPatternDetails>> crafts;
             ReferenceOpenHashSet<Object> assemblerInputs;
@@ -974,6 +980,17 @@ final class GraphCraftingPlanner {
             Settlement(CraftingGraphDisplaySnapshot.Builder display) { this.display = display; }
 
             CraftingPlan advance() throws InterruptedException {
+                if (counts != null) {
+                    if (!counts.advance()) return null;
+                    if (plan != null) {
+                        plan.recordIndexedOutputAmounts(counts);
+                        if (!topology.isCondensed() && !hasLocalUnits && !hasLocalComponents) job.plansKnownToRun.add(plan);
+                        return plan;
+                    }
+                    exact = counts.valid();
+                    counts = null;
+                    return null;
+                }
                 if (plan != null) {
                     if (checks.hasNext()) {
                         var pattern = checks.next();
@@ -984,13 +1001,20 @@ final class GraphCraftingPlanner {
                     job.plansKnownToRun.add(plan);
                     return plan;
                 }
+                if (declarations != null && declarations.hasNext()) {
+                    var possible = declarations.advance();
+                    if (possible != null) assemblerInputs.add(possible.what().getPrimaryKey());
+                    return null;
+                }
+                if (inputs != null && slot < inputs.length) {
+                    declarations = new InputMatching.Declarations(inputs[slot++]);
+                    return null;
+                }
                 if (crafts != null && crafts.hasNext()) {
                     var pattern = crafts.next().getKey();
                     if (pattern instanceof IAssemblerPattern) {
-                        for (var input : pattern.getInputs()) {
-                            for (var possible : ae2.crafting.matching.InputMatching.declared(input))
-                                assemblerInputs.add(possible.what().getPrimaryKey());
-                        }
+                        inputs = pattern.getInputs();
+                        slot = 0;
                     }
                     return null;
                 }
@@ -1026,12 +1050,11 @@ final class GraphCraftingPlanner {
                 inventory.addBytes((double) graph.getNodeCount() * 8);
                 job.attemptMetrics.recordGraphCalculation(System.nanoTime() - started);
                 plan = CraftingSimulationState.buildCraftingPlan(inventory, job, productionAmount, display);
-                if (exact) plan.recordIndexedOutputAmounts(indexed);
-                if (topology.isCondensed() || hasLocalUnits || hasLocalComponents) return plan;
                 if (exact) {
-                    job.plansKnownToRun.add(plan);
-                    return plan;
+                    counts = indexed.new CountCursor(plan.patternTimes(), true);
+                    return null;
                 }
+                if (topology.isCondensed() || hasLocalUnits || hasLocalComponents) return plan;
                 checks = plan.patternTimes().keySet().iterator();
                 return null;
             }

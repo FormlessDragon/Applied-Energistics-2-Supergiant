@@ -342,6 +342,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         final ICraftingPlan plan;
         final AEKey2LongMap.CheckedOpenHashMap required = new AEKey2LongMap.CheckedOpenHashMap();
         final AEKey2LongMap.CheckedOpenHashMap crafted = new AEKey2LongMap.CheckedOpenHashMap();
+        CraftingPlan.OutputVerification verification;
         final Iterator<KeyCounter> counters;
         Iterator<Object2LongMap.Entry<AEKey>> entries;
         Iterator<Object2LongMap.Entry<IPatternDetails>> patterns;
@@ -359,8 +360,15 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 required.addTo(entry.getKey(), entry.getLongValue());
             } else if (counters.hasNext()) entries = counters.next().iterator();
             else if (patterns == null) {
-                KeyAmounts.add(plan.finalOutput().what(), plan.finalOutput().amount(), plan.intermediateFinalOutputAmount());
-                if (plan instanceof CraftingPlan concrete && concrete.hasVerifiedOutputAmounts()) return true;
+                if (verification == null) {
+                    KeyAmounts.add(plan.finalOutput().what(), plan.finalOutput().amount(), plan.intermediateFinalOutputAmount());
+                    if (plan instanceof CraftingPlan concrete) verification = concrete.new OutputVerification();
+                }
+                if (verification != null) {
+                    var result = verification.advance();
+                    if (result == null) return false;
+                    if (result) return true;
+                }
                 patterns = Object2LongMaps.fastIterator(plan.patternTimes());
             } else if (outputs != null && outputs.hasNext()) {
                 var output = outputs.next();

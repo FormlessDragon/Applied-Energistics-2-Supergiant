@@ -18,6 +18,26 @@ import java.util.function.Function;
 public final class InputMatching {
     private InputMatching() {}
 
+    /** Each advance examines one raw declaration, including protected alternatives. */
+    public static final class Declarations {
+        private final GenericStack[] stacks;
+        private final int end;
+        private int index;
+
+        public Declarations(IInput input) {
+            stacks = input.possibleInputs();
+            end = stacks.length > 1 && (input.match() == IInput.Match.EXACT
+                || CraftingKeyMatching.requiresExact(stacks[0].what())) ? 1 : stacks.length;
+        }
+
+        public boolean hasNext() { return index < end; }
+
+        public GenericStack advance() {
+            var stack = stacks[index++];
+            return index > 1 && CraftingKeyMatching.requiresExact(stack.what()) ? null : stack;
+        }
+    }
+
     public static List<GenericStack> declared(IInput input) {
         var stacks = input.possibleInputs();
         if (stacks.length == 0) return List.of();

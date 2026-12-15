@@ -120,6 +120,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         int section;
         DisplayRecipes.Capture capture;
         DisplayRecipes recipes;
+        final OutputVerification verification = new OutputVerification();
         boolean verified;
         boolean published;
 
@@ -153,7 +154,9 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                 if (reason != null) reasons.put(key, reason);
             } else if (recipes == null) {
                 if (capture == null) {
-                    verified = hasVerifiedOutputAmounts();
+                    var result = verification.advance();
+                    if (result == null) return null;
+                    verified = result;
                     if (verified && inputs.isEmpty() && remainders.isEmpty()) {
                         recipes = DisplayRecipes.indexed(evidence.indexed.program(), patternTimes);
                     } else capture = new DisplayRecipes.Capture(patternTimes, inputs);
@@ -266,12 +269,26 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         writable().required = required;
     }
 
-    void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt attempt) {
-        writable().indexed = attempt.bindCounts(patternTimes);
+    void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt.CountCursor counts) {
+        writable().indexed = counts.binding();
+    }
+
+    final class OutputVerification {
+        private final CompiledCraftingGraph.OutputCheck.Cursor cursor =
+            proof == null && draft.indexed != null ? draft.indexed.new Cursor() : null;
+
+        Boolean advance() {
+            if (cursor != null) return cursor.advance();
+            return proof != null && proof.verified;
+        }
     }
 
     boolean hasVerifiedOutputAmounts() {
-        return proof != null ? proof.verified : draft.indexed != null && draft.indexed.valid();
+        if (proof != null) return proof.verified;
+        var verification = new OutputVerification();
+        Boolean result;
+        do result = verification.advance(); while (result == null);
+        return result;
     }
 
     void recordDispatchOrder(List<CraftingDispatchOrder.Batch> order) {
@@ -318,7 +335,8 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                               Object2LongMap<IPatternDetails> patternTimes, CraftingCalculation calculation) {
         // Additional crafts also need storage; retain the original bound when a repair only reduces crafts.
         double additionalBytes = 0;
-        for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext(); ) {
+        boolean unchanged = patternTimes == this.patternTimes || patternTimes.equals(this.patternTimes);
+        if (!unchanged) for (var entryIterator = Object2LongMaps.fastIterator(patternTimes); entryIterator.hasNext(); ) {
             var entry = entryIterator.next();
             long added = entry.getLongValue() - this.patternTimes.getLong(entry.getKey());
             if (added <= 0) continue;
@@ -331,14 +349,14 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
             }
         }
         long repairedBytes = LongMath.saturatedAdd(bytes, (long) Math.ceil(additionalBytes));
-        long intermediate = patternTimes.equals(this.patternTimes) ? this.intermediateFinalOutputAmount
+        long intermediate = unchanged ? this.intermediateFinalOutputAmount
             : Math.max(0, getFinalOutputCrafted(finalOutput.what(), patternTimes) - finalOutput.amount());
         var result = new CraftingPlan(finalOutput, repairedBytes, !missingItems.isEmpty(), multiplePaths, usedItems, emittedItems, missingItems,
             intermediate, patternTimes, temporaryProviders, writable().graph, attemptMetrics,
             calculation);
         // Later alternative attempts may have different cycle reserves. Keep the policy of this plan's attempt.
         result.draft.reserves = recursiveReserveTargets();
-        if (patternTimes.equals(this.patternTimes)) {
+        if (unchanged) {
             result.draft.inputs = inputAllocations();
             result.draft.remainders = remainderAllocations();
         }
@@ -360,6 +378,12 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     public boolean multiplePaths() {
         return multiplePaths;
     }
+
+    /** Planning cursors read individual balances without exposing the plan's mutable counters. */
+    long usedAmount(AEKey key) { return usedItems.get(key); }
+    long missingAmount(AEKey key) { return missingItems.get(key); }
+    long emittedAmount(AEKey key) { return emittedItems.get(key); }
+    boolean hasMissing() { return !missingItems.isEmpty(); }
 
     public KeyCounter usedItems() {
         return usedItems.copyPositive();

@@ -21,36 +21,47 @@ final class CraftingAssemblerBatch {
     final KeyCounter delta = KeyCounter.checked();
     long crafts;
 
-    static CraftingAssemblerBatch plan(CraftingAssemblerSimulation simulation,
-                                       CraftingAssemblerSimulation.Result first, ICraftingInventory inventory, long limit) {
-        var batch = new CraftingAssemblerBatch();
-        var view = batch.view(inventory);
-        // Brent-style checkpoints retain aggregate flows, not a per-craft path. Cache eviction therefore does
-        // not turn a long but repeating durability/NBT cycle back into one iteration per requested craft.
-        var checkpoint = first.inputs();
-        var cycle = new CraftingAssemblerBatch();
-        long window = 1, span = 0;
-        var result = first;
-        while (result != null && batch.crafts < limit && batch.consumed.size() < MAX_KEYS) {
-            if (span > 0 && checkpoint.equals(result.inputs())) {
+    /** Keep Brent's cycle checkpoint across slices. Each transition evaluates at most one grid. */
+    static final class Cursor {
+        final CraftingAssemblerSimulation simulation;
+        final CraftingAssemblerBatch batch = new CraftingAssemblerBatch();
+        final ICraftingInventory view;
+        final long limit;
+        CraftingAssemblerSimulation.Result checkpoint, result;
+        CraftingAssemblerBatch cycle = new CraftingAssemblerBatch();
+        long window = 1, span;
+
+        Cursor(CraftingAssemblerSimulation simulation, CraftingAssemblerSimulation.Result first,
+               ICraftingInventory inventory, long limit) {
+            this.simulation = simulation;
+            checkpoint = result = first;
+            this.limit = limit;
+            view = batch.view(inventory);
+        }
+
+        CraftingAssemblerBatch advance() {
+            if (batch.crafts >= limit || batch.consumed.size() >= MAX_KEYS) return batch;
+            if (result == null) result = simulation.select(view, false, limit - batch.crafts);
+            if (result == null) return batch;
+            if (span > 0 && checkpoint.inputs().equals(result.inputs())) {
                 long repeats = cycle.repeats(view, (limit - batch.crafts) / cycle.crafts);
                 if (repeats > 0) batch.append(cycle, repeats);
-                break;
+                return batch;
             }
             if (span == window) {
-                checkpoint = result.inputs();
+                checkpoint = result;
                 cycle = new CraftingAssemblerBatch();
                 window = LongMath.saturatedMultiply(window, 2);
                 span = 0;
             }
             long times = result.batchSize(view, limit - batch.crafts);
-            if (times == 0) break;
+            if (times == 0) return batch;
             batch.append(result, times);
             cycle.append(result, times);
             span++;
-            if (batch.crafts < limit) result = simulation.select(view, false, limit - batch.crafts);
+            result = null;
+            return batch.crafts == limit ? batch : null;
         }
-        return batch;
     }
 
     private void append(CraftingAssemblerSimulation.Result next, long times) {

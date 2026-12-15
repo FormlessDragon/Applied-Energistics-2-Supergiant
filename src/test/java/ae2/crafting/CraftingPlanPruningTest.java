@@ -1,13 +1,15 @@
 package ae2.crafting;
 
 import ae2.api.crafting.IPatternDetails;
+import ae2.api.crafting.IPatternDetails.IInput;
+import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
 import ae2.crafting.graph.DemandPropagation;
 import ae2.crafting.graph.GraphBuilder;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
+import net.minecraft.world.World;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,11 +17,13 @@ import org.junit.jupiter.api.Timeout;
 
 import java.util.List;
 
+import static ae2.crafting.CraftingRemainderFixtures.charge;
 import static ae2.crafting.CraftingTestNetwork.key;
 import static ae2.crafting.CraftingTestNetwork.of;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingPlanPruningTest extends CraftingPlanningTestSupport {
     private int previousPauseInterval;
@@ -80,6 +84,28 @@ class CraftingPlanPruningTest extends CraftingPlanningTestSupport {
                 assertThrows(IllegalStateException.class, publication::advance);
             } else assertNull(proof.result);
         }
+    }
+
+    @Test
+    void scheduleEditResumesInsideRepeatedBatchAndPreservesInterleavedSteps() {
+        var net = new CraftingTestNetwork();
+        var p = net.pattern("p", of("raw", 1), of("part", 1));
+        var q = net.pattern("q", of("ore", 1), of("other", 1));
+        var first = new CraftingDispatchOrder.Step(p, 2);
+        var other = new CraftingDispatchOrder.Step(q, 1);
+        var last = new CraftingDispatchOrder.Step(p, 3);
+        var batch = new CraftingDispatchOrder.Batch(List.of(first, other, last), 4, true);
+        var edit = new CraftingPlanPruner.ScheduleEdit(List.of(batch), p, 9);
+        int operations = 0;
+        while (!edit.advance()) {
+            assertTrue(++operations < 32);
+            assertEquals(List.of(first, other, last), batch.steps());
+        }
+        assertTrue(operations >= 2 * batch.steps().size());
+        assertEquals(List.of(
+            new CraftingDispatchOrder.Batch(batch.steps(), 2, true),
+            new CraftingDispatchOrder.Batch(List.of(new CraftingDispatchOrder.Step(p, 1), other), 1, true),
+            new CraftingDispatchOrder.Batch(List.of(other), 1, true)), edit.reversed.reversed());
     }
 
     @Test
@@ -224,5 +250,40 @@ class CraftingPlanPruningTest extends CraftingPlanningTestSupport {
             assertTrue(plan.ring());
             assertEquals(branched ? 50 : 33, plan.craftTimes(graph.getRootNode()));
         }
+    }
+
+    @Test
+    @Timeout(5)
+    void localSnapshotVisitsOnlyOneDeclaredCandidatePerInstruction() throws Exception {
+        var net = new CraftingTestNetwork();
+        var variants = new GenericStack[256];
+        for (int i = 0; i < variants.length; i++) variants[i] = new GenericStack(charge(i), 1);
+        var input = new IInput() {
+            int visits;
+            public Match match() { return Match.EXPLICIT; }
+            public GenericStack[] possibleInputs() { return variants; }
+            public long getMultiplier() { return 1; }
+            public boolean isValid(AEKey key, World world) { return true; }
+            public AEKey getRemainingKey(AEKey key) { visits++; return null; }
+        };
+        var pattern = net.pattern("wide", new IInput[]{input}, of("result", 1));
+        var job = net.calculation(key("result"), 1);
+        var stock = KeyCounter.checked();
+        stock.add(charge(0), 1);
+        var inventory = new InputMatchingTest.Inventory(stock);
+        var preview = job.startUnit(key("result"), List.of(pattern), 1, inventory);
+        int initial = input.visits;
+        for (int remaining = 10000; remaining > 0; remaining--) {
+            int before = input.visits;
+            var plan = preview.advance();
+            assertTrue(input.visits - before <= 1);
+            if (plan == null) continue;
+            assertEquals(variants.length, input.visits - initial);
+            assertEquals(1, plan.craftTimes());
+            assertEquals(0, inventory.groups);
+            assertEquals(1, inventory.getAvailableAmount(charge(0)));
+            return;
+        }
+        org.junit.jupiter.api.Assertions.fail("Local preview did not finish");
     }
 }
