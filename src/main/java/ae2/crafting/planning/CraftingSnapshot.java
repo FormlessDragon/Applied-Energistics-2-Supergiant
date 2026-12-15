@@ -37,7 +37,7 @@ public final class CraftingSnapshot {
     private final ArrayDeque<AEKey> queue = new ArrayDeque<>();
     private final List<Demand<AEKey>> demands = new ArrayList<>();
     private final Map<IPatternDetails, Recipe<AEKey, IPatternDetails>> recipes = new IdentityHashMap<>();
-    private Map<AEKey, List<IPatternDetails>> patterns =
+    private final Map<AEKey, List<IPatternDetails>> patterns =
         new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>();
     private final HashSet<AEKey> emitters = new HashSet<>();
     private java.util.Iterator<IPatternDetails> cursor = java.util.Collections.emptyIterator();
@@ -45,6 +45,7 @@ public final class CraftingSnapshot {
     private AEKey currentKey;
     private List<IPatternDetails> candidates;
     private PatternCursor patternCursor;
+    private java.util.Iterator<AEKey> balances;
     private long remaining;
     private long operations;
     private boolean complete;
@@ -61,11 +62,9 @@ public final class CraftingSnapshot {
 
     /** An indexed DAG may reuse its dependency table after every non-static slot has been checked. */
     public static final class Index {
-        private final Map<AEKey, List<IPatternDetails>> patterns;
         private final List<Shape> shapes;
 
         private Index(CraftingSnapshot snapshot) {
-            patterns = java.util.Collections.unmodifiableMap(snapshot.patterns);
             shapes = snapshot.shapes;
         }
 
@@ -73,8 +72,7 @@ public final class CraftingSnapshot {
     }
 
     private record Shape(IPatternDetails source, GenericStack output, GenericStack[] inputs, long[] multipliers) {
-        boolean matches(int index, World world) {
-            var slots = source.getInputs();
+        boolean matches(IPatternDetails.IInput[] slots, int index, World world) {
             if (index == inputs.length) {
                 var outputs = source.getOutputs();
                 return slots.length == index && outputs.size() == 1 && (output == outputs.getFirst() || output.equals(outputs.getFirst()));
@@ -91,7 +89,6 @@ public final class CraftingSnapshot {
     }
 
     public Index index() {
-        if (previous != null && complete) return previous;
         if (!complete || !reusable || !graph || !emitters.isEmpty()) return null;
         return new Index(this);
     }
@@ -138,25 +135,37 @@ public final class CraftingSnapshot {
     public boolean advance(int micros, java.util.function.BooleanSupplier cancelled) {
         long deadline = System.nanoTime() + micros * 1000L;
         int slice = Math.min(limits.sliceOperations(), Math.max(1, policy.sliceOperations()));
+        IPatternDetails.IInput[] slots = null;
         do {
             if (cancelled.getAsBoolean()) return false;
             if (previous != null) {
                 if (recipeIndex == previous.shapes.size()) {
-                    patterns = previous.patterns;
                     return complete = true;
                 }
                 if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
                 operations++;
                 var shape = previous.shapes.get(recipeIndex);
-                if (!shape.matches(inputIndex, world)) {
+                if (slots == null) slots = shape.source.getInputs();
+                if (!shape.matches(slots, inputIndex, world)) {
                     previous = null;
                     if (service instanceof ae2.me.service.CraftingService nativeService)
                         nativeService.takeCachedGraph(demands.getFirst().key());
                 } else if (inputIndex++ == shape.inputs.length) {
                     inputIndex = 0;
                     recipeIndex++;
+                    slots = null;
                 }
                 continue;
+            }
+            if (balances != null) {
+                if (balances.hasNext()) {
+                    if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
+                    operations++;
+                    captureBalance(balances.next());
+                    continue;
+                }
+                captureBalance(currentKey);
+                balances = null;
             }
             if (patternCursor == null && !cursor.hasNext() && !extras.hasNext()) {
                 if (currentKey != null) {
@@ -181,7 +190,10 @@ public final class CraftingSnapshot {
                     if (candidates.size() == 1) candidates = new ArrayList<>(candidates);
                     candidates.add(pattern);
                 }
-                if (graph && pattern instanceof IPatternDetails.DemandAware) graph = false;
+                if (graph && pattern instanceof IPatternDetails.DemandAware) {
+                    graph = false;
+                    balances = patterns.keySet().iterator();
+                }
                 if (!recipes.containsKey(pattern)) {
                     recipes.put(pattern, null);
                     boolean fixed = graph && !(pattern instanceof ae2.api.crafting.IAssemblerPattern)
@@ -206,8 +218,7 @@ public final class CraftingSnapshot {
             if (service instanceof ae2.me.service.CraftingService nativeService
                 && !nativeService.prepareCandidates(key)) continue;
             queue.remove();
-            long available = inventory.getAvailableAmount(key);
-            if (available > 0) stock.put(key, available);
+            if (!graph) captureBalance(key);
             if (service.canEmitFor(key)) emitters.add(key);
             currentKey = key;
             candidates = List.of();
@@ -215,6 +226,12 @@ public final class CraftingSnapshot {
             extras = temporary.getOrDefault(key, List.of()).iterator();
         } while (--slice > 0 && System.nanoTime() < deadline);
         return false;
+    }
+
+    // Graph settlement reads only actual withdrawals. Stack planning needs the whole reachable prefix.
+    private void captureBalance(AEKey key) {
+        long available = inventory.getAvailableAmount(key);
+        if (available > 0) stock.put(key, available);
     }
 
     /** One declared choice or output at a time keeps large ore dictionaries interruptible. */
@@ -310,7 +327,7 @@ public final class CraftingSnapshot {
     }
 
     public PlanningSession<AEKey, IPatternDetails> session(ae2.crafting.CraftingCalculation calculation) {
-        if (!complete || transferred) throw new IllegalStateException("Snapshot not available");
+        if (!complete || transferred || reusedIndex()) throw new IllegalStateException("Snapshot not available");
         transferred = true;
 
         var session = new PlanningSession<AEKey, IPatternDetails>(stock, demands, (key, remaining, parent, slot) -> {

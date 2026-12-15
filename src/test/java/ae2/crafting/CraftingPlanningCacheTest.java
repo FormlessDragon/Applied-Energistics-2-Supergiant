@@ -58,7 +58,26 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
     }
 
     @Test
-    void indexedReplayRechecksMutableSlotsAndHonorsDisabledMemo() {
+    void aChangedLastSlotInvalidatesTheEntireCachedProof() {
+        memo(10_000);
+        var net = new CraftingTestNetwork();
+        var source = net.pattern("plate", of("ore", 2, "binder", 1), of("plate", 1));
+        net.store("ore", 4);
+        net.store("binder", 2);
+        var cold = (CraftingPlan) net.plan("plate", 2);
+        var warm = (CraftingPlan) net.plan("plate", 2);
+        assertSame(cold.patternTimes(), warm.patternTimes());
+        assertNotEquals(cold.receipt.requestId(), warm.receipt.requestId());
+        source.getInputs()[1] = net.input(3, "binder");
+        var changed = net.plan("plate", 2);
+        assertNotSame(warm.patternTimes(), changed.patternTimes());
+        materials(changed.missingItems(), "binder", 4);
+        materials(warm.usedItems(), "ore", 4, "binder", 2);
+        assertEquals(0, net.machineReads);
+    }
+
+    @Test
+    void cachedProofRechecksMutableSlotsAndHonorsDisabledMemo() {
         var net = new CraftingTestNetwork();
         var source = net.pattern("plate", of("ore", 2), of("plate", 1));
         net.store("ore", 4);

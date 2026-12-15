@@ -259,10 +259,6 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         writable().required = required;
     }
 
-    CompiledCraftingGraph.Schedule schedule() {
-        return draft.indexed == null ? null : draft.indexed.schedule();
-    }
-
     void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt attempt) {
         writable().indexed = attempt;
     }

@@ -220,18 +220,6 @@ public final class PlanningSession<K, P> {
     public long attempts() { return attempts; }
     public long rollbacks() { return rollbacks; }
 
-    /** A rejected schedule leaves the demand stack untouched and consumes the same request budget. */
-    public Boolean replay(int slice, Supplier<Boolean> instruction) {
-        for (int i = 0; i < slice && !cancelled; i++) {
-            if (budget <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
-            budget--;
-            operations++;
-            var result = instruction.get();
-            if (result != null) return result;
-        }
-        return null;
-    }
-
     public synchronized State step(int slice) {
         long start = operations;
         while (state == State.YIELDED && operations - start < slice) {
@@ -305,13 +293,14 @@ public final class PlanningSession<K, P> {
         }
     }
 
-    private enum DemandPhase { TAKE, SELECT, TRY, WAIT, REVERT }
+    private enum DemandPhase { TAKE, SELECT, STARTERS, TRY, WAIT, REVERT }
     private final class DemandFrame extends Frame {
         final K key;
         final long requested;
         final boolean root;
         Branch branch;
         final P parent;
+        PatternFrame parentFrame;
         final int slot;
         boolean diagnostic;
         boolean entered;
@@ -322,6 +311,8 @@ public final class PlanningSession<K, P> {
         int index;
         int mark;
         List<Recipe<K, P>> routes;
+        List<Recipe<K, P>> starters;
+        int ingredientIndex, optionIndex;
         DemandPhase phase = DemandPhase.TAKE;
 
         DemandFrame(K key, long quantity, boolean root, P parent, int slot, boolean diagnostic) {
@@ -381,20 +372,41 @@ public final class PlanningSession<K, P> {
                         if (locked && selected.isEmpty()) throw new IllegalStateException("Locked source unavailable");
                         routes = selected;
                     }
-                    if (!entered) {
-                        var starters = new ArrayList<Recipe<K, P>>();
-                        for (var recipe : routes) {
-                            boolean depends = false;
-                            for (var input : recipe.inputs) for (var option : input.options)
-                                if (active.contains(option.key)) depends = true;
-                            if (!depends) starters.add(recipe);
-                        }
-                        routes = starters;
-                    }
-                    alternatives |= routes.size() > 1;
                     index = 0;
                     batch = 0;
-                    phase = DemandPhase.TRY;
+                    if (!entered && !routes.isEmpty()) {
+                        starters = new ArrayList<>();
+                        phase = DemandPhase.STARTERS;
+                    } else {
+                        alternatives |= routes.size() > 1;
+                        phase = DemandPhase.TRY;
+                    }
+                }
+                case STARTERS -> {
+                    // A recursive demand can only restart through a recipe outside the active path.
+                    if (index == routes.size()) {
+                        routes = starters;
+                        starters = null;
+                        alternatives |= routes.size() > 1;
+                        index = 0;
+                        phase = DemandPhase.TRY;
+                        return;
+                    }
+                    var route = routes.get(index);
+                    if (ingredientIndex == route.inputs.size()) {
+                        starters.add(route);
+                    } else {
+                        var options = route.inputs.get(ingredientIndex).options;
+                        if (!active.contains(options.get(optionIndex++).key)) {
+                            if (optionIndex == options.size()) {
+                                ingredientIndex++;
+                                optionIndex = 0;
+                            }
+                            return;
+                        }
+                    }
+                    index++;
+                    ingredientIndex = optionIndex = 0;
                 }
                 case TRY -> {
                     if (local && routes.size() > 1 && index >= routes.size() && !diagnostic) {
@@ -460,6 +472,8 @@ public final class PlanningSession<K, P> {
         @Override void advance() {
             if (slot < pattern.recipe.inputs.size()) {
                 var ingredient = pattern.recipe.inputs.get(slot++);
+                pattern.needsAllocation |= !ingredient.fixed();
+                pattern.hasVariants |= ingredient.variants != null;
                 if (isSeed(ingredient, pattern.key)) {
                     seed = Math.addExact(seed, Math.multiplyExact(ingredient.count, ingredient.options.getFirst().amount));
                 }
@@ -502,10 +516,8 @@ public final class PlanningSession<K, P> {
                 }
             }
             if (local && pattern.owner.batch == 0 && pattern.owner.parent != null && seed == 0) {
-                for (var frame : stack) {
-                    if (!(frame instanceof PlanningSession<?, ?>.PatternFrame)) continue;
-                    var parent = (PatternFrame) frame;
-                    if (parent == pattern || parent.recipe.pattern != pattern.owner.parent) continue;
+                var parent = pattern.owner.parentFrame;
+                if (parent != null) {
                     for (var output : pattern.recipe.outputs) {
                         if (output.key.equals(pattern.key)) continue;
                         long netOutput = output.amount;
@@ -521,7 +533,6 @@ public final class PlanningSession<K, P> {
                             if (shortage > 0) pattern.times = Math.max(pattern.times, 1 + (shortage - 1) / netOutput);
                         }
                     }
-                    break;
                 }
             }
             pattern.owner.reservedSeed = seed;
@@ -544,7 +555,7 @@ public final class PlanningSession<K, P> {
         final K key;
         final long quantity;
         final boolean diagnostic;
-        final List<Choice<K>> returns = new ArrayList<>();
+        List<Choice<K>> returns;
         long times;
         long yield;
         long recycledInputs;
@@ -552,14 +563,8 @@ public final class PlanningSession<K, P> {
         boolean boundary;
         int cursor;
         PatternPhase phase = PatternPhase.YIELD;
-        boolean needsAllocation() {
-            for (var slot : recipe.inputs) if (!slot.fixed()) return true;
-            return false;
-        }
-        boolean hasVariants() {
-            for (var slot : recipe.inputs) if (slot.variants != null) return true;
-            return false;
-        }
+        boolean needsAllocation;
+        boolean hasVariants;
 
         PatternFrame(DemandFrame owner, Recipe<K, P> recipe, K key, long quantity, long times, boolean diagnostic) {
             this.owner = owner;
@@ -593,10 +598,10 @@ public final class PlanningSession<K, P> {
                 case WAIT -> {
                     cursor = 0;
                     if (success) phase = PatternPhase.OUTPUT;
-                    else if (!expanded && hasVariants()) {
+                    else if (!expanded && hasVariants) {
                         expanded = true;
                         stack.push(new AlternativeFrame(this, 0));
-                    } else if (local && !boundary && needsAllocation()) {
+                    } else if (local && !boundary && needsAllocation) {
                         boundary = true;
                         stack.push(new AlternativeFrame(this, 0));
                     } else finish(false);
@@ -614,7 +619,7 @@ public final class PlanningSession<K, P> {
                     } else phase = PatternPhase.RETURN;
                 }
                 case RETURN -> {
-                    if (returns.isEmpty()) phase = PatternPhase.COMMIT;
+                    if (returns == null || returns.isEmpty()) phase = PatternPhase.COMMIT;
                     else {
                         var remainder = returns.removeLast();
                         change(surplus, remainder.key, remainder.amount);
@@ -692,11 +697,12 @@ public final class PlanningSession<K, P> {
                         surplus.getOrDefault(option.key, 0L)) / option.amount;
                     attempt = available > 0 ? Math.min(units, available) : units;
                     mark = undo.size();
-                    returnMark = owner.returns.size();
+                    returnMark = owner.returns == null ? 0 : owner.returns.size();
                     phase = OptionPhase.WAIT;
                     var child = new DemandFrame(option.key, Math.multiplyExact(option.amount, attempt),
                         false, owner.recipe.pattern, slot, owner.diagnostic && cursor + 1 == choices.size());
-                    child.deferSupply = local && !owner.boundary && owner.needsAllocation();
+                    child.parentFrame = owner;
+                    child.deferSupply = local && !owner.boundary && owner.needsAllocation;
                     if (owner.owner.branch != null) child.branch = owner.owner.branch.children.get(option.key);
                     stack.push(child);
                 }
@@ -705,7 +711,10 @@ public final class PlanningSession<K, P> {
                         phase = OptionPhase.REVERT;
                         return;
                     }
-                    if (option.remainder != null) owner.returns.add(new Choice<>(option.remainder, attempt, null));
+                    if (option.remainder != null) {
+                        if (owner.returns == null) owner.returns = new ArrayList<>();
+                        owner.returns.add(new Choice<>(option.remainder, attempt, null));
+                    }
                     phase = OptionPhase.SUFFIX;
                     if (attempt < units) stack.push(new AlternativeFrame(this, units - attempt));
                     else if (slot + 1 < owner.recipe.inputs.size()) stack.push(new AlternativeFrame(owner, slot + 1));
@@ -720,7 +729,10 @@ public final class PlanningSession<K, P> {
                 }
                 case REVERT -> {
                     if (rollback(mark)) return;
-                    while (owner.returns.size() > returnMark) owner.returns.removeLast();
+                    if (owner.returns != null && owner.returns.size() > returnMark) {
+                        owner.returns.removeLast();
+                        return;
+                    }
                     cursor++;
                     phase = OptionPhase.TRY;
                 }

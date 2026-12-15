@@ -5,10 +5,8 @@ import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2LongMap;
 import it.unimi.dsi.fastutil.objects.Reference2LongMaps;
-import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
@@ -82,28 +80,26 @@ public final class SccPlan {
             Reference2ObjectMaps.emptyMap(), boundaryDemands);
     }
 
-    /** Seed ownership follows component order. Each step indexes one node or inspects one edge. */
+    /** Seed ownership follows component order. The topology already indexes every producer. */
     public static final class LocalSeeds {
         private final List<CraftingGraphNode> nodes;
         private final KeyCounter demands;
         private final CraftingCalculation.CalculationDelta delta;
-        private final ReferenceOpenHashSet<CraftingGraphNode> members = new ReferenceOpenHashSet<>();
+        private final CraftingGraphTopology topology;
         private final Reference2ObjectLinkedOpenHashMap<CraftingGraphEdge, SeedLedger> seeds =
             new Reference2ObjectLinkedOpenHashMap<>();
         private final ObjectOpenHashSet<AEKey> assigned = new ObjectOpenHashSet<>();
-        private int indexed, node, input;
+        private int node, input;
 
-        public LocalSeeds(List<CraftingGraphNode> nodes, KeyCounter demands, CraftingCalculation.CalculationDelta delta) {
+        public LocalSeeds(CraftingGraphTopology topology, List<CraftingGraphNode> nodes, KeyCounter demands,
+                          CraftingCalculation.CalculationDelta delta) {
+            this.topology = topology;
             this.nodes = nodes;
             this.demands = demands;
             this.delta = delta;
         }
 
         public SccPlan advance(int componentId) {
-            if (indexed < nodes.size()) {
-                members.add(nodes.get(indexed++));
-                return null;
-            }
             if (node == nodes.size())
                 return new SccPlan(componentId, true, nodes, emptyLongMap(), emptyLongMap(), seeds, demands);
             var inputs = nodes.get(node).getInputs();
@@ -113,7 +109,7 @@ public final class SccPlan {
                 return null;
             }
             var edge = inputs.get(input++);
-            if (!members.contains(edge.producer())) return null;
+            if (edge.producer() == null || topology.getComponentId(edge.producer()) != componentId) return null;
             var key = edge.inputKey();
             if (!assigned.add(key)) return null;
             long missing = delta.recursiveMissingSeeds().get(key);
@@ -129,9 +125,7 @@ public final class SccPlan {
     }
 
     private static Reference2LongMap<CraftingGraphNode> emptyLongMap() {
-        var result = new Reference2LongOpenHashMap<CraftingGraphNode>();
-        result.defaultReturnValue(0);
-        return Reference2LongMaps.unmodifiable(result);
+        return Reference2LongMaps.emptyMap();
     }
 
     public int componentId() {

@@ -716,7 +716,7 @@ final class LocalCraftingPlanner {
                 if (previous != null) previous.forEach((k, n) -> demands.set(k, Math.max(n, demands.get(k))));
                 if (id >= 0) {
                     componentId = id;
-                    seeds = new SccPlan.LocalSeeds(nodes, demands, delta);
+                    seeds = new SccPlan.LocalSeeds(job.graph.getTopology(), nodes, demands, delta);
                     completed = plan;
                     return null;
                 }

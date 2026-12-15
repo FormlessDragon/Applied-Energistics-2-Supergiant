@@ -15,7 +15,6 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.execution.CraftingSubmitResult;
-import ae2.crafting.graph.CompiledCraftingGraph;
 import ae2.crafting.planning.CraftingSnapshot;
 import ae2.crafting.planning.PlanningSession;
 import ae2.me.service.CraftingService;
@@ -43,7 +42,7 @@ public final class CraftingRequests {
     private record RequestKey(long epoch, long revision, Object inventory, GenericStack target,
                               CalculationStrategy strategy, PlanningPolicy.Limits limits, long reserve) {}
     private record Memo(java.lang.ref.WeakReference<World> world, RequestKey key, CraftingSnapshot.Index index,
-                        CraftingPlan plan, CompiledCraftingGraph.Schedule schedule) {}
+                        CraftingPlan plan) {}
     private volatile Memo recent;
 
     public CraftingRequests(Executor executor) {
@@ -120,11 +119,20 @@ public final class CraftingRequests {
                                 throw new IllegalStateException("Changed crafting network");
                         }
                         if (!snapshot.advance(micros, future::isDone)) return !future.isDone();
-                        if (ticket.key != null) ticket.index = snapshot.index();
-                        if (!snapshot.reusedIndex() && ticket.candidate != null) {
+                        if (ticket.candidate != null) {
+                            // The request key pins inventory, providers and policy. A matching slot proof
+                            // leaves the sealed plan's withdrawals and delivery unchanged.
+                            if (snapshot.reusedIndex()) {
+                                if (!(grid.getCraftingService() instanceof CraftingService service)
+                                    || service.planningRevision() != ticket.revision)
+                                    throw new IllegalStateException("Changed crafting network");
+                                future.complete(new CraftingPlan(ticket.candidate.plan, ticket.receipt()));
+                                return false;
+                            }
                             if (recent == ticket.candidate) recent = null;
                             ticket.candidate = null;
                         }
+                        if (ticket.key != null) ticket.index = snapshot.index();
                         submitted = true;
                         executor.execute(() -> {
                             try {
@@ -295,16 +303,6 @@ public final class CraftingRequests {
                 try (var scope = ticket.metrics.enter(MatchingMetrics.Stage.WORKER)) {
                     result = verifier.runScheduled(() -> {
                         int slice = Math.min(verifier.limits.sliceOperations(), Math.max(1, policy.sliceOperations()));
-                        if (ticket.candidate != null) {
-                            var memo = ticket.candidate;
-                            var replay = memo.schedule.new Replay(memo.plan.usedItems());
-                            while (!future.isDone()) {
-                                var valid = vm.replay(slice, () -> replay.advance(memo.plan.finalOutput().amount()));
-                                if (valid == null) verifier.yieldRequest();
-                                else if (valid) return new CraftingPlan(memo.plan, ticket.receipt());
-                                else break;
-                            }
-                        }
                         while (!future.isDone()) {
                             switch (vm.step(slice)) {
                                 case YIELDED -> verifier.yieldRequest();
@@ -323,7 +321,7 @@ public final class CraftingRequests {
                 if (ticket.index != null && verifier.proof() != null && result instanceof CraftingPlan plan && !plan.simulation()
                     && (ticket.index.immutable() || plan.hasVerifiedOutputAmounts()) && !future.isDone()) {
                     recent = new Memo(new java.lang.ref.WeakReference<>(verifier.getLevel()), ticket.key,
-                        ticket.index, new CraftingPlan(plan, null), ticket.index.immutable() ? null : verifier.proof().schedule());
+                        ticket.index, new CraftingPlan(plan, null));
                 }
                 future.complete(result);
             } catch (Throwable failure) {
