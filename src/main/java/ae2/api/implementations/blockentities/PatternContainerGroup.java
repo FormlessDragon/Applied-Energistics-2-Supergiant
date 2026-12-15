@@ -113,27 +113,26 @@ public record PatternContainerGroup(
         } else {
             ItemStack targetItem = getTargetDisplayStack(level, pos, side);
             icon = AEItemKey.of(targetItem);
-            name = resolveTileEntityName(target, targetItem);
+            ITextComponent customName = null;
+            if (target instanceof IWorldNameable nameable && nameable.hasCustomName()) {
+                customName = nameable.getDisplayName();
+            }
+
+            if (customName != null) {
+                name = customName;
+            } else if (!targetItem.isEmpty()) {
+                name = TextComponentItemStack.of(targetItem);
+            } else {
+                Block blockType = target.getBlockType();
+                if (blockType != null) {
+                    name = new TextComponentTranslation(blockType.getTranslationKey() + ".name");
+                } else {
+                    name = GuiText.Nothing.text();
+                }
+            }
         }
 
         return new PatternContainerGroup(icon, name, tooltip);
-    }
-
-    static ITextComponent resolveTileEntityName(TileEntity target, ItemStack targetItem) {
-        if (target instanceof IWorldNameable nameable && nameable.hasCustomName()) {
-            ITextComponent customName = nameable.getDisplayName();
-            if (customName != null) {
-                return customName;
-            }
-        }
-        if (!targetItem.isEmpty()) {
-            return TextComponentItemStack.of(targetItem);
-        }
-        Block blockType = target.getBlockType();
-        if (blockType != null) {
-            return new TextComponentTranslation(blockType.getTranslationKey() + ".name");
-        }
-        return GuiText.Nothing.text();
     }
 
     private static ItemStack getTargetDisplayStack(World level, BlockPos pos, EnumFacing side) {
