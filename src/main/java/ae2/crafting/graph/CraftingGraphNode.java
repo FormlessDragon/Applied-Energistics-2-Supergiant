@@ -25,6 +25,7 @@ public class CraftingGraphNode {
     private final List<CraftingGraphEdge> readOnlyInputs = ObjectLists.unmodifiable(inputs);
     private final List<CraftingGraphNode> readOnlyParents = ObjectLists.unmodifiable(parents);
     private int ordinal = -1;
+    int materialId = -1;
     private long demandAmount = 0;
     private long craftTimes = 0;
     private long productionDemand;

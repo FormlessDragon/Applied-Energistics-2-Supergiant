@@ -1,6 +1,7 @@
 package ae2.crafting.graph;
 
 import ae2.crafting.matching.InputMatching;
+import ae2.crafting.planning.CraftingSnapshot.Material;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
@@ -203,10 +204,17 @@ public class GraphBuilder {
         private final CraftingGraph graph = new CraftingGraph();
         private final ArrayDeque<Expansion> pending = new ArrayDeque<>();
         private Coordination coordination;
+        private Captured captured;
         private boolean complete;
 
         private BuildCursor(AEKey output, long requestedAmount) {
             pending.add(() -> {
+                // The branch installs its producer restrictions only while advancing this cursor.
+                var materials = choices.isEmpty() ? calc.materialsFor(output) : null;
+                if (materials != null) {
+                    captured = new Captured(graph, materials, requestedAmount);
+                    return;
+                }
                 var root = index(output, graph, pending, true, false);
                 if (root == null) throw new IllegalStateException("Graph root was not created");
                 graph.setRootNode(root);
@@ -216,6 +224,10 @@ public class GraphBuilder {
 
         public boolean advance() throws InterruptedException {
             if (complete) throw new IllegalStateException("Graph already built");
+            if (captured != null) {
+                if (!captured.advance()) return false;
+                captured = null;
+            }
             if (!pending.isEmpty()) {
                 pending.remove().expand();
                 return false;
@@ -239,6 +251,110 @@ public class GraphBuilder {
         public CraftingGraph graph() {
             if (!complete) throw new IllegalStateException("Incomplete graph");
             return graph;
+        }
+    }
+
+    /** Snapshot discovery order is breadth first. Material IDs include leaves, node ordinals do not. */
+    private final class Captured {
+        final CraftingGraph graph;
+        final List<Material> materials;
+        final long requested;
+        final CraftingGraphNode[] producers;
+        final int[] positions;
+        int next, owner, slot, edge;
+        ObjectArrayList<MaterialClosure.Input> inputs;
+        long[] units;
+        int[] ids;
+
+        Captured(CraftingGraph graph, List<Material> materials, long requested) {
+            this.graph = graph;
+            this.materials = materials;
+            this.requested = requested;
+            producers = new CraftingGraphNode[materials.size()];
+            positions = new int[materials.size()];
+            graph.definitions = materials;
+            graph.materials = new AEKey[materials.size()];
+        }
+
+        boolean advance() throws InterruptedException {
+            if (next < materials.size()) {
+                var source = materials.get(next++);
+                int id = source.id();
+                graph.materials[id] = source.key();
+                if (source.isEmpty()) {
+                    graph.addClosureNode(source.key(), new MaterialClosure.Node(false, null, List.of(), List.of()));
+                } else {
+                    var pattern = source.getFirst();
+                    graph.recordPatternDefinition(pattern.getDefinition());
+                    var node = new CraftingGraphNode(source.key(), pattern, List.of(source.output()), source.output().amount());
+                    node.materialId = id;
+                    producers[id] = node;
+                    graph.putNode(node);
+                    nodeCount++;
+                    if (id == 0) {
+                        graph.setRootNode(node);
+                        node.setDemandAmount(requested);
+                    }
+                    calc.handlePausing();
+                }
+                return false;
+            }
+            if (owner == materials.size()) return true;
+            var source = materials.get(owner);
+            var node = producers[owner];
+            if (node == null) owner++;
+            else if (source.slots() == 0) {
+                addExactClosure(node, graph, List.of());
+                owner++;
+            } else if (source.slots() == 1) {
+                int id = source.dependency(0);
+                var key = graph.materials[id];
+                long amount = KeyAmounts.multiply(key, source.unit(0), source.multiplier(0));
+                addExactClosure(node, graph, List.of(new MaterialClosure.Input(key, amount)));
+                connect(node, id, amount, source.unit(0));
+                owner++;
+            } else if (slot < source.slots()) {
+                if (slot == 0) {
+                    inputs = new ObjectArrayList<>(source.slots());
+                    units = new long[source.slots()];
+                    ids = new int[source.slots()];
+                }
+                int id = source.dependency(slot);
+                var key = graph.materials[id];
+                long unit = source.unit(slot);
+                long amount = KeyAmounts.multiply(key, unit, source.multiplier(slot++));
+                int previous = positions[id] - 1;
+                if (previous < 0) {
+                    ids[inputs.size()] = id;
+                    units[inputs.size()] = unit;
+                    inputs.add(new MaterialClosure.Input(key, amount));
+                    positions[id] = inputs.size();
+                } else {
+                    long total = KeyAmounts.add(key, inputs.get(previous).amount(), amount);
+                    inputs.set(previous, new MaterialClosure.Input(key, total));
+                    units[previous] = LongMath.gcd(units[previous], unit);
+                }
+            } else {
+                int id = ids[edge];
+                positions[id] = 0;
+                connect(node, id, inputs.get(edge).amount(), units[edge]);
+                if (++edge == inputs.size()) {
+                    addExactClosure(node, graph, Collections.unmodifiableList(inputs));
+                    owner++;
+                    slot = edge = 0;
+                }
+            }
+            return false;
+        }
+
+        void connect(CraftingGraphNode node, int id, long amount, long unit) {
+            var producer = producers[id];
+            var input = new CraftingGraphEdge(graph.materials[id], amount, producer, false);
+            input.materialId = id;
+            input.setExtractionUnit(unit);
+            graph.capturedEdges++;
+            node.addInput(input);
+            if (producer != null) producer.addParent(node);
         }
     }
 

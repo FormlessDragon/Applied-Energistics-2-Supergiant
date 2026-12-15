@@ -161,32 +161,65 @@ final class GraphCraftingPlanner {
 
         Attempt(long amount) { this.amount = amount; }
 
+        private CraftingGraph cached;
+        private int material, slot = -1;
+
         private void acquire() throws InterruptedException {
             job.simulate = false;
             job.allowMissing = true;
 
             service = job.limits.cycles() && job.limits.substitutions() && job.route.choices().isEmpty() && job.craftingService instanceof CraftingService cs ? cs : null;
             graphRevision = service == null ? Long.MIN_VALUE : service.getGraphCacheRevision();
-            graph = service == null ? null : service.takeCachedGraph(job.output);
-            if (graph == null || !graph.fixedAssemblersStillValid(job)) {
-                graph = null;
-                builder = new GraphBuilder(job).start(job.output, amount);
-            } else {
-                // Structural reuse: clear all per-attempt planning state, then re-anchor the root demand.
-                graph.resetForReuse();
-                var cachedRoot = graph.getRootNode();
-                if (cachedRoot == null) {
-                    throw new IllegalStateException("Cached graph has no root node");
+            cached = service == null ? null : service.takeCachedGraph(job.output);
+            if (cached == null || !cached.fixedAssemblersStillValid(job)) rebuildGraph();
+        }
+
+        private void rebuildGraph() {
+            cached = null;
+            job.graph = null;
+            builder = new GraphBuilder(job).start(job.output, amount);
+        }
+
+        /** Provider revision alone cannot certify mutable input quantities after a different request. */
+        private void reuse() {
+            var previous = cached.definitions();
+            var current = job.materialsFor(job.output);
+            if (previous != current) {
+                if (previous == null || current == null || previous.size() != current.size()) {
+                    rebuildGraph();
+                    return;
                 }
-                cachedRoot.setDemandAmount(amount);
-                job.recordPerformanceCount("graphCacheHit", 1);
+                if (material < current.size()) {
+                    var source = current.get(material);
+                    var old = previous.get(material);
+                    if (slot < 0 ? !source.sameHeader(old) : !source.sameSlot(old, slot)) {
+                        rebuildGraph();
+                        return;
+                    }
+                    if (source.isEmpty() || ++slot == source.slots()) {
+                        slot = -1;
+                        material++;
+                    }
+                    return;
+                }
             }
+            graph = cached;
+            cached = null;
+            graph.resetForReuse();
+            var cachedRoot = graph.getRootNode();
+            if (cachedRoot == null) throw new IllegalStateException("Cached graph has no root node");
+            cachedRoot.setDemandAmount(amount);
+            job.recordPerformanceCount("graphCacheHit", 1);
             job.graph = graph;
         }
 
         CraftingPlan advance() throws InterruptedException {
             if (graph == null) {
-                if (builder == null) acquire();
+                if (builder == null && cached == null) acquire();
+                if (cached != null) {
+                    reuse();
+                    if (cached != null) return null;
+                }
                 if (builder != null) {
                     if (!builder.advance()) return null;
                     graph = builder.graph();

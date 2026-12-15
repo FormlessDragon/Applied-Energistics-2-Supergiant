@@ -18,6 +18,36 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
     @Test
+    void materialIdsIncludeLeavesAndCoalesceRepeatedSlotsWithoutSharingStock() {
+        memo(10_000);
+        var net = new CraftingTestNetwork();
+        var root = net.pattern("root", of("binder", 2, "part", 1, "binder", 3), of("result", 1));
+        var part = net.pattern("part", of("ore", 2), of("part", 1));
+        net.store("ore", 10);
+        net.store("binder", 10);
+        var first = net.plan("result", 2);
+        materials(first.usedItems(), "binder", 10, "ore", 4);
+        var graph = net.cachedGraph("result");
+        var index = graph.definitions();
+        assertEquals(4, index.size());
+        assertEquals(1, index.getFirst().dependency(0));
+        assertEquals(2, index.getFirst().dependency(1));
+        assertEquals(1, index.getFirst().dependency(2));
+        assertEquals(1, graph.getNodeFor(CraftingTestNetwork.key("part")).getOrdinal());
+        assertEquals(part.getPrimaryOutput(), graph.compiled().output(part));
+        materials(graph.compiled().inputs(root, 2), "binder", 10, "part", 2);
+        net.setStock("part", 1);
+        var next = net.plan("result", 2);
+        assertSame(graph, net.cachedGraph("result"));
+        materials(next.usedItems(), "binder", 10, "part", 1, "ore", 2);
+        materials(first.usedItems(), "binder", 10, "ore", 4);
+        root.getInputs()[2] = net.input(4, "binder");
+        var changed = net.plan("result", 1);
+        assertNotSame(graph, net.cachedGraph("result"));
+        materials(changed.usedItems(), "binder", 6, "part", 1);
+    }
+
+    @Test
     void onlyTheOpenTreeReadsMachineMetadata() {
         memo(10_000);
         var net = new CraftingTestNetwork();

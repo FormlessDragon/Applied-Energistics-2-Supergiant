@@ -35,6 +35,11 @@ public class CraftingGraph {
     private final ObjectSet<AEItemKey> patternDefinitions = new ObjectOpenHashSet<>();
     private final Object2ObjectMap<AEKey, MaterialClosure.Node> closureNodes = new Object2ObjectOpenHashMap<>();
     private CraftingGraphNode rootNode;
+    AEKey[] materials;
+    int capturedEdges;
+    List<ae2.crafting.planning.CraftingSnapshot.Material> definitions;
+
+    public List<ae2.crafting.planning.CraftingSnapshot.Material> definitions() { return definitions; }
     private CraftingGraphTopology topology;
     private CompiledCraftingGraph compiled;
     private boolean compilationChecked;
@@ -112,6 +117,7 @@ public class CraftingGraph {
     }
 
     public void invalidateTopology() {
+        capturedEdges = -1;
         ordering = null;
         topology = null;
         compiler = null;

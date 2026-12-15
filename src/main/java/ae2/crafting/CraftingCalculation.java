@@ -862,6 +862,17 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     }
 
     private Set<AEKey> capturedEmitters;
+    private List<ae2.crafting.planning.CraftingSnapshot.Material> capturedMaterials;
+
+    public void bindMaterials(List<ae2.crafting.planning.CraftingSnapshot.Material> materials) {
+        if (capturedMaterials != null) throw new IllegalStateException("Materials already bound");
+        capturedMaterials = materials;
+    }
+
+    public List<ae2.crafting.planning.CraftingSnapshot.Material> materialsFor(AEKey root) {
+        return capturedMaterials != null && restrictedPatterns.isEmpty() && capturedMaterials.getFirst().key().equals(root)
+            ? capturedMaterials : null;
+    }
     private CraftingPlan proof;
     private boolean managed;
 

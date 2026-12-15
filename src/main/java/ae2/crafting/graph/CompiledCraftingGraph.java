@@ -47,7 +47,7 @@ public final class CompiledCraftingGraph {
     static final class Compiler {
         final CraftingGraph graph;
         final Object2IntOpenHashMap<AEKey> ids;
-        final ObjectArrayList<AEKey> leaves = new ObjectArrayList<>();
+        final ObjectArrayList<AEKey> leaves;
         final Reference2IntOpenHashMap<IPatternDetails> patternNodes;
         final CraftingGraphNode[] nodes;
         final int[] order, offsets, inputMaterials, producers;
@@ -60,18 +60,30 @@ public final class CompiledCraftingGraph {
         Compiler(CraftingGraph graph) {
             this.graph = graph;
             int count = graph.getNodeCount(), size = graph.getEdgeCount();
-            ids = new Object2IntOpenHashMap<>();
-            ids.defaultReturnValue(-1);
+            materials = graph.materials;
+            if (materials == null) {
+                ids = new Object2IntOpenHashMap<>();
+                ids.defaultReturnValue(-1);
+                leaves = new ObjectArrayList<>();
+            } else {
+                ids = null;
+                leaves = null;
+                key = materials.length;
+            }
             patternNodes = new Reference2IntOpenHashMap<>(count);
             patternNodes.defaultReturnValue(-1);
             nodes = new CraftingGraphNode[count];
-            order = new int[count];
-            offsets = new int[count + 1];
-            inputMaterials = new int[size];
-            producers = new int[size];
-            amounts = new long[size];
+            var topology = graph.getTopology();
+            order = topology.ordinals();
+            offsets = topology.offsets();
+            var packed = topology.indexed;
+            if (packed == null) packed = new CraftingGraphTopology.Edges(size);
+            else n = count;
+            inputMaterials = packed.materials;
+            producers = packed.producers;
+            amounts = packed.amounts;
             units = new long[count];
-            edges = new CraftingGraphEdge[size];
+            edges = packed.edges;
         }
 
         boolean advance() {
@@ -82,13 +94,12 @@ public final class CompiledCraftingGraph {
                     || pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern)
                     || node.getOutputs().size() != 1 || node.getOutputPerCraft() <= 0
                     || node.getOutputs().getFirst().amount() != node.getOutputPerCraft()
-                    || !node.getOutputs().getFirst().what().equals(node.getWhat()) || graph.getNodeFor(node.getWhat()) != node)
+                    || !node.getOutputs().getFirst().what().equals(node.getWhat()) || graph.materials == null && graph.getNodeFor(node.getWhat()) != node)
                     return true;
+                if (graph.materials != null && node.materialId < 0) return true;
                 nodes[index] = node;
                 units[index] = node.getOutputPerCraft();
-                order[index] = graph.getTopologicalOrder().get(index).getOrdinal();
                 patternNodes.put(pattern, index);
-                offsets[index + 1] = Math.addExact(offsets[index], node.getInputs().size());
                 index++;
             } else if (n < nodes.length) {
                 if (edge == offsets[n + 1]) n++;
@@ -97,8 +108,10 @@ public final class CompiledCraftingGraph {
                     edges[edge] = input;
                     var producer = input.producer();
                     producers[edge] = producer == null ? -1 : producer.getOrdinal();
-                    // A producer owns the material at its ordinal. Only leaves need interning.
-                    if (producer != null && producer.getWhat().equals(input.inputKey())) {
+                    if (graph.materials != null) {
+                        if (input.materialId < 0) return true;
+                        inputMaterials[edge] = input.materialId;
+                    } else if (producer != null && producer.getWhat().equals(input.inputKey())) {
                         inputMaterials[edge] = producers[edge];
                     } else {
                         var known = graph.getNodeFor(input.inputKey());
@@ -140,9 +153,14 @@ public final class CompiledCraftingGraph {
         return result;
     }
 
+    private int outputId(int ordinal) {
+        int id = nodes[ordinal].materialId;
+        return id < 0 ? ordinal : id;
+    }
+
     public GenericStack output(IPatternDetails pattern) {
         int n = patternNodes.getInt(pattern);
-        return new GenericStack(materials[n], units[n]);
+        return new GenericStack(materials[outputId(n)], units[n]);
     }
 
     public final class Attempt {
@@ -195,7 +213,7 @@ public final class CompiledCraftingGraph {
                 case DEMAND -> {
                     n = order[position++];
                     var node = nodes[n];
-                    int id = n;
+                    int id = outputId(n);
                     long demand = planning[n * 2];
                     if (n != root) {
                         long take = Math.min(stock[id], demand);
@@ -250,7 +268,7 @@ public final class CompiledCraftingGraph {
                 }
                 case OUTPUT -> {
                     var node = nodes[n];
-                    int id = n;
+                    int id = outputId(n);
                     long times = planning[n * 2 + 1];
                     long made = KeyAmounts.multiply(materials[id], node.getOutputPerCraft(), times);
                     held[id] = KeyAmounts.add(materials[id], held[id], made);
@@ -342,7 +360,7 @@ public final class CompiledCraftingGraph {
         var outputs = nodes[n].getPattern().getOutputs();
         if (outputs.size() != 1) return false;
         var output = outputs.getFirst();
-        return output.amount() == units[n] && output.what().equals(materials[n]);
+        return output.amount() == units[n] && output.what().equals(materials[outputId(n)]);
     }
 
     public final class OutputCheck {

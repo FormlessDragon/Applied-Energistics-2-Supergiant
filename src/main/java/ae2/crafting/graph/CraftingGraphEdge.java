@@ -13,6 +13,7 @@ public final class CraftingGraphEdge {
     private long nativeAmountPerCraft;
     private long extractionUnit = 1;
     private int ordinal = -1;
+    int materialId = -1;
     private boolean cycleCut;
     private long seedDemand;
     private long seedRequired;

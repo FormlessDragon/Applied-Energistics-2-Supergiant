@@ -28,6 +28,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class CraftingStackRequestTest extends CraftingPlanningTestSupport {
     @Test
+    void exactGraphConsumesTheCapturedSlotWithoutReopeningThePattern() {
+        var net = new CraftingTestNetwork();
+        var reads = new AtomicInteger();
+        var stacks = new GenericStack[]{new GenericStack(key("raw"), 2)};
+        var input = new IPatternDetails.IInput() {
+            public GenericStack[] possibleInputs() { reads.incrementAndGet(); return stacks; }
+            public long getMultiplier() { return 3; }
+            public boolean isValid(AEKey key, World world) { return true; }
+            public AEKey getRemainingKey(AEKey template) { return null; }
+        };
+        net.pattern("fixed", new IPatternDetails.IInput[]{input}, of("result", 1));
+        net.store("raw", 12);
+        reads.set(0);
+        var plan = net.plan("result", 2);
+        materials(plan.usedItems(), "raw", 12);
+        assertEquals(1, reads.get());
+    }
+
+    @Test
     void declaredChoicesYieldAndStopOnCancellation() throws Exception {
         var net = new CraftingTestNetwork();
         var visits = new AtomicInteger();
