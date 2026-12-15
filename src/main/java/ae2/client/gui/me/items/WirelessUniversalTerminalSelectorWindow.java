@@ -35,6 +35,8 @@ import java.util.function.Consumer;
 public final class WirelessUniversalTerminalSelectorWindow implements ICompositeWidget {
     private static final int ANCHOR_GAP = 4;
     private static final int PADDING = 3;
+    // Leave room for the four-pixel panel border and the scaled button background's hover offset.
+    private static final int BOTTOM_PADDING = 6;
     private static final int HEADER_HEIGHT = 12;
     private static final int BUTTON_SIZE = 16;
     private static final int BUTTON_STEP = BUTTON_SIZE + 2;
@@ -438,7 +440,7 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
 
         static Layout fit(int count, int screenWidth, int screenHeight) {
             int maxColumns = (screenWidth - 2 * PADDING + 2) / BUTTON_STEP;
-            int maxRows = (screenHeight - HEADER_HEIGHT - PADDING + 2) / BUTTON_STEP;
+            int maxRows = (screenHeight - HEADER_HEIGHT - BOTTOM_PADDING + 2) / BUTTON_STEP;
             if (count == 0 || maxColumns < 1 || maxRows < 1) {
                 return EMPTY;
             }
@@ -447,7 +449,7 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
             int visibleRows = Math.min(rows, maxRows);
             return new Layout(columns, rows, visibleRows,
                 2 * PADDING + columns * BUTTON_STEP - 2,
-                HEADER_HEIGHT + PADDING + visibleRows * BUTTON_STEP - 2);
+                HEADER_HEIGHT + BOTTOM_PADDING + visibleRows * BUTTON_STEP - 2);
         }
     }
 }
