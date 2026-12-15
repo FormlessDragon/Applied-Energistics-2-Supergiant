@@ -75,7 +75,7 @@ public final class InteractionUtil {
 
             }
         }
-        return tool.getItem().getHarvestLevel(tool, "wrench", player, blockState) >= 0;
+        return false;
     }
 
     public static boolean isInAlternateUseMode(EntityPlayer player) {
