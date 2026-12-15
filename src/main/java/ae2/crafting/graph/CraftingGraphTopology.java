@@ -10,7 +10,6 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
-import java.util.PriorityQueue;
 
 /**
  * Cached dependency order for a crafting graph. For an acyclic graph, only the node order is retained. Strongly
@@ -46,7 +45,7 @@ public final class CraftingGraphTopology {
         enum Phase { INDEX, ORDER, DFS, GROUP, LINK, ROOTS, EMIT }
         final List<CraftingGraphNode> nodes;
         final ObjectArrayList<CraftingGraphNode> order;
-        final PriorityQueue<CraftingGraphNode> queue = new PriorityQueue<>(NODE_ORDER);
+        final IntHeapPriorityQueue queue = new IntHeapPriorityQueue();
         int[] ids;
         final int[] offsets, ordinals;
         final RecipeEdges indexed;
@@ -54,7 +53,7 @@ public final class CraftingGraphTopology {
         final ObjectArrayList<Component> components = new ObjectArrayList<>();
         Phase phase = Phase.INDEX;
         int index, edge, count, member;
-        CraftingGraphNode current;
+        int current = -1, edgeEnd;
         Tarjan dfs;
         IntHeapPriorityQueue ready;
         int group = -1;
@@ -85,30 +84,41 @@ public final class CraftingGraphTopology {
                         phase = Phase.ORDER;
                         break;
                     }
+                    if (indexed != null) {
+                        degree[index] = indexed.degree[index];
+                        if (degree[index] == 0) queue.enqueue(index);
+                        index++;
+                        break;
+                    }
                     var node = nodes.get(index);
-                    if (indexed == null && edge < node.getInputs().size()) {
+                    if (edge < node.getInputs().size()) {
                         var input = node.getInputs().get(edge++);
                         input.assignOrdinal(count++);
                     } else {
-                        degree[index] = node.getParents().size();
+                        degree[index] = node.parentCount();
                         index++;
-                        if (indexed == null) offsets[index] = count;
-                        if (node.getParents().isEmpty()) queue.add(node);
+                        offsets[index] = count;
+                        if (node.parentCount() == 0) queue.enqueue(node.getOrdinal());
                         edge = 0;
                     }
                 }
                 case ORDER -> {
-                    if (current != null) {
-                        var producer = indexed == null ? current.getInputs().get(edge++).producer()
-                            : indexed.producer(offsets[current.getOrdinal()] + edge++);
-                        if (producer != null && --degree[producer.getOrdinal()] == 0) queue.add(producer);
-                        if (edge == current.getInputs().size()) current = null;
+                    if (current >= 0) {
+                        int producer;
+                        if (indexed != null) producer = indexed.producers[edge++];
+                        else {
+                            var source = nodes.get(current).getInputs().get(edge++ - offsets[current]).producer();
+                            producer = source == null ? -1 : source.getOrdinal();
+                        }
+                        if (producer >= 0 && --degree[producer] == 0) queue.enqueue(producer);
+                        if (edge == edgeEnd) current = -1;
                     } else if (!queue.isEmpty()) {
-                        current = queue.remove();
-                        ordinals[order.size()] = current.getOrdinal();
-                        order.add(current);
-                        if (current.getInputs().isEmpty()) current = null;
-                        edge = 0;
+                        current = queue.dequeueInt();
+                        ordinals[order.size()] = current;
+                        order.add(nodes.get(current));
+                        edge = offsets[current];
+                        edgeEnd = offsets[current + 1];
+                        if (edge == edgeEnd) current = -1;
                     } else if (order.size() == nodes.size()) return result();
                     else {
                         dfs = new Tarjan(nodes.size());

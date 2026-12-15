@@ -76,6 +76,8 @@ public final class RecipeDefinitions {
         private int recipe, start, length, slot;
         private Materials row;
         private int index;
+        private Inputs page;
+        private int pageIndex = -1;
         private IPatternDetails.IInput[] live;
 
         boolean complete() { return recipe == dynamic.size(); }
@@ -104,12 +106,17 @@ public final class RecipeDefinitions {
             int position = start + slot;
             var input = live[slot++];
             var options = input.possibleInputs();
-            var page = inputs.get(position / PAGE);
-            var expected = page.stacks[position % PAGE];
+            int segment = position / PAGE;
+            if (pageIndex != segment) {
+                pageIndex = segment;
+                page = inputs.get(segment);
+            }
+            int offset = position % PAGE;
+            var expected = page.stacks[offset];
             MatchingMetrics.check();
             return input.match() == IPatternDetails.IInput.Match.EXACT && options.length == 1
                 && (expected == options[0] || expected.equals(options[0]))
-                && quantity(page.multipliers, position) == input.getMultiplier()
+                && quantity(page.multipliers, offset) == input.getMultiplier()
                 && input.getRemainingKey(expected.what()) == null && input.isValid(expected.what(), world);
         }
     }

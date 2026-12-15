@@ -39,11 +39,17 @@ public class CraftingGraph {
     RecipeEdges recipeEdges;
     RecipeDefinitions definitions;
 
+    void prepareCaptured(RecipeDefinitions materials) {
+        definitions = materials;
+        nodesInCreationOrder.ensureCapacity(materials.size());
+        nodeByWhat.ensureCapacity(materials.size());
+    }
+
     public RecipeDefinitions definitions() { return definitions; }
     private CraftingGraphTopology topology;
     private CompiledCraftingGraph compiled;
     private boolean compilationChecked;
-    private final Object2ObjectMap<AEKey, CraftingGraphNode> nodeByWhat = new Object2ObjectOpenHashMap<>();
+    private final Object2ObjectOpenHashMap<AEKey, CraftingGraphNode> nodeByWhat = new Object2ObjectOpenHashMap<>();
     private boolean localUnits;
     private boolean requiresLegacyFallback;
     private boolean hasRecursion;
@@ -78,7 +84,7 @@ public class CraftingGraph {
             if (fixedAssemblers == null) fixedAssemblers = new ObjectArrayList<>();
             fixedAssemblers.add(assembler);
         }
-        if (node.getPatternCandidates().size() > 1) multiplePaths = true;
+        if (node.hasMultipleCandidates()) multiplePaths = true;
         ordering = null;
         topology = null;
         compiler = null;
@@ -139,7 +145,7 @@ public class CraftingGraph {
     private CraftingGraphTopology.Cursor ordering;
     private CompiledCraftingGraph.Compiler compiler;
 
-    private boolean advanceOrder() {
+    public boolean advanceOrder() {
         if (topology != null) return true;
         if (ordering == null) ordering = new CraftingGraphTopology.Cursor(this);
         topology = ordering.advance();

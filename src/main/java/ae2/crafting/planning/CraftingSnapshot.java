@@ -13,6 +13,7 @@ import ae2.crafting.planning.PlanningSession.Choice;
 import ae2.crafting.planning.PlanningSession.Demand;
 import ae2.crafting.planning.PlanningSession.Ingredient;
 import ae2.crafting.planning.PlanningSession.Recipe;
+import ae2.me.service.helpers.NetworkCraftingProviders;
 import net.minecraft.world.World;
 
 import java.util.ArrayList;
@@ -43,7 +44,9 @@ public final class CraftingSnapshot {
     private final HashSet<AEKey> emitters = new HashSet<>();
     private java.util.Iterator<IPatternDetails> cursor = java.util.Collections.emptyIterator();
     private java.util.Iterator<IPatternDetails> extras = java.util.Collections.emptyIterator();
+    private final NetworkCraftingProviders.Candidates prepared = new NetworkCraftingProviders.Candidates();
     private List<IPatternDetails> candidates;
+    private IPatternDetails single;
     private PatternCursor patternCursor;
     private java.util.Iterator<AEKey> balances;
     private long remaining;
@@ -146,6 +149,7 @@ public final class CraftingSnapshot {
                 }
                 if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
                 operations++;
+                slice.label(SnapshotTrace.Step.VALIDATE);
                 validationOperations++;
                 if (!validation.advance(world)) {
                     previous = null;
@@ -163,12 +167,13 @@ public final class CraftingSnapshot {
                 if (balances.hasNext()) {
                     if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
                     operations++;
+                    slice.label(SnapshotTrace.Step.BALANCE);
                     captureBalance(balances.next());
                     continue;
                 }
                 balances = null;
             }
-            if (patternCursor == null && !cursor.hasNext() && !extras.hasNext()) {
+            if (patternCursor == null && single == null && !cursor.hasNext() && !extras.hasNext()) {
                 if (current != null) {
                     current.sources = candidates;
                     if (candidates.size() > 1 || !candidates.isEmpty() && outputAmount == 0) exactGraph = false;
@@ -187,15 +192,19 @@ public final class CraftingSnapshot {
             if (remaining-- <= 0) throw new ae2.crafting.CraftingRequests.BudgetExceeded();
             operations++;
             if (patternCursor != null) {
+                slice.label(SnapshotTrace.Step.INPUT);
                 if (patternCursor.advance()) patternCursor = null;
                 continue;
             }
-            if (cursor.hasNext() || extras.hasNext()) {
-                var pattern = cursor.hasNext() ? cursor.next() : extras.next();
+            if (single != null || cursor.hasNext() || extras.hasNext()) {
+                slice.label(SnapshotTrace.Step.PATTERN);
+                var pattern = single != null ? single : cursor.hasNext() ? cursor.next() : extras.next();
+                single = null;
                 if (!limits.substitutions() && !limits.permits(
                         ae2.helpers.patternprovider.PseudoPatternDetails.unwrap(pattern))) continue;
                 if (candidates.isEmpty()) {
-                    candidates = List.of(pattern);
+                    candidates = prepared.patterns != null && prepared.patterns.size() == 1
+                        && prepared.patterns.getFirst() == pattern ? prepared.patterns : List.of(pattern);
                 } else {
                     if (candidates.size() == 1) candidates = new ArrayList<>(candidates);
                     candidates.add(pattern);
@@ -217,20 +226,28 @@ public final class CraftingSnapshot {
             }
             // A demand-aware source requires the stack planner, including the already visited prefix.
             if (nextMaterial == materials.size()) {
+                slice.label(SnapshotTrace.Step.PATTERN);
                 patternCursor = new PatternCursor(deferred.get(materialized++), false);
                 continue;
             }
             var material = materials.get(nextMaterial);
             var key = material.key;
-            if (service instanceof ae2.me.service.CraftingService nativeService
-                && !nativeService.prepareCandidates(key)) continue;
+            slice.label(SnapshotTrace.Step.MATERIAL);
+            if (service instanceof ae2.me.service.CraftingService nativeService) {
+                if (!nativeService.prepareCandidates(key, prepared)) continue;
+                if (prepared.emitter) emitters.add(key);
+                // A published single producer needs neither a candidate iterator nor a copied list.
+                if (prepared.patterns.size() == 1) single = prepared.patterns.getFirst();
+                else if (!prepared.patterns.isEmpty()) cursor = prepared.patterns.iterator();
+            } else {
+                if (service.canEmitFor(key)) emitters.add(key);
+                cursor = service.getCraftingFor(key).iterator();
+            }
             nextMaterial++;
             if (!graph) captureBalance(key);
-            if (service.canEmitFor(key)) emitters.add(key);
             current = material;
             candidates = List.of();
-            cursor = service.getCraftingFor(key).iterator();
-            extras = temporary.getOrDefault(key, List.of()).iterator();
+            if (!temporary.isEmpty()) extras = temporary.getOrDefault(key, List.of()).iterator();
         }
         return false;
     }
@@ -392,7 +409,7 @@ public final class CraftingSnapshot {
             session.compile(() -> {
                 long budget = session.remainingOperations();
                 try {
-                    return calculation.advanceComponent(sources, supplies, budget);
+                    return calculation.advanceComponent(sources, supplies, budget, session.remainingSlice());
                 } finally {
                     session.chargeComponent(budget - calculation.unspentOperations());
                 }

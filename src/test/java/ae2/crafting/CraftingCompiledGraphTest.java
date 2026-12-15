@@ -50,6 +50,34 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
     }
 
     @Test
+    void coveredBranchSkipsUnusedBalancesAndCommitsOnlyNetChanges() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.pattern("root", of("part", 2), of("result", 1));
+        net.pattern("part", of("ore", 3), of("part", 1));
+        net.store("part", 2);
+        var job = net.calculation(key("result"), 1);
+        var graph = new GraphBuilder(job).buildGraph(key("result"), 1);
+        var touched = new java.util.HashSet<ae2.api.stacks.AEKey>();
+        var inventory = new ChildCraftingSimulationState(new NetworkCraftingSimulationState(net.stock)) {
+            @Override protected long indexedParent(ae2.api.stacks.AEKey key) {
+                touched.add(key);
+                return super.indexedParent(key);
+            }
+        };
+        var attempt = graph.compiled().newAttempt(job, inventory, 1);
+        attempt.propagate();
+        attempt.apply(graph, inventory);
+        var execution = attempt.takeExecution();
+        assertEquals(inventory.getCrafts(), execution.counts());
+        assertThrows(UnsupportedOperationException.class, () -> execution.counts().clear());
+        assertNull(attempt.takeExecution());
+        assertEquals(java.util.Set.of(key("result"), key("part")), touched);
+        assertEquals(2, inventory.getRequiredExtractAmount(key("part")));
+        assertEquals(0, inventory.getAvailableAmount(key("part")));
+        assertEquals(1, inventory.getAvailableAmount(key("result")));
+    }
+
+    @Test
     void bootstrapOnlyPublishesAfterNestedSearchCompletes() throws Exception {
         var net = new CraftingTestNetwork();
         var grow = net.pattern("grow", of("seed", 1), of("seed", 2));
@@ -189,7 +217,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
             int bound = 1;
             while (!binding.advance()) bound++;
             assertEquals(indexed.patternTimes().size(), bound);
-            indexed.recordIndexedOutputAmounts(binding);
+            indexed.recordIndexedOutputAmounts(binding.binding());
             var verification = indexed.new OutputVerification();
             for (int i = 1; i < bound; i++) assertNull(verification.advance());
             assertEquals(Boolean.TRUE, verification.advance());
@@ -241,7 +269,7 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         var plan = CraftingSimulationState.buildCraftingPlan(inventory, calculation, 2, display);
         var binding = attempt.new CountCursor(plan.patternTimes());
         assertTrue(binding.advance());
-        plan.recordIndexedOutputAmounts(binding);
+        plan.recordIndexedOutputAmounts(binding.binding());
         assertTrue(plan.hasVerifiedOutputAmounts());
         assertDoesNotThrow(() -> CraftingCalculation.validateAmounts(plan));
 
@@ -261,6 +289,10 @@ class CraftingCompiledGraphTest extends CraftingPlanningTestSupport {
         pattern.getOutputs().removeLast();
         pattern.getOutputs().set(0, new GenericStack(key("result"), 3));
         assertFalse(plan.hasVerifiedOutputAmounts());
+        var publication = plan.new Publication(null);
+        assertThrows(IllegalStateException.class, () -> {
+            while (publication.advance() == null) { }
+        });
         pattern.getOutputs().set(0, new GenericStack(key("result"), 2));
         assertTrue(plan.hasVerifiedOutputAmounts());
 

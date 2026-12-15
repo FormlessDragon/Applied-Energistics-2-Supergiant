@@ -450,10 +450,9 @@ test {
         name.contains('cofh') || name.contains('enderio') || name.contains('ender-core') || name.contains('hwyla')
             || name.startsWith('neofontrender-')
     }
-    if (propertyBool('show_testing_output')) {
-        testLogging {
-            showStandardStreams = true
-        }
+    testLogging {
+        exceptionFormat = 'full'
+        showStandardStreams = propertyBool('show_testing_output')
     }
 }
 
@@ -483,7 +482,8 @@ tasks.register('craftingLargeTreeBenchmark', Test) {
     description = 'Measures large synthetic and in-game END crafting trees, and reusable-tool grid selection.'
     testClassesDirs = sourceSets.test.output.classesDirs
     include 'ae2/crafting/*BenchmarkTest.class'
-    ['seed', 'preheat', 'networks', 'jfr'].each { name ->
+    include 'ae2/crafting/graph/*BenchmarkTest.class'
+    ['seed', 'preheat', 'networks', 'layout', 'profile', 'jfr'].each { name ->
         def option = providers.gradleProperty("end.${name}")
         if (option.isPresent()) systemProperty "ae2.end.${name}", option.get()
     }

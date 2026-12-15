@@ -5,6 +5,7 @@ import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.PlanningPolicy;
 import ae2.crafting.planning.PlanningSlice;
 import ae2.crafting.planning.RequestTrace;
+import ae2.crafting.planning.SnapshotTrace;
 import ae2.me.service.CraftingService;
 import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordingFile;
@@ -28,6 +29,39 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
     @Test
+    void quantitiesRetainSeparateProofsUntilSlotsOrInventoryChange() {
+        memo(10_000);
+        var net = new CraftingTestNetwork();
+        var pattern = net.pattern("root", of("ore", 2), of("result", 3));
+        net.store("ore", 100);
+        var first = (CraftingPlan) net.plan("result", 1);
+        materials(net.plan("result", 2).usedItems(), "ore", 2);
+        materials(net.plan("result", 12).usedItems(), "ore", 8);
+        var again = (CraftingPlan) net.plan("result", 1);
+        assertSame(first.patternTimes(), again.patternTimes());
+        assertNotEquals(first.receipt.requestId(), again.receipt.requestId());
+        pattern.getInputs()[0] = net.input(3, "ore");
+        materials(net.plan("result", 12).usedItems(), "ore", 12);
+        materials(net.plan("result", 1).usedItems(), "ore", 3);
+        net.setStock("ore", 1);
+        materials(net.plan("result", 2).missingItems(), "ore", 2);
+    }
+
+    @Test
+    void weightedCacheEvictsTheLeastRecentlyUsedQuantity() {
+        memo(4);
+        var net = new CraftingTestNetwork();
+        net.pattern("root", of("ore", 1), of("result", 1));
+        net.store("ore", 100);
+        var one = net.plan("result", 1);
+        var two = net.plan("result", 2);
+        assertSame(one.patternTimes(), net.plan("result", 1).patternTimes());
+        net.plan("result", 3);
+        assertSame(one.patternTimes(), net.plan("result", 1).patternTimes());
+        assertNotSame(two.patternTimes(), net.plan("result", 2).patternTimes());
+    }
+
+    @Test
     void sliceCarriesLimitsAcrossStages() {
         var slice = new PlanningSlice(2, Long.MAX_VALUE, () -> false);
         assertEquals(true, slice.take());
@@ -50,6 +84,8 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
         var file = directory.resolve("requests.jfr");
         try (var recording = new Recording()) {
             recording.enable(RequestTrace.class);
+            recording.enable(SnapshotTrace.class);
+            recording.enable(SnapshotTrace.IndexWrites.class);
             recording.start();
             var first = net.plan("result", 1);
             var second = net.plan("result", 1);
@@ -60,8 +96,29 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
             recording.stop();
             recording.dump(file);
         }
+        int providers = 0, occurrences = 0, writes = 0, timedWrites = 0;
+        int materials = 0, patterns = 0, inputs = 0, validations = 0, submissions = 0;
         var paths = new java.util.HashSet<String>();
         for (var event : RecordingFile.readAllEvents(file)) {
+            if (event.getEventType().getName().equals("ae2.IndexWrites")) {
+                timedWrites += event.getInt("writes");
+                continue;
+            }
+            if (event.getEventType().getName().equals("ae2.SnapshotSlice")) {
+                providers += event.getInt("indexProviders");
+                occurrences += event.getInt("indexPatterns");
+                writes += event.getInt("indexWrites");
+                assertEquals(event.getInt("indexSteps"), event.getInt("indexProviders")
+                    + event.getInt("indexEmitters") + event.getInt("indexPatterns"));
+                assertEquals(event.getLong("indexTime"), event.getLong("providerTime")
+                    + event.getLong("emitterTime") + event.getLong("indexPatternTime"));
+                materials += event.getInt("materials");
+                patterns += event.getInt("patterns");
+                inputs += event.getInt("inputs");
+                validations += event.getInt("validations");
+                if (event.getBoolean("submitted")) submissions++;
+                continue;
+            }
             if (!event.getEventType().getName().equals("ae2.CraftingRequest")) continue;
             String path = event.getString("path");
             assertEquals(true, paths.add(path));
@@ -73,6 +130,32 @@ class CraftingPlanningCacheTest extends CraftingPlanningTestSupport {
             }
         }
         assertEquals(java.util.Set.of("build", "validatedPlan", "capture"), paths);
+        assertEquals(1, providers);
+        assertEquals(1, occurrences);
+        assertEquals(1, writes);
+        assertEquals(writes, timedWrites);
+        assertEquals(2, materials);
+        assertEquals(1, patterns);
+        assertEquals(1, inputs);
+        assertEquals(2, validations);
+        assertEquals(1, submissions);
+    }
+
+    @Test
+    void reverseLinksPreserveDiscoveryOrderAcrossEmptyRows() {
+        var net = new CraftingTestNetwork();
+        net.pattern("result", of("left", 1, "free", 1, "right", 1), of("result", 1));
+        net.pattern("left", of("shared", 1, "shared", 2), of("left", 1));
+        net.pattern("free", of(), of("free", 1));
+        net.pattern("right", of("shared", 1), of("right", 1));
+        net.pattern("shared", of("ore", 1), of("shared", 1));
+        net.store("ore", 4);
+        net.plan("result", 1);
+        var graph = net.cachedGraph("result");
+        assertNotNull(graph.definitions());
+        assertEquals(java.util.List.of(graph.getNodeFor(CraftingTestNetwork.key("left")),
+            graph.getNodeFor(CraftingTestNetwork.key("right"))),
+            graph.getNodeFor(CraftingTestNetwork.key("shared")).getParents());
     }
 
     @Test

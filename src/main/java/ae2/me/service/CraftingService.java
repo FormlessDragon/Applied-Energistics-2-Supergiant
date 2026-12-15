@@ -472,8 +472,8 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
             : null;
     }
 
-    public boolean prepareCandidates(AEKey key) {
-        return craftingProviders.prepareCandidates(key);
+    public boolean prepareCandidates(AEKey key, NetworkCraftingProviders.Candidates result) {
+        return craftingProviders.prepareCandidates(key, result);
     }
 
     public boolean preparePlanningIndex(PlanningSlice slice) {

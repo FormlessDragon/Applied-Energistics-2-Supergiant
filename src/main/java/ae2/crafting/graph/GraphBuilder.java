@@ -267,9 +267,10 @@ public class GraphBuilder {
             this.graph = graph;
             this.materials = materials;
             this.requested = requested;
+            calc.graphStage("nodes");
             producers = new CraftingGraphNode[materials.size()];
             positions = materials.distinctInputs() ? null : new int[materials.size()];
-            graph.definitions = materials;
+            graph.prepareCaptured(materials);
         }
 
         boolean advance() throws InterruptedException {
@@ -278,9 +279,7 @@ public class GraphBuilder {
                 var pattern = materials.pattern(id);
                 if (pattern != null) {
                     graph.recordPatternDefinition(pattern.getDefinition());
-                    var output = new GenericStack(materials.key(id), materials.outputAmount(id));
-                    var node = new CraftingGraphNode(output.what(), pattern, List.of(output), output.amount());
-                    node.materialId = id;
+                    var node = new CraftingGraphNode(materials, id);
                     producers[id] = node;
                     graph.putNode(node);
                     nodeCount++;
@@ -293,7 +292,10 @@ public class GraphBuilder {
                 return false;
             }
             if (owner == materials.size()) return true;
-            if (graph.recipeEdges == null) graph.recipeEdges = new RecipeEdges(materials, graph.getAllNodes());
+            if (graph.recipeEdges == null) {
+                calc.graphStage("edges");
+                graph.recipeEdges = new RecipeEdges(materials, graph.getAllNodes());
+            }
             var node = producers[owner];
             if (node == null) {
                 owner++;
@@ -315,7 +317,6 @@ public class GraphBuilder {
                     var producer = producers[id];
                     edges.add(id, amount, unit, producer);
                     if (positions != null) positions[id] = edges.size();
-                    if (producer != null) producer.addParent(node);
                 } else {
                     edges.merge(previous, amount, unit);
                 }

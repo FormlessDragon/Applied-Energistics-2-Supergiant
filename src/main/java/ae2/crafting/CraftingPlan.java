@@ -158,6 +158,8 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
                 if (capture == null) {
                     var result = verification.advance();
                     if (result == null) return null;
+                    if (!result && evidence.indexed != null)
+                        throw new IllegalStateException("Indexed outputs changed before publication");
                     verified = result;
                     if (verified && inputs.isEmpty() && remainders.isEmpty()) {
                         recipes = DisplayRecipes.indexed(evidence.indexed.program(), patternTimes);
@@ -272,10 +274,13 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         Iterator<Object2LongMap.Entry<AEKey>> entries;
         KeyCounter target;
 
-        Freeze(CraftingSimulationState state, CraftingCalculation job, FrozenPatternCounts.Builder verified) {
+        final Object2LongMap<IPatternDetails> verified;
+
+        Freeze(CraftingSimulationState state, CraftingCalculation job, Object2LongMap<IPatternDetails> verified) {
+            this.verified = verified;
             sources = List.of(state.getExtractedItems(), state.getEmittedItems(), job.getMissingItems()).iterator();
             patterns = verified != null ? Collections.emptyIterator() : Object2LongMaps.fastIterator(state.getCrafts());
-            counts = verified != null ? verified : new FrozenPatternCounts.Builder(state.getCrafts().size());
+            counts = verified != null ? null : new FrozenPatternCounts.Builder(state.getCrafts().size());
         }
 
         CraftingPlan advance(CraftingSimulationState state, CraftingCalculation job, long amount,
@@ -292,7 +297,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
             } else {
                 return new CraftingPlan(new GenericStack(job.getOutput(), amount), (long) Math.ceil(state.getBytes()),
                     job.isSimulation(), job.hasMultiplePaths(), materials, job.getIntermediateFinalOutputAmount(),
-                    counts.freeze(), job.getTemporaryProviders(), display, job.getAttemptMetrics(), job);
+                    verified != null ? verified : counts.freeze(), job.getTemporaryProviders(), display, job.getAttemptMetrics(), job);
             }
             return null;
         }
@@ -302,9 +307,12 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         writable().required = required;
     }
 
-    void recordIndexedOutputAmounts(CompiledCraftingGraph.Attempt.CountCursor counts) {
-        writable().indexed = counts.binding();
+    void recordIndexedOutputAmounts(CompiledCraftingGraph.OutputCheck proof) {
+        writable().indexed = proof;
     }
+
+    /** Only an unrevised draft retains the checked count binding. Publication validates live outputs. */
+    boolean hasBoundCounts() { return draft != null && draft.indexed != null; }
 
     final class OutputVerification {
         private final CompiledCraftingGraph.OutputCheck.Cursor cursor =

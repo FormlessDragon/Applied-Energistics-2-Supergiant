@@ -5,6 +5,7 @@ import ae2.api.stacks.KeyAmounts;
 import com.google.common.math.LongMath;
 import ae2.crafting.planning.RecipeDefinitions;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 
 /** One row per producer in discovery order. Repeated slots share an edge and retain their extraction GCD. */
@@ -14,6 +15,8 @@ final class RecipeEdges {
     final int[] offsets, producers, materials, outputs;
     final long[] amounts;
     private final long[] units;
+    final int[] degree;
+    private final int[] last, previous;
     private int count;
 
     RecipeEdges(RecipeDefinitions definitions, List<CraftingGraphNode> nodes) {
@@ -21,6 +24,9 @@ final class RecipeEdges {
         this.nodes = nodes;
         int capacity = definitions.inputCount();
         offsets = new int[nodes.size() + 1];
+        degree = new int[nodes.size()];
+        last = new int[nodes.size()];
+        previous = new int[capacity];
         outputs = new int[nodes.size()];
         producers = new int[capacity];
         amounts = new long[capacity];
@@ -28,8 +34,33 @@ final class RecipeEdges {
         units = definitions.distinctInputs() ? null : new long[capacity];
     }
 
+    /** One-based reverse links keep zero as the empty row without initializing every slot. */
+    ObjectArrayList<CraftingGraphNode> parents(int ordinal) {
+        var row = new ObjectArrayList<CraftingGraphNode>(degree[ordinal]);
+        for (int link = last[ordinal]; link != 0; link = previous[link - 1]) row.add(nodes.get(ownerOf(link - 1)));
+        java.util.Collections.reverse(row);
+        return row;
+    }
+
+    /** Row offsets already identify owners, including runs of empty rows. Only explicit reverse traversal needs them. */
+    private int ownerOf(int edge) {
+        int low = 0, high = offsets.length - 1;
+        while (low + 1 < high) {
+            int mid = (low + high) >>> 1;
+            if (offsets[mid] <= edge) low = mid;
+            else high = mid;
+        }
+        return low;
+    }
+
     void add(int id, long amount, long unit, CraftingGraphNode producer) {
         producers[count] = producer == null ? -1 : producer.getOrdinal();
+        if (producer != null) {
+            int ordinal = producer.getOrdinal();
+            degree[ordinal]++;
+            previous[count] = last[ordinal];
+            last[ordinal] = count + 1;
+        }
         amounts[count] = amount;
         if (materials != null) {
             materials[count] = id;

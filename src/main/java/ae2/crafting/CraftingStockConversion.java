@@ -287,7 +287,7 @@ final class CraftingStockConversion {
                     candidate = revision.advance();
                     if (candidate != null) {
                         revision = null;
-                        validation = new CraftingCalculation.Validation(candidate);
+                        validation = new CraftingCalculation.Validation(candidate, false);
                     }
                 } else if (index < end.crafts.length) {
                     int i = index++;

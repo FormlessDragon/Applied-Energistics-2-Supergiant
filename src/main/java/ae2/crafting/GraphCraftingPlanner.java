@@ -36,7 +36,6 @@ import ae2.crafting.graph.CraftingGraphNode;
 import ae2.crafting.graph.DemandPropagation;
 import ae2.crafting.graph.GraphBuilder;
 import ae2.crafting.matching.InputMatching;
-import ae2.crafting.planning.FrozenPatternCounts;
 import ae2.crafting.graph.GraphExecutor;
 import ae2.crafting.graph.LocalBoundaryChanged;
 import ae2.crafting.graph.LocalComponentPlan;
@@ -200,7 +199,10 @@ final class GraphCraftingPlanner {
                 if (builder == null && cached == null) acquire();
                 if (cached != null) reuse();
                 if (builder != null) {
-                    if (!builder.advance()) return null;
+                    while (!builder.advance()) {
+                        if (!job.continueComponent()) return null;
+                    }
+                    job.graphStage("topology");
                     graph = builder.graph();
                     builder = null;
                     if (service != null) graph.setCacheRevision(graphRevision);
@@ -588,6 +590,7 @@ final class GraphCraftingPlanner {
         CraftingGraphNode consumer;
         AEKey first;
         boolean progressed;
+        boolean ordered;
 
         CraftingPlan expand() throws InterruptedException {
             if (boundary != null) {
@@ -638,7 +641,17 @@ final class GraphCraftingPlanner {
                 if (deficitScan != null) return deficitScan.advance();
                 if (changes != null) return expand();
                 if (round == null) {
-                    if (!graph.advanceCompilation()) return null;
+                    if (!ordered) {
+                        while (!graph.advanceOrder()) {
+                            if (!job.continueComponent()) return null;
+                        }
+                        ordered = true;
+                        if (!graph.hasCompiledProgram()) job.graphStage("compile");
+                    }
+                    while (!graph.advanceCompilation()) {
+                        if (!job.continueComponent()) return null;
+                    }
+                    job.graphStage(null);
                     if (pass >= job.MAX_GRAPH_REPLANS)
                         throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingLocalPlanningLimit,
                             job.output, Long.toString(productionAmount), Integer.toString(pass));
@@ -827,7 +840,9 @@ final class GraphCraftingPlanner {
                     stageStart = System.nanoTime();
                     indexed.beginApply(graph, inventory);
                 } else if (!indexed.completed()) {
-                    indexed.advance();
+                    do {
+                        indexed.advance();
+                    } while (!indexed.prepared() && !indexed.completed() && job.continueComponent());
                 } else {
                     job.recordPerformanceStage("applyGraph", System.nanoTime() - stageStart);
                     job.recordPerformanceCount("compiledGraph", 1);
@@ -994,11 +1009,9 @@ final class GraphCraftingPlanner {
         /** Reconcile byproducts before the reserve VM can change the shortage ledger. */
         final class Settlement {
             final CraftingGraphDisplaySnapshot.Builder display;
-            CompiledCraftingGraph.Attempt.CountCursor counts =
-                indexed == null ? null : indexed.new CountCursor(inventory.getCrafts());
-            FrozenPatternCounts.Builder verified = indexed == null ? null : new FrozenPatternCounts.Builder(inventory.getCrafts().size());
+            final CompiledCraftingGraph.BoundExecution execution = indexed == null ? null : indexed.takeExecution();
+            final boolean exact = execution != null;
             CraftingPlan.Freeze freeze;
-            boolean exact;
             IPatternDetails.IInput[] inputs;
             int slot;
             InputMatching.Declarations declarations;
@@ -1013,20 +1026,11 @@ final class GraphCraftingPlanner {
             Settlement(CraftingGraphDisplaySnapshot.Builder display) { this.display = display; }
 
             CraftingPlan advance() throws InterruptedException {
-                if (counts != null && !exact) {
-                    if (!counts.advance(verified)) return null;
-                    exact = counts.valid();
-                    if (!exact) {
-                        verified = null;
-                        counts = null;
-                    }
-                    return null;
-                }
                 if (freeze != null) {
                     plan = freeze.advance(inventory, job, productionAmount, display);
                     if (plan == null) return null;
                     freeze = null;
-                    if (exact) plan.recordIndexedOutputAmounts(counts);
+                    if (exact) plan.recordIndexedOutputAmounts(execution.proof());
                     if (topology.isCondensed() || hasLocalUnits || hasLocalComponents) return plan;
                     if (exact) {
                         job.plansKnownToRun.add(plan);
@@ -1093,7 +1097,7 @@ final class GraphCraftingPlanner {
                 }
                 inventory.addBytes((double) graph.getNodeCount() * 8);
                 job.attemptMetrics.recordGraphCalculation(System.nanoTime() - started);
-                freeze = new CraftingPlan.Freeze(inventory, job, verified);
+                freeze = new CraftingPlan.Freeze(inventory, job, exact ? execution.counts() : null);
                 return null;
             }
         }

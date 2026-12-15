@@ -26,6 +26,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  */
 @Tag("crafting-benchmark")
 class CraftingDebugTreeBenchmarkTest extends CraftingPlanningTestSupport {
+    private enum Profile { OFF, BASIC, DETAILED }
+    private static final Profile PROFILE = Profile.valueOf(System.getProperty("ae2.end.profile", "OFF"));
+
+    private enum Layout { SINGLE, DISTRIBUTED }
+
+    private static final Layout LAYOUT = Layout.valueOf(System.getProperty("ae2.end.layout", "DISTRIBUTED"));
+
+    private static CraftingTestNetwork network(List<IPatternDetails> patterns) {
+        var net = new CraftingTestNetwork();
+        switch (LAYOUT) {
+            case SINGLE -> net.addPatternGroup(patterns);
+            case DISTRIBUTED -> patterns.forEach(pattern -> net.addPattern(pattern, 0));
+        }
+        return net;
+    }
+
     private static void verify(CraftingPlan plan, List<IPatternDetails> patterns, long[] expected,
                                AEItemKey cobble, long raw) {
         assertEquals(patterns.size(), plan.patternTimes().size());
@@ -46,6 +62,8 @@ class CraftingDebugTreeBenchmarkTest extends CraftingPlanningTestSupport {
     @jdk.jfr.Name("ae2.END")
     @jdk.jfr.StackTrace(false)
     static class Sample extends jdk.jfr.Event {
+        public String profile = PROFILE.name();
+        public String layout = LAYOUT.name();
         public long seed;
         public int network;
         public String phase;
@@ -57,18 +75,17 @@ class CraftingDebugTreeBenchmarkTest extends CraftingPlanningTestSupport {
 
     @org.junit.jupiter.api.BeforeAll
     static void startRecording() throws Exception {
-        if (System.getProperty("ae2.end.jfr") == null) return;
+        if (PROFILE == Profile.OFF) return;
+        if (System.getProperty("ae2.end.jfr") == null) throw new IllegalArgumentException("Missing end.jfr");
         recording = new jdk.jfr.Recording();
         recording.enable("jdk.GarbageCollection");
         recording.enable("jdk.GCHeapSummary");
         recording.enable(Sample.class);
         recording.enable(ae2.crafting.planning.RequestTrace.class);
-        recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(2));
-        recording.enable("jdk.Compilation").withThreshold(java.time.Duration.ZERO);
-        recording.enable("jdk.ObjectAllocationSample").with("throttle", "2000/s").withStackTrace();
-        recording.enable("jdk.ObjectAllocationInNewTLAB").withStackTrace();
-        recording.enable("jdk.ObjectAllocationOutsideTLAB").withStackTrace();
-        recording.enable("jdk.GCPhasePause").withThreshold(java.time.Duration.ZERO);
+        recording.enable(ae2.crafting.planning.SnapshotTrace.class);
+        recording.enable(ae2.crafting.planning.WorkerTrace.class);
+        recording.enable(ae2.crafting.planning.WorkerTrace.BuildStage.class);
+        if (PROFILE == Profile.DETAILED) recording.enable(ae2.crafting.planning.SnapshotTrace.IndexWrites.class);
         recording.start();
     }
 
@@ -78,6 +95,43 @@ class CraftingDebugTreeBenchmarkTest extends CraftingPlanningTestSupport {
         try (var flight = recording) {
             flight.stop();
             flight.dump(java.nio.file.Path.of(System.getProperty("ae2.end.jfr")));
+        }
+    }
+
+    @ParameterizedTest(name = "END quantity changes seed={0}")
+    @MethodSource("seeds")
+    @Timeout(value = 2, unit = TimeUnit.MINUTES)
+    void endQuantityChanges(long seed) throws Exception {
+        memo(10_000);
+        var generator = TileCraftingTreeTest.class.getDeclaredMethod("generatePatterns", long.class, List.class);
+        generator.setAccessible(true);
+        var patterns = new ArrayList<IPatternDetails>();
+        generator.invoke(null, seed, patterns);
+        var output = patterns.getLast().getPrimaryOutput().what();
+        var cobble = AEItemKey.of(new ItemStack(Blocks.COBBLESTONE));
+        int preheat = Integer.getInteger("ae2.end.preheat", 0);
+        int networks = Integer.getInteger("ae2.end.networks", 3);
+        int[] quantities = {1, 2, 12, 1};
+        for (int round = -preheat; round < networks; round++) {
+            var net = network(patterns);
+            net.store(cobble, 12_000L * 12);
+            net.tickPeriodNanos = TimeUnit.MILLISECONDS.toNanos(50);
+            for (int i = 0; i < quantities.length; i++) {
+                int amount = quantities[i];
+                var sample = new Sample();
+                sample.seed = seed;
+                sample.network = round;
+                sample.phase = i == 0 ? "cold" : i == quantities.length - 1 ? "return" : "change-" + amount;
+                sample.begin();
+                long start = System.nanoTime();
+                var plan = net.plan(output, amount);
+                sample.elapsed = System.nanoTime() - start;
+                sample.commit();
+                assertFalse(plan.simulation());
+                materials(plan.usedItems(), cobble, 12_000L * amount);
+                assertEquals(patterns.size(), plan.patternTimes().size());
+                System.out.println("AMOUNT," + round + "," + sample.phase + "," + sample.elapsed);
+            }
         }
     }
 
@@ -116,8 +170,7 @@ class CraftingDebugTreeBenchmarkTest extends CraftingPlanningTestSupport {
         var graph = new long[warm.length];
         var rows = new StringBuilder();
         for (int round = -preheat; round < cold.length; round++) {
-            var net = new CraftingTestNetwork();
-            for (var pattern : patterns) net.addPattern(pattern, 0);
+            var net = network(patterns);
             net.store(cobble, raw);
             for (int i = -1; i < (round < 0 ? 0 : warmups + samples); i++) {
                 String phase = round < 0 ? "preheat" : i < 0 ? "cold" : i < warmups ? "warmup" : "warm";

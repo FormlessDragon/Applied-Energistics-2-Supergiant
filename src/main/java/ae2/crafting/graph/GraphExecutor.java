@@ -399,7 +399,7 @@ public class GraphExecutor {
         }
         // Downstream graph consumers still extract their input from the simulation inventory. Reinsert the fulfilled
         // amount for them; at the root, the extraction/emission itself is the final fulfillment.
-        if (!node.getParents().isEmpty()) {
+        if (node.parentCount() != 0) {
             inv.insert(node.getWhat(), amount, Actionable.MODULATE);
         }
         snapshot.recordOutput(node, node.getWhat(), amount);

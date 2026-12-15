@@ -326,7 +326,11 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     @Override
     public void addCrafting(IPatternDetails details, long crafts) {
         if (crafts == 0) return;
-        var output = details.getPrimaryOutput().what();
+        addCrafting(details, details.getPrimaryOutput().what(), crafts);
+    }
+
+    /** Indexed execution has already resolved the exact output key for overflow checks. */
+    public void addCrafting(IPatternDetails details, AEKey output, long crafts) {
         long previous = this.crafts.addTo(details, crafts);
         try {
             KeyAmounts.add(output, previous, crafts);
@@ -382,6 +386,16 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     public long getRequiredExtractAmount(AEKey what) {
         return this.requiredExtract.get(what);
     }
+
+    /** Numeric attempts own their read set; only balances written back need entries in the variant cache. */
+    public final long indexedBalance(AEKey key) {
+        var group = groups.get(key.getPrimaryKey());
+        if (loadedExactKeys.contains(key) || group != null && group.exhausted)
+            return getAvailableAmount(key);
+        return LongMath.saturatedAdd(boundaryItems.get(key), indexedParent(key));
+    }
+
+    protected long indexedParent(AEKey key) { return simulateExtractParent(key); }
 
     public long getAvailableAmount(AEKey what) {
         cacheExact(what);

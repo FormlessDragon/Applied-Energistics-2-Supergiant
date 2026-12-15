@@ -19,6 +19,7 @@
 package ae2.crafting;
 
 import ae2.crafting.planning.RecipeDefinitions;
+import ae2.crafting.planning.WorkerTrace;
 import ae2.api.networking.crafting.PlanningPolicy;
 import ae2.crafting.planning.PlanningSession;
 import ae2.api.networking.crafting.CraftingRoute;
@@ -118,7 +119,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     private final CraftingPerformanceListener performanceListener;
     final CraftingAttemptMetrics attemptMetrics = new CraftingAttemptMetrics();
     private final Reference2ObjectOpenHashMap<IPatternDetails, CraftingPatternStructure> patternStructures = new Reference2ObjectOpenHashMap<>();
-    private final Stopwatch watch = Stopwatch.createUnstarted();
+    private long tickDeadline;
     final AEKey output;
     private final ObjectArrayList<AEKey> requestStack = new ObjectArrayList<>();
     private final ObjectArrayList<AEKey> availabilityStack = new ObjectArrayList<>();
@@ -155,6 +156,16 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
 
     public boolean cyclesEnabled() { return limits.cycles(); }
     private long remainingFrameBudget;
+    private long sliceFloor;
+
+    /** The VM charges the first transition. Nested transitions consume only the remaining grant. */
+    boolean continueComponent() throws InterruptedException {
+        if (capturedEmitters == null || remainingFrameBudget <= sliceFloor || Thread.currentThread() != workerThread)
+            return false;
+        if (cancelled || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        handlePausing();
+        return true;
+    }
 
     void beginPublication(long budget) { remainingFrameBudget = budget; }
 
@@ -198,7 +209,6 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     private volatile boolean cancelled = false;
     @Nullable
     private volatile Thread workerThread;
-    private int time = 5;
     private int incTime = Integer.MAX_VALUE;
     private long workerPausedNanos;
     private long callbackWaitNanos;
@@ -338,7 +348,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
      * Check final per-material totals too: separate producers may each fit while their combined output does not.
      */
     static void validateAmounts(ICraftingPlan plan) {
-        var validation = new Validation(plan);
+        var validation = new Validation(plan, false);
         while (!validation.advance()) { }
     }
 
@@ -354,7 +364,10 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         Iterator<GenericStack> outputs;
         long times;
 
-        Validation(ICraftingPlan plan) {
+        private final boolean bound;
+
+        Validation(ICraftingPlan plan, boolean bound) {
+            this.bound = bound;
             this.plan = plan;
             counters = plan instanceof CraftingPlan concrete
                 ? List.of(concrete.usedEntries(), concrete.missingEntries(), concrete.emittedEntries()).iterator()
@@ -369,6 +382,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             else if (patterns == null) {
                 if (verification == null) {
                     KeyAmounts.add(plan.finalOutput().what(), plan.finalOutput().amount(), plan.intermediateFinalOutputAmount());
+                    if (bound) return true;
                     if (plan instanceof CraftingPlan concrete) verification = concrete.new OutputVerification();
                 }
                 if (verification != null) {
@@ -744,9 +758,8 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
             this.incTime = 0;
 
             synchronized (this.monitor) {
-                if (this.running && this.watch.elapsed(TimeUnit.MICROSECONDS) > this.time) {
+                if (this.running && System.nanoTime() >= tickDeadline) {
                     this.running = false;
-                    this.watch.stop();
                     this.monitor.notify();
                 }
 
@@ -880,6 +893,24 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
     }
     private CraftingPlan proof;
     private boolean managed;
+    private WorkerTrace workerTrace;
+
+    public WorkerTrace workerTrace() { return workerTrace; }
+
+    public void graphStage(String phase) {
+        if (workerTrace != null) workerTrace.stage(phase, workerPausedNanos + callbackWaitNanos);
+    }
+
+    void startTrace(WorkerTrace trace) { workerTrace = trace; }
+
+    void finishTrace(long operations) {
+        if (workerTrace != null) workerTrace.finish(operations, workerPausedNanos, callbackWaitNanos, workerPauses);
+    }
+
+    void publishing(long operations) {
+        if (workerTrace != null)
+            workerTrace.transition(WorkerTrace.Phase.PUBLISH, workerPausedNanos, callbackWaitNanos, operations);
+    }
 
     void manageByRequest() { managed = true; }
 
@@ -889,17 +920,14 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
         checkPause();
     }
 
-    void advanceRequest(int micros) {
-        if (workerThread != null) simulateFor(micros);
-    }
-
     private GraphCraftingPlanner program;
     private Repair finalRepair;
     private Settlement settlement;
 
     public PlanningSession.Component<AEKey, IPatternDetails> advanceComponent(
-            Map<AEKey, List<IPatternDetails>> sources, Set<AEKey> emitters, long budget) {
+            Map<AEKey, List<IPatternDetails>> sources, Set<AEKey> emitters, long budget, long slice) {
         remainingFrameBudget = budget;
+        sliceFloor = budget - slice;
         capturedEmitters = emitters;
         patternCache = sources;
         try {
@@ -912,13 +940,18 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 if (program == null) program = new GraphCraftingPlanner(this);
                 var candidate = program.advance();
                 if (candidate != null) {
+                    if (workerTrace != null)
+                        workerTrace.transition(WorkerTrace.Phase.VALIDATE, workerPausedNanos, callbackWaitNanos, 0);
                     finalRepair = new Repair(candidate);
                     program = null;
                 }
                 return null;
             }
+            if (workerTrace != null) workerTrace.validation++;
             var completed = performanceListener.isEnabled() ? timed("repair-plan", finalRepair::advance) : finalRepair.advance();
             if (completed != null) {
+                if (workerTrace != null)
+                    workerTrace.transition(WorkerTrace.Phase.PLAN, workerPausedNanos, callbackWaitNanos, 0);
                 finalRepair = null;
                 proof = completed;
                 settlement = new Settlement();
@@ -993,6 +1026,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                 throw new InterruptedException("Crafting calculation session is closed");
             }
             this.handlePausing();
+            if (workerTrace != null) workerTrace.initialWait = workerPausedNanos;
             ICraftingPlan plan;
             long planningNanos;
             long performanceLoggingNanos;
@@ -1089,7 +1123,8 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                             if (repaired == null) break;
                             plan = repaired;
                         }
-                        validation = new Validation(plan);
+                        validation = new Validation(plan, managed && this == finalRepair
+                            && plansKnownToRun.contains(plan) && plan.hasBoundCounts());
                         phase = Phase.VALIDATE;
                         break;
                     }
@@ -1162,7 +1197,7 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                     if (repaired == null) break;
                     compactor = null;
                     plan = repaired;
-                    validation = new Validation(plan);
+                    validation = new Validation(plan, false);
                     phase = Phase.VERIFY;
                 }
                 case VERIFY -> {
@@ -1783,20 +1818,33 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
      * @return true if this needs more simulation
      */
     public boolean simulateFor(int micros) {
+        return advanceUntil(System.nanoTime() + TimeUnit.MICROSECONDS.toNanos(micros));
+    }
+
+    boolean advanceUntil(long deadline) {
+        if (grantUntil(deadline)) return awaitGrant();
+        synchronized (monitor) { return !done && !cancelled; }
+    }
+
+    /** Publish the absolute deadline before dispatch so a fast worker never waits for a second notification. */
+    boolean grantUntil(long deadline) {
         synchronized (this.monitor) {
             if (this.done || this.cancelled) {
                 return false;
             }
 
-            this.watch.reset();
-            this.watch.start();
-            this.time = micros;
+            if (managed && deadline <= System.nanoTime()) return false;
+            tickDeadline = deadline;
             this.running = true;
 
             AELog.craftingDebug("main thread is now going to sleep");
 
             this.monitor.notifyAll();
+            return true;
         }
+    }
+
+    boolean awaitGrant() {
         while (true) {
             MainThreadTask<?> task;
             synchronized (this.monitor) {
@@ -1804,11 +1852,10 @@ public class CraftingCalculation implements TickHandler.CraftingJob {
                     AELog.craftingDebug("main thread is now active");
                     return !this.done && !this.cancelled;
                 }
-                long remaining = TimeUnit.MICROSECONDS.toNanos(micros) - watch.elapsed(TimeUnit.NANOSECONDS);
+                long remaining = tickDeadline - System.nanoTime();
                 if (managed && remaining <= 0) {
                     // Only the worker owns speculative state. Pending callbacks remain queued for the next tick.
                     running = false;
-                    watch.stop();
                     return true;
                 }
                 task = this.mainThreadTask;

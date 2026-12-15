@@ -29,6 +29,12 @@ public class ChildCraftingSimulationState extends CraftingSimulationState {
     }
 
     @Override
+    protected long indexedParent(AEKey key) {
+        return parent instanceof NetworkCraftingSimulationState snapshot
+            ? snapshot.indexedBalance(key) : simulateExtractParent(key);
+    }
+
+    @Override
     protected long simulateExtractParent(AEKey what) {
         return parent.extract(what, Long.MAX_VALUE, Actionable.SIMULATE);
     }

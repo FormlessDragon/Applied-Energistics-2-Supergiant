@@ -176,6 +176,7 @@ public final class PlanningSession<K, P> {
     private boolean success;
     private boolean alternatives;
     private long operations;
+    private long sliceEnd;
     private int peakDepth;
     private long attempts;
     private long rollbacks;
@@ -209,6 +210,7 @@ public final class PlanningSession<K, P> {
     public void cancel() { cancelled = true; }
     public long operations() { return operations; }
 
+    long remainingSlice() { return sliceEnd - operations; }
     long remainingOperations() { return budget; }
 
     void chargeComponent(long count) {
@@ -222,6 +224,7 @@ public final class PlanningSession<K, P> {
 
     public synchronized State step(int slice) {
         long start = operations;
+        sliceEnd = start + Math.min(budget, slice);
         while (state == State.YIELDED && operations - start < slice) {
             if (cancelled || budget <= 0) {
                 // All speculative data is private, so abandoning a session never writes through to the snapshot.

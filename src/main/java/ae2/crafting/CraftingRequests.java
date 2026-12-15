@@ -2,6 +2,7 @@ package ae2.crafting;
 
 import ae2.crafting.planning.PlanningSlice;
 import ae2.crafting.planning.RequestTrace;
+import ae2.crafting.planning.WorkerTrace;
 import ae2.crafting.matching.MatchingMetrics;
 import ae2.crafting.provider.TemporaryPseudoCraftingProvider;
 import ae2.crafting.provider.TemporaryProviderCarrier;
@@ -27,6 +28,7 @@ import ae2.hooks.ticking.TickHandler;
 
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,12 +42,43 @@ public final class CraftingRequests {
     private final UUID network = UUID.randomUUID();
     private final Executor executor;
 
-    /** Keep only the most recent sealed result per grid, never a running VM or a live inventory. */
+    /** Each amount has its own rounding, withdrawals and sealed execution counts. */
     private record RequestKey(long epoch, long revision, Object inventory, GenericStack target,
                               CalculationStrategy strategy, PlanningPolicy.Limits limits, long reserve) {}
     private record Memo(java.lang.ref.WeakReference<World> world, RequestKey key, RecipeDefinitions index,
                         CraftingPlan plan) {}
-    private volatile Memo recent;
+    private final LinkedHashMap<RequestKey, Memo> plans = new LinkedHashMap<>(16, 0.75f, true);
+    private int retained;
+
+    private synchronized Memo lookup(World world, RequestKey key) {
+        var memo = plans.get(key);
+        return memo != null && memo.world.get() == world ? memo : null;
+    }
+
+    private synchronized void invalidate(RecipeDefinitions index) {
+        if (!plans.isEmpty() && plans.firstEntry().getValue().index == index) {
+            plans.clear();
+            retained = 0;
+        }
+    }
+
+    /** Retain one definition and inventory generation. Bound distinct quantities by their material footprint. */
+    private synchronized void remember(Memo memo) {
+        int capacity = CraftingCalculation.memoizationCacheSize();
+        if (capacity <= 0) return;
+        if (!plans.isEmpty()) {
+            var previous = plans.firstEntry().getValue();
+            if (previous.index != memo.index || previous.world.get() != memo.world.get()
+                || !previous.key.inventory.equals(memo.key.inventory)
+                || previous.key.epoch != memo.key.epoch || previous.key.revision != memo.key.revision) {
+                invalidate(previous.index);
+            }
+        }
+        if (plans.put(memo.key, memo) == null) retained += memo.index.size();
+        while (plans.size() > 1 && retained > capacity) {
+            retained -= plans.pollFirstEntry().getValue().index.size();
+        }
+    }
 
     public CraftingRequests(Executor executor) {
         this.executor = executor;
@@ -93,16 +126,18 @@ public final class CraftingRequests {
                     PlanningSlice slice = null;
                     try (var scope = ticket.metrics.enter(submitted ? MatchingMetrics.Stage.TICK : MatchingMetrics.Stage.SNAPSHOT)) {
                         if (submitted) {
-                            verifier.advanceRequest(micros);
+                            verifier.advanceUntil(deadline);
                             return !future.isDone();
                         }
                         slice = new PlanningSlice(Math.min(verifier.limits.sliceOperations(),
                             Math.max(1, policy.captureOperations())), deadline, future::isDone);
+                        if (trace != null) slice.trace(trace);
                         return advance(slice);
                     } catch (Throwable error) {
                         future.completeExceptionally(error);
                         return false;
                     } finally {
+                        if (slice != null) slice.finishCapture(false);
                         if (trace != null) trace.endTick(slice);
                     }
                 }
@@ -118,12 +153,13 @@ public final class CraftingRequests {
                         }
                         if (!checkedCache) {
                             if (!slice.take()) return !future.isDone();
+                            slice.label(ae2.crafting.planning.SnapshotTrace.Step.CACHE);
                             checkedCache = true;
                             if (cacheable) {
                                 ticket.key = new RequestKey(epoch, ticket.revision, snapshot.inventoryGeneration(),
                                     ticket.targets.getFirst(), strategy, verifier.limits, verifier.getRecursiveIngredientReserveAmount());
-                                var cached = recent;
-                                if (cached != null && cached.world.get() == world && cached.key.equals(ticket.key)) {
+                                var cached = lookup(world, ticket.key);
+                                if (cached != null) {
                                     if (cached.index.immutable()) {
                                         if (trace != null) trace.path = "staticPlan";
                                         future.complete(new CraftingPlan(cached.plan, ticket.receipt()));
@@ -153,24 +189,27 @@ public final class CraftingRequests {
                             future.complete(new CraftingPlan(ticket.candidate.plan, ticket.receipt()));
                             return false;
                         }
-                        if (recent == ticket.candidate) recent = null;
+                        invalidate(ticket.candidate.index);
                         ticket.candidate = null;
                     }
                     if (ticket.key != null) ticket.index = snapshot.index();
+                    slice.finishCapture(true);
                     submitted = true;
                     if (trace != null) trace.submit(snapshot.reusedIndex());
+                    boolean granted = !slice.exhaustedOperations() && verifier.grantUntil(slice.deadline());
                     executor.execute(() -> {
                         try {
                             if (future.isDone()) return;
                             if (trace != null) trace.worker();
                             vm = snapshot.session(verifier);
+                            verifier.startTrace(WorkerTrace.start(trace));
                             new Runner(verifier, vm, policy, ticket, future, providers, placeholder).run();
                         } catch (Throwable error) {
+                            verifier.cancel();
                             future.completeExceptionally(error);
                         }
                     });
-                    int remaining = slice.remainingMicros();
-                    if (remaining > 0 && !slice.exhaustedOperations()) verifier.advanceRequest(remaining);
+                    if (granted && !future.isDone()) verifier.awaitGrant();
                     return !future.isDone();
                 }
 
@@ -341,17 +380,20 @@ public final class CraftingRequests {
                                 case SATISFIED -> throw new IllegalStateException("Empty production request");
                                 case READY, MISSING -> {
                                     verifier.yieldRequest();
+                                    verifier.publishing(vm.operations());
                                     return publish(slice);
                                 }
                             }
                         }
                         throw new InterruptedException();
                     });
+                } finally {
+                    verifier.finishTrace(vm.operations());
                 }
                 if (ticket.index != null && verifier.proof() != null && result instanceof CraftingPlan plan && !plan.simulation()
                     && (ticket.index.immutable() || plan.hasVerifiedOutputAmounts()) && !future.isDone()) {
-                    recent = new Memo(new java.lang.ref.WeakReference<>(verifier.getLevel()), ticket.key,
-                        ticket.index, new CraftingPlan(plan, null));
+                    remember(new Memo(new java.lang.ref.WeakReference<>(verifier.getLevel()), ticket.key,
+                        ticket.index, new CraftingPlan(plan, null)));
                 }
                 future.complete(result);
             } catch (Throwable failure) {

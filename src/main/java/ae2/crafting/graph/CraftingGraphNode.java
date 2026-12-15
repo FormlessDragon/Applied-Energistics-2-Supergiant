@@ -5,8 +5,8 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
+import ae2.crafting.planning.RecipeDefinitions;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import org.jetbrains.annotations.Nullable;
 
@@ -21,9 +21,11 @@ public class CraftingGraphNode {
     private final @Nullable String localReason;
     private final long outputPerCraft;
     private ObjectArrayList<CraftingGraphEdge> inputs;
-    private final ObjectList<CraftingGraphNode> parents = new ObjectArrayList<>();
+    private ObjectArrayList<CraftingGraphNode> parents;
+    private RecipeEdges table;
     private List<CraftingGraphEdge> readOnlyInputs = List.of();
-    private final List<CraftingGraphNode> readOnlyParents = ObjectLists.unmodifiable(parents);
+    private List<CraftingGraphNode> readOnlyParents;
+
     private int ordinal = -1;
     int materialId = -1;
     private long demandAmount = 0;
@@ -33,15 +35,38 @@ public class CraftingGraphNode {
     private int localComponentId = -1;
     private boolean edgePlanning;
 
+    /** Captured outputs and candidates already have a single canonical definition. */
+    CraftingGraphNode(RecipeDefinitions definitions, int id) {
+        materialId = id;
+        what = definitions.key(id);
+        pattern = definitions.pattern(id);
+        outputPerCraft = definitions.outputAmount(id);
+        kind = Kind.NATIVE_PATTERN;
+        localReason = null;
+        outputs = null;
+        patternCandidates = null;
+    }
+
+    boolean hasMultipleCandidates() {
+        return patternCandidates != null && patternCandidates.size() > 1;
+    }
+
+    boolean hasExactOutput() {
+        return outputs == null || outputs.size() == 1 && outputs.getFirst().amount() == outputPerCraft
+            && outputs.getFirst().what().equals(what);
+    }
+
     public CraftingGraphNode(AEKey what, @Nullable IPatternDetails pattern, List<GenericStack> outputs,
                              long outputPerCraft) {
         this(what, pattern, outputs, outputPerCraft, false, false);
     }
+
     public CraftingGraphNode(AEKey what, @Nullable IPatternDetails pattern, List<GenericStack> outputs,
                              long outputPerCraft, boolean localUnit, boolean externalLeaf) {
         this(what, pattern, pattern == null ? List.of() : List.of(pattern), outputs, outputPerCraft, localUnit,
             externalLeaf);
     }
+
     public CraftingGraphNode(AEKey what, @Nullable IPatternDetails pattern,
                              List<IPatternDetails> patternCandidates, List<GenericStack> outputs,
                              long outputPerCraft, boolean localUnit, boolean externalLeaf) {
@@ -111,11 +136,11 @@ public class CraftingGraphNode {
     }
 
     public List<GenericStack> getOutputs() {
-        return outputs;
+        return outputs == null ? List.of(new GenericStack(what, outputPerCraft)) : outputs;
     }
 
     public List<IPatternDetails> getPatternCandidates() {
-        return patternCandidates;
+        return patternCandidates == null ? List.of(pattern) : patternCandidates;
     }
 
     public Kind getKind() {
@@ -143,13 +168,22 @@ public class CraftingGraphNode {
     }
 
     public List<CraftingGraphEdge> getInputs() {
+        if (readOnlyInputs == null) createInputView(table);
         return readOnlyInputs;
     }
 
     void bindInputs(RecipeEdges table) {
+        this.table = table;
+        if (inputCount() > 0) readOnlyInputs = null;
+    }
+
+    int inputCount() {
+        return table == null || inputs != null ? readOnlyInputs.size() : table.offsets[ordinal + 1] - table.offsets[ordinal];
+    }
+
+    private void createInputView(RecipeEdges table) {
         int start = table.offsets[ordinal];
         int length = table.offsets[ordinal + 1] - start;
-        if (length == 0) return;
         readOnlyInputs = new java.util.AbstractList<>() {
             private CraftingGraphEdge[] planning;
 
@@ -166,18 +200,28 @@ public class CraftingGraphNode {
 
     public void addInput(CraftingGraphEdge edge) {
         if (inputs == null) {
-            inputs = new ObjectArrayList<>(readOnlyInputs);
+            inputs = new ObjectArrayList<>(getInputs());
             readOnlyInputs = ObjectLists.unmodifiable(inputs);
         }
         edge.attachTo(this);
         inputs.add(edge);
     }
 
+    int parentCount() {
+        return parents != null ? parents.size() : table == null ? 0 : table.degree[ordinal];
+    }
+
     public List<CraftingGraphNode> getParents() {
+        if (parents == null) {
+            if (parentCount() == 0) return List.of();
+            parents = table.parents(ordinal);
+        }
+        if (readOnlyParents == null) readOnlyParents = ObjectLists.unmodifiable(parents);
         return readOnlyParents;
     }
 
     public void addParent(CraftingGraphNode parent) {
+        if (parents == null) parents = table == null ? new ObjectArrayList<>() : table.parents(ordinal);
         parents.add(parent);
     }
 
@@ -224,7 +268,7 @@ public class CraftingGraphNode {
         this.craftTimes = 0;
         this.productionDemand = 0;
         if (this.edgePlanning) {
-            for (var edge : readOnlyInputs) edge.resetPlanning();
+            for (var edge : getInputs()) edge.resetPlanning();
             this.edgePlanning = false;
         }
     }

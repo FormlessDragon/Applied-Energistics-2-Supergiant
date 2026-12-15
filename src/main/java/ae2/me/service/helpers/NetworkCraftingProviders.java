@@ -1,6 +1,9 @@
 package ae2.me.service.helpers;
 
 import ae2.crafting.planning.PlanningSlice;
+import ae2.crafting.planning.SnapshotTrace.Step;
+import ae2.crafting.planning.SnapshotTrace.WritePhase;
+import it.unimi.dsi.fastutil.objects.ObjectSets;
 import ae2.api.config.FuzzyMode;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.IGridNode;
@@ -52,8 +55,8 @@ public class NetworkCraftingProviders {
      * Tracks the provider state for each grid node that provides auto-crafting to the network.
      */
     private final Reference2ObjectMap<IGridNode, ProviderState> craftingProviders = new Reference2ObjectLinkedOpenHashMap<>();
-    private final Object2ObjectMap<IPatternDetails, CraftingProviderList> craftingMethods = new Object2ObjectOpenHashMap<>();
-    private final Object2ObjectMap<AEKey, PatternsForKey> craftableItems = new Object2ObjectOpenHashMap<>();
+    private final Object2ObjectMap<IPatternDetails, MediumEntry> craftingMethods = new Object2ObjectOpenHashMap<>();
+    private final Object2ObjectMap<AEKey, OutputEntry> craftableItems = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEItemKey, ProviderHandle> knownPatternDefinitions = new Object2ObjectOpenHashMap<>();
     /**
      * Used for looking up craftable alternatives using fuzzy search (i.e. ignore NBT).
@@ -90,8 +93,9 @@ public class NetworkCraftingProviders {
      * Initializes the index on its owning server thread, before any asynchronous calculation can read it.
      */
     public void ensureInitialized() {
-        while (!advanceInitialization(new PlanningSlice(Integer.MAX_VALUE, Long.MAX_VALUE, () -> false))) {
-            // Synchronous API readers require a fully published index.
+        while (!initialized) {
+            var slice = new PlanningSlice(Integer.MAX_VALUE, Long.MAX_VALUE, () -> false);
+            if (advanceInitialization(slice)) return;
         }
     }
 
@@ -108,9 +112,10 @@ public class NetworkCraftingProviders {
         }
         initializing = true;
         try {
+            slice.beginIndex();
             if (pending == null) pending = new InitialIndex();
             while (slice.take()) {
-                boolean complete = pending.advance();
+                boolean complete = pending.advance(slice);
                 if (pending.version != registrationsRevision)
                     throw initializationFailure("Provider registrations changed during initialization");
                 if (complete) {
@@ -129,13 +134,14 @@ public class NetworkCraftingProviders {
             throw failure;
         } finally {
             initializing = false;
+            slice.finishIndex();
         }
     }
 
     private void discardIndex() {
         if (pending == null) return;
-        for (var registration : craftingProviders.values()) registration.captured = null;
-        for (var registration : globalProviders.values()) registration.captured = null;
+        for (var registration : craftingProviders.values()) registration.reset();
+        for (var registration : globalProviders.values()) registration.reset();
         pending = null;
         craftingMethods.clear();
         craftableItems.clear();
@@ -146,54 +152,51 @@ public class NetworkCraftingProviders {
         changedStarmapOutputs = null;
     }
 
+    /** Merge both registration streams by order. Each step opens one provider or mounts one entry. */
     private final class InitialIndex {
         final long version = registrationsRevision;
-        final java.util.Iterator<ProviderState> nodes = craftingProviders.values().iterator();
-        final java.util.Iterator<ProviderState> globals = globalProviders.values().iterator();
+        final Iterator<ProviderState> nodes = craftingProviders.values().iterator();
+        final Iterator<ProviderState> globals = globalProviders.values().iterator();
         ProviderState node = nodes.hasNext() ? nodes.next() : null;
         ProviderState global = globals.hasNext() ? globals.next() : null;
+        ProviderState current;
         List<? extends IPatternDetails> available;
-        Set<AEKey> emitted;
+        Iterator<? extends IPatternDetails> patterns;
+        Iterator<AEKey> emitters;
         int occurrence;
-        ProviderState state;
-        java.util.Iterator<? extends IPatternDetails> patterns;
-        java.util.Iterator<AEKey> emitters;
 
-        boolean advance() {
-            // The two insertion-ordered registries share one monotonic registration sequence.
-            if (node == null && global == null) return true;
-            var registration = global == null || node != null && node.order < global.order ? node : global;
-            var provider = registration.provider;
-            if (available == null) {
-                available = Objects.requireNonNull(provider.getAvailablePatterns());
-                patterns = available.iterator();
-            } else if (emitted == null) {
-                emitted = Objects.requireNonNull(provider.getEmitableItems());
-                emitters = emitted.iterator();
-            } else if (state == null) {
-                state = new ProviderState(provider, emitted.isEmpty() ? it.unimi.dsi.fastutil.objects.ObjectSets.emptySet()
-                    : new ObjectOpenHashSet<>(emitted.size()),
-                    new PatternOccurrence[available.size()], provider.getPatternPriority(), registration.order);
-                state.handles = new ObjectArrayList<>(state.patterns.length);
+        boolean advance(PlanningSlice slice) {
+            if (current == null) {
+                if (node == null && global == null) return true;
+                slice.label(Step.INDEX_PROVIDER);
+                current = global == null || node != null && node.order < global.order ? node : global;
+                available = current.provider.getAvailablePatterns();
+                patterns = available instanceof RandomAccess ? null : available.iterator();
+                var emitted = current.provider.getEmitableItems();
+                emitters = emitted.isEmpty() ? null : emitted.iterator();
+                current.prepare(emitted.size());
+                current.patterns = new ProviderHandle[available.size()];
                 occurrence = 0;
-            } else if (emitters.hasNext()) {
+            } else if (emitters != null) {
+                slice.label(Step.INDEX_EMITTER);
                 var key = emitters.next();
-                if (state.emitableItems.add(key)) emitableItems.addTo(key, 1);
-            } else if (occurrence < state.patterns.length) {
-                var pattern = patterns.next();
-                state.patterns[occurrence] = new PatternOccurrence(pattern, Objects.requireNonNull(pattern.getDefinition()),
-                    Objects.requireNonNull(pattern.getPrimaryOutput().what()));
-                state.addPattern(NetworkCraftingProviders.this, occurrence++);
+                if (current.emitableItems.add(key)) emitableItems.addTo(key, 1);
             } else {
-                if (patterns.hasNext()) throw initializationFailure("Changed provider size during indexing");
-                registration.captured = state;
-                if (registration == node) node = nodes.hasNext() ? nodes.next() : null;
-                else global = globals.hasNext() ? globals.next() : null;
-                state = null;
-                available = null;
-                emitted = null;
+                slice.label(Step.INDEX_PATTERN);
+                var pattern = patterns == null ? available.get(occurrence) : patterns.next();
+                current.capturePattern(occurrence, pattern, null);
+                addPattern(current.patterns[occurrence++], slice);
             }
-            return false;
+            if (emitters != null && !emitters.hasNext()) emitters = null;
+            if (emitters != null || occurrence < current.patterns.length) return false;
+            if (available.size() != occurrence || patterns != null && patterns.hasNext())
+                throw initializationFailure("Changed provider size during indexing");
+            if (current == node) node = nodes.hasNext() ? nodes.next() : null;
+            else global = globals.hasNext() ? globals.next() : null;
+            current = null;
+            available = null;
+            patterns = null;
+            return node == null && global == null;
         }
     }
 
@@ -204,11 +207,7 @@ public class NetworkCraftingProviders {
 
     private ProviderState register(ICraftingProvider provider) {
         this.registrationsRevision++;
-        var registration = new ProviderState(provider, null, null, 0, this.nextProviderOrder++);
-        if (this.initialized) {
-            registration.captured = captureProvider(provider, null).withOrder(registration.order);
-        }
-        return registration;
+        return initialized ? captureProvider(provider, null) : new ProviderState(provider, nextProviderOrder++);
     }
 
     private void putNodeRegistration(IGridNode node, ProviderState state) {
@@ -231,11 +230,11 @@ public class NetworkCraftingProviders {
                 if (craftingProviders.containsKey(node)) {
                     throw new IllegalArgumentException("Duplicate crafting provider registration for node " + node);
                 }
-                if (state.captured != null) {
-                    state.captured.mount(this);
+                if (state.patterns != null) {
+                    state.mount(this);
                 }
                 putNodeRegistration(node, state);
-                if (state.captured != null && state.captured.hasContents()) {
+                if (state.hasContents()) {
                     markModified();
                 }
             }
@@ -251,11 +250,11 @@ public class NetworkCraftingProviders {
         var state = register(provider);
         synchronized (lock) {
             ensureGlobalProviderIsNotRegistered(provider);
-            if (state.captured != null) {
-                state.captured.mount(this);
+            if (state.patterns != null) {
+                state.mount(this);
             }
             globalProviders.put(provider, state);
-            if (state.captured != null && state.captured.hasContents()) {
+            if (state.hasContents()) {
                 markModified();
             }
         }
@@ -275,10 +274,10 @@ public class NetworkCraftingProviders {
             if (state != null) {
                 sourceNodes.remove(state.order);
                 this.registrationsRevision++;
-                if (state.captured != null) {
-                    state.captured.unmount(this);
+                if (state.patterns != null) {
+                    state.unmount(this);
                 }
-                if (state.captured != null && state.captured.hasContents()) {
+                if (state.hasContents()) {
                     markModified();
                 }
             }
@@ -292,10 +291,10 @@ public class NetworkCraftingProviders {
             var state = this.globalProviders.remove(provider);
             if (state != null) {
                 this.registrationsRevision++;
-                if (state.captured != null) {
-                    state.captured.unmount(this);
+                if (state.patterns != null) {
+                    state.unmount(this);
                 }
-                if (state.captured != null && state.captured.hasContents()) {
+                if (state.hasContents()) {
                     markModified();
                 }
             }
@@ -323,7 +322,7 @@ public class NetworkCraftingProviders {
         if (!this.initialized) {
             synchronized (lock) {
                 var previous = this.craftingProviders.get(node);
-                putNodeRegistration(node, new ProviderState(provider, null, null, 0,
+                putNodeRegistration(node, new ProviderState(provider,
                     previous == null ? nextProviderOrder++ : previous.order));
                 this.registrationsRevision++;
             }
@@ -358,7 +357,7 @@ public class NetworkCraftingProviders {
         if (!this.initialized) {
             synchronized (lock) {
                 this.globalProviders.computeIfAbsent(provider,
-                    ignored -> new ProviderState(provider, null, null, 0, nextProviderOrder++));
+                    ignored -> new ProviderState(provider, nextProviderOrder++));
                 this.registrationsRevision++;
             }
             return;
@@ -371,14 +370,11 @@ public class NetworkCraftingProviders {
 
     private void publishProvider(@Nullable IGridNode node, ICraftingProvider provider, ProviderState captured) {
         var previous = node == null ? globalProviders.get(provider) : craftingProviders.get(node);
-        if (previous != null && previous.captured == captured) return;
-        var replacement = new ProviderState(provider, null, null, 0, previous == null ? nextProviderOrder++ : previous.order);
-        replacement.captured = captured.withOrder(replacement.order);
-        replacement.captured.replace(this, previous == null ? null : previous.captured);
-        if (node == null) globalProviders.put(provider, replacement);
-        else putNodeRegistration(node, replacement);
-        if (captured.hasContents() || previous != null && previous.captured != null && previous.captured.hasContents())
-            markModified();
+        if (previous == captured) return;
+        captured.replace(this, previous);
+        if (node == null) globalProviders.put(provider, captured);
+        else putNodeRegistration(node, captured);
+        if (captured.hasContents() || previous != null && previous.hasContents()) markModified();
     }
 
     public Set<AEKey> getCraftables(AEKeyFilter filter) {
@@ -436,11 +432,20 @@ public class NetworkCraftingProviders {
         }
     }
 
-    public boolean prepareCandidates(AEKey key) {
+    public static final class Candidates {
+        public List<IPatternDetails> patterns;
+        public boolean emitter;
+    }
+
+    /** Read both properties from the same registration revision under one lock. */
+    public boolean prepareCandidates(AEKey key, Candidates result) {
         synchronized (lock) {
             if (!initialized) throw initializationFailure("Candidate read before publication");
             var group = craftableItems.get(key);
-            return group == null || group.prepare();
+            if (group instanceof PatternsForKey multiple && !multiple.prepare()) return false;
+            result.patterns = group == null ? List.of() : group.candidates();
+            result.emitter = emitableItems.containsKey(key);
+            return true;
         }
     }
 
@@ -449,7 +454,7 @@ public class NetworkCraftingProviders {
         synchronized (lock) {
             var patterns = this.craftableItems.get(whatToCraft);
             if (patterns != null) {
-                return patterns.getSortedPatterns();
+                return patterns.candidates();
             }
             return ObjectLists.emptyList();
         }
@@ -484,7 +489,13 @@ public class NetworkCraftingProviders {
         ensureInitialized();
         synchronized (lock) {
             var mediumList = this.craftingMethods.get(key);
-            return Objects.requireNonNullElse(mediumList, ObjectLists.emptyList());
+            if (mediumList == null) return ObjectLists.emptyList();
+            if (mediumList instanceof CraftingProviderList list) return list;
+            // Live iterators must observe removals made from provider callbacks.
+            var live = new CraftingProviderList();
+            live.add(mediumList.first());
+            craftingMethods.put(key, live);
+            return live;
         }
     }
 
@@ -506,7 +517,7 @@ public class NetworkCraftingProviders {
         synchronized (lock) {
             var list = craftingMethods.get(pattern);
             if (list != null) {
-                for (var handle = list.first; handle != null; handle = handle.next) {
+                for (var handle = list.first(); handle != null; handle = handle.next) {
                     var node = sourceNodes.get(handle.order);
                     counts.addTo(node == null ? handle.provider : node.getOwner(), 1);
                 }
@@ -627,7 +638,8 @@ public class NetworkCraftingProviders {
         long expected = this.registrationsRevision;
         this.collecting = true;
         try {
-            var result = ProviderState.capture(provider, registration == null ? null : registration.captured);
+            var result = ProviderState.capture(provider, registration,
+                registration == null ? nextProviderOrder++ : registration.order);
             if (expected != this.registrationsRevision) {
                 throw initializationFailure("Provider registrations changed while collecting patterns");
             }
@@ -640,106 +652,88 @@ public class NetworkCraftingProviders {
         }
     }
 
-    private static class ProviderState {
-        private final PatternOccurrence[] patterns;
+    /** A registration owns one handle per slot, shared by the output, definition and medium indexes. */
+    private static final class ProviderState {
         private final ICraftingProvider provider;
-        private final ObjectSet<AEKey> emitableItems;
-        private final int priority;
         private final long order;
-        @Nullable
-        private ProviderState captured;
-        private ObjectArrayList<ProviderHandle> handles;
+        private ProviderHandle[] patterns;
+        private ObjectSet<AEKey> emitableItems;
+        private int priority;
         private int sharedPrefix;
 
-        private ProviderState(ICraftingProvider provider, ObjectSet<AEKey> emitableItems,
-                              PatternOccurrence[] patterns, int priority, long order) {
+        private ProviderState(ICraftingProvider provider, long order) {
             this.provider = provider;
-            this.emitableItems = emitableItems;
-            this.patterns = patterns;
-            this.priority = priority;
             this.order = order;
         }
 
-        private static ProviderState capture(ICraftingProvider provider, @Nullable ProviderState old) {
-            var emitableItems = new ObjectOpenHashSet<>(provider.getEmitableItems());
-            var available = provider.getAvailablePatterns();
-            int size = available.size();
-            int prefix = 0;
-            var previous = old == null ? null : old.patterns;
-            var patterns = previous == null ? new PatternOccurrence[size]
-                : previous.length == size ? previous : Arrays.copyOf(previous, size);
-            var iterator = available instanceof RandomAccess ? null : available.iterator();
-            for (int i = 0; i < size; i++) {
-                var pattern = iterator == null ? available.get(i) : iterator.next();
-                var definition = Objects.requireNonNull(pattern.getDefinition());
-                var output = Objects.requireNonNull(pattern.getPrimaryOutput().what());
-                var prior = patterns[i];
-                if (prior != null && prior.pattern == pattern && prior.definition.equals(definition) && prior.primaryOutput.equals(output)) {
-                    if (i == prefix) prefix++;
-                } else {
-                    if (patterns == previous) patterns = previous.clone();
-                    patterns[i] = new PatternOccurrence(pattern, definition, output);
-                }
+        private void reset() {
+            patterns = null;
+            emitableItems = null;
+        }
+
+        private void prepare(int emissions) {
+            priority = provider.getPatternPriority();
+            emitableItems = emissions == 0 ? ObjectSets.emptySet() : new ObjectOpenHashSet<>(emissions);
+        }
+
+        private void capturePattern(int i, IPatternDetails pattern, @Nullable ProviderHandle[] previous) {
+            var prior = previous != null && i < previous.length ? previous[i] : null;
+            var definition = Objects.requireNonNull(pattern.getDefinition());
+            var output = Objects.requireNonNull(pattern.getPrimaryOutput().what());
+            if (prior != null && prior.pattern == pattern && prior.definition.equals(definition)
+                && prior.primaryOutput.equals(output)) {
+                if (patterns != previous) patterns[i] = prior;
+                if (i == sharedPrefix) sharedPrefix++;
+            } else {
+                if (patterns == previous) patterns = previous.clone();
+                patterns[i] = new ProviderHandle(this, i, pattern, definition, output);
             }
-            int priority = provider.getPatternPriority();
-            if (old != null && previous != null && prefix == size && size == previous.length && old.provider == provider
-                && old.priority == priority && old.emitableItems.equals(emitableItems)) return old;
-            var state = new ProviderState(provider, emitableItems, patterns, priority, -1);
-            state.sharedPrefix = prefix;
-            return state;
+        }
+
+        private static ProviderState capture(ICraftingProvider provider, @Nullable ProviderState old, long order) {
+            var state = new ProviderState(provider, order);
+            var available = provider.getAvailablePatterns();
+            var emitted = provider.getEmitableItems();
+            state.prepare(emitted.size());
+            if (!emitted.isEmpty()) state.emitableItems.addAll(emitted);
+            var previous = state.canReuse(old) ? old.patterns : null;
+            int size = available.size();
+            state.patterns = previous != null && size == previous.length ? previous : new ProviderHandle[size];
+            var iterator = available instanceof RandomAccess ? null : available.iterator();
+            for (int i = 0; i < state.patterns.length; i++) {
+                var pattern = iterator == null ? available.get(i) : iterator.next();
+                state.capturePattern(i, pattern, previous);
+            }
+            return state.patterns == previous ? old : state;
+        }
+
+        private boolean canReuse(@Nullable ProviderState old) {
+            return old != null && old.provider == provider && old.priority == priority
+                && old.emitableItems.equals(emitableItems);
         }
 
         private boolean hasContents() {
-            return this.patterns.length != 0 || !this.emitableItems.isEmpty();
-        }
-
-        private ProviderState withOrder(long order) {
-            var state = new ProviderState(provider, emitableItems, patterns, priority, order);
-            state.sharedPrefix = sharedPrefix;
-            return state;
+            return patterns != null && (patterns.length != 0 || !emitableItems.isEmpty());
         }
 
         private void replace(NetworkCraftingProviders methods, @Nullable ProviderState old) {
-            if (old == null || old.provider != provider || old.priority != priority || !old.emitableItems.equals(emitableItems)) {
+            if (!canReuse(old)) {
                 if (old != null) old.unmount(methods);
                 mount(methods);
                 return;
             }
-            handles = old.handles;
             for (int i = sharedPrefix; i < Math.max(patterns.length, old.patterns.length); i++) {
                 if (i < patterns.length && i < old.patterns.length && patterns[i] == old.patterns[i]) continue;
                 if (i < old.patterns.length) old.removePattern(methods, i);
-                if (i < patterns.length) addPattern(methods, i);
+                if (i < patterns.length) methods.addPattern(patterns[i], null);
             }
-            handles.size(patterns.length);
         }
 
         private void mount(NetworkCraftingProviders methods) {
-            this.handles = new ObjectArrayList<>(patterns.length);
             for (var emitable : emitableItems) {
                 methods.emitableItems.addTo(emitable, 1);
             }
-            for (int i = 0; i < patterns.length; i++) addPattern(methods, i);
-        }
-
-        private void addPattern(NetworkCraftingProviders methods, int i) {
-            var occurrence = patterns[i];
-            methods.outputChanged(occurrence.primaryOutput);
-            var pattern = occurrence.pattern;
-
-            methods.craftableItemsList.add(occurrence.primaryOutput, 1);
-
-            var patternsForKey = methods.craftableItems.computeIfAbsent(occurrence.primaryOutput,
-                ignored -> new PatternsForKey());
-            patternsForKey.add(new PatternInfo(pattern, priority, order, i));
-            patternsForKey.invalidate();
-
-            var handle = methods.craftingMethods.computeIfAbsent(pattern, ignored -> methods.new CraftingProviderList())
-                                                .add(provider, this.order, i, pattern);
-            handle.nextDefinition = methods.knownPatternDefinitions.put(occurrence.definition, handle);
-            if (handle.nextDefinition != null) handle.nextDefinition.previousDefinition = handle;
-            if (i < handles.size()) handles.set(i, handle);
-            else handles.add(handle);
+            for (int i = 0; i < patterns.length; i++) methods.addPattern(patterns[i], null);
         }
 
         private void unmount(NetworkCraftingProviders methods) {
@@ -749,40 +743,101 @@ public class NetworkCraftingProviders {
                 }
             }
             for (int i = 0; i < patterns.length; i++) removePattern(methods, i);
-            handles.clear();
         }
 
         private void removePattern(NetworkCraftingProviders methods, int i) {
-            var occurrence = patterns[i];
-            var pattern = occurrence.pattern;
-            var handle = handles.get(i);
-            methods.outputChanged(occurrence.primaryOutput);
+            var handle = patterns[i];
+            var pattern = handle.pattern;
+            methods.outputChanged(handle.primaryOutput);
             if (handle.previousDefinition != null) handle.previousDefinition.nextDefinition = handle.nextDefinition;
-            else if (handle.nextDefinition == null) methods.knownPatternDefinitions.remove(occurrence.definition);
-            else methods.knownPatternDefinitions.put(occurrence.definition, handle.nextDefinition);
+            else if (handle.nextDefinition == null) methods.knownPatternDefinitions.remove(handle.definition);
+            else methods.knownPatternDefinitions.put(handle.definition, handle.nextDefinition);
             if (handle.nextDefinition != null) handle.nextDefinition.previousDefinition = handle.previousDefinition;
             handle.previousDefinition = handle.nextDefinition = null;
 
-            methods.craftableItemsList.remove(occurrence.primaryOutput, 1);
+            var output = methods.craftableItems.get(handle.primaryOutput);
+            if (output instanceof PatternsForKey group) {
+                group.remove(handle);
+                if (group.patterns.size() == 1) methods.craftableItems.put(handle.primaryOutput, group.patterns.first());
+            } else {
+                methods.craftableItems.remove(handle.primaryOutput);
+                methods.craftableItemsList.remove(handle.primaryOutput);
+            }
 
-            methods.craftableItems.computeIfPresent(occurrence.primaryOutput, (ignored, patternsForKey) -> {
-                patternsForKey.remove(new PatternInfo(pattern, priority, order, i));
-                patternsForKey.invalidate();
-                return patternsForKey.single == null && patternsForKey.patterns == null ? null : patternsForKey;
-            });
-
-            methods.craftingMethods.computeIfPresent(pattern, (ignored, list) -> {
+            if (methods.craftingMethods.get(pattern) instanceof CraftingProviderList list) {
                 list.remove(handle);
-                return list.isEmpty() ? null : list;
-            });
+                if (!list.isEmpty()) return;
+            }
+            methods.craftingMethods.remove(pattern);
         }
     }
 
-    private static final class ProviderHandle {
+    /** Both indexes point at the same slot until the output or the medium needs a group. */
+    private void addPattern(ProviderHandle slot, @Nullable PlanningSlice slice) {
+        if (slice != null) slice.indexPhase(WritePhase.INDEX_OUTPUT);
+        var key = slot.primaryOutput;
+        outputChanged(key);
+        var output = craftableItems.putIfAbsent(key, slot);
+        if (output instanceof ProviderHandle first) {
+            craftableItems.put(key, new PatternsForKey(first, slot));
+        } else if (output instanceof PatternsForKey group) {
+            group.add(slot);
+        }
+
+        if (slice != null) slice.indexPhase(WritePhase.INDEX_FUZZY);
+        if (output == null) craftableItemsList.add(key, 1);
+
+        if (slice != null) slice.indexPhase(WritePhase.INDEX_MEDIUM);
+        var medium = craftingMethods.putIfAbsent(slot.pattern, slot);
+        if (medium instanceof ProviderHandle first) {
+            var list = new CraftingProviderList();
+            list.add(first);
+            list.add(slot);
+            craftingMethods.put(slot.pattern, list);
+        } else if (medium instanceof CraftingProviderList list) {
+            list.add(slot);
+        }
+
+        if (slice != null) slice.indexPhase(WritePhase.INDEX_DEFINITION);
+        slot.nextDefinition = knownPatternDefinitions.put(slot.definition, slot);
+        if (slot.nextDefinition != null) slot.nextDefinition.previousDefinition = slot;
+        if (slice != null) slice.indexPhase(null);
+    }
+
+    private sealed interface OutputEntry {
+        List<IPatternDetails> candidates();
+    }
+
+    private sealed interface MediumEntry {
+        ProviderHandle first();
+        List<ICraftingProvider> snapshot();
+    }
+
+    private static final class ProviderHandle implements OutputEntry, MediumEntry {
+        private List<IPatternDetails> candidates;
+        private List<ICraftingProvider> snapshot;
+
+        @Override
+        public List<IPatternDetails> candidates() {
+            if (candidates == null) candidates = List.of(pattern);
+            return candidates;
+        }
+
+        @Override
+        public ProviderHandle first() { return this; }
+
+        @Override
+        public List<ICraftingProvider> snapshot() {
+            if (snapshot == null) snapshot = List.of(provider);
+            return snapshot;
+        }
+
         private static final Comparator<ProviderHandle> ORDER = Comparator
             .comparingLong((ProviderHandle handle) -> handle.order)
             .thenComparingInt(handle -> handle.occurrence);
-        private final NetworkCraftingProviders.CraftingProviderList owner;
+        private final AEItemKey definition;
+        private final AEKey primaryOutput;
+        private final int priority;
         private final ICraftingProvider provider;
         private final long order;
         private final int occurrence;
@@ -792,57 +847,44 @@ public class NetworkCraftingProviders {
         private ProviderHandle previous;
         @Nullable
         private ProviderHandle next;
-        private boolean linked = true;
 
-        private ProviderHandle(NetworkCraftingProviders.CraftingProviderList owner, ICraftingProvider provider,
-                               @Nullable ProviderHandle previous, long order, int occurrence, IPatternDetails pattern) {
-            this.owner = owner;
-            this.provider = provider;
-            this.previous = previous;
-            this.order = order;
+        private ProviderHandle(ProviderState state, int occurrence, IPatternDetails pattern,
+                               AEItemKey definition, AEKey primaryOutput) {
+            this.provider = state.provider;
+            this.order = state.order;
+            this.priority = state.priority;
             this.occurrence = occurrence;
             this.pattern = pattern;
+            this.definition = definition;
+            this.primaryOutput = primaryOutput;
         }
     }
 
-    private record PatternOccurrence(IPatternDetails pattern, AEItemKey definition, AEKey primaryOutput) {
-    }
+    /** Multiple registrations are ordered by priority and stable registration position. */
+    private static final class PatternsForKey implements OutputEntry {
+        private static final Comparator<ProviderHandle> ORDER = Comparator
+            .comparingInt((ProviderHandle h) -> h.priority).reversed().thenComparing(ProviderHandle.ORDER);
+        private final java.util.TreeSet<ProviderHandle> patterns = new java.util.TreeSet<>(ORDER);
 
-    private static class PatternsForKey {
-        private PatternInfo single;
-        private static final Comparator<PatternInfo> ORDER = Comparator.comparingInt(PatternInfo::priority).reversed()
-            .thenComparingLong(PatternInfo::order).thenComparingInt(PatternInfo::occurrence);
-        private java.util.TreeSet<PatternInfo> patterns;
+        private PatternsForKey(ProviderHandle first, ProviderHandle second) {
+            patterns.add(first);
+            add(second);
+        }
 
-        private void add(PatternInfo occurrence) {
-            if (single == null && patterns == null) {
-                single = occurrence;
-                return;
-            }
-            if (patterns == null) {
-                patterns = new java.util.TreeSet<>(ORDER);
-                patterns.add(single);
-                single = null;
-            }
+        private void add(ProviderHandle occurrence) {
             patterns.add(occurrence);
+            invalidate();
         }
 
-        private void remove(PatternInfo occurrence) {
-            if (single != null) {
-                if (single.equals(occurrence)) single = null;
-                return;
-            }
+        private void remove(ProviderHandle occurrence) {
             patterns.remove(occurrence);
-            if (patterns.size() == 1) {
-                single = patterns.iterator().next();
-                patterns = null;
-            }
+            invalidate();
         }
 
         private List<IPatternDetails> sortedPatterns = ObjectLists.emptyList();
         private boolean needsSorting = false;
 
-        private java.util.Iterator<PatternInfo> cursor;
+        private java.util.Iterator<ProviderHandle> cursor;
         private ObjectOpenHashSet<IPatternDetails> seen;
         private ObjectArrayList<IPatternDetails> building;
 
@@ -857,36 +899,33 @@ public class NetworkCraftingProviders {
         /** Each transition consumes at most one registration, including duplicates. */
         private boolean prepare() {
             if (!needsSorting) return true;
-            if (single != null) {
-                sortedPatterns = List.of(single.pattern());
-            } else {
-                if (cursor == null) {
-                    cursor = patterns.iterator();
-                    seen = new ObjectOpenHashSet<>();
-                    building = new ObjectArrayList<>();
-                }
-                var pattern = cursor.next().pattern();
-                if (seen.add(pattern)) building.add(pattern);
-                if (cursor.hasNext()) return false;
-                sortedPatterns = ObjectLists.unmodifiable(building);
-                cursor = null;
-                seen = null;
-                building = null;
+            if (cursor == null) {
+                cursor = patterns.iterator();
+                seen = new ObjectOpenHashSet<>();
+                building = new ObjectArrayList<>();
             }
+            var pattern = cursor.next().pattern;
+            if (seen.add(pattern)) building.add(pattern);
+            if (cursor.hasNext()) return false;
+            sortedPatterns = ObjectLists.unmodifiable(building);
+            cursor = null;
+            seen = null;
+            building = null;
             needsSorting = false;
             return true;
         }
 
-        private List<IPatternDetails> getSortedPatterns() {
+        @Override
+        public List<IPatternDetails> candidates() {
             while (!prepare()) { }
             return sortedPatterns;
         }
     }
 
-    private record PatternInfo(IPatternDetails pattern, int priority, long order, int occurrence) {
-    }
+    private final class CraftingProviderList implements Iterable<ICraftingProvider>, MediumEntry {
+        @Override
+        public ProviderHandle first() { return first; }
 
-    private final class CraftingProviderList implements Iterable<ICraftingProvider> {
         @Nullable
         private ProviderHandle first;
         @Nullable
@@ -898,8 +937,8 @@ public class NetworkCraftingProviders {
         private boolean snapshotDirty;
         private boolean orderDirty;
 
-        private ProviderHandle add(ICraftingProvider provider, long order, int occurrence, IPatternDetails pattern) {
-            var handle = new ProviderHandle(this, provider, last, order, occurrence, pattern);
+        private void add(ProviderHandle handle) {
+            handle.previous = last;
             if (last == null) {
                 first = handle;
             } else {
@@ -909,14 +948,9 @@ public class NetworkCraftingProviders {
             last = handle;
             size++;
             changed();
-            return handle;
         }
 
         private void remove(ProviderHandle handle) {
-            if (handle.owner != this || !handle.linked) {
-                throw new IllegalStateException("Crafting provider handle is not mounted in this list");
-            }
-
             if (handle.previous == null) {
                 first = handle.next;
             } else {
@@ -927,7 +961,6 @@ public class NetworkCraftingProviders {
             } else {
                 handle.next.previous = handle.previous;
             }
-            handle.linked = false;
             handle.previous = null;
             handle.next = null;
             size--;
@@ -972,7 +1005,8 @@ public class NetworkCraftingProviders {
             }
         }
 
-        private List<ICraftingProvider> snapshot() {
+        @Override
+        public List<ICraftingProvider> snapshot() {
             if (snapshotDirty) {
                 ensureOrder();
                 var newSnapshot = new ObjectArrayList<ICraftingProvider>(size);

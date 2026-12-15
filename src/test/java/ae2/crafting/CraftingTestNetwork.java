@@ -69,6 +69,7 @@ final class CraftingTestNetwork {
     private static final Map<String, TestKey> KEYS = new HashMap<>();
     private static boolean bootstrapped;
     private static World world;
+    long tickPeriodNanos;
     private static Method simulateCraftingJobs;
 
     final KeyCounter stock = new KeyCounter();
@@ -464,8 +465,12 @@ final class CraftingTestNetwork {
         return new Input(variants.clone(), containers, multiplier);
     }
 
+    void addPatternGroup(List<IPatternDetails> patterns) {
+        service.addGlobalCraftingProvider(new Provider(List.copyOf(patterns), 0));
+    }
+
     <T extends IPatternDetails> T addPattern(T pattern, int priority) {
-        var provider = new Provider(pattern, priority);
+        var provider = new Provider(List.of(pattern), priority);
         if (providers.putIfAbsent(pattern, provider) != null) throw new IllegalArgumentException("Already registered");
         this.service.addGlobalCraftingProvider(provider);
         return pattern;
@@ -527,7 +532,17 @@ final class CraftingTestNetwork {
                     future.cancel(true);
                     throw new AssertionError("Crafting calculation did not finish");
                 }
+                long nextTick = System.nanoTime() + tickPeriodNanos;
                 simulateCraftingJobs.invoke(TickHandler.instance(), world);
+                while (tickPeriodNanos > 0 && !future.isDone()) {
+                    long wait = nextTick - System.nanoTime();
+                    if (wait <= 0) break;
+                    try {
+                        return future.get(wait, TimeUnit.NANOSECONDS);
+                    } catch (java.util.concurrent.TimeoutException nextSlice) {
+                        break;
+                    }
+                }
                 Thread.onSpinWait();
             }
             return future.get();
@@ -804,17 +819,17 @@ final class CraftingTestNetwork {
             return ICraftingProvider.super.getTerminalGroup();
         }
 
-        private final IPatternDetails pattern;
+        private final List<IPatternDetails> patterns;
         private int priority;
 
-        Provider(IPatternDetails pattern, int priority) {
-            this.pattern = pattern;
+        Provider(List<IPatternDetails> patterns, int priority) {
+            this.patterns = patterns;
             this.priority = priority;
         }
 
         @Override
         public List<? extends IPatternDetails> getAvailablePatterns() {
-            return List.of(this.pattern);
+            return patterns;
         }
 
         @Override

@@ -55,6 +55,34 @@ class NetworkCraftingProvidersTest {
     }
 
     @Test
+    void independentIndexPromotionPreservesFuzzyMembershipAndSnapshots() {
+        var registry = new NetworkCraftingProviders();
+        var first = new TestPattern();
+        var second = new TestPattern();
+        var a = new TestProvider(List.of(first));
+        var b = new TestProvider(List.of(second));
+        var c = new TestProvider(List.of(first));
+        registry.addProvider(a);
+        var candidates = registry.getCraftingFor(output);
+        var snapshot = registry.getMediumsSnapshot(first);
+        registry.addProvider(b);
+        assertSame(snapshot, registry.getMediumsSnapshot(first));
+        registry.addProvider(c);
+        assertEquals(List.of(a, c), registry.getMediumsSnapshot(first));
+        assertEquals(List.of(first, second), registry.getCraftingFor(output));
+        registry.removeProvider(a);
+        assertEquals(List.of(c), registry.getMediumsSnapshot(first));
+        assertEquals(List.of(second, first), registry.getCraftingFor(output));
+        registry.removeProvider(b);
+        assertEquals(output, registry.getFuzzyCraftable(output, key -> true));
+        assertEquals(List.of(first), registry.getCraftingFor(output));
+        registry.removeProvider(c);
+        assertNull(registry.getFuzzyCraftable(output, key -> true));
+        assertEquals(List.of(first), candidates);
+        assertEquals(List.of(a), snapshot);
+    }
+
+    @Test
     void candidateCursorCountsDuplicateOccurrencesAndRestartsOnMutation() {
         var registry = new NetworkCraftingProviders();
         var first = new TestPattern();
@@ -62,15 +90,66 @@ class NetworkCraftingProvidersTest {
         var repeated = new TestProvider(List.of(first, first, second));
         registry.addProvider(repeated);
         registry.ensureInitialized();
-        assertFalse(registry.prepareCandidates(output));
-        assertFalse(registry.prepareCandidates(output));
-        assertTrue(registry.prepareCandidates(output));
+        var result = new NetworkCraftingProviders.Candidates();
+        assertFalse(registry.prepareCandidates(output, result));
+        assertFalse(registry.prepareCandidates(output, result));
+        assertTrue(registry.prepareCandidates(output, result));
+        assertEquals(List.of(first, second), result.patterns);
+        assertFalse(result.emitter);
         assertEquals(List.of(first, second), registry.getCraftingFor(output));
         registry.addProvider(new TestProvider(List.of(second)));
-        assertFalse(registry.prepareCandidates(output));
+        assertFalse(registry.prepareCandidates(output, result));
         registry.removeProvider(repeated);
-        assertTrue(registry.prepareCandidates(output));
+        assertTrue(registry.prepareCandidates(output, result));
         assertEquals(List.of(second), registry.getCraftingFor(output));
+    }
+
+    @Test
+    void slicedIndexChargesEachRegistrationEmissionAndSlotOnce() {
+        var registry = new NetworkCraftingProviders();
+        var pattern = new TestPattern();
+        var grouped = new TestProvider(List.of(pattern, pattern)) {
+            @Override
+            public Set<AEKey> getEmitableItems() {
+                return Set.of(output);
+            }
+        };
+        var other = new TestProvider(List.of(pattern));
+        registry.addProvider(grouped);
+        registry.addProvider(new TestNode(other));
+        registry.addProvider(new TestProvider(List.of()));
+        for (int step = 0; step < 6; step++) {
+            assertFalse(registry.advanceInitialization(new PlanningSlice(1, Long.MAX_VALUE, () -> false)));
+            assertEquals(0, registry.getRevision());
+        }
+        assertTrue(registry.advanceInitialization(new PlanningSlice(1, Long.MAX_VALUE, () -> false)));
+        assertEquals(1, registry.getRevision());
+        assertTrue(registry.canEmitFor(output));
+        assertEquals(List.of(grouped, grouped, other), registry.getMediumsSnapshot(pattern));
+        registry.removeProvider(grouped);
+        assertFalse(registry.canEmitFor(output));
+        assertEquals(List.of(other), registry.getMediumsSnapshot(pattern));
+    }
+
+    @Test
+    void refreshReplacesOnlyChangedSlotsAndPreservesDuplicateLinks() {
+        var registry = new NetworkCraftingProviders();
+        var first = new TestPattern();
+        var second = new TestPattern();
+        var slots = new ArrayList<IPatternDetails>(List.of(first, second, first));
+        var provider = new TestProvider(slots);
+        registry.addProvider(provider);
+        registry.ensureInitialized();
+        slots.set(1, first);
+        registry.refreshProvider(provider);
+        assertNull(registry.findPatternDefinition(second.getDefinition()));
+        assertEquals(List.of(provider, provider, provider), registry.getMediumsSnapshot(first));
+        slots.removeLast();
+        registry.refreshProvider(provider);
+        assertEquals(List.of(provider, provider), registry.getMediumsSnapshot(first));
+        registry.removeProvider(provider);
+        assertNull(registry.findPatternDefinition(first.getDefinition()));
+        assertTrue(registry.getCraftingFor(output).isEmpty());
     }
 
     @Test
