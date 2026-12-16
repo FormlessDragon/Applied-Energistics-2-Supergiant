@@ -222,6 +222,37 @@ class NetworkCraftingProvidersTest {
     }
 
     @Test
+    void topPriorityUsesTheRegisteredOrderAndSurvivesDuplicateRemoval() {
+        var first = new TestPattern();
+        var second = new TestPattern();
+        var providers = new NetworkCraftingProviders();
+        var base = new TestProvider(List.of(first, second, first));
+        providers.addProvider(base);
+        var tied = providers.getCraftingFor(output);
+        assertTrue(providers.hasTopPriority(output, first));
+        assertTrue(providers.hasTopPriority(output, second));
+        var override = new TestProvider(List.of(second)) {
+            @Override
+            public int getPatternPriority() {
+                return 10;
+            }
+        };
+        providers.addProvider(override);
+        assertFalse(providers.hasTopPriority(output, first));
+        assertTrue(providers.hasTopPriority(output, second));
+        assertEquals(List.of(first, second), tied);
+        assertEquals(List.of(second, first), providers.getCraftingFor(output));
+        providers.removeProvider(base);
+        var single = providers.getCraftingFor(output);
+        assertEquals(List.of(second), single);
+        assertThrows(UnsupportedOperationException.class, () -> single.add(first));
+        assertTrue(providers.hasTopPriority(output, second));
+        providers.removeProvider(override);
+        assertFalse(providers.hasTopPriority(output, second));
+        assertEquals(List.of(second), single);
+    }
+
+    @Test
     void snapshotsAreLazyImmutableAndKeepRegistrationOrder() {
         var pattern = new TestPattern();
         var first = new TestProvider(List.of(pattern));

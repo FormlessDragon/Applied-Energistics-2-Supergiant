@@ -3,6 +3,7 @@ package ae2.crafting;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AmountOverflowException;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
@@ -37,6 +39,27 @@ class CraftingComponentReplayTest extends CraftingPlanningTestSupport {
     @AfterEach
     void restore() {
         AEConfig.CRAFTING.craftingCalculationPausingInterval = interval;
+    }
+
+    @Test
+    void materialLedgerWidensOnlyWhenNeededAndPreservesCancellation() {
+        var net = new CraftingTestNetwork();
+        var counts = new Object2LongOpenHashMap<IPatternDetails>();
+        var recycle = net.pattern("recycle", of("raw", Long.MAX_VALUE), of("raw", Long.MAX_VALUE - 1, "result", 1));
+        counts.put(recycle, 2);
+        var plan = new CraftingPlan(new GenericStack(key("result"), 2), 0, false, false, KeyCounter.checked(),
+            KeyCounter.checked(), KeyCounter.checked(), 0, counts, null, List.of(), null, new CraftingAttemptMetrics(), null);
+        materials(CraftingCpuReplay.materialDeficits(plan), "raw", 2);
+        var allowance = KeyCounter.checked();
+        allowance.add(key("raw"), 2);
+        materials(CraftingCpuReplay.materialDeficits(plan, allowance));
+
+        counts.clear();
+        counts.put(net.pattern("consume", of("raw", Long.MAX_VALUE), of("result", 1)), 2);
+        assertThrows(AmountOverflowException.class, () -> CraftingCpuReplay.materialDeficits(plan));
+        plan.usedItems().add(key("raw"), Long.MAX_VALUE);
+        materials(CraftingCpuReplay.materialDeficits(plan), "raw", Long.MAX_VALUE);
+        materials(CraftingCpuReplay.materialDeficits(plan, allowance), "raw", Long.MAX_VALUE - 2);
     }
 
     @Test

@@ -38,9 +38,8 @@ public class CraftingGraph {
     private CraftingGraphTopology topology;
     private CompiledCraftingGraph compiled;
     private boolean compilationChecked;
-    private Object2ObjectMap<AEKey, CraftingGraphNode> nodeByWhat;
+    private final Object2ObjectMap<AEKey, CraftingGraphNode> nodeByWhat = new Object2ObjectOpenHashMap<>();
     private boolean requiresLegacyFallback;
-    private boolean hasRecursion;
     private boolean hasAlternatives;
     private int patternNodeCount;
     private @Nullable ObjectArrayList<IAssemblerPattern> fixedAssemblers;
@@ -56,11 +55,9 @@ public class CraftingGraph {
     }
 
     public void putNode(NodeKey key, CraftingGraphNode node) {
-        if (nodes.containsKey(key)) {
-            return;
-        }
+        if (nodes.putIfAbsent(key, node) != null) return;
         node.assignOrdinal(nodesInCreationOrder.size());
-        nodes.put(key, node);
+        nodeByWhat.putIfAbsent(node.getWhat(), node);
         nodesInCreationOrder.add(node);
         if (node.getPattern() != null) patternNodeCount++;
         if (!node.isLocalUnit() && node.getPattern() instanceof IAssemblerPattern assembler) {
@@ -72,7 +69,6 @@ public class CraftingGraph {
         compiled = null;
         compilationChecked = false;
         cyclicKeys.clear();
-        nodeByWhat = null;
     }
 
     public List<CraftingGraphNode> getAllNodes() {
@@ -107,7 +103,6 @@ public class CraftingGraph {
         compiled = null;
         compilationChecked = false;
         cyclicKeys.clear();
-        nodeByWhat = null;
     }
 
     public int getEdgeCount() {
@@ -191,15 +186,9 @@ public class CraftingGraph {
         return ObjectSets.unmodifiable(this.fuzzyKeys);
     }
 
-    /**
-     * Marks that the structure contains a crafting cycle, whose material can also be supplied by net-positive loops.
-     */
-    public void markRecursion() {
-        this.hasRecursion = true;
-    }
-
+    /** A back edge can hit an already constructed node. The topology includes those edges too. */
     public boolean hasRecursion() {
-        return this.hasRecursion;
+        return getTopology().isCondensed();
     }
 
     /**
@@ -326,12 +315,6 @@ public class CraftingGraph {
 
     @Nullable
     public CraftingGraphNode getNodeFor(AEKey what) {
-        if (nodeByWhat == null) {
-            nodeByWhat = new Object2ObjectOpenHashMap<>();
-            for (var node : nodesInCreationOrder) {
-                nodeByWhat.putIfAbsent(node.getWhat(), node);
-            }
-        }
         return nodeByWhat.get(what);
     }
 

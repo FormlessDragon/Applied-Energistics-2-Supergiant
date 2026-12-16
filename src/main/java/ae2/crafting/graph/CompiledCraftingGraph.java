@@ -7,6 +7,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.KeyAmounts;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.inv.CraftingSimulationState;
+import ae2.crafting.inv.NetworkCraftingSimulationState;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -34,9 +35,9 @@ public final class CompiledCraftingGraph {
         this.root = root;
         patternNodes = new Reference2IntOpenHashMap<>(nodes.length);
         patternNodes.defaultReturnValue(-1);
-        var ids = new Object2IntOpenHashMap<AEKey>();
+        var ids = new Object2IntOpenHashMap<AEKey>(nodes.length);
         ids.defaultReturnValue(-1);
-        var keys = new ObjectArrayList<AEKey>();
+        var keys = new ObjectArrayList<AEKey>(nodes.length);
         nodeMaterials = new int[nodes.length];
         offsets = new int[nodes.length + 1];
         for (int n = 0; n < nodes.length; n++) {
@@ -70,7 +71,7 @@ public final class CompiledCraftingGraph {
         var root = graph.getRootNode();
         if (root == null || graph.hasAlternatives() || graph.getTopology().isCondensed()) return null;
         var nodes = graph.getAllNodes().toArray(CraftingGraphNode[]::new);
-        var produced = new ObjectOpenHashSet<AEKey>();
+        var produced = new ObjectOpenHashSet<AEKey>(nodes.length);
         for (var node : nodes) {
             var pattern = node.getPattern();
             if (node.getKind() != CraftingGraphNode.Kind.NATIVE_PATTERN || pattern == null
@@ -94,37 +95,45 @@ public final class CompiledCraftingGraph {
     }
 
     public Attempt newAttempt(CraftingCalculation calculation, CraftingSimulationState inventory) {
-        return new Attempt(calculation, inventory);
+        var attempt = new Attempt(calculation, false);
+        for (int i = 0; i < materials.length; i++)
+            attempt.initial[i] = inventory.extract(materials[i], Long.MAX_VALUE, Actionable.SIMULATE);
+        return attempt;
+    }
+
+    /** For a fresh child of the network snapshot. Compiled edges only consume exact keys. */
+    public Attempt newAttemptFromSnapshot(CraftingCalculation calculation, NetworkCraftingSimulationState snapshot) {
+        var attempt = new Attempt(calculation, true);
+        if (snapshot.getSnapshotEntryCount() != 0) {
+            for (int i = 0; i < materials.length; i++) attempt.initial[i] = snapshot.getSnapshotAmount(materials[i]);
+        }
+        return attempt;
     }
 
     public final class Attempt {
         private final CraftingCalculation calculation;
         private final long[] initial = new long[materials.length];
         private final long[] planning = new long[nodes.length * 2];
+        private final boolean freshInventory;
         private boolean propagated, applied, completed;
         private int activeNodes;
 
-        private Attempt(CraftingCalculation calculation, CraftingSimulationState inventory) {
+        private Attempt(CraftingCalculation calculation, boolean freshInventory) {
             this.calculation = calculation;
-            for (int i = 0; i < materials.length; i++)
-                initial[i] = inventory.extract(materials[i], Long.MAX_VALUE, Actionable.SIMULATE);
+            this.freshInventory = freshInventory;
             planning[root * 2] = nodes[root].getDemandAmount();
         }
 
         public void propagate() throws InterruptedException {
             if (propagated || applied) throw new IllegalStateException("Indexed attempt already used");
             propagated = true;
-            long[] stock = initial.clone();
             for (int n : order) {
                 calculation.handlePausing();
                 var node = nodes[n];
                 int material = nodeMaterials[n];
                 long demand = planning[n * 2];
-                if (n != root) {
-                    long take = Math.min(stock[material], demand);
-                    stock[material] -= take;
-                    demand -= take;
-                }
+                // Compilation requires distinct outputs. Each stock entry is debited by a single producer.
+                if (n != root) demand -= Math.min(initial[material], demand);
                 long unit = node.getOutputPerCraft();
                 long minimum = calculation.minimumCrafts(node.getPattern());
                 long times = Math.max(minimum, demand == 0 ? 0 : 1 + (demand - 1) / unit);
@@ -155,7 +164,6 @@ public final class CompiledCraftingGraph {
                 int n = order[index];
                 var node = nodes[n];
                 long times = planning[n * 2 + 1];
-                snapshot.recordNode(node);
                 if (times == 0) continue;
                 for (int e = offsets[n]; e < offsets[n + 1]; e++) {
                     int id = inputMaterials[e];
@@ -164,19 +172,23 @@ public final class CompiledCraftingGraph {
                     long needed = KeyAmounts.multiply(key, amounts[e], times);
                     long taken = Math.min(held[id], needed);
                     held[id] -= taken;
-                    required[id] = Math.max(required[id], initial[id] - held[id]);
-                    snapshot.recordEdge(edges[e], needed, taken);
+                    // A producer runs before every consumer and only once. The increase in stock
+                    // drawdown is exactly the part of this edge not supplied by that producer.
+                    long previous = required[id];
+                    required[id] = Math.max(previous, initial[id] - held[id]);
+                    snapshot.recordIndexedEdge(edges[e], required[id] - previous, needed - taken);
                     if (taken < needed) calculation.addMissing(key, needed - taken);
                 }
                 int id = nodeMaterials[n];
                 long made = KeyAmounts.multiply(materials[id], node.getOutputPerCraft(), times);
                 held[id] = KeyAmounts.add(materials[id], held[id], made);
-                snapshot.recordOutput(node, node.getWhat(), made);
                 inventory.addCrafting(node.getPattern(), times);
                 inventory.addBytes(times);
             }
-            for (int i = 0; i < materials.length; i++)
+            for (int i = 0; i < materials.length; i++) {
+                if (freshInventory && initial[i] == held[i] && required[i] == 0) continue;
                 inventory.applyIndexedResult(materials[i], initial[i], held[i], required[i]);
+            }
             inventory.addStackBytes(nodes[root].getWhat(), planning[root * 2], 1);
             snapshot.sealIndexed(planning[root * 2], planning);
             completed = true;

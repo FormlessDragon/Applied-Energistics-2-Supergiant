@@ -22,12 +22,14 @@ import ae2.api.config.Actionable;
 import ae2.api.config.FuzzyMode;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.CraftingPlan;
 import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
+import ae2.util.CollectionLoops;
 import com.google.common.collect.Iterables;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
@@ -41,6 +43,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 
 public abstract class CraftingSimulationState implements ICraftingSimulationState {
@@ -352,35 +355,36 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
     }
 
     /**
-     * Amount of the key the planned crafts produce beyond what they consume themselves. A catalyst a pattern gives back
-     * is not produced: it has to exist before the first craft.
+     * Sum positive per-recipe net output for all requested keys in one pass over the plan.
+     * A returned catalyst contributes no net output and must be present before the first craft.
      */
-    public long getNetCraftedAmount(AEKey what) {
-        long amount = 0;
-        for (var entryIterator = Object2LongMaps.fastIterator(this.crafts); entryIterator.hasNext(); ) {
-            var entry = entryIterator.next();
+    public void addNetCraftedAmounts(AEKey2LongMap requested) {
+        if (requested.isEmpty()) return;
+        var produced = new AEKey2LongMap.CheckedOpenHashMap();
+        Consumer<GenericStack> collect = output -> {
+            if (requested.containsKey(output.what())) produced.addTo(output.what(), output.amount());
+        };
+        for (var it = Object2LongMaps.fastIterator(crafts); it.hasNext(); ) {
+            var entry = it.next();
             var pattern = entry.getKey();
-            long net = 0;
-            for (var output : pattern.getOutputs()) {
-                if (what.matches(output)) {
-                    net = KeyAmounts.add(what, net, output.amount());
-                }
-            }
-            if (net <= 0) {
-                continue;
-            }
+            CollectionLoops.forEach(pattern.getOutputs(), collect);
+            if (produced.isEmpty()) continue;
             for (var input : pattern.getInputs()) {
-                var possibleInputs = input.possibleInputs();
-                if (possibleInputs.length > 0 && what.matches(possibleInputs[0])) {
-                    net = KeyAmounts.subtract(what, net,
-                        KeyAmounts.multiply(what, possibleInputs[0].amount(), input.getMultiplier()));
-                }
+                var options = input.possibleInputs();
+                if (options.length == 0) continue;
+                var first = options[0];
+                var key = first.what();
+                if (produced.containsKey(key))
+                    produced.addTo(key, -KeyAmounts.multiply(key, first.amount(), input.getMultiplier()));
             }
-            if (net > 0) {
-                amount = KeyAmounts.add(what, amount, KeyAmounts.multiply(what, net, entry.getLongValue()));
+            for (var outputs = Object2LongMaps.fastIterator(produced); outputs.hasNext(); ) {
+                var output = outputs.next();
+                long net = output.getLongValue();
+                if (net > 0) requested.addTo(output.getKey(),
+                    KeyAmounts.multiply(output.getKey(), net, entry.getLongValue()));
             }
+            produced.clear();
         }
-        return amount;
     }
 
     public void ignore(AEKey stack) {

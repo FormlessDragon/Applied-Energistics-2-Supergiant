@@ -384,6 +384,10 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         return this.craftingProviders.getCraftingFor(whatToCraft);
     }
 
+    public boolean hasTopPriority(AEKey output, IPatternDetails candidate) {
+        return this.craftingProviders.hasTopPriority(output, candidate);
+    }
+
     @Override
     public boolean isKnownPattern(AEItemKey patternDefinition) {
         return this.craftingProviders.isKnownPattern(patternDefinition);

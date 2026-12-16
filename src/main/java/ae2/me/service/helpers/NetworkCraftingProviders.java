@@ -411,6 +411,20 @@ public class NetworkCraftingProviders {
         }
     }
 
+    /** Compare the registered priorities used for sorting, without calling live providers on a worker. */
+    public boolean hasTopPriority(AEKey output, IPatternDetails candidate) {
+        ensureInitialized();
+        synchronized (lock) {
+            var patterns = craftableItems.get(output);
+            if (patterns == null) return false;
+            var sorted = patterns.getSortedPatterns();
+            for (int i = 0, count = patterns.topPriorityCount; i < count; i++) {
+                if (sorted.get(i) == candidate) return true;
+            }
+            return false;
+        }
+    }
+
     @Nullable
     public AEKey getFuzzyCraftable(AEKey whatToCraft, AEKeyFilter filter) {
         ensureInitialized();
@@ -768,9 +782,16 @@ public class NetworkCraftingProviders {
     private static class PatternsForKey {
         private final ObjectSet<PatternInfo> patterns = new ObjectOpenHashSet<>();
         private List<IPatternDetails> sortedPatterns = ObjectLists.emptyList();
+        private int topPriorityCount;
         private boolean needsSorting = false;
 
         private void sortPatterns() {
+            if (patterns.size() == 1) {
+                sortedPatterns = ObjectLists.singleton(patterns.iterator().next().pattern());
+                topPriorityCount = 1;
+                needsSorting = false;
+                return;
+            }
             var order = Comparator
                 .comparingInt(PatternInfo::priority).reversed()
                 .thenComparingLong(PatternInfo::order)
@@ -787,8 +808,10 @@ public class NetworkCraftingProviders {
 
             var deduplicatedPatterns = new ObjectArrayList<IPatternDetails>(sortedPatternInfos.size());
             Object[] sorted = sortedPatternInfos.elements();
+            topPriorityCount = 0;
             for (int i = 0, size = sortedPatternInfos.size(); i < size; i++) {
                 var patternInfo = (PatternInfo) sorted[i];
+                if (patternInfo.priority() == ((PatternInfo) sorted[0]).priority()) topPriorityCount++;
                 var pattern = patternInfo.pattern();
                 deduplicatedPatterns.add(pattern);
             }

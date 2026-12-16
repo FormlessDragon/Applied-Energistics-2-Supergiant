@@ -111,6 +111,7 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
         private @Nullable Reference2LongMap<CraftingGraphNode> nodeExternal;
         // Indexed by the graph's stable edge ordinal; zero is also the result for an unexecuted edge.
         private long @Nullable [] edgeResults;
+        private boolean indexed;
         private @Nullable Reference2ObjectMap<CraftingGraphEdge, EdgePlanning> edgePlanning;
         private long[] planningAmounts;
         private long buildRequestedAmount;
@@ -169,6 +170,8 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
             if (requestedAmount <= 0 || planningAmounts != null || topology.isCondensed() || amounts.length != allNodes.size() * 2)
                 throw new IllegalStateException("Invalid indexed display attempt");
             planningAmounts = amounts;
+            indexed = true;
+            Arrays.fill(executed, true);
             remainingOutput = null;
             remainingPrimaryOutput = null;
             buildRequestedAmount = requestedAmount;
@@ -177,6 +180,15 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
         void recordLocalDisplay(CraftingGraphNode node, LocalDisplayFragment display) {
             if (localDisplays == null) localDisplays = new Reference2ObjectOpenHashMap<>(1);
             localDisplays.put(node, display);
+        }
+
+        /** The exact DAG can recover demand from immutable amounts and producer allocation by subtraction. */
+        void recordIndexedEdge(CraftingGraphEdge edge, long external, long missing) {
+            if (external == 0 && missing == 0) return;
+            if (edgeResults == null) edgeResults = new long[topology.edgeCount() * 2];
+            int offset = edge.ordinal() * 2;
+            edgeResults[offset] = external;
+            edgeResults[offset + 1] = missing;
         }
 
         void recordEdge(CraftingGraphEdge edge, long needed, long extracted) {
@@ -271,16 +283,18 @@ public record CraftingGraphDisplaySnapshot(AEKey rootWhat, long requestedAmount,
                 var edges = new ObjectArrayList<Edge>(inputs.size());
                 for (int edgeIndex = 0, edgeIndexLimit = inputs.size(); edgeIndex < edgeIndexLimit; edgeIndex++) {
                     var edge = inputs.get(edgeIndex);
-                    int offset = edge.ordinal() * 4;
+                    int offset = edge.ordinal() * (indexed ? 2 : 4);
                     var producer = edge.producer();
                     var planning = edgePlanning == null ? null : edgePlanning.get(edge);
+                    int supply = indexed ? offset : offset + 2;
+                    long external = edgeResults == null ? 0 : edgeResults[supply];
+                    long missing = edgeResults == null ? 0 : edgeResults[supply + 1];
+                    long needed = indexed ? Math.multiplyExact(edge.amountPerCraft(), planningAmounts[node.getOrdinal() * 2 + 1])
+                        : edgeResults == null ? 0 : edgeResults[offset];
+                    long allocated = indexed ? needed - external - missing : edgeResults == null ? 0 : edgeResults[offset + 1];
                     edges.add(new Edge(edge.inputKey(), edge.amountPerCraft(),
                         producer == null ? -1 : indexes[producer.getOrdinal()],
-                        planning != null && planning.cycleCut,
-                        edgeResults == null ? 0 : edgeResults[offset],
-                        edgeResults == null ? 0 : edgeResults[offset + 1],
-                        edgeResults == null ? 0 : edgeResults[offset + 2],
-                        edgeResults == null ? 0 : edgeResults[offset + 3],
+                        planning != null && planning.cycleCut, needed, allocated, external, missing,
                         planning == null ? 0 : planning.seedRequired, planning == null ? 0 : planning.seedAllocated,
                         planning == null ? 0 : planning.seedMissing, planning == null ? 0 : planning.reserve));
                 }

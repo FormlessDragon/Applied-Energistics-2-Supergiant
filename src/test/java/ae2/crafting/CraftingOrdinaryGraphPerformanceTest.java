@@ -112,6 +112,24 @@ class CraftingOrdinaryGraphPerformanceTest extends CraftingPlanningTestSupport {
     }
 
     @Test
+    void unitSlotsBeforeAndAfterLargerSlotsBothAllowSingleItemExtraction() throws Exception {
+        var net = new CraftingTestNetwork();
+        int[] reads = {0};
+        var inputs = new IPatternDetails.IInput[]{
+            countedInput(key("first"), 1, 1, reads), countedInput(key("second"), 6, 1, reads),
+            countedInput(key("first"), 6, 1, reads), countedInput(key("second"), 1, 1, reads)
+        };
+        net.pattern("mixed", inputs, of("result", 1, "first", 2, "second", 2));
+        var graph = new GraphBuilder(net.calculation(key("result"), 3)).buildGraph(key("result"), 3);
+        var edges = graph.getRootNode().getInputs();
+        assertEquals(2, edges.size());
+        for (int i = 0, size = edges.size(); i < size; i++) {
+            assertEquals(17, edges.get(i).requiredForCrafts(3));
+            assertEquals(4, edges.get(i).reusedForCrafts(3));
+        }
+    }
+
+    @Test
     void exactSingleSlotPreservesExtractionRoundingAndAggregatedSecondaryReturns() throws Exception {
         var net = new CraftingTestNetwork();
         int[] reads = {0};
@@ -182,6 +200,35 @@ class CraftingOrdinaryGraphPerformanceTest extends CraftingPlanningTestSupport {
         assertTrue(timing.stages.contains("verify-material-deficits"));
         assertEquals(0, timing.counts.getLong("materialDeficitProofReused"));
         assertNull(CraftingTestNetwork.replay(plan));
+    }
+
+    @Test
+    void stockConversionRequiresASeedAndReachesEveryBitOfTheDependencyMask() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.recursiveReserve(0);
+        for (int i = 0; i < 63; i++)
+            net.pattern("step-" + i, of("key-" + (i + 1), 1), of("key-" + i, 1));
+        net.pattern("loop", of("key-62", 1), of("key-63", 1));
+        for (int seed = 0; seed <= 1; seed++) {
+            net.setStock("key-63", seed);
+            var timing = new Timing();
+            var calculation = net.calculation(key("key-0"), 1, timing);
+            var missing = KeyCounter.checked();
+            missing.add(key("key-0"), 1);
+            var original = new CraftingPlan(new GenericStack(key("key-0"), 1), 0, true, true,
+                KeyCounter.checked(), KeyCounter.checked(), missing, 0, new Object2LongOpenHashMap<>(),
+                null, List.of(), null, new CraftingAttemptMetrics(), calculation);
+            var plan = CraftingStockConversion.tryPlan(original, calculation);
+            assertEquals(1 - seed, timing.counts.getLong("unreachableStockConversion"));
+            if (seed == 0) {
+                assertNull(plan);
+            } else {
+                assertNotNull(plan);
+                complete(net, plan, "key-0", 1);
+                assertEquals(63, plan.patternTimes().size());
+                assertNull(CraftingTestNetwork.replay(plan));
+            }
+        }
     }
 
     @Test

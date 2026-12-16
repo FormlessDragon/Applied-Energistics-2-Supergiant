@@ -92,9 +92,14 @@ public class NetworkCraftingSimulationState extends CraftingSimulationState {
         return this.list.size();
     }
 
+    /** Original exact stock, independent of simulation edits and fuzzy-variant caches. */
+    public long getSnapshotAmount(AEKey what) {
+        return list.get(what);
+    }
+
     @Override
     protected long simulateExtractParent(AEKey what) {
-        return Math.min(list.get(what), Long.MAX_VALUE);
+        return getSnapshotAmount(what);
     }
 
     @Override

@@ -50,6 +50,21 @@ final class CraftingFlow {
         if (times <= 0) throw new IllegalArgumentException("Non-positive flow repetition");
         if (right.keys.length == 0) return left;
         if (left.keys.length == 0 && times == 1) return right;
+        if (times == 1 && Arrays.equals(left.keys, right.keys)) {
+            // Consecutive passes on a stable component usually touch exactly the same keys.
+            // The sorted key array belongs to an immutable summary and can be shared.
+            int size = left.keys.length;
+            long[] delta = new long[size], peak = new long[size], rise = new long[size];
+            Object[] materials = index.keys.elements();
+            for (int i = 0; i < size; i++) {
+                var key = (AEKey) materials[left.keys[i]];
+                long before = left.delta[i];
+                peak[i] = Math.max(left.peak[i], KeyAmounts.subtract(key, right.peak[i], before));
+                rise[i] = Math.max(left.rise[i], KeyAmounts.add(key, before, right.rise[i]));
+                delta[i] = KeyAmounts.add(key, before, right.delta[i]);
+            }
+            return new CraftingFlow(left.keys, delta, peak, rise);
+        }
         int a = 0, b = 0, size = 0;
         while (a < left.keys.length || b < right.keys.length) {
             if (b == right.keys.length || a < left.keys.length && left.keys[a] < right.keys[b]) a++;
@@ -141,9 +156,22 @@ final class CraftingFlow {
             if (stamps[id] != epoch) {
                 stamps[id] = epoch;
                 touched[size++] = id;
+                if (times == 1) {
+                    delta[id] = change;
+                    peak[id] = need;
+                    rise[id] = nextRise;
+                    return;
+                }
                 delta[id] = peak[id] = rise[id] = 0;
             }
             var key = (AEKey) materials[id];
+            if (times == 1) {
+                long before = delta[id];
+                peak[id] = Math.max(peak[id], KeyAmounts.subtract(key, need, before));
+                rise[id] = Math.max(rise[id], KeyAmounts.add(key, before, nextRise));
+                delta[id] = KeyAmounts.add(key, before, change);
+                return;
+            }
             long loss = change < 0 ? KeyAmounts.subtract(key, 0, change) : 0;
             need = KeyAmounts.add(key, need, KeyAmounts.multiply(key, loss, times - 1));
             peak[id] = Math.max(peak[id], KeyAmounts.subtract(key, need, delta[id]));

@@ -39,20 +39,46 @@ final class CraftingSnapshotBaseline {
         return input;
     }
 
-    static JsonObject reference() throws Exception {
-        try (var input = resource("plansnapshot_tds_baseline.json")) {
+    private static JsonObject load(String name) throws Exception {
+        try (var input = resource(name)) {
             return new JsonParser().parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
         }
+    }
+
+    static JsonObject reference() throws Exception {
+        var original = load("plansnapshot_tds_baseline.json");
+        var limits = load("plansnapshot_tds_routes.json");
+        assertEquals(original.get("verifiedPlanSha256"), limits.get("basePlanSha256"));
+        assertTrue(limits.get("taskCount").getAsInt() <= original.get("taskCount").getAsInt());
+        assertTrue(limits.get("totalCrafts").getAsLong() <= original.get("totalCrafts").getAsLong());
+        limits.add("original", original);
+        limits.add("finalOutput", original.get("finalOutput"));
+        return limits;
     }
 
     private static AEKey2LongMap amounts(JsonObject baseline, String name, CraftingSnapshotDatasetTest fixture)
         throws Exception {
         var result = new AEKey2LongMap.OpenHashMap();
-        var rows = baseline.getAsJsonArray(name);
+        var original = baseline.getAsJsonObject("original");
+        var rows = (original == null ? baseline : original).getAsJsonArray(name);
         for (int i = 0, size = rows.size(); i < size; i++) {
             var row = rows.get(i).getAsJsonObject();
             long amount = row.get("count").getAsLong();
             Math.addExact(result.addTo(fixture.keyFor(row), amount), amount);
+        }
+        // The independently replayed route spends more of some stocked inputs. Every such key
+        // has an explicit limit and must match the previous reference before the revision applies.
+        if (original != null && baseline.has(name)) {
+            var changes = baseline.getAsJsonArray(name);
+            for (int i = 0, size = changes.size(); i < size; i++) {
+                var change = changes.get(i).getAsJsonObject();
+                var key = fixture.keyFor(change);
+                long before = change.get("before").getAsLong();
+                long limit = change.get("count").getAsLong();
+                assertEquals(before, result.getLong(key), "Incorrect original amount for " + key);
+                assertTrue(limit >= 0 && (name.equals("usedItems") || limit <= before), "Invalid limit for " + key);
+                result.put(key, limit);
+            }
         }
         return result;
     }
@@ -69,11 +95,11 @@ final class CraftingSnapshotBaseline {
         var output = baseline.getAsJsonObject("finalOutput");
         assertEquals(fixture.keyFor(output), plan.finalOutput().what());
         assertEquals(output.get("count").getAsLong(), plan.finalOutput().amount());
-        noIncrease(plan.missingItems(), amounts(baseline, "missingItems", fixture), "Missing material");
-        var suppliedLimit = amounts(baseline, "usedItems", fixture);
         var missing = amounts(baseline, "missingItems", fixture);
+        noIncrease(plan.missingItems(), missing, "Missing material");
+        var suppliedLimit = amounts(baseline, "usedItems", fixture);
         missing.forEachEntry((key, amount) -> Math.addExact(suppliedLimit.addTo(key, amount), amount));
-        var supplied = new KeyCounter();
+        var supplied = KeyCounter.checked();
         supplied.addAll(plan.usedItems());
         supplied.addAll(plan.missingItems());
         supplied.addAll(plan.emittedItems());
