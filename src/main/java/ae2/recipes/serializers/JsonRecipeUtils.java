@@ -125,7 +125,7 @@ public final class JsonRecipeUtils {
         if (json.isJsonArray()) {
             validateArraySize(json.getAsJsonArray(), "ingredient alternatives");
             List<ItemStack> alternatives = new ObjectArrayList<>();
-            addAlternativeStacks(alternatives, json.getAsJsonArray(), ctx);
+            addAlternativeStacks(alternatives, new ObjectLinkedOpenHashSet<>(), json.getAsJsonArray(), ctx);
             return createIngredient(alternatives);
         }
 
@@ -156,12 +156,19 @@ public final class JsonRecipeUtils {
         return Ingredient.fromStacks(alternatives.toArray(EmptyArrays.EMPTY_ITEM_STACK_ARRAY));
     }
 
-    private static void addAlternativeStacks(List<ItemStack> alternatives, JsonArray array, JsonContext ctx) {
+    private static void addAlternativeStacks(List<ItemStack> alternatives, Set<String> seen, JsonArray array,
+                                             JsonContext ctx) {
         validateArraySize(array, "ingredient alternatives");
-        Set<String> seen = new ObjectLinkedOpenHashSet<>();
         for (JsonElement element : array) {
-            Ingredient ingredient = readIngredient(element, ctx);
-            addMatchingStacks(alternatives, seen, ingredient);
+            if (element.isJsonArray()) {
+                addAlternativeStacks(alternatives, seen, element.getAsJsonArray(), ctx);
+            } else if (element.isJsonObject() && element.getAsJsonObject().has("tag")
+                && KNIFE_TAG.equals(parseId(JsonUtils.getString(element.getAsJsonObject(), "tag")))) {
+                // getMatchingStacks expands wildcard tools to their undamaged display stack.
+                addTagItems(alternatives, seen, KNIFE_TAG);
+            } else {
+                addMatchingStacks(alternatives, seen, readIngredient(element, ctx));
+            }
         }
     }
 
@@ -179,15 +186,15 @@ public final class JsonRecipeUtils {
 
     private static void addTagItems(List<ItemStack> alternatives, Set<String> seen, ResourceLocation tagId) {
         if (KNIFE_TAG.equals(tagId)) {
-            addItem(alternatives, seen, AEItemIds.CERTUS_QUARTZ_KNIFE);
-            addItem(alternatives, seen, AEItemIds.NETHER_QUARTZ_KNIFE);
+            addItem(alternatives, seen, AEItemIds.CERTUS_QUARTZ_KNIFE, OreDictionary.WILDCARD_VALUE);
+            addItem(alternatives, seen, AEItemIds.NETHER_QUARTZ_KNIFE, OreDictionary.WILDCARD_VALUE);
             return;
         }
 
         if (ALL_CERTUS_QUARTZ_TAG.equals(tagId)) {
             addTagItems(alternatives, seen, new ResourceLocation("c", "gems/certus_quartz"));
-            addItem(alternatives, seen, AEItemIds.CERTUS_QUARTZ_CRYSTAL);
-            addItem(alternatives, seen, AEItemIds.CERTUS_QUARTZ_CRYSTAL_CHARGED);
+            addItem(alternatives, seen, AEItemIds.CERTUS_QUARTZ_CRYSTAL, 0);
+            addItem(alternatives, seen, AEItemIds.CERTUS_QUARTZ_CRYSTAL_CHARGED, 0);
             return;
         }
 
@@ -211,12 +218,12 @@ public final class JsonRecipeUtils {
         }
     }
 
-    private static void addItem(List<ItemStack> alternatives, Set<String> seen, ResourceLocation itemId) {
+    private static void addItem(List<ItemStack> alternatives, Set<String> seen, ResourceLocation itemId, int damage) {
         Item item = Item.REGISTRY.getObject(itemId);
         if (item == null) {
             throw new JsonSyntaxException("Unknown item: " + itemId);
         }
-        addStack(alternatives, seen, new ItemStack(item));
+        addStack(alternatives, seen, new ItemStack(item, 1, damage));
     }
 
     private static void addStack(List<ItemStack> alternatives, Set<String> seen, ItemStack stack) {
