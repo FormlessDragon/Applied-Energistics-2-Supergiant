@@ -10,6 +10,7 @@ import ae2.crafting.graph.MaterialClosure;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -18,15 +19,12 @@ import org.jetbrains.annotations.Nullable;
  * still evaluates the proposal with all other demands, priorities and execution constraints intact.
  */
 final class CraftingStockAssignment {
-    private static final int MAX_DECISIONS = 32;
-    private static final int MAX_TRIALS = 4096;
+    private static final int MAX_FAILED_TRIALS = 4096;
 
     private final CraftingCalculation calculation;
     private final AEKey2LongMap available = new AEKey2LongMap.CheckedOpenHashMap();
-    private final Decision[] decisions = new Decision[MAX_DECISIONS];
+    private final ObjectArrayList<Decision> decisions = new ObjectArrayList<>();
     private final Object2ObjectMap<AEKey, IPatternDetails> choices = new Object2ObjectLinkedOpenHashMap<>();
-    private int count;
-    private int trials;
 
     private CraftingStockAssignment(CraftingCalculation calculation) {
         this.calculation = calculation;
@@ -37,7 +35,7 @@ final class CraftingStockAssignment {
         throws InterruptedException {
         var search = new CraftingStockAssignment(calculation);
         try {
-            if (search.prepare(graph, plan) && search.assign(0) && !search.choices.isEmpty()) return search.choices;
+            if (search.prepare(graph, plan) && search.assign() && !search.choices.isEmpty()) return search.choices;
         } catch (ArithmeticException overflow) {
             // An optional assignment may exceed the aggregate range even when the original plan fits.
         }
@@ -59,7 +57,6 @@ final class CraftingStockAssignment {
             for (int j = 0; j < options; j++)
                 crafts = Math.addExact(crafts, plan.patternTimes().getLong(patterns.get(j)));
             if (crafts == 0) continue;
-            if (count == MAX_DECISIONS) return false;
 
             // Leave all other consumers reserved. Release just the actual batches being reassigned.
             var inputs = closure.inputs();
@@ -75,9 +72,9 @@ final class CraftingStockAssignment {
                 long used = plan.patternTimes().getLong(patterns.get(j));
                 if (used > 0) adjust(candidates[j], used);
             }
-            decisions[count++] = new Decision(node, candidates, crafts);
+            decisions.add(new Decision(node, candidates, crafts));
         }
-        return affected && count > 1;
+        return affected && decisions.size() > 1;
     }
 
     private static boolean interchangeable(CraftingGraph graph, CraftingGraphNode node) {
@@ -98,22 +95,38 @@ final class CraftingStockAssignment {
         return true;
     }
 
-    private boolean assign(int index) throws InterruptedException {
-        if (index == count) return true;
-        var decision = decisions[index];
-        for (int i = 0; i < decision.candidates.length; i++) {
-            if (++trials > MAX_TRIALS) return false;
+    private boolean assign() throws InterruptedException {
+        int count = decisions.size();
+        int[] selected = new int[count];
+        Object[] elements = decisions.elements();
+        int index = 0, failedTrials = 0;
+        while (true) {
             calculation.handlePausing();
-            var candidate = decision.candidates[i];
-            if (!fits(candidate, decision.crafts)) continue;
-            adjust(candidate, -decision.crafts);
-            if (assign(index + 1)) {
-                if (i != 0) choices.put(decision.node.getWhat(), decision.node.getPatternCandidates().get(i));
-                return true;
+            var decision = (Decision) elements[index];
+            int candidate = selected[index];
+            if (candidate == decision.candidates.length) {
+                selected[index] = 0;
+                if (--index < 0 || ++failedTrials > MAX_FAILED_TRIALS) return false;
+                var previous = (Decision) elements[index];
+                adjust(previous.candidates[selected[index]++], previous.crafts);
+                continue;
             }
-            adjust(candidate, decision.crafts);
+            var next = decision.candidates[candidate];
+            if (!fits(next, decision.crafts)) {
+                if (++failedTrials > MAX_FAILED_TRIALS) return false;
+                selected[index]++;
+                continue;
+            }
+            adjust(next, -decision.crafts);
+            if (++index < count) continue;
+            // Linear successful assignments do not spend the budget for failed combinations.
+            for (int i = count - 1; i >= 0; i--) {
+                var chosen = (Decision) elements[i];
+                if (selected[i] != 0) choices.put(chosen.node.getWhat(),
+                    chosen.node.getPatternCandidates().get(selected[i]));
+            }
+            return true;
         }
-        return false;
     }
 
     private boolean fits(MaterialClosure.Candidate candidate, long crafts) {

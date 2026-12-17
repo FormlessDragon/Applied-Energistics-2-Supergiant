@@ -92,8 +92,15 @@ public class GraphBuilder {
             List.of(new MaterialClosure.Candidate(node.getOutputPerCraft(), inputs))));
     }
 
-    private static IllegalArgumentException invalidPattern(String reason) {
-        return new IllegalArgumentException("Invalid graph crafting pattern: " + reason);
+    private static InvalidPatternException invalidPattern(String reason) {
+        return new InvalidPatternException(reason);
+    }
+
+    /** Invalid recipe data is an unavailable alternative, distinct from an internal planning error. */
+    public static final class InvalidPatternException extends IllegalArgumentException {
+        private InvalidPatternException(String reason) {
+            super("Invalid graph crafting pattern: " + reason);
+        }
     }
 
     public Map<AEKey, IPatternDetails> choosePatterns(AEKey output, Object2DoubleMap<AEKey> scarcity)
@@ -424,9 +431,6 @@ public class GraphBuilder {
         var nodeKey = new CraftingGraph.NodeKey(what, primaryPattern);
 
         long outputAmount = getRequestedOutputAmount(what, primaryPattern);
-        if (outputAmount <= 0) {
-            throw invalidPattern("mismatched pattern outputs");
-        }
         if ((!localUnit || "alternative-producers".equals(localReason)) && !isNativePattern(primaryPattern)) {
             localUnit = true;
             localReason = "unsupported-pattern-semantics";

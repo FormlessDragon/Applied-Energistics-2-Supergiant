@@ -249,7 +249,7 @@ public class CraftingCalculation {
         } else {
             this.memoCache = CacheBuilder.newBuilder().maximumSize(0).build();
         }
-        this.memoCacheEnabled = sharedMemoCache instanceof Cache && memoizationCacheSize() > 0;
+        this.memoCacheEnabled = sharedMemoCache instanceof Cache && AEConfig.instance().getMemoizationCacheSize() > 0;
 
         var storage = grid.getStorageService();
         var craftingService = grid.getCraftingService();
@@ -279,14 +279,8 @@ public class CraftingCalculation {
     }
 
     private static CraftingPerformanceListener createPerformanceListener() {
-        try {
-            if (AEConfig.instance().isCraftingPerformanceLogEnabled()) {
-                return new LoggingCraftingPerformanceListener();
-            }
-        } catch (IllegalStateException ignored) {
-            // Tests can construct calculations before the mod configuration exists.
-        }
-        return CraftingPerformanceListener.NOOP;
+        return AEConfig.instance().isCraftingPerformanceLogEnabled()
+            ? new LoggingCraftingPerformanceListener() : CraftingPerformanceListener.NOOP;
     }
 
     private static long computePatternOutputCount(IPatternDetails pattern, AEKey what) {
@@ -448,14 +442,6 @@ public class CraftingCalculation {
         return threads.isCurrentThreadCpuTimeSupported() ? threads.getCurrentThreadCpuTime() : System.nanoTime();
     }
 
-    private static long calculationLimitNanos() {
-        try {
-            return AEConfig.instance().getCraftingCalculationLimitNanos();
-        } catch (IllegalStateException ignored) {
-            return 0;
-        }
-    }
-
     /**
      * Check final per-material totals too: separate producers may each fit while their combined output does not.
      */
@@ -510,15 +496,6 @@ public class CraftingCalculation {
                     "required=" + boundary.getLongValue() + ", extracted=" + extracted + ", key=" + boundary.getKey().toTag());
             }
             transaction.addStackBytes(boundary.getKey(), extracted, 1);
-        }
-    }
-
-    private static int memoizationCacheSize() {
-        try {
-            return AEConfig.instance().getMemoizationCacheSize();
-        } catch (IllegalStateException ignored) {
-            // Tests can construct calculations before the mod configuration exists.
-            return 0;
         }
     }
 
@@ -1466,7 +1443,7 @@ public class CraftingCalculation {
     public ICraftingPlan run() throws InterruptedException {
         this.workerThread = Thread.currentThread();
         ACTIVE_CALCULATION.set(this);
-        long limit = calculationLimitNanos();
+        long limit = AEConfig.instance().getCraftingCalculationLimitNanos();
         if (limit > 0) {
             this.limitDeadline = LongMath.saturatedAdd(workerTime(), limit);
         }
@@ -2343,7 +2320,7 @@ public class CraftingCalculation {
                     bestReasons = unavailableReasons;
                 }
                 return plan;
-            } catch (CraftingCalculationFailure | AmountOverflowException | IllegalArgumentException | IllegalStateException failure) {
+            } catch (CraftingCalculationFailure | AmountOverflowException | GraphBuilder.InvalidPatternException failure) {
                 if (limitExceeded) throw failure;
                 return null;
             }
