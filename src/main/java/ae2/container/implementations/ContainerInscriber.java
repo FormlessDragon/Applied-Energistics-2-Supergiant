@@ -26,17 +26,10 @@ import ae2.container.guisync.GuiSync;
 import ae2.container.interfaces.IProgressProvider;
 import ae2.container.slot.OutputSlot;
 import ae2.container.slot.RestrictedInputSlot;
-import ae2.tile.misc.InscriberRecipes;
 import ae2.tile.misc.TileInscriber;
 import net.minecraft.entity.player.InventoryPlayer;
-import net.minecraft.inventory.Slot;
-import net.minecraft.item.ItemStack;
 
 public class ContainerInscriber extends UpgradeableContainer<TileInscriber> implements IProgressProvider {
-    private final Slot top;
-    private final Slot middle;
-    private final Slot bottom;
-
     @GuiSync(2)
     public int maxProcessingTime = -1;
 
@@ -54,13 +47,13 @@ public class ContainerInscriber extends UpgradeableContainer<TileInscriber> impl
         super(ip, host);
 
         var inv = host.getInternalInventory();
-        this.top = this.addSlot(
+        this.addSlot(
             new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.INSCRIBER_PLATE, inv, 0),
             SlotSemantics.INSCRIBER_PLATE_TOP);
-        this.bottom = this.addSlot(
+        this.addSlot(
             new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.INSCRIBER_PLATE, inv, 1),
             SlotSemantics.INSCRIBER_PLATE_BOTTOM);
-        this.middle = this.addSlot(
+        this.addSlot(
             new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.INSCRIBER_INPUT, inv, 2),
             SlotSemantics.MACHINE_INPUT);
         this.addSlot(new OutputSlot(inv, 3, 0, 0), SlotSemantics.MACHINE_OUTPUT);
@@ -80,28 +73,6 @@ public class ContainerInscriber extends UpgradeableContainer<TileInscriber> impl
             this.processingTime = getHost().getProcessingTime();
         }
         super.standardDetectAndSendChanges();
-    }
-
-    @Override
-    public boolean isValidForSlot(Slot slot, ItemStack stack) {
-        final ItemStack top = this.getHost().getInternalInventory().getStackInSlot(0);
-        final ItemStack bottom = this.getHost().getInternalInventory().getStackInSlot(1);
-
-        if (slot == this.middle) {
-            if (InscriberRecipes.isValidOptionalIngredient(top) || InscriberRecipes.isValidOptionalIngredient(bottom)) {
-                return !InscriberRecipes.isValidOptionalIngredient(stack);
-            }
-
-            return InscriberRecipes.findRecipe(stack, top, bottom, false) != null;
-        } else if (slot == this.top && !bottom.isEmpty() || slot == this.bottom && !top.isEmpty()) {
-            ItemStack otherSlot = slot == this.top ? this.bottom.getStack() : this.top.getStack();
-            if (InscriberRecipes.isValidOptionalIngredient(otherSlot)) {
-                return InscriberRecipes.isValidOptionalIngredient(stack);
-            }
-            return InscriberRecipes.isValidOptionalIngredientCombination(stack, otherSlot);
-        }
-
-        return true;
     }
 
     @Override

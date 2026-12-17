@@ -11,6 +11,7 @@ public final class AERecipeType<T> {
     private final ResourceLocation id;
     private final List<T> recipes = new ObjectArrayList<>();
     private final List<T> recipesView = Collections.unmodifiableList(this.recipes);
+    private long revision;
 
     public AERecipeType(ResourceLocation id) {
         this.id = id;
@@ -22,25 +23,32 @@ public final class AERecipeType<T> {
 
     public void clear() {
         this.recipes.clear();
+        this.revision++;
     }
 
     public void register(T recipe) {
         this.recipes.add(recipe);
+        this.revision++;
     }
 
     public boolean remove(T recipe) {
-        return this.recipes.remove(recipe);
+        if (!this.recipes.remove(recipe)) {
+            return false;
+        }
+        this.revision++;
+        return true;
     }
 
     public int removeIf(Predicate<T> predicate) {
-        int removed = 0;
-        for (var iterator = this.recipes.iterator(); iterator.hasNext(); ) {
-            if (predicate.test(iterator.next())) {
-                iterator.remove();
-                removed++;
-            }
+        int previousSize = this.recipes.size();
+        if (this.recipes.removeIf(predicate)) {
+            this.revision++;
         }
-        return removed;
+        return previousSize - this.recipes.size();
+    }
+
+    public long getRevision() {
+        return this.revision;
     }
 
     public List<T> getRecipes() {

@@ -14,7 +14,6 @@ import ae2.api.storage.cells.ICellWorkbenchItem;
 import ae2.api.upgrades.Upgrades;
 import ae2.core.definitions.AEItems;
 import ae2.crafting.pattern.EncodedPatternItem;
-import ae2.tile.misc.InscriberRecipes;
 import ae2.tile.qnb.TileQuantumBridge;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.Slot;
@@ -125,13 +124,7 @@ public class RestrictedInputSlot extends AppEngSlot {
             case WORKBENCH_CELL -> stack.getItem() instanceof ICellWorkbenchItem cellWorkbenchItem
                 && cellWorkbenchItem.isEditable(stack);
             case VIEW_CELL -> matchesItem(stack, AEItemIds.VIEW_CELL);
-            case INSCRIBER_PLATE -> {
-                if (AEItems.NAME_PRESS.is(stack)) {
-                    yield true;
-                }
-                yield getContainer() != null && InscriberRecipes.isValidOptionalIngredient(stack);
-            }
-            case INSCRIBER_INPUT -> true;
+            case INSCRIBER_PLATE, INSCRIBER_INPUT -> true; // The machine inventory checks all three inputs together.
             case METAL_INGOTS -> hasOrePrefix(stack, "ingot");
             case ORE -> hasOrePrefix(stack, "ore");
             case PATTERN -> matchesItem(stack, AEItemIds.BLANK_PATTERN) || PatternDetailsHelper.isEncodedPattern(stack);

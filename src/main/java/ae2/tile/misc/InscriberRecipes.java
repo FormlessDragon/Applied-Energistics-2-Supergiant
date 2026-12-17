@@ -24,13 +24,13 @@ import ae2.recipes.handlers.InscriberRecipe;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.Ingredient;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.util.ResourceLocation;
-
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
 public final class InscriberRecipes {
+    private static volatile InscriberRecipeIndex index;
+
     private InscriberRecipes() {
     }
 
@@ -38,72 +38,51 @@ public final class InscriberRecipes {
         return AERecipeTypes.INSCRIBER.getRecipes();
     }
 
+    static long getRevision() {
+        return AERecipeTypes.INSCRIBER.getRevision();
+    }
+
+    private static InscriberRecipeIndex index() {
+        var current = index;
+        long revision = getRevision();
+        if (current == null || current.revision != revision) {
+            index = current = new InscriberRecipeIndex(revision, getRecipes());
+        }
+        return current;
+    }
+
     @Nullable
     public static InscriberRecipe findRecipe(ItemStack input, ItemStack plateA, ItemStack plateB, boolean supportNamePress) {
-        if (supportNamePress) {
-            boolean isNameA = isNamePress(plateA);
-            boolean isNameB = isNamePress(plateB);
-
-            if ((isNameA && isNameB) || (isNameA && plateB.isEmpty())) {
-                return makeNamePressRecipe(input, plateA, plateB);
-            } else if (plateA.isEmpty() && isNameB) {
-                return makeNamePressRecipe(input, plateB, plateA);
-            }
-        }
-
-        for (var recipe : getRecipes()) {
-            boolean matchA = matchesOptional(recipe.getTopOptional(), plateA)
-                && matchesOptional(recipe.getBottomOptional(), plateB);
-            boolean matchB = matchesOptional(recipe.getTopOptional(), plateB)
-                && matchesOptional(recipe.getBottomOptional(), plateA);
-
-            if ((matchA || matchB) && recipe.getMiddleInput().apply(input)) {
-                return recipe;
-            }
-        }
-
-        return null;
-    }
-
-    public static boolean isValidOptionalIngredientCombination(ItemStack pressA, ItemStack pressB) {
-        for (var recipe : getRecipes()) {
-            if (matchesOptional(recipe.getTopOptional(), pressA) && matchesOptional(recipe.getBottomOptional(), pressB)
-                || matchesOptional(recipe.getTopOptional(), pressB)
-                && matchesOptional(recipe.getBottomOptional(), pressA)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public static boolean isValidOptionalIngredient(ItemStack stack) {
-        if (isNamePress(stack)) {
-            return true;
-        }
-
-        for (var recipe : getRecipes()) {
-            if (matchesOptional(recipe.getTopOptional(), stack) || matchesOptional(recipe.getBottomOptional(), stack)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isNamePress(ItemStack stack) {
-        ResourceLocation name = stack.isEmpty() ? null : stack.getItem().getRegistryName();
-        return name != null && name.equals(AEItemIds.NAME_PRESS);
-    }
-
-    private static boolean matchesOptional(Ingredient ingredient, ItemStack stack) {
-        return ingredient == Ingredient.EMPTY ? stack.isEmpty() : ingredient.apply(stack);
-    }
-
-    @Nullable
-    private static InscriberRecipe makeNamePressRecipe(ItemStack input, ItemStack plateA, ItemStack plateB) {
         if (input.isEmpty()) {
             return null;
         }
+        if (supportNamePress && isNaming(plateA, plateB)) {
+            return makeNamePressRecipe(input, plateA, plateB);
+        }
+        return index().find(input, plateA, plateB, false);
+    }
 
+    static boolean canInsert(ItemStack input, ItemStack plateA, ItemStack plateB) {
+        return isNaming(plateA, plateB) || index().find(input, plateA, plateB, true) != null;
+    }
+
+    public static boolean isValidOptionalIngredientCombination(ItemStack pressA, ItemStack pressB) {
+        return index().find(ItemStack.EMPTY, pressA, pressB, false) != null;
+    }
+
+    public static boolean isValidOptionalIngredient(ItemStack stack) {
+        return !stack.isEmpty() && canInsert(ItemStack.EMPTY, stack, ItemStack.EMPTY);
+    }
+
+    private static boolean isNaming(ItemStack a, ItemStack b) {
+        return a.isEmpty() ? isNamePress(b) : isNamePress(a) && (b.isEmpty() || isNamePress(b));
+    }
+
+    private static boolean isNamePress(ItemStack stack) {
+        return !stack.isEmpty() && AEItemIds.NAME_PRESS.equals(stack.getItem().getRegistryName());
+    }
+
+    private static InscriberRecipe makeNamePressRecipe(ItemStack input, ItemStack plateA, ItemStack plateB) {
         StringBuilder name = new StringBuilder();
         appendCustomName(name, plateA);
         appendCustomName(name, plateB);

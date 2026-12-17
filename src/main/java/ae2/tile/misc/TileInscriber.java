@@ -66,6 +66,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.common.capabilities.Capability;
 import net.minecraftforge.common.util.Constants;
+import net.minecraftforge.items.IItemHandler;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -105,6 +106,7 @@ public class TileInscriber extends AENetworkedPoweredTile
     private long clientStart;
     @Nullable
     private InscriberRecipe cachedTask;
+    private long taskRevision;
 
     public TileInscriber() {
         this.setInternalMaxPower(1600);
@@ -176,6 +178,11 @@ public class TileInscriber extends AENetworkedPoweredTile
     }
 
     @Override
+    public IItemHandler getExposedItemHandler(@Nullable EnumFacing side) {
+        return (side == null ? this.combinedItemHandlerExtern : getExposedInventoryForSide(side)).toItemHandler();
+    }
+
+    @Override
     protected InternalInventory getExposedInventoryForSide(EnumFacing side) {
         if (isSeparateSides()) {
             EnumFacing top = this.getOrientation().getSide(RelativeSide.TOP);
@@ -184,6 +191,7 @@ public class TileInscriber extends AENetworkedPoweredTile
             } else if (side == top.getOpposite()) {
                 return this.bottomItemHandlerExtern;
             }
+            return this.sideItemHandlerExtern;
         }
         return this.combinedItemHandlerExtern;
     }
@@ -308,7 +316,7 @@ public class TileInscriber extends AENetworkedPoweredTile
                 if (task != null) {
                     int runs = this.getParallelRuns(task);
                     if (runs > 0) {
-                        var output = task.getResultItem().copy();
+                        var output = task.getResultItem();
                         output.setCount(output.getCount() * runs);
                         this.sideItemHandler.insertItem(1, output, false);
                         this.processingTime = 0;
@@ -396,12 +404,11 @@ public class TileInscriber extends AENetworkedPoweredTile
 
     @Nullable
     public InscriberRecipe getTask() {
-        if (this.cachedTask == null) {
-            ItemStack input = this.sideItemHandler.getStackInSlot(0);
-            if (!input.isEmpty()) {
-                this.cachedTask = InscriberRecipes.findRecipe(input, this.topItemHandler.getStackInSlot(0),
-                    this.bottomItemHandler.getStackInSlot(0), true);
-            }
+        long revision = InscriberRecipes.getRevision();
+        if (this.cachedTask == null || this.taskRevision != revision) {
+            this.taskRevision = revision;
+            this.cachedTask = InscriberRecipes.findRecipe(this.sideItemHandler.getStackInSlot(0),
+                this.topItemHandler.getStackInSlot(0), this.bottomItemHandler.getStackInSlot(0), true);
         }
         return this.cachedTask;
     }
@@ -418,14 +425,20 @@ public class TileInscriber extends AENetworkedPoweredTile
     private int getParallelRuns(InscriberRecipe task) {
         int runs = Math.min(this.getParallelLimit(), this.sideItemHandler.getStackInSlot(0).getCount());
         if (task.getProcessType() == InscriberProcessType.PRESS) {
-            runs = Math.min(runs, this.topItemHandler.getStackInSlot(0).getCount());
-            runs = Math.min(runs, this.bottomItemHandler.getStackInSlot(0).getCount());
+            var top = this.topItemHandler.getStackInSlot(0);
+            var bottom = this.bottomItemHandler.getStackInSlot(0);
+            if (!top.isEmpty()) {
+                runs = Math.min(runs, top.getCount());
+            }
+            if (!bottom.isEmpty()) {
+                runs = Math.min(runs, bottom.getCount());
+            }
         }
         if (runs <= 0) {
             return 0;
         }
 
-        ItemStack output = task.getResultItem().copy();
+        ItemStack output = task.getResultItem();
         int outputCount = output.getCount();
         for (int i = runs; i > 0; i--) {
             output.setCount(outputCount * i);
@@ -638,48 +651,10 @@ public class TileInscriber extends AENetworkedPoweredTile
                 return true;
             }
 
-            if ((inv == TileInscriber.this.topItemHandler || inv == TileInscriber.this.bottomItemHandler)
-                && InscriberRecipes.isValidOptionalIngredient(stack)) {
-                return true;
-            }
-
-            if (inv == TileInscriber.this.sideItemHandler
-                && (InscriberRecipes.isValidOptionalIngredient(TileInscriber.this.topItemHandler.getStackInSlot(0))
-                || InscriberRecipes.isValidOptionalIngredient(
-                TileInscriber.this.bottomItemHandler.getStackInSlot(0)))) {
-                return true;
-            }
-
-            ItemStack top = TileInscriber.this.topItemHandler.getStackInSlot(0);
-            ItemStack bottom = TileInscriber.this.bottomItemHandler.getStackInSlot(0);
-            ItemStack middle = TileInscriber.this.sideItemHandler.getStackInSlot(0);
-
-            if (inv == TileInscriber.this.topItemHandler) {
-                top = stack;
-            } else if (inv == TileInscriber.this.bottomItemHandler) {
-                bottom = stack;
-            } else if (inv == TileInscriber.this.sideItemHandler && slot == 0) {
-                middle = stack;
-            }
-
-            if (!middle.isEmpty() && InscriberRecipes.findRecipe(middle, top, bottom, true) != null) {
-                return true;
-            }
-
-            if (middle.isEmpty()) {
-                if (top.isEmpty() && bottom.isEmpty()) {
-                    return inv == TileInscriber.this.sideItemHandler && slot == 0;
-                }
-                if (top.isEmpty()) {
-                    return InscriberRecipes.isValidOptionalIngredientCombination(stack, bottom);
-                }
-                if (bottom.isEmpty()) {
-                    return InscriberRecipes.isValidOptionalIngredientCombination(top, stack);
-                }
-                return InscriberRecipes.isValidOptionalIngredientCombination(top, bottom);
-            }
-
-            return false;
+            return !stack.isEmpty() && InscriberRecipes.canInsert(
+                inv == sideItemHandler ? stack : sideItemHandler.getStackInSlot(0),
+                inv == topItemHandler ? stack : topItemHandler.getStackInSlot(0),
+                inv == bottomItemHandler ? stack : bottomItemHandler.getStackInSlot(0));
         }
     }
 
@@ -702,6 +677,4 @@ public class TileInscriber extends AENetworkedPoweredTile
             return (inv != TileInscriber.this.sideItemHandler || slot != 1) && !TileInscriber.this.smash;
         }
     }
-
-
 }
