@@ -468,6 +468,107 @@ class CraftingRealPatternPlanningTest extends CraftingRecipeTestSupport {
         }
     }
 
+    private static AECraftingPattern ringPattern(boolean substitutes, boolean custom) {
+        var plate = new ItemStack(Items.DYE, 1, 15);
+        var alternative = new ItemStack(Items.DYE, 1, 14);
+        var ingredients = NonNullList.withSize(9, Ingredient.fromStacks(plate, alternative));
+        ingredients.set(4, Ingredient.EMPTY);
+        var output = new ItemStack(Items.CARROT);
+        var recipe = custom ? new ShapedRecipes("", 3, 3, ingredients, output) {
+            @Override
+            public boolean matches(InventoryCrafting grid, World level) {
+                return super.matches(grid, level);
+            }
+        } : new ShapedRecipes("", 3, 3, ingredients, output);
+        recipe.setRegistryName("ae2_planning_test", "ring_" + RECIPE_IDS.getAndIncrement());
+        ForgeRegistries.RECIPES.register(recipe);
+        var slots = new ItemStack[9];
+        Arrays.fill(slots, plate);
+        slots[4] = ItemStack.EMPTY;
+        var encoded = new ItemStack(Items.PAPER);
+        AECraftingPattern.encode(encoded, recipe, slots, output, substitutes, false);
+        return new AECraftingPattern(AEItemKey.of(encoded), CraftingTestNetwork.world());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, 8, 0", "false, 0, 8", "true, 8, 0", "true, 0, 0", "true, 5, 0", "true, 0, 8", "true, 5, 3"})
+    void ringReportsOnlyRealIngredientShortages(boolean substitutes, int stored, int alternatives) throws Exception {
+        var net = new CraftingTestNetwork();
+        var pattern = net.addPattern(ringPattern(substitutes, false), 0);
+        var plate = AEItemKey.of(new ItemStack(Items.DYE, 1, 15));
+        var alternative = AEItemKey.of(new ItemStack(Items.DYE, 1, 14));
+        var output = AEItemKey.of(Items.CARROT);
+        for (int meta = 0; meta < 14; meta++) net.store(AEItemKey.of(new ItemStack(Items.DYE, 1, meta)), 64);
+        if (stored > 0) net.store(plate, stored);
+        if (alternatives > 0) net.store(alternative, alternatives);
+        int usedAlternatives = substitutes ? alternatives : 0;
+        int missing = 8 - stored - usedAlternatives;
+        var plan = (CraftingPlan) net.plan(output, 1);
+        assertEquals(0, plan.missingItems().get(output), () -> "used=" + amounts(plan.usedItems())
+            + ", crafts=" + crafts(plan, pattern) + ", rejection=" + plan.unavailableReason(output));
+        assertEquals(1, crafts(plan, pattern));
+        materials(plan.usedItems(), plate, stored, alternative, usedAlternatives);
+        materials(plan.missingItems(), plate, missing);
+        assertEquals(missing > 0, plan.simulation());
+        var tree = CraftingTreeCyclesTest.tree(plan);
+        materials(CraftingTreeAudit.missing(tree), plate, missing);
+        var displayed = new KeyCounter();
+        CraftingTreeAudit.walk(tree, node -> {
+            if (node != tree) displayed.add(node.output().what(), node.output().amount());
+        }, proc -> {});
+        materials(displayed, plate, stored + missing, alternative, usedAlternatives);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"15, 0, 8", "15, 3, 5", "15, 0, 5", "14, 0, 8", "14, 3, 5", "14, 0, 5"})
+    void ringRequestsMissingPlatesFromTheirProducer(int craftedMeta, int stored, int ingots) throws Exception {
+        var net = new CraftingTestNetwork();
+        var ring = net.addPattern(ringPattern(true, false), 0);
+        var output = AEItemKey.of(Items.CARROT);
+        var ingot = AEItemKey.of(Items.IRON_INGOT);
+        var plate = AEItemKey.of(new ItemStack(Items.DYE, 1, 15));
+        var produced = AEItemKey.of(new ItemStack(Items.DYE, 1, craftedMeta));
+        var producer = net.addPattern(processing(List.of(new GenericStack(ingot, 1)),
+            List.of(new GenericStack(produced, 1))), 0);
+        for (int meta = 0; meta < 14; meta++) net.store(AEItemKey.of(new ItemStack(Items.DYE, 1, meta)), 64);
+        net.store(ingot, ingots);
+        if (stored > 0) net.store(plate, stored);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var plan = net.plan(output, 1);
+            assertEquals(1, crafts(plan, ring));
+            assertEquals(8 - stored, crafts(plan, producer), () -> "missing=" + amounts(plan.missingItems()));
+            materials(plan.usedItems(), plate, stored, ingot, ingots);
+            materials(plan.missingItems(), ingot, 8 - stored - ingots);
+            assertEquals(ingots + stored < 8, plan.simulation());
+            materials(CraftingTreeAudit.missing(CraftingTreeCyclesTest.tree(plan)), ingot, 8 - stored - ingots);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 8})
+    void customRingSearchChecksDeclaredInputsBeforeUnrelatedVariants(int alternatives) {
+        var pattern = ringPattern(true, true);
+        var inv = new ListCraftingInventory(key -> {});
+        for (int meta = 0; meta < 14; meta++) inv.list.add(AEItemKey.of(new ItemStack(Items.DYE, 1, meta)), 8);
+        var plate = AEItemKey.of(new ItemStack(Items.DYE, 1, 15));
+        var alternative = AEItemKey.of(new ItemStack(Items.DYE, 1, 14));
+        if (alternatives == 0) {
+            var simulation = new CraftingAssemblerSimulation(pattern, CraftingTestNetwork.world());
+            var result = simulation.select(inv, true);
+            assertNotNull(result);
+            materials(result.consumed(), plate, 8);
+        } else {
+            inv.list.add(alternative, alternatives);
+            var outputs = new KeyCounter();
+            var inputs = CraftingCpuHelper.extractPatternInputs(pattern, inv, CraftingTestNetwork.world(),
+                outputs, new KeyCounter(), 1);
+            assertNotNull(inputs);
+            assertEquals(8, inputs.length);
+            for (var input : inputs) materials(input, alternative, 1);
+            materials(outputs, AEItemKey.of(Items.CARROT), 1);
+        }
+    }
+
     @ParameterizedTest(name = "memo={0}, warm={1}")
     @CsvSource({"0, false", "0, true", "10000, false", "10000, true"})
     void fixedInputRecipesStillRequireValidationAfterEncodingAndOnWarmPlans(int cache, boolean warm) {

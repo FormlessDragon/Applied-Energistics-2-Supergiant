@@ -110,8 +110,13 @@ public final class CraftingAssemblerSimulation {
     }
 
     @Nullable Result select(ICraftingInventory inventory, boolean allowMissing) {
+        return select(inventory, allowMissing, null);
+    }
+
+    @Nullable Result select(ICraftingInventory inventory, boolean allowMissing,
+                            @Nullable List<GenericStack> craftableInputs) {
         if (CraftingCalculation.isCalculationThread()) {
-            return CraftingCalculation.runOnMainThread(() -> select(inventory, allowMissing));
+            return CraftingCalculation.runOnMainThread(() -> select(inventory, allowMissing, craftableInputs));
         }
         lastFailure = null;
         var inputs = pattern.getInputs();
@@ -123,12 +128,16 @@ public final class CraftingAssemblerSimulation {
         }
         var available = new AEKey2LongMap.OpenHashMap();
         var choices = new ObjectArrayList<List<GenericStack>>(inputs.length);
+        long combinations = 1;
         for (int slot = 0, inputCount = inputs.length; slot < inputCount; slot++) {
             var input = inputs[slot];
             var options = new ObjectArrayList<GenericStack>();
             var seen = new ObjectOpenHashSet<GenericStack>();
             int templatesSeen = 0, understockedTemplates = 0, invalidTemplates = 0;
-            for (var possible : input.possibleInputs()) {
+            var declared = input.possibleInputs();
+            for (int p = 0; p < declared.length; p++) {
+                var possible = declared[p];
+                if (p > 0 && possible.equals(declared[0])) continue;
                 for (var key : inventory.findFuzzyTemplates(possible.what())) {
                     templatesSeen++;
                     if (!available.containsKey(key)) {
@@ -145,10 +154,19 @@ public final class CraftingAssemblerSimulation {
                     }
                 }
             }
-            options.sort(Comparator.comparingInt(o -> o.what() instanceof AEItemKey item && item.getItem().isDamageable()
-                ? item.toStack().getItemDamage() : 0));
-            if (allowMissing && input.possibleInputs().length > 0) {
-                var first = input.possibleInputs()[0];
+            if (options.size() > 1) {
+                options.sort(Comparator.comparingInt(o -> o.what() instanceof AEItemKey item && item.getItem().isDamageable()
+                    ? item.getFuzzySearchValue() : 0));
+            }
+            if (allowMissing && declared.length > 0) {
+                var first = declared[0];
+                var replacement = craftableInputs == null ? null : craftableInputs.get(slot);
+                if (replacement != null) {
+                    if (!available.containsKey(replacement.what())) {
+                        available.put(replacement.what(), inventory.extract(replacement.what(), capacity, Actionable.SIMULATE));
+                    }
+                    if (!options.contains(replacement)) options.add(replacement);
+                }
                 if (!available.containsKey(first.what())) {
                     available.put(first.what(), inventory.extract(first.what(), capacity, Actionable.SIMULATE));
                 }
@@ -160,10 +178,11 @@ public final class CraftingAssemblerSimulation {
                 return null;
             }
             choices.add(options);
+            if (combinations <= MAX_GRID_CHOICES) combinations *= options.size();
         }
         // Only simultaneous input capacity matters to a grid choice. Larger stock counts may change between
         // crafts without changing this search. New variants, depleted inputs and missing-item mode remain in the key.
-        var selection = new Selection(choices, available, allowMissing);
+        var selection = new Selection(choices, available, allowMissing, craftableInputs);
         var cachedSelection = selections.get(selection);
         if (cachedSelection instanceof Result result) return result;
         if (cachedSelection instanceof SelectionFailure failure) {
@@ -173,8 +192,12 @@ public final class CraftingAssemblerSimulation {
         var order = new Integer[inputs.length];
         for (int i = 0; i < order.length; i++) order[i] = i;
         Arrays.sort(order, Comparator.comparingInt(i -> choices.get(i).size()));
-        var search = new Search(available, inputs, choices, order, allowMissing);
-        search.visit(0, 0);
+        var search = new Search(available, inputs, choices, order, allowMissing, craftableInputs);
+        if (combinations > MAX_GRID_CHOICES && pattern instanceof AECraftingPattern) {
+            search.visitDeclaredFirst();
+        } else {
+            search.visit(0, 0);
+        }
         var result = search.best == null ? null : result(search.bestInputs, search.best);
         if (result == null) {
             lastFailure = new SelectionFailure(search.failureReason(), -1, allowMissing, available, search.firstRejectedInputs,
@@ -186,7 +209,7 @@ public final class CraftingAssemblerSimulation {
         // An exhaustive missing-mode search that found a fully stocked grid also solved real-stock mode,
         // provided that mode enumerates exactly the same choices. A truncated search cannot prove this.
         if (allowMissing && search.bestMissing == 0 && search.completeChoices < MAX_GRID_CHOICES) {
-            selections.put(new Selection(choices, available, false), result);
+            selections.put(new Selection(choices, available, false, null), result);
         }
         return result;
     }
@@ -445,7 +468,8 @@ public final class CraftingAssemblerSimulation {
         }
     }
 
-    private record Selection(List<List<GenericStack>> choices, AEKey2LongMap available, boolean allowMissing) {
+    private record Selection(List<List<GenericStack>> choices, AEKey2LongMap available, boolean allowMissing,
+                             @Nullable List<GenericStack> craftableInputs) {
     }
 
     private sealed interface SelectionOutcome permits Result, SelectionFailure {
@@ -454,12 +478,15 @@ public final class CraftingAssemblerSimulation {
     private final class Search {
         final AEKey2LongMap available;
         final IPatternDetails.IInput[] inputs;
-        final List<List<GenericStack>> options;
+        List<List<GenericStack>> options;
         final Integer[] order;
         final boolean allowMissing;
+        final @Nullable List<GenericStack> craftableInputs;
         final KeyCounter[] selected;
         final KeyCounter taken = KeyCounter.checked();
         long bestMissing = Long.MAX_VALUE;
+        long uncraftable;
+        long bestUncraftable = Long.MAX_VALUE;
         int completeChoices;
         Evaluation best;
         List<List<GenericStack>> bestInputs;
@@ -468,14 +495,44 @@ public final class CraftingAssemblerSimulation {
         long stockRejections;
 
         Search(AEKey2LongMap available, IPatternDetails.IInput[] inputs, List<List<GenericStack>> options,
-               Integer[] order, boolean allowMissing) {
+               Integer[] order, boolean allowMissing, @Nullable List<GenericStack> craftableInputs) {
             this.available = available;
             this.inputs = inputs;
             this.options = options;
             this.order = order;
             this.allowMissing = allowMissing;
+            this.craftableInputs = craftableInputs;
             selected = new KeyCounter[inputs.length];
             Arrays.setAll(selected, i -> KeyCounter.checked());
+        }
+
+        // A single unrelated metadata variant in the first slot can exhaust the grid budget.
+        // Give the encoded grid and declared alternatives a turn before the wider fuzzy search.
+        // Both passes share the same stock accounting, complete-grid validation and search budget.
+        void visitDeclaredFirst() {
+            var declared = new ObjectArrayList<List<GenericStack>>(inputs.length);
+            boolean narrowed = false;
+            for (int i = 0; i < inputs.length; i++) {
+                var candidates = options.get(i);
+                var remaining = new ObjectOpenHashSet<>(candidates);
+                var preferred = new ObjectArrayList<GenericStack>();
+                var replacement = craftableInputs == null ? null : craftableInputs.get(i);
+                if (replacement != null && remaining.remove(replacement)) preferred.add(replacement);
+                for (var stack : inputs[i].possibleInputs()) {
+                    if (remaining.remove(stack)) preferred.add(stack);
+                }
+                if (preferred.isEmpty()) {
+                    declared.add(candidates);
+                } else {
+                    narrowed |= !remaining.isEmpty();
+                    declared.add(preferred);
+                }
+            }
+            var all = options;
+            options = declared;
+            visit(0, 0);
+            options = all;
+            if (narrowed) visit(0, 0);
         }
 
         PlayerMessages failureReason() {
@@ -508,10 +565,12 @@ public final class CraftingAssemblerSimulation {
                 }
                 // Damage values and NBT are opaque recipe state. Prefer grids that return usable inputs,
                 // so a consumable alternative cannot crowd a circulating tool out of every slot.
-                if (missing < bestMissing || best == null || result.reusable() > best.reusable()) {
+                if (missing < bestMissing || best == null || uncraftable < bestUncraftable
+                    || uncraftable == bestUncraftable && result.reusable() > best.reusable()) {
                     best = result;
                     bestInputs = key;
                     bestMissing = missing;
+                    bestUncraftable = uncraftable;
                 }
                 return;
             }
@@ -525,8 +584,10 @@ public final class CraftingAssemblerSimulation {
                 visit(depth + 1, missing);
                 return;
             }
-            for (int optionIndex = start, optionIndexLimit = options.get(index).size(); optionIndex < optionIndexLimit; optionIndex++) {
-                var option = options.get(index).get(optionIndex);
+            var candidates = options.get(index);
+            for (int optionIndex = start, optionIndexLimit = candidates.size(); optionIndex < optionIndexLimit; optionIndex++) {
+                if (completeChoices >= MAX_GRID_CHOICES) break;
+                var option = candidates.get(optionIndex);
                 long count = option.amount();
                 long held = this.available.getLong(option.what());
                 long already = taken.get(option.what());
@@ -536,12 +597,22 @@ public final class CraftingAssemblerSimulation {
                     stockRejections++;
                     continue;
                 }
-                if (addedMissing > 0 && !option.equals(inputs[index].possibleInputs()[0])) continue;
+                // A slot's node can resolve a producer for a substitute even when it has no stock.
+                // Keep the encoded input as a fallback for recipes rejecting the joint substitution.
+                long previousUncraftable = uncraftable;
+                if (addedMissing > 0) {
+                    var replacement = craftableInputs == null ? null : craftableInputs.get(index);
+                    if (!option.equals(replacement)) {
+                        if (!option.equals(inputs[index].possibleInputs()[0])) continue;
+                        if (replacement != null) uncraftable = LongMath.saturatedAdd(uncraftable, addedMissing);
+                    }
+                }
                 taken.add(option.what(), count);
                 selected[index].add(option.what(), count);
                 visitUnits(depth, index, units - 1, optionIndex, LongMath.saturatedAdd(missing, addedMissing));
                 selected[index].remove(option.what(), count);
                 taken.remove(option.what(), count);
+                uncraftable = previousUncraftable;
             }
         }
     }

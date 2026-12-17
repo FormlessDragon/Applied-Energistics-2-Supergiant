@@ -24,6 +24,8 @@ import net.minecraft.item.ItemBucket;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.IRecipe;
 import net.minecraft.item.crafting.Ingredient;
+import net.minecraft.item.crafting.ShapedRecipes;
+import net.minecraft.item.crafting.ShapelessRecipes;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.util.NonNullList;
@@ -32,6 +34,8 @@ import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
 import net.minecraftforge.common.crafting.IShapedRecipe;
 import net.minecraftforge.fml.common.registry.ForgeRegistries;
+import net.minecraftforge.oredict.ShapedOreRecipe;
+import net.minecraftforge.oredict.ShapelessOreRecipe;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
@@ -363,7 +367,21 @@ public class AECraftingPattern implements IAssemblerPattern {
      * Candidate filtering for joint allocation; a single replacement need not match against the encoded grid.
      */
     public boolean isInputCandidate(IInput input, AEKey key) {
-        return key.matches(input.possibleInputs()[0]) || canSubstitute && key instanceof AEItemKey;
+        if (key.matches(input.possibleInputs()[0])) return true;
+        if (!canSubstitute || !(key instanceof AEItemKey item)) return false;
+
+        // Fuzzy storage groups every metadata and NBT variant of an item together. Standard recipes
+        // require each stack to match at least one ingredient, even when mirrored or shapeless.
+        // Custom recipes (including subclasses) can implement coupled substitutions in matches().
+        var type = recipe.getClass();
+        if (type != ShapedRecipes.class && type != ShapelessRecipes.class
+            && type != ShapedOreRecipe.class && type != ShapelessOreRecipe.class) return true;
+        var ingredients = recipe.getIngredients();
+        for (int i = 0, size = ingredients.size(); i < size; i++) {
+            var ingredient = ingredients.get(i);
+            if (ingredient != Ingredient.EMPTY && item.matches(ingredient)) return true;
+        }
+        return false;
     }
 
     @Override
