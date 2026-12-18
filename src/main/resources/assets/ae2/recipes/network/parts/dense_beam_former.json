@@ -1,0 +1,30 @@
+{
+	"type": "forge:ore_shaped",
+	"pattern": [
+		"sas",
+		"gbg",
+		" c "
+	],
+	"key": {
+		"a": {
+			"item": "ae2:wireless_access_point"
+		},
+		"b": {
+			"item": "ae2:me_p2p_tunnel"
+		},
+		"c": {
+			"item": "ae2:fluix_smart_dense_cable"
+		},
+		"g": {
+			"item": "ae2:quartz_vibrant_glass"
+		},
+		"s": {
+			"type": "forge:ore_dict",
+			"ore": "dustRedstone"
+		}
+	},
+	"result": {
+		"item": "ae2:dense_beam_former",
+		"count": 2
+	}
+}
