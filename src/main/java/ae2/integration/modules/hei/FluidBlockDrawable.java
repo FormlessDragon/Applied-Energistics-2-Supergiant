@@ -2,7 +2,7 @@ package ae2.integration.modules.hei;
 
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.BlockFluidRenderer;
+import net.minecraft.client.renderer.BlockRendererDispatcher;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.Tessellator;
@@ -21,27 +21,27 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 
-final class FluidBlockDrawable {
+public final class FluidBlockDrawable {
     private static final int SIZE = 16;
     private static final float ANGLE = 36.0F;
     private static final float ROTATION = 45.0F;
 
-    private FluidBlockDrawable() {
+    public FluidBlockDrawable() {
     }
 
-    static void draw(Fluid fluid, int x, int y) {
+    public static void draw(Fluid fluid, int x, int y) {
         var block = fluid.getBlock();
         if (block == null) {
             return;
         }
-        var state = block.getDefaultState();
-        var world = new FluidBlockAccess(state);
+        var world = new FluidBlockAccess(block.getDefaultState());
+        var minecraft = Minecraft.getMinecraft();
 
         GlStateManager.pushMatrix();
         try {
             GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
             GlStateManager.enableTexture2D();
-            Minecraft.getMinecraft().getTextureManager().bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
+            minecraft.getTextureManager().bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
             GlStateManager.enableAlpha();
             GlStateManager.enableBlend();
             GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA,
@@ -64,8 +64,7 @@ final class FluidBlockDrawable {
             Tessellator tessellator = Tessellator.getInstance();
             BufferBuilder buffer = tessellator.getBuffer();
             buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
-            new BlockFluidRenderer(Minecraft.getMinecraft().getBlockColors())
-                .renderFluid(world, state, BlockPos.ORIGIN, buffer);
+            world.render(minecraft.getBlockRendererDispatcher(), buffer);
             tessellator.draw();
         } finally {
             GlStateManager.popMatrix();
@@ -82,7 +81,11 @@ final class FluidBlockDrawable {
         }
     }
 
-    private record FluidBlockAccess(IBlockState fluidState) implements IBlockAccess {
+    record FluidBlockAccess(IBlockState fluidState) implements IBlockAccess {
+        void render(BlockRendererDispatcher dispatcher, BufferBuilder buffer) {
+            dispatcher.renderBlock(fluidState, BlockPos.ORIGIN, this, buffer);
+        }
+
         @Nullable
         @Override
         public TileEntity getTileEntity(@NotNull BlockPos pos) {
