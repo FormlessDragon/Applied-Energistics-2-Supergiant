@@ -263,6 +263,7 @@ public class TileCrystalAssembler extends AENetworkedPoweredTile
     @Override
     public TickRateModulation tickingRequest(IGridNode node, int ticksSinceLastCall) {
         if (pushOutResult()) {
+            setWorking(false);
             return TickRateModulation.URGENT;
         }
 
@@ -288,6 +289,8 @@ public class TileCrystalAssembler extends AENetworkedPoweredTile
             this.processingTime = Math.min(MAX_PROCESSING_TIME, this.processingTime + speedFactor);
             setWorking(true);
             saveChanges();
+        } else {
+            setWorking(false);
         }
 
         if (this.processingTime >= MAX_PROCESSING_TIME) {
@@ -298,6 +301,7 @@ public class TileCrystalAssembler extends AENetworkedPoweredTile
             this.output.insertItem(0, output, false);
             this.processingTime = 0;
             this.cachedTask = null;
+            setWorking(hasCraftWork());
             saveChanges();
         }
 

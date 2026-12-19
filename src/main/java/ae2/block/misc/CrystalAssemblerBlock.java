@@ -55,7 +55,8 @@ public class CrystalAssemblerBlock extends AEBaseTileBlock<TileCrystalAssembler>
 
     @Override
     protected IBlockState updateBlockStateFromTileEntity(IBlockState currentState, TileCrystalAssembler tileEntity) {
-        return currentState.withProperty(POWERED, tileEntity.isPowered());
+        // The existing "powered" model variant selects the animated texture.
+        return currentState.withProperty(POWERED, tileEntity.isWorking());
     }
 
     @Override
