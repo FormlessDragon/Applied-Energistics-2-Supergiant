@@ -558,7 +558,7 @@ public class CraftingCalculation {
         // cache is dirty, so it must not happen once per snapshot branch.
         var cached = storage.getCachedInventory();
 
-        var service = this.craftingService instanceof CraftingService cs ? cs : null;
+        var service = graphCacheService();
         var closure = service == null ? null : service.peekSimulationClosure(this.output);
 
         var requestedSubset = this.simRequester.getSimulationSubset(this.output);
@@ -1059,12 +1059,19 @@ public class CraftingCalculation {
         this.graph = null;
     }
 
+    @Nullable
+    private CraftingService graphCacheService() {
+        // A request-local producer is not part of the network revision. Neither its graph nor the inventory
+        // subset derived from that graph can be shared with another request for the same key.
+        return this.temporaryProviders.isEmpty() && this.craftingService instanceof CraftingService cs ? cs : null;
+    }
+
     private CraftingPlan runGraphBasedAttempt(long productionAmount) throws InterruptedException {
         long graphCalculationStart = System.nanoTime();
         this.simulate = false;
         this.allowMissing = true;
 
-        var service = this.craftingService instanceof CraftingService cs ? cs : null;
+        var service = graphCacheService();
         long graphRevision = service == null ? Long.MIN_VALUE : service.getGraphCacheRevision();
         var graph = service == null ? null : service.takeCachedGraph(this.output);
         if (graph == null || !graph.fixedAssemblersStillValid(this)) {
@@ -1465,7 +1472,8 @@ public class CraftingCalculation {
                     plan = computePlan();
                 }
                 if (plan instanceof CraftingPlan craftingPlan) {
-                    plan = timed("repair-plan", () -> repairPlan(craftingPlan));
+                    var repaired = timed("repair-plan", () -> repairPlan(craftingPlan));
+                    plan = this.simRequester instanceof BatchCraftingRequest batch ? batch.finish(repaired) : repaired;
                 } else {
                     validateAmounts(plan);
                 }

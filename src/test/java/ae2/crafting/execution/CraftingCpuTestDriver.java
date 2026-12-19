@@ -17,16 +17,17 @@ import ae2.crafting.CraftingLink;
 import ae2.crafting.CraftingPlan;
 import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
 import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 import java.lang.reflect.Proxy;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -36,7 +37,7 @@ import java.util.function.Consumer;
  */
 public final class CraftingCpuTestDriver {
     private final CraftingCpuLogic logic;
-    private final List<IPatternDetails> patterns;
+    private final ObjectArrayList<IPatternDetails> patterns;
     private final World world;
     private final IEnergyService energy = (IEnergyService) Proxy.newProxyInstance(IEnergyService.class.getClassLoader(),
         new Class<?>[]{IEnergyService.class}, (p, method, args) -> {
@@ -51,7 +52,7 @@ public final class CraftingCpuTestDriver {
 
     public CraftingCpuTestDriver(ICraftingPlan plan, World world) {
         this.world = world;
-        this.patterns = new ArrayList<>(plan.patternTimes().keySet());
+        this.patterns = new ObjectArrayList<>(plan.patternTimes().keySet());
         var cluster = new CraftingCPUCluster(BlockPos.ORIGIN, BlockPos.ORIGIN);
         logic = cluster.craftingLogic;
         var link = new CraftingLink(CraftingCpuHelper.generateLinkData(UUID.randomUUID(), true, false), cluster);
@@ -95,7 +96,9 @@ public final class CraftingCpuTestDriver {
             }
 
             public IPatternDetails decodePattern(AEItemKey key, World ignored) {
-                for (var pattern : patterns) {
+                Object[] entries = patterns.elements();
+                for (int i = 0, size = patterns.size(); i < size; i++) {
+                    var pattern = PseudoPatternDetails.unwrap((IPatternDetails) entries[i]);
                     if (!pattern.getDefinition().equals(key)) continue;
                     if (pattern instanceof AEProcessingPattern) return new AEProcessingPattern(key);
                     if (pattern instanceof AECraftingPattern) return new AECraftingPattern(key, world);
@@ -119,6 +122,10 @@ public final class CraftingCpuTestDriver {
         }
     }
 
+    public void waitForMissing(KeyCounter missing) {
+        job.addMissingItems(missing);
+    }
+
     public void stock(AEKey key, long amount) {
         logic.getInventory().insert(key, amount, Actionable.MODULATE);
     }
@@ -136,6 +143,20 @@ public final class CraftingCpuTestDriver {
         return logic.getStored(key);
     }
 
+    public long scheduled(AEKey key) {
+        return logic.getPendingOutputs(key);
+    }
+
+    public KeyCounter visibleItems() {
+        var items = new KeyCounter();
+        logic.getAllItems(items);
+        return items;
+    }
+
+    public long remainingWork() {
+        return job.timeTracker.getRemainingWorkUnits();
+    }
+
     public long pending(AEKey key) {
         return job.waitingFor.extract(key, Long.MAX_VALUE, Actionable.SIMULATE);
     }
@@ -149,6 +170,7 @@ public final class CraftingCpuTestDriver {
     }
 
     public int run(ICraftingProvider provider, int budget) {
-        return logic.executeCraftingWithProviderLookup(budget, energy, world, pattern -> List.of(provider));
+        return logic.executeCraftingWithProviderLookup(budget, energy, world,
+            pattern -> job.isTemporaryPattern(pattern) ? job.getProvidersForPattern(pattern) : List.of(provider));
     }
 }

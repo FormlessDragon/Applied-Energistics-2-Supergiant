@@ -1742,6 +1742,7 @@ chat.ae2.PortableItemCellAutoPickupDisabled=Auto pickup disabled
 key.toggle_focus.desc=Toggle search box focus
 stat.ae2.items_extracted=Items extracted from ME Storage
 stat.ae2.items_inserted=Items added to ME Storage
+stat.ae2.recursive_networking=Recursive Networking
 
 # The One Probe
 theoneprobe.ae2.channels=Channels

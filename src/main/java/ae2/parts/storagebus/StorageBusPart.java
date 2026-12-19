@@ -39,6 +39,7 @@ import ae2.core.AppEng;
 import ae2.core.definitions.AEItems;
 import ae2.core.gui.GuiOpener;
 import ae2.core.settings.TickRates;
+import ae2.core.stats.AeStats;
 import ae2.helpers.IConfigInvHost;
 import ae2.helpers.IPriorityHost;
 import ae2.helpers.InterfaceLogicHost;
@@ -68,9 +69,6 @@ import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.stats.StatBase;
-import net.minecraft.stats.StatBasic;
-import net.minecraft.stats.StatList;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHand;
@@ -78,7 +76,6 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.text.ITextComponent;
-import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.WorldServer;
 import org.jetbrains.annotations.Nullable;
@@ -102,12 +99,6 @@ public class StorageBusPart extends UpgradeablePart
     @PartModels
     public static final IPartModel MODELS_HAS_CHANNEL = new PartModel(MODEL_BASE,
         AppEng.makeId("part/storage_bus_has_channel"));
-    private static final ResourceLocation RECURSIVE_NETWORKING_STAT_ID = AppEng.makeId("recursive_networking");
-    private static final String RECURSIVE_NETWORKING_STAT_KEY = "stat."
-        + RECURSIVE_NETWORKING_STAT_ID.getNamespace()
-        + "."
-        + RECURSIVE_NETWORKING_STAT_ID.getPath();
-    private static StatBase recursiveNetworkingStat;
 
     protected final IActionSource source;
     protected final StorageBusInventory handler = createHandler();
@@ -134,21 +125,6 @@ public class StorageBusPart extends UpgradeablePart
             this::onCapabilityInvalidation);
         this.source = new MachineSource(this);
         getMainNode().addService(IStorageProvider.class, this).addService(IGridTickable.class, this);
-    }
-
-    private static synchronized StatBase getRecursiveNetworkingStat() {
-        if (recursiveNetworkingStat == null) {
-            StatBase existing = StatList.getOneShotStat(RECURSIVE_NETWORKING_STAT_KEY);
-            if (existing == null) {
-                existing = new StatBasic(RECURSIVE_NETWORKING_STAT_KEY,
-                    new TextComponentTranslation(RECURSIVE_NETWORKING_STAT_KEY))
-                    .initIndependentStat()
-                    .registerStat();
-            }
-            recursiveNetworkingStat = existing;
-        }
-
-        return recursiveNetworkingStat;
     }
 
     @Override
@@ -532,7 +508,7 @@ public class StorageBusPart extends UpgradeablePart
                 }
                 EntityPlayerMP player = IPlayerRegistry.getConnected(server, actionableNode.getOwningPlayerId());
                 if (player != null) {
-                    player.addStat(getRecursiveNetworkingStat());
+                    AeStats.RecursiveNetworking.addToPlayer(player, 1);
                     AppEng.instance().getAdvancementTriggers().getRecursive().trigger(player);
                 }
             }

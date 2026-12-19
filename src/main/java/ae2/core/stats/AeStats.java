@@ -29,7 +29,8 @@ import net.minecraft.util.text.TextComponentTranslation;
 public enum AeStats {
 
     ItemsInserted("items_inserted"),
-    ItemsExtracted("items_extracted");
+    ItemsExtracted("items_extracted"),
+    RecursiveNetworking("recursive_networking");
 
     private final ResourceLocation registryName;
     private final String statId;

@@ -21,13 +21,15 @@ package ae2.container.me.items;
 import ae2.api.config.Actionable;
 import ae2.api.inventories.ISegmentedInventory;
 import ae2.api.inventories.InternalInventory;
-import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.energy.IEnergySource;
+import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.api.storage.ITerminalHost;
+import ae2.api.storage.MEStorage;
 import ae2.api.storage.StorageHelper;
 import ae2.container.ContainerConstants;
 import ae2.container.GuiIds;
@@ -52,6 +54,7 @@ import ae2.crafting.TemporaryPseudoCraftingProvider;
 import ae2.helpers.InventoryAction;
 import ae2.me.storage.LinkStatusRespectingInventory;
 import ae2.parts.reporting.CraftingTerminalPart;
+import ae2.util.CollectionLoops;
 import ae2.util.inv.PlayerInternalInventory;
 import com.google.common.base.Preconditions;
 import io.netty.buffer.ByteBuf;
@@ -156,25 +159,19 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
     }
 
     /**
-     * Identical materials of several slots end up in a single sub-plan.
+     * The CPU needs only the shortfall, while each slot must keep its target count across partial deliveries.
      */
-    private static List<GenericStack> mergeGridFills(List<GridFill> gridFills) {
-        var merged = new ObjectArrayList<GenericStack>(gridFills.size());
-        for (var fill : gridFills) {
-            boolean found = false;
-            for (int i = 0; i < merged.size(); i++) {
-                GenericStack existing = merged.get(i);
-                if (existing.what().equals(fill.what())) {
-                    merged.set(i, GenericStack.sum(existing, new GenericStack(fill.what(), fill.amount())));
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                merged.add(new GenericStack(fill.what(), fill.amount()));
-            }
-        }
-        return merged;
+    static List<GenericStack> collectBatchTargets(InternalInventory matrix, List<GridFill> shortages,
+                                                   ObjectArrayList<GridFill> destinations) {
+        var totals = new AEKey2LongMap.LinkdOpenHashMap(shortages.size());
+        CollectionLoops.forEach(shortages, fill -> {
+            totals.addTo(fill.what(), fill.amount());
+            var stack = matrix.getStackInSlot(fill.slot());
+            destinations.add(stack.isEmpty() ? fill : new GridFill(fill.slot(), fill.what(), fill.amount() + stack.getCount()));
+        });
+        var targets = new ObjectArrayList<GenericStack>(totals.size());
+        totals.forEachEntry((key, amount) -> targets.add(new GenericStack(key, amount)));
+        return targets;
     }
 
     @Override
@@ -268,13 +265,22 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
             return;
         }
 
-        // Every material the transfer could not supply becomes a real sub-plan, and the provider only stands in for the
-        // recipe output, which the player crafts by hand from those materials. The slots the materials belong to are
-        // remembered so the terminal shows them there and fills them once they arrive.
-        var targets = mergeGridFills(gridFills);
-        PendingGridFills.set(player, gridFills, this, node.grid());
+        // Plan the missing materials together, keeping their original slots for delivery. The provider only
+        // stands in for the recipe output, which the player crafts by hand.
+        var destinations = new ObjectArrayList<GridFill>(gridFills.size());
+        var targets = collectBatchTargets(this.craftingGrid, gridFills, destinations);
         var provider = new TemporaryPseudoCraftingProvider(targets, outputs);
-        ContainerCraftConfirm.openWithBatchCrafting(getActionHost(), player, getLocator(), targets, provider);
+        var order = PendingGridFills.prepare(player, destinations, this, node.grid());
+        // Switching to the confirmation closes this container, but the order still needs the staged ingredients.
+        boolean clearOnClose = this.clearGridOnClose;
+        this.clearGridOnClose = false;
+        try {
+            if (!ContainerCraftConfirm.openWithBatchCrafting(getActionHost(), player, getLocator(), targets, provider, null)) {
+                PendingGridFills.clearIfInactive(player, order);
+            }
+        } finally {
+            this.clearGridOnClose = clearOnClose;
+        }
     }
 
     /**
@@ -478,7 +484,8 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
      */
     private void updatePendingGridFills() {
         var player = getPlayerInventory().player;
-        if (PendingGridFills.getOrder(player) == null) {
+        var order = PendingGridFills.getOrder(player);
+        if (order == null || !order.canDeliver()) {
             this.pendingGridFills = GridFillSync.EMPTY;
             return;
         }
@@ -490,56 +497,60 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
             return;
         }
 
-        fillAvailableSlots(fills, grid);
-        this.pendingGridFills = new GridFillSync(List.copyOf(fills));
+        if (fillAvailableSlots(this.craftingGrid, fills, getEnergySource(), grid.getStorageService().getInventory(),
+            getActionSource())) {
+            onCraftMatrixChanged(this.craftingGrid.toContainer());
+        }
+        if (fills.isEmpty()) {
+            PendingGridFills.clearIfInactive(player, order);
+            this.pendingGridFills = GridFillSync.EMPTY;
+        } else if (!this.pendingGridFills.fills().equals(fills)) {
+            this.pendingGridFills = new GridFillSync(List.copyOf(fills));
+        }
     }
 
     /**
      * Moves every material the network can already supply into its slot, and forgets the slot once it is complete or
      * the player put something else into it.
      */
-    private void fillAvailableSlots(List<GridFill> fills, @Nullable IGrid grid) {
-        var storage = grid == null ? null : grid.getStorageService().getInventory();
-        if (storage == null) {
-            return;
-        }
-
+    static boolean fillAvailableSlots(InternalInventory matrix, List<GridFill> fills, IEnergySource energy,
+                                      MEStorage storage, IActionSource source) {
         boolean changed = false;
+        int slots = matrix.size();
+        Object[] elements = fills instanceof ObjectArrayList<?> list ? list.elements() : null;
         for (int i = fills.size() - 1; i >= 0; i--) {
-            GridFill fill = fills.get(i);
-            if (fill.slot() < 0 || fill.slot() >= this.craftingGrid.size()
+            GridFill fill = elements == null ? fills.get(i) : (GridFill) elements[i];
+            if (fill.slot() < 0 || fill.slot() >= slots
                 || !(fill.what() instanceof AEItemKey itemKey)) {
                 fills.remove(i);
                 continue;
             }
 
-            ItemStack inSlot = this.craftingGrid.getStackInSlot(fill.slot());
+            ItemStack inSlot = matrix.getStackInSlot(fill.slot());
             if (!inSlot.isEmpty() && !itemKey.matches(inSlot)) {
                 // The player put something else there, so this slot is no longer ours to fill.
                 fills.remove(i);
                 continue;
             }
 
-            long present = inSlot.isEmpty() ? 0 : Math.min(inSlot.getCount(), fill.amount());
-            long needed = fill.amount() - present;
+            long needed = fill.amount() - inSlot.getCount();
             if (needed <= 0) {
                 fills.remove(i);
                 continue;
             }
 
-            long extracted = StorageHelper.poweredExtraction(getEnergySource(), storage, fill.what(), needed,
-                getActionSource(), Actionable.MODULATE);
+            long extracted = StorageHelper.poweredExtraction(energy, storage, itemKey, needed, source, Actionable.MODULATE);
             if (extracted <= 0) {
                 continue;
             }
 
             int toAdd = (int) Math.min(extracted, needed);
             if (inSlot.isEmpty()) {
-                this.craftingGrid.setItemDirect(fill.slot(), itemKey.toStack(toAdd));
+                matrix.setItemDirect(fill.slot(), itemKey.toStack(toAdd));
             } else {
                 ItemStack grown = inSlot.copy();
                 grown.grow(toAdd);
-                this.craftingGrid.setItemDirect(fill.slot(), grown);
+                matrix.setItemDirect(fill.slot(), grown);
             }
             changed = true;
 
@@ -548,9 +559,7 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
             }
         }
 
-        if (changed) {
-            onCraftMatrixChanged(this.craftingGrid.toContainer());
-        }
+        return changed;
     }
 
     @Override
@@ -762,7 +771,7 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
     }
 
     private void moveCraftingGridToNetwork() {
-        for (int i = 0; i < this.craftingGrid.size(); ++i) {
+        for (int i = 0, size = this.craftingGrid.size(); i < size; ++i) {
             ItemStack stack = this.craftingGrid.getStackInSlot(i);
             if (stack.isEmpty()) {
                 continue;
@@ -813,11 +822,11 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
         public void writeToPacket(ByteBuf data) {
             var buffer = new PacketBuffer(data);
             buffer.writeByte(this.fills.size());
-            for (var fill : this.fills) {
+            CollectionLoops.forEach(this.fills, fill -> {
                 buffer.writeByte(fill.slot());
                 AEKey.writeKey(buffer, fill.what());
                 buffer.writeVarLong(fill.amount());
-            }
+            });
         }
     }
 

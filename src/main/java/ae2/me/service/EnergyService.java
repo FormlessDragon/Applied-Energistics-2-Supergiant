@@ -91,7 +91,7 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
      * The overlay grid containing all the energy services of grids that may be connected by parts like
      * {@linkplain ae2.parts.networking.QuartzFiberPart quartz fibers}.
      */
-    EnergyOverlayGrid overlayGrid = null;
+    volatile EnergyOverlayGrid overlayGrid;
     /**
      * idle draw.
      */
@@ -127,19 +127,11 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
     }
 
     public void storagePowerChangeHandler(GridPowerStorageStateChanged ev) {
-        refreshRegisteredStorage(ev.storage);
+        refreshRegisteredStorage(ev.storage, false);
     }
 
     public void storagePowerChangeHandler(GridPowerStorageChanged ev) {
-        if (!this.energyStorageGroup.contains(ev.storage)) {
-            AELog.warn("Ignoring a power-storage change event for an unregistered storage.");
-            return;
-        }
-
-        switch (ev.type) {
-            case VALUES_CHANGED -> refreshRegisteredStorage(ev.storage);
-            case ROUTING_CHANGED -> invalidateOverlayStorageCache();
-        }
+        refreshRegisteredStorage(ev.storage, ev.type == GridPowerStorageChanged.ChangeType.ROUTING_CHANGED);
     }
 
     @Override
@@ -317,15 +309,14 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
         this.avgDrainPerTick *= (averageLength - 1) / averageLength;
         this.avgInjectionPerTick *= (averageLength - 1) / averageLength;
 
-        this.avgDrainPerTick += this.energyPowerStatistics.getPowerExtraction() / averageLength;
-        this.avgInjectionPerTick += this.energyPowerStatistics.getPowerInjection() / averageLength;
-        this.energyPowerStatistics.reset();
+        this.avgDrainPerTick += this.energyPowerStatistics.takePowerExtraction() / averageLength;
+        this.avgInjectionPerTick += this.energyPowerStatistics.takePowerInjection() / averageLength;
 
         final boolean currentlyHasPower;
-        if (this.drainPerTick > 0.0001) {
-            final double drained = this.extractAEPower(this.getIdlePowerUsage(), Actionable.MODULATE,
-                PowerMultiplier.CONFIG);
-            currentlyHasPower = drained >= this.drainPerTick - 0.001;
+        double idlePower = getIdlePowerUsage();
+        if (idlePower > 0.0001) {
+            double drained = extractAEPower(idlePower, Actionable.MODULATE, PowerMultiplier.CONFIG);
+            currentlyHasPower = drained >= idlePower - 0.001;
         } else {
             currentlyHasPower = this.extractAEPower(0.1, Actionable.SIMULATE, PowerMultiplier.CONFIG) > 0;
         }
@@ -372,10 +363,13 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
     }
 
     public void invalidateOverlayEnergyGrid() {
-        var currentOverlay = this.overlayGrid;
-        if (currentOverlay != null) {
-            currentOverlay.invalidate();
+        // Discovery may already have read the old connection but not yet attached the overlay.
+        // Release the topology lock before waiting for an in-flight transfer.
+        EnergyOverlayGrid current;
+        synchronized (EnergyOverlayGrid.TOPOLOGY_LOCK) {
+            current = this.overlayGrid;
         }
+        if (current != null) current.invalidate();
     }
 
     private void invalidateOverlayStorageCache() {
@@ -394,9 +388,10 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
     }
 
     public void onCreativePowerModeChanged() {
-        if (this.overlayGrid != null) {
-            this.overlayGrid.setCurrentPassiveGenerator(null);
-            this.overlayGrid.invalidateStorageCache();
+        var overlay = this.overlayGrid;
+        if (overlay != null) {
+            overlay.setCurrentPassiveGenerator(null);
+            overlay.invalidateStorageCache();
         }
 
         if (isCreativePowerModeActive()) {
@@ -415,12 +410,8 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
 
     private EnergyOverlayGrid getOverlayGrid() {
         var currentOverlay = this.overlayGrid;
-        if (currentOverlay == null || !currentOverlay.isAttachedTo(this)) {
-            this.overlayGrid = null;
-            EnergyOverlayGrid.buildCache(this);
-            currentOverlay = this.overlayGrid;
-        }
-        return Objects.requireNonNull(currentOverlay);
+        return currentOverlay != null && currentOverlay.isAttachedTo(this)
+            ? currentOverlay : EnergyOverlayGrid.buildCache(this);
     }
 
     @Override
@@ -442,50 +433,79 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
         return overlay.getEnergyDemand(this, maxRequired);
     }
 
+    /**
+     * A cold storage cache takes its registration list from this service. Keep the change and invalidation together
+     * so a concurrent first transfer cannot install the old list after the event.
+     */
+    private void changeNodeStorage(IGridNode node, boolean adding, @Nullable NBTTagCompound storedData) {
+        var storage = node.getService(IAEPowerStorage.class);
+        var connection = node.getService(IEnergyOverlayGridConnection.class);
+        boolean creative = node.getOwner() instanceof TileCreativeEnergyCell;
+        while (true) {
+            var overlay = this.overlayGrid;
+            // Do not build a topology just to add nodes to a grid that has never requested power.
+            synchronized (overlay != null ? overlay : EnergyOverlayGrid.TOPOLOGY_LOCK) {
+                if (this.overlayGrid != overlay) continue;
+                this.localStorageStructureUpdateInProgress = true;
+                try {
+                    if (adding) {
+                        this.localStorage.addNode();
+                        if (storedData != null && storedData.hasKey(TAG_STORED_ENERGY, NBT_DOUBLE)) {
+                            double buffer = storedData.getDouble(TAG_STORED_ENERGY);
+                            if (buffer > 0) this.localStorage.injectAEPower(buffer, Actionable.MODULATE);
+                        }
+                    } else {
+                        this.localStorage.removeNode();
+                    }
+                } finally {
+                    this.localStorageStructureUpdateInProgress = false;
+                }
+                if (storage != null) {
+                    if (adding) this.energyStorageGroup.register(storage);
+                    else this.energyStorageGroup.unregister(storage);
+                }
+                if (creative) {
+                    changeCreativeCellCount(adding);
+                }
+                if (connection != null) {
+                    synchronized (EnergyOverlayGrid.TOPOLOGY_LOCK) {
+                        if (adding) this.overlayGridConnections.add(connection);
+                        else this.overlayGridConnections.remove(connection);
+                    }
+                    invalidateOverlayEnergyGrid();
+                } else if (storage != null) {
+                    invalidateOverlayStorageCache();
+                } else if (overlay != null) {
+                    overlay.refreshLocalStorage(this.energyStorageGroup, this.localStorage);
+                }
+                return;
+            }
+        }
+    }
+
+    private void changeCreativeCellCount(boolean adding) {
+        var overlay = this.overlayGrid;
+        if (adding) {
+            Preconditions.checkState(this.creativeEnergyCellCount < Integer.MAX_VALUE,
+                "Creative energy cell count overflow");
+            if (++this.creativeEnergyCellCount == 1 && overlay != null) overlay.addCreativePowerService();
+        } else {
+            Preconditions.checkState(this.creativeEnergyCellCount > 0,
+                "Cannot remove a creative energy cell from an empty service count");
+            if (--this.creativeEnergyCellCount == 0 && overlay != null) overlay.removeCreativePowerService();
+        }
+    }
+
     @Override
     public void removeNode(IGridNode node) {
-        var currentOverlay = this.overlayGrid;
-        var ps = node.getService(IAEPowerStorage.class);
-        var gridProvider = node.getService(IEnergyOverlayGridConnection.class);
-        boolean refreshLocalStorage = ps == null && gridProvider == null;
-        if (!refreshLocalStorage) {
-            invalidateOverlayStorageCache();
-        }
-
-        this.localStorageStructureUpdateInProgress = refreshLocalStorage;
-        try {
-            localStorage.removeNode();
-        } finally {
-            this.localStorageStructureUpdateInProgress = false;
-        }
-        if (refreshLocalStorage && currentOverlay != null) {
-            currentOverlay.refreshLocalStorage(this.energyStorageGroup, this.localStorage);
-        }
-
+        changeNodeStorage(node, false, null);
         var passiveGenerator = node.getService(IPassiveEnergyGenerator.class);
         if (passiveGenerator != null) {
             passiveGenerators.remove(passiveGenerator);
-            if (currentOverlay != null && currentOverlay.getCurrentPassiveGenerator() == passiveGenerator) {
-                currentOverlay.setCurrentPassiveGenerator(null);
+            var overlay = this.overlayGrid;
+            if (overlay != null && overlay.getCurrentPassiveGenerator() == passiveGenerator) {
+                overlay.setCurrentPassiveGenerator(null);
             }
-        }
-
-        if (ps != null) {
-            this.energyStorageGroup.unregister(ps);
-        }
-
-        if (node.getOwner() instanceof TileCreativeEnergyCell) {
-            Preconditions.checkState(this.creativeEnergyCellCount > 0,
-                "Cannot remove a creative energy cell from an empty service count");
-            this.creativeEnergyCellCount--;
-            if (this.creativeEnergyCellCount == 0 && currentOverlay != null) {
-                currentOverlay.removeCreativePowerService();
-            }
-        }
-
-        if (gridProvider != null) {
-            this.overlayGridConnections.remove(gridProvider);
-            invalidateOverlayEnergyGrid();
         }
 
         final GridNode gridNode = (GridNode) node;
@@ -499,38 +519,7 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
 
     @Override
     public void addNode(IGridNode node, @Nullable NBTTagCompound storedData) {
-        var currentOverlay = this.overlayGrid;
-        var ps = node.getService(IAEPowerStorage.class);
-        var gridProvider = node.getService(IEnergyOverlayGridConnection.class);
-        boolean refreshLocalStorage = ps == null && gridProvider == null;
-        if (!refreshLocalStorage) {
-            invalidateOverlayStorageCache();
-        }
-
-        this.localStorageStructureUpdateInProgress = refreshLocalStorage;
-        try {
-            localStorage.addNode();
-            if (storedData != null && storedData.hasKey(TAG_STORED_ENERGY, NBT_DOUBLE)) {
-                double buffer = storedData.getDouble(TAG_STORED_ENERGY);
-                if (buffer > 0) {
-                    localStorage.injectAEPower(buffer, Actionable.MODULATE);
-                }
-            }
-        } finally {
-            this.localStorageStructureUpdateInProgress = false;
-        }
-        if (refreshLocalStorage && currentOverlay != null) {
-            currentOverlay.refreshLocalStorage(this.energyStorageGroup, this.localStorage);
-        }
-
-        if (ps != null) {
-            this.energyStorageGroup.register(ps);
-        }
-
-        if (gridProvider != null) {
-            this.overlayGridConnections.add(gridProvider);
-            invalidateOverlayEnergyGrid();
-        }
+        changeNodeStorage(node, true, storedData);
 
         final GridNode gridNode = (GridNode) node;
         gridNode.setPreviousDraw(node.getIdlePowerUsage());
@@ -539,16 +528,6 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
         var passiveGenerator = node.getService(IPassiveEnergyGenerator.class);
         if (passiveGenerator != null) {
             passiveGenerators.add(passiveGenerator);
-        }
-
-        if (node.getOwner() instanceof TileCreativeEnergyCell) {
-            Preconditions.checkState(this.creativeEnergyCellCount < Integer.MAX_VALUE,
-                "Creative energy cell count overflow");
-            boolean serviceAlreadyCreative = this.creativeEnergyCellCount > 0;
-            ++this.creativeEnergyCellCount;
-            if (!serviceAlreadyCreative && this.overlayGrid != null) {
-                this.overlayGrid.addCreativePowerService();
-            }
         }
 
         var ews = node.getService(IEnergyWatcherNode.class);
@@ -560,18 +539,11 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
 
     }
 
-    private void refreshRegisteredStorage(IAEPowerStorage storage) {
-        if (storage == this.localStorage && this.localStorageStructureUpdateInProgress) {
-            return;
-        }
-        if (!this.energyStorageGroup.contains(storage)) {
-            AELog.warn("Ignoring a power-storage value event for an unregistered storage.");
-            return;
-        }
-
-        var currentOverlay = this.overlayGrid;
-        if (currentOverlay != null) {
-            currentOverlay.refreshStorageValues(this.energyStorageGroup, storage);
+    private void refreshRegisteredStorage(IAEPowerStorage storage, boolean routingChanged) {
+        if (storage == this.localStorage && this.localStorageStructureUpdateInProgress) return;
+        var overlay = this.overlayGrid;
+        if (overlay != null) {
+            overlay.refreshStorage(this.energyStorageGroup, storage, routingChanged);
         }
     }
 

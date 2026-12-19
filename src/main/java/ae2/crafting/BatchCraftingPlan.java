@@ -33,27 +33,19 @@ import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * A plan that bundles the independent sub-plans of one batch order into a single crafting job.
- * <p>
- * The crafting terminal does not order one pattern that pretends to be the whole recipe. Every material the transfer
- * could not supply becomes the root of its own real calculation, and this plan merges those sub-plans so that one CPU
- * job crafts all of them at once. The caller has already merged identical materials into a single sub-plan, so no
- * material is demanded twice.
- * <p>
- * The job still reports the output of the transferred recipe as its final output. That output is a placeholder: the
- * player crafts it by hand from the delivered materials, so a {@link TemporaryPseudoCraftingProvider} fakes its
- * production instead of consuming anything.
+ * The terminal orders all missing materials in one calculation. The CPU returns them to the network when it pushes
+ * the placeholder pattern, so the player can finish the transferred recipe in the crafting grid.
  */
 public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProviderCarrier, CraftingPlanDisplaySource {
     private final GenericStack finalOutput;
     private final long bytes;
+    private final boolean simulation;
     private final boolean multiplePaths;
     private final KeyCounter usedItems;
     private final KeyCounter emittedItems;
@@ -61,14 +53,19 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
     private final long intermediateFinalOutputAmount;
     private final Object2LongMap<IPatternDetails> patternTimes;
     private final List<ICraftingProvider> temporaryProviders;
-    private final List<ICraftingPlan> subPlans;
+    private final List<GenericStack> batchTargets;
+    private final List<CraftingDispatchOrder.Batch> dispatchOrder;
+    private final CraftingPlanDisplaySource display;
 
-    private BatchCraftingPlan(GenericStack finalOutput, long bytes, boolean multiplePaths, KeyCounter usedItems,
-                              KeyCounter emittedItems, KeyCounter missingItems, long intermediateFinalOutputAmount,
+    private BatchCraftingPlan(GenericStack finalOutput, long bytes, boolean simulation, boolean multiplePaths,
+                              KeyCounter usedItems, KeyCounter emittedItems, KeyCounter missingItems,
+                              long intermediateFinalOutputAmount,
                               Object2LongMap<IPatternDetails> patternTimes,
-                              List<ICraftingProvider> temporaryProviders, List<ICraftingPlan> subPlans) {
+                              List<ICraftingProvider> temporaryProviders, List<GenericStack> batchTargets,
+                              List<CraftingDispatchOrder.Batch> dispatchOrder, CraftingPlanDisplaySource display) {
         this.finalOutput = finalOutput;
         this.bytes = bytes;
+        this.simulation = simulation;
         this.multiplePaths = multiplePaths;
         this.usedItems = usedItems;
         this.emittedItems = emittedItems;
@@ -76,14 +73,95 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
         this.intermediateFinalOutputAmount = intermediateFinalOutputAmount;
         this.patternTimes = patternTimes;
         this.temporaryProviders = temporaryProviders;
-        this.subPlans = subPlans;
+        this.batchTargets = batchTargets;
+        this.dispatchOrder = dispatchOrder;
+        this.display = display;
+    }
+
+    static BatchCraftingPlan fromJointPlan(CraftingPlan plan, IPatternDetails root, List<GenericStack> targets,
+                                           TemporaryPseudoCraftingProvider provider) {
+        var placeholder = provider.pattern();
+        var output = placeholder.getPrimaryOutput();
+        if (plan.patternTimes().getLong(root) != 1) {
+            throw new IllegalStateException("Batch plan must deliver its requested materials exactly once");
+        }
+        var tasks = new Object2LongLinkedOpenHashMap<IPatternDetails>(plan.patternTimes().size());
+        long intermediate = 0;
+        for (var it = Object2LongMaps.fastIterator(plan.patternTimes()); it.hasNext(); ) {
+            var entry = it.next();
+            var pattern = entry.getKey();
+            long count = entry.getLongValue();
+            if (pattern == root) {
+                tasks.put(placeholder, count);
+                continue;
+            }
+            tasks.put(pattern, count);
+            // A real craft of the displayed output belongs to a dependency, never to the player's final delivery.
+            var outputs = pattern.getOutputs();
+            for (int i = 0, size = outputs.size(); i < size; i++) {
+                var produced = outputs.get(i);
+                if (output.what().matches(produced)) {
+                    intermediate = KeyAmounts.add(output.what(), intermediate,
+                        KeyAmounts.multiply(output.what(), count, produced.amount()));
+                }
+            }
+        }
+
+        var batch = new BatchCraftingPlan(output, plan.bytes(), plan.simulation(), plan.multiplePaths(),
+            plan.usedItems(), plan.emittedItems(), plan.missingItems(), intermediate, tasks, List.of(provider), targets,
+            replaceRoot(plan.dispatchOrder(), root, placeholder),
+            () -> plan.requestDisplayTree().thenApply(tree -> displayRoot(tree, root, placeholder)));
+        CraftingCalculation.validateAmounts(batch);
+        return batch;
+    }
+
+    private static List<CraftingDispatchOrder.Batch> replaceRoot(List<CraftingDispatchOrder.Batch> order,
+                                                                 IPatternDetails root, IPatternDetails placeholder) {
+        if (order.isEmpty()) return List.of();
+        var result = new ObjectArrayList<>(order);
+        for (int i = 0, size = order.size(); i < size; i++) {
+            var batch = order.get(i);
+            var steps = batch.steps();
+            for (int j = 0, count = steps.size(); j < count; j++) {
+                var step = steps.get(j);
+                if (step.pattern() != root) continue;
+                var updated = new ObjectArrayList<>(steps);
+                updated.set(j, new CraftingDispatchOrder.Step(placeholder, step.crafts()));
+                result.set(i, new CraftingDispatchOrder.Batch(updated, batch.repetitions(), batch.ordered()));
+                return List.copyOf(result);
+            }
+        }
+        throw new IllegalStateException("Batch dispatch order does not deliver the requested materials");
+    }
+
+    private static LiteCraftTreeNode displayRoot(LiteCraftTreeNode tree, IPatternDetails root, IPatternDetails placeholder) {
+        var processes = new ObjectArrayList<>(tree.inputs());
+        Object[] elements = processes.elements();
+        for (int i = 0, size = processes.size(); i < size; i++) {
+            var process = (LiteCraftTreeProc) elements[i];
+            if (process.pattern() != root) continue;
+            // Preserve independent reserve processes and the source ids referenced by shared descendants.
+            var inputs = process.inputs();
+            int count = inputs.size();
+            var children = new ObjectArrayList<LiteCraftTreeNode>(count);
+            var replacement = new LiteCraftTreeProc(children, process.machines(), process.machineLocations(),
+                placeholder, process.cycle(), process.sourceId());
+            for (int j = 0; j < count; j++) {
+                var child = inputs.get(j);
+                children.add(new LiteCraftTreeNode(replacement, child.output(), child.inputs(), child.missing(), child.feedback()));
+            }
+            processes.set(i, replacement);
+            break;
+        }
+        return new LiteCraftTreeNode(null, placeholder.getPrimaryOutput(), processes, 0);
     }
 
     /**
-     * Merges the sub-plans of one batch into a single submit-ready plan.
+     * Merges already allocated, independent sub-plans. Requests sharing inventory must use
+     * {@link BatchCraftingRequest} so the planner can allocate that inventory once.
      *
      * @param finalOutput        the faked output of the transferred recipe
-     * @param subPlans           one submit-capable plan per distinct missing material
+     * @param subPlans           one plan per distinct requested material
      * @param temporaryProviders the providers of the placeholder patterns the CPU has to register
      */
     public static BatchCraftingPlan combine(GenericStack finalOutput, List<ICraftingPlan> subPlans,
@@ -99,14 +177,21 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
         long bytes = 0;
         long intermediateFinalOutputAmount = 0;
         boolean multiplePaths = false;
-        for (var subPlan : subPlans) {
-            if (subPlan.simulation()) {
-                throw new IllegalArgumentException("A batch plan cannot contain a simulation plan");
+        var plans = List.copyOf(subPlans);
+        var targets = new ObjectArrayList<GenericStack>(plans.size());
+        var providers = List.copyOf(temporaryProviders);
+        for (int i = 0, size = plans.size(); i < size; i++) {
+            var subPlan = plans.get(i);
+            targets.add(subPlan.finalOutput());
+            var missing = subPlan.missingItems();
+            if (subPlan.simulation() && missing.isEmpty()) {
+                throw new IllegalArgumentException("Batch sub-plan is a preview without missing items for "
+                    + subPlan.finalOutput());
             }
 
             usedItems.addAll(subPlan.usedItems());
             emittedItems.addAll(subPlan.emittedItems());
-            missingItems.addAll(subPlan.missingItems());
+            missingItems.addAll(missing);
             for (var entryIterator = Object2LongMaps.fastIterator(subPlan.patternTimes()); entryIterator.hasNext(); ) {
                 var entry = entryIterator.next();
                 var pattern = entry.getKey();
@@ -120,16 +205,15 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
         }
         // The placeholder pattern of the faked output is one more task the CPU has to hold in its plan. Its inputs are
         // only needed while it is pushed, they are returned to the CPU afterwards, so the sub-plans stay their owners.
-        for (var provider : temporaryProviders) {
-            for (var pattern : provider.getAvailablePatterns()) {
-                patternTimes.put(pattern, KeyAmounts.add(pattern.getPrimaryOutput().what(),
-                    patternTimes.getLong(pattern), 1));
-            }
+        for (int i = 0, size = providers.size(); i < size; i++) {
+            CollectionLoops.forEach(providers.get(i).getAvailablePatterns(), pattern ->
+                patternTimes.put(pattern, KeyAmounts.add(pattern.getPrimaryOutput().what(), patternTimes.getLong(pattern), 1)));
         }
         bytes = LongMath.saturatedAdd(bytes, 8);
 
-        var combined = new BatchCraftingPlan(finalOutput, bytes, multiplePaths, usedItems, emittedItems, missingItems,
-            intermediateFinalOutputAmount, patternTimes, List.copyOf(temporaryProviders), List.copyOf(subPlans));
+        var combined = new BatchCraftingPlan(finalOutput, bytes, !missingItems.isEmpty(), multiplePaths, usedItems,
+            emittedItems, missingItems, intermediateFinalOutputAmount, patternTimes, providers, List.copyOf(targets),
+            combinedOrder(plans, providers), () -> combinedTree(finalOutput, missingItems, plans));
         CraftingCalculation.validateAmounts(combined);
         return combined;
     }
@@ -139,23 +223,24 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
      * player wants at the top of the item list, because the reported output only stands in for the recipe.
      */
     public List<GenericStack> batchTargets() {
-        var targets = new ObjectArrayList<GenericStack>(this.subPlans.size());
-        for (var subPlan : this.subPlans) {
-            targets.add(subPlan.finalOutput());
-        }
-        return Collections.unmodifiableList(targets);
+        return this.batchTargets;
     }
 
     public List<CraftingDispatchOrder.Batch> dispatchOrder() {
-        if (CollectionLoops.allMatch(this.subPlans, plan -> CraftingDispatchOrder.forPlan(plan).isEmpty()))
-            return List.of();
-        var result = new ArrayList<CraftingDispatchOrder.Batch>();
-        for (var plan : this.subPlans) {
+        return this.dispatchOrder;
+    }
+
+    private static List<CraftingDispatchOrder.Batch> combinedOrder(List<ICraftingPlan> plans,
+                                                                   List<ICraftingProvider> providers) {
+        if (CollectionLoops.allMatch(plans, plan -> CraftingDispatchOrder.forPlan(plan).isEmpty())) return List.of();
+        var result = new ObjectArrayList<CraftingDispatchOrder.Batch>();
+        for (int i = 0, size = plans.size(); i < size; i++) {
+            var plan = plans.get(i);
             var order = CraftingDispatchOrder.forPlan(plan);
             result.addAll(order.isEmpty() ? CraftingDispatchOrder.unordered(plan.patternTimes().keySet(), plan.patternTimes()::getLong) : order);
         }
-        for (var provider : this.temporaryProviders) {
-            result.addAll(CraftingDispatchOrder.unordered(provider.getAvailablePatterns(), pattern -> 1));
+        for (int i = 0, size = providers.size(); i < size; i++) {
+            result.addAll(CraftingDispatchOrder.unordered(providers.get(i).getAvailablePatterns(), pattern -> 1));
         }
         return List.copyOf(result);
     }
@@ -172,7 +257,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
 
     @Override
     public boolean simulation() {
-        return false;
+        return simulation;
     }
 
     @Override
@@ -216,32 +301,38 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
      */
     @Override
     public CompletableFuture<LiteCraftTreeNode> requestDisplayTree() {
-        var trees = new ObjectArrayList<CompletableFuture<LiteCraftTreeNode>>(this.subPlans.size());
-        for (var subPlan : this.subPlans) {
-            if (subPlan instanceof CraftingPlanDisplaySource source) {
+        return this.display.requestDisplayTree();
+    }
+
+    private static CompletableFuture<LiteCraftTreeNode> combinedTree(GenericStack output, KeyCounter missing,
+                                                                      List<ICraftingPlan> plans) {
+        var trees = new ObjectArrayList<CompletableFuture<LiteCraftTreeNode>>(plans.size());
+        for (int i = 0, size = plans.size(); i < size; i++) {
+            if (plans.get(i) instanceof CraftingPlanDisplaySource source) {
                 trees.add(source.requestDisplayTree());
             }
         }
 
         if (trees.isEmpty()) {
-            return CompletableFuture.completedFuture(buildRoot(List.of()));
+            return CompletableFuture.completedFuture(buildRoot(output, missing, List.of()));
         }
 
         return CompletableFuture
             .allOf(trees.toArray(CompletableFuture[]::new))
             .thenApply(ignored -> {
                 var subTrees = new ObjectArrayList<LiteCraftTreeNode>(trees.size());
-                for (var tree : trees) {
-                    subTrees.add(tree.join());
+                Object[] elements = trees.elements();
+                for (int i = 0, size = trees.size(); i < size; i++) {
+                    subTrees.add((LiteCraftTreeNode) ((CompletableFuture<?>) elements[i]).join());
                 }
-                return buildRoot(subTrees);
+                return buildRoot(output, missing, subTrees);
             });
     }
 
-    private LiteCraftTreeNode buildRoot(List<LiteCraftTreeNode> subTrees) {
+    private static LiteCraftTreeNode buildRoot(GenericStack output, KeyCounter missing, List<LiteCraftTreeNode> subTrees) {
         List<LiteCraftTreeProc> inputs = subTrees.isEmpty()
             ? List.of()
             : List.of(new LiteCraftTreeProc(Collections.unmodifiableList(subTrees), List.of(), Map.of()));
-        return new LiteCraftTreeNode(null, this.finalOutput, inputs, this.missingItems.get(this.finalOutput.what()));
+        return new LiteCraftTreeNode(null, output, inputs, missing.get(output.what()));
     }
 }

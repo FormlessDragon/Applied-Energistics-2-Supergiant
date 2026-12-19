@@ -83,9 +83,8 @@ public interface ICraftingGridContainer {
      * Orders the passed materials as one batch, reported under the passed output of the transferred recipe, and
      * remembers which crafting grid slot each of them belongs to.
      * <p>
-     * Every material is calculated on its own and the results are merged into a single job, so one CPU crafts all of
-     * them at once. The terminal shows them in their slots while they are being crafted, and puts them in place once
-     * they arrive. Will open the craft confirm container, so this container should not be used afterward.
+     * Each amount is the shortfall after the transfer. One calculation allocates the shared inventory across
+     * all slots. Opens the craft confirm container, so this container should not be used afterward.
      */
     default void startTemporaryPseudoCrafting(List<GridFill> gridFills, List<GenericStack> outputs) {
     }
@@ -101,7 +100,7 @@ public interface ICraftingGridContainer {
      *
      * @param slot   index of the crafting grid slot the material belongs to
      * @param what   the material to fill into that slot
-     * @param amount how many items that slot is missing
+     * @param amount quantity for the slot, expressed as a shortfall when ordering and a total when tracking delivery
      */
     record GridFill(int slot, AEKey what, long amount) {
     }

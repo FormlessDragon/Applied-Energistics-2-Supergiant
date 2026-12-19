@@ -4,17 +4,22 @@ import ae2.api.config.CpuSelectionMode;
 import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
+import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.networking.crafting.CraftingSubmitErrorCode;
 import ae2.api.networking.crafting.ICraftingCPU;
 import ae2.api.networking.crafting.ICraftingLink;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingService;
 import ae2.api.networking.crafting.ICraftingSubmitResult;
+import ae2.api.networking.energy.IEnergySource;
 import ae2.api.networking.security.IActionHost;
+import ae2.api.networking.security.IActionSource;
+import ae2.api.networking.storage.IStorageService;
 import ae2.api.parts.IPart;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
+import ae2.api.storage.ILinkStatus;
 import ae2.api.storage.ISubGuiHost;
 import ae2.container.AEBaseContainer;
 import ae2.container.ContainerConstants;
@@ -24,17 +29,29 @@ import ae2.container.me.crafting.CraftingPlanSummary;
 import ae2.container.me.items.ContainerCraftingTerm;
 import ae2.core.AEConfig;
 import ae2.core.PlayerState;
+import ae2.core.gui.locator.GuiHostLocator;
+import ae2.crafting.BatchCraftingPlan;
+import ae2.crafting.BatchCraftingRequest;
+import ae2.crafting.CraftingAttemptMetrics;
+import ae2.crafting.CraftingPlan;
+import ae2.crafting.TemporaryPseudoCraftingProvider;
 import ae2.crafting.execution.CraftingSubmitResult;
+import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.helpers.externalstorage.GenericStackInv;
 import ae2.hooks.ticking.TickHandler;
-import ae2.util.CollectionLoops;
+import ae2.me.storage.CompositeStorage;
 import ae2.util.ILevelRunnable;
+import ae2.util.inv.AppEngInternalInventory;
 import com.google.common.base.Stopwatch;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
+import net.minecraft.inventory.IInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
@@ -51,7 +68,6 @@ import sun.misc.Unsafe;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -59,7 +75,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -159,20 +174,17 @@ class CraftConfirmCalculationCancellationTest {
             });
     }
 
-    private static Object read(ContainerCraftConfirm container, List<Future<ICraftingPlan>> futures) throws Exception {
-        var method = ContainerCraftConfirm.class.getDeclaredMethod("readCompletedCalculations", Object.class, List.class);
+    private static Object read(ContainerCraftConfirm container, Future<ICraftingPlan> future) throws Exception {
+        var method = ContainerCraftConfirm.class.getDeclaredMethod("readCompletedCalculation", Object.class, Future.class);
         method.setAccessible(true);
-        return method.invoke(container, get(container, "calculationGeneration"), futures);
+        return method.invoke(container, get(container, "calculationGeneration"), future);
     }
 
-    private static boolean start(ContainerCraftConfirm container, int count,
-                                 Function<GenericStack, Future<ICraftingPlan>> starter) throws Exception {
-        // Only ownership is exercised; target contents are not consumed by the injected starter.
-        var targets = Collections.<GenericStack>nCopies(count, null);
-        var method = ContainerCraftConfirm.class.getDeclaredMethod("startBatchCalculations", List.class, Function.class);
+    private static boolean start(ContainerCraftConfirm container, Supplier<Future<ICraftingPlan>> starter) throws Exception {
+        var method = ContainerCraftConfirm.class.getDeclaredMethod("startCalculation", Supplier.class);
         method.setAccessible(true);
         try {
-            return (boolean) method.invoke(container, targets, starter);
+            return (boolean) method.invoke(container, starter);
         } catch (InvocationTargetException failure) {
             if (failure.getCause() instanceof RuntimeException runtime) throw runtime;
             if (failure.getCause() instanceof Error error) throw error;
@@ -219,6 +231,85 @@ class CraftConfirmCalculationCancellationTest {
             PendingGridFills.playerLeft(player);
         }
         fillPlayers.clear();
+    }
+
+    @Test
+    void failedBatchConfirmationDoesNotLeaveAnOrderInTheTerminal() throws Exception {
+        var fixture = new SubmissionFixture();
+        var fills = fixture.useFills();
+        PendingGridFills.clear(fixture.player);
+        fixture.prepareDelivery();
+        fixture.terminal.startTemporaryPseudoCrafting(fills, List.of(new GenericStack(AEItemKey.of(Items.GOLDEN_APPLE), 1)));
+        assertSame(fixture.terminal, fixture.player.openContainer);
+        assertNull(PendingGridFills.getOrder(fixture.player));
+    }
+
+    @Test
+    void openingBatchConfirmationPreservesIngredientsEvenWhenTerminalAutoClearIsEnabled() throws Exception {
+        var fixture = new SubmissionFixture();
+        var fills = fixture.useFills();
+        fixture.prepareDelivery();
+        var terminal = fixture.terminal;
+        terminal.setClearGridOnClose(true);
+        var matrix = terminal.getCraftingMatrix();
+        matrix.setItemDirect(0, new ItemStack(Items.APPLE, 2));
+        matrix.setItemDirect(1, new ItemStack(Items.GOLD_INGOT));
+        var host = AEBaseContainer.class.getDeclaredField("partHost");
+        host.setAccessible(true);
+        host.set(terminal, terminal.target);
+        // Exercise the real sub-GUI close. This headless part has no sub-GUI, so opening stops before packet dispatch.
+        terminal.setLocator((GuiHostLocator) Proxy.newProxyInstance(GuiHostLocator.class.getClassLoader(),
+            new Class<?>[]{GuiHostLocator.class}, (_, _, _) -> terminal.target));
+        terminal.startTemporaryPseudoCrafting(fills, List.of(new GenericStack(AEItemKey.of(Items.GOLDEN_APPLE), 1)));
+        assertNotSame(terminal, fixture.player.openContainer);
+        assertEquals(2, matrix.getStackInSlot(0).getCount());
+        assertSame(Items.GOLD_INGOT, matrix.getStackInSlot(1).getItem());
+    }
+
+    @Test
+    void ordinaryTerminalCloseStillClearsTheGridAfterAnAbortedOpen() throws Exception {
+        var fixture = new SubmissionFixture();
+        var fills = fixture.useFills();
+        fixture.prepareDelivery();
+        fixture.terminal.setClearGridOnClose(true);
+        var matrix = fixture.terminal.getCraftingMatrix();
+        matrix.setItemDirect(0, new ItemStack(Items.APPLE, 2));
+        fixture.terminal.startTemporaryPseudoCrafting(fills, List.of(new GenericStack(AEItemKey.of(Items.GOLDEN_APPLE), 1)));
+        assertSame(fixture.terminal, fixture.player.openContainer);
+        fixture.terminal.onContainerClosed(fixture.player);
+        assertTrue(matrix.getStackInSlot(0).isEmpty());
+    }
+
+    @Test
+    void returningToTheTerminalBeforeAbandonCheckCannotWithdrawUnorderedMaterials() throws Exception {
+        var fixture = new SubmissionFixture();
+        fixture.useFills();
+        fixture.prepareDelivery();
+        fixture.close();
+        fixture.player.openContainer = fixture.terminal;
+        fixture.updateFills();
+        assertEquals(1, fixture.inventory.getAmount(0));
+        assertTrue(fixture.terminal.getCraftingMatrix().getStackInSlot(0).isEmpty());
+        assertTrue(fixture.terminal.getPendingGridFills().isEmpty());
+        drain(fixture.player);
+        assertNull(PendingGridFills.getOrder(fixture.player));
+    }
+
+    @Test
+    void deliveryWaitsForTheSubmissionReceiptAndRetiresTheCompletedOrder() throws Exception {
+        var fixture = new SubmissionFixture();
+        fixture.useFills();
+        fixture.prepareDelivery();
+        var order = fixture.container.getPendingFillsOrder();
+        try (var submission = PendingGridFills.beginSubmission(order)) {
+            fixture.updateFills();
+            assertEquals(1, fixture.inventory.getAmount(0));
+            submission.complete(true);
+        }
+        fixture.updateFills();
+        assertEquals(0, fixture.inventory.getAmount(0));
+        assertSame(Items.APPLE, fixture.terminal.getCraftingMatrix().getStackInSlot(0).getItem());
+        assertNull(PendingGridFills.getOrder(fixture.player));
     }
 
     @Test
@@ -308,17 +399,31 @@ class CraftConfirmCalculationCancellationTest {
     }
 
     @Test
-    void staleMissingMaterialResultCannotRemoveNewOrderDestinations() throws Exception {
+    void previewAndForcedSubmissionKeepTheDestinationOfAMissingMaterial() throws Exception {
         var fixture = new SubmissionFixture();
         var fills = fixture.useFills();
-        var original = fixture.container.getPendingFillsOrder();
-        PendingGridFills.set(fixture.player, fills);
+        fixture.container.calculationPlayer = fixture.player;
+        var target = new GenericStack(fills.getFirst().what(), 1);
+        var output = new GenericStack(AEItemKey.of(Items.GOLDEN_APPLE), 1);
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, List.of(target), List.of(output));
+        var provider = new TemporaryPseudoCraftingProvider(new AEProcessingPattern(AEItemKey.of(encoded)));
         var missing = new KeyCounter();
-        missing.add(fills.getFirst().what(), 1);
-        PendingGridFills.dropUnavailable(fixture.player, original, missing);
+        missing.add(target.what(), 1);
+        var child = new CraftingPlan(target, 8, true, false, new KeyCounter(), new KeyCounter(), missing, 0,
+            new Object2LongOpenHashMap<>(), null, List.of(), null, new CraftingAttemptMetrics(), null);
+        var batch = BatchCraftingPlan.combine(output, List.of(child), List.of(provider));
+        var publish = ContainerCraftConfirm.class.getDeclaredMethod("publishCalculation", ICraftingPlan.class,
+            Object.class, IGrid.class);
+        publish.setAccessible(true);
+        assertEquals(true, publish.invoke(fixture.container, batch,
+            get(fixture.container, "calculationGeneration"), fixture.original));
         assertEquals(1, fills.size());
-        PendingGridFills.dropUnavailable(fixture.player, missing);
-        assertTrue(fills.isEmpty());
+        fixture.container.startJob(true);
+        assertEquals(1, fixture.submissions);
+        assertTrue(fixture.forcedSubmission);
+        assertSame(fills, PendingGridFills.get(fixture.player));
+        assertEquals(1, fills.size());
     }
 
     @Test
@@ -676,81 +781,79 @@ class CraftConfirmCalculationCancellationTest {
             public boolean cancel(boolean interrupt) {
                 assertTrue(interrupt);
                 assertNull(CraftConfirmCalculationCancellationTest.get(container, "job"));
-                assertNull(CraftConfirmCalculationCancellationTest.get(container, "batchJobs"));
+                assertNull(CraftConfirmCalculationCancellationTest.get(container, "batchTargets"));
+                assertNull(CraftConfirmCalculationCancellationTest.get(container, "batchMainProvider"));
                 calls.incrementAndGet();
                 set(container, "job", replacement);
                 throw new IllegalStateException("cancel fixture");
             }
         };
-        var child = new CompletableFuture<ICraftingPlan>();
-        var batch = new ArrayList<Future<ICraftingPlan>>(List.of(child));
         set(container, "job", first);
-        set(container, "batchJobs", batch);
+        set(container, "batchTargets", List.of());
         cancel(container);
         assertEquals(1, calls.get());
-        assertTrue(child.isCancelled());
-        assertTrue(batch.isEmpty());
         assertSame(replacement, get(container, "job"));
         assertFalse(replacement.isCancelled());
     }
 
     @Test
-    void failureStartingThirdChildCancelsAllPreviouslyStartedCalculations() throws Exception {
+    void failedStartupDoesNotPublishWork() throws Exception {
         var container = container();
-        var first = new CompletableFuture<ICraftingPlan>();
-        var second = new CompletableFuture<ICraftingPlan>();
-        var calls = new AtomicInteger();
-        var expected = new IllegalStateException("third startup failed");
-        var actual = assertThrows(IllegalStateException.class, () -> start(container, 3, target -> switch (calls.getAndIncrement()) {
-            case 0 -> first;
-            case 1 -> second;
-            default -> throw expected;
+        var expected = new IllegalStateException("startup failed");
+        var actual = assertThrows(IllegalStateException.class, () -> start(container, () -> {
+            throw expected;
         }));
         assertSame(expected, actual);
-        assertTrue(first.isCancelled());
-        assertTrue(second.isCancelled());
-        assertNull(get(container, "batchJobs"));
+        assertNull(get(container, "job"));
         assertNull(get(container, "batchTargets"));
     }
 
     @Test
-    void cancellationDuringStartupCancelsReturnedFutureAndKeepsNewWork() throws Exception {
-        var container = container();
-        var first = new CompletableFuture<ICraftingPlan>();
-        var returnedAfterCancel = new CompletableFuture<ICraftingPlan>();
-        var replacement = new CompletableFuture<ICraftingPlan>();
-        var calls = new AtomicInteger();
-        assertFalse(start(container, 3, target -> {
-            if (calls.getAndIncrement() == 0) return first;
-            try {
-                CraftConfirmCalculationCancellationTest.cancel(container);
-            } catch (Exception failure) {
-                throw new AssertionError(failure);
-            }
-            set(container, "job", replacement);
-            return returnedAfterCancel;
-        }));
-        assertEquals(2, calls.get());
-        assertTrue(first.isCancelled());
-        assertTrue(returnedAfterCancel.isCancelled());
-        assertFalse(replacement.isCancelled());
-        assertSame(replacement, get(container, "job"));
-    }
-
-    @Test
-    void successfulStartupOwnsEveryChildUntilCancellation() throws Exception {
-        var container = container();
-        var children = new ArrayList<CompletableFuture<ICraftingPlan>>();
-        assertTrue(start(container, 3, target -> {
-            var child = new CompletableFuture<ICraftingPlan>();
-            children.add(child);
-            return child;
-        }));
-        assertEquals(children, get(container, "batchJobs"));
-        assertTrue(CollectionLoops.noneMatch(children, Future::isCancelled));
+    void batchReplanStartsOneNewCalculationAndCancelsThePreviousWholeBatch() throws Exception {
+        var container = allocate(HeadlessConfirm.class);
+        container.calculationPlayer = allocate(ProbePlayer.class);
+        container.calculationPlayer.world = allocate(WorldServer.class);
+        var targets = List.of(new GenericStack(AEItemKey.of(Items.APPLE), 1),
+            new GenericStack(AEItemKey.of(Items.GOLD_INGOT), 8));
+        var output = new GenericStack(AEItemKey.of(Items.GOLDEN_APPLE), 1);
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, targets, List.of(output));
+        var provider = new TemporaryPseudoCraftingProvider(new AEProcessingPattern(AEItemKey.of(encoded)));
+        var jobs = new ObjectArrayList<CompletableFuture<ICraftingPlan>>();
+        var service = (ICraftingService) Proxy.newProxyInstance(ICraftingService.class.getClassLoader(),
+            new Class<?>[]{ICraftingService.class}, (_, method, arguments) -> {
+                assertEquals("beginCraftingCalculation", method.getName());
+                assertSame(container.calculationPlayer.world, arguments[0]);
+                var request = (BatchCraftingRequest) arguments[1];
+                var root = request.getAdditionalPatterns().getFirst();
+                assertEquals(2, root.getInputs().length);
+                assertEquals(List.of(provider), request.getAdditionalProviders());
+                assertSame(root.getPrimaryOutput().what(), arguments[2]);
+                assertEquals(1L, arguments[3]);
+                assertSame(CalculationStrategy.REPORT_MISSING_ITEMS, arguments[4]);
+                var future = new CompletableFuture<ICraftingPlan>();
+                jobs.add(future);
+                return future;
+            });
+        var grid = (IGrid) Proxy.newProxyInstance(IGrid.class.getClassLoader(), new Class<?>[]{IGrid.class},
+            (_, method, _) -> method.getName().equals("getCraftingService") ? service : null);
+        attachGrid(container, grid);
+        var method = ContainerCraftConfirm.class.getDeclaredMethod("planBatchJob", List.class, TemporaryPseudoCraftingProvider.class);
+        method.setAccessible(true);
+        assertEquals(true, method.invoke(container, targets, provider));
+        assertEquals(1, jobs.size());
+        assertSame(jobs.getFirst(), get(container, "job"));
+        assertEquals(output.what(), container.getWhatToCraft());
+        container.replan();
+        assertEquals(2, jobs.size());
+        assertTrue(jobs.getFirst().isCancelled());
+        assertSame(jobs.getLast(), get(container, "job"));
+        assertFalse(jobs.getLast().isCancelled());
         cancel(container);
-        assertTrue(CollectionLoops.allMatch(children, Future::isCancelled));
-        assertNull(get(container, "batchJobs"));
+        assertTrue(jobs.getLast().isCancelled());
+        assertNull(get(container, "job"));
+        assertNull(get(container, "batchTargets"));
+        assertNull(get(container, "batchMainProvider"));
     }
 
     @Test
@@ -772,7 +875,7 @@ class CraftConfirmCalculationCancellationTest {
         };
         future.complete(returned);
         set(container, "job", future);
-        assertNull(read(container, List.of(future)));
+        assertNull(read(container, future));
         assertSame(replacement, get(container, "job"));
         assertNull(get(container, "result"));
     }
@@ -799,7 +902,7 @@ class CraftConfirmCalculationCancellationTest {
             }
         };
         set(container, "job", future);
-        assertNull(read(container, List.of(future)));
+        assertNull(read(container, future));
         assertEquals(0, calls.get());
     }
 
@@ -808,9 +911,7 @@ class CraftConfirmCalculationCancellationTest {
         var container = container();
         var returned = new CompletableFuture<ICraftingPlan>();
         var replacement = new CompletableFuture<ICraftingPlan>();
-        var method = ContainerCraftConfirm.class.getDeclaredMethod("startCalculation", Supplier.class);
-        method.setAccessible(true);
-        Supplier<Future<ICraftingPlan>> starter = () -> {
+        assertFalse(start(container, () -> {
             try {
                 CraftConfirmCalculationCancellationTest.cancel(container);
             } catch (Exception failure) {
@@ -818,22 +919,20 @@ class CraftConfirmCalculationCancellationTest {
             }
             set(container, "job", replacement);
             return returned;
-        };
-        assertEquals(false, method.invoke(container, starter));
+        }));
         assertTrue(returned.isCancelled());
         assertSame(replacement, get(container, "job"));
         assertFalse(replacement.isCancelled());
     }
 
     @Test
-    void currentCompletedBatchReadsAllResultsWithoutWaitingOnIncompleteFuture() throws Exception {
+    void pollingReturnsTheCompletedPlanWithoutWaitingOnIncompleteWork() throws Exception {
         var container = container();
-        var one = plan();
-        var two = plan();
+        var result = plan();
         var pending = new CompletableFuture<ICraftingPlan>();
-        assertNull(read(container, List.of(CompletableFuture.completedFuture(one), pending)));
-        assertEquals(List.of(one, two), read(container, List.of(
-            CompletableFuture.completedFuture(one), CompletableFuture.completedFuture(two))));
+        assertNull(read(container, pending));
+        pending.complete(result);
+        assertSame(result, read(container, pending));
     }
 
     @Test
@@ -967,6 +1066,7 @@ class CraftConfirmCalculationCancellationTest {
 
     private static final class HeadlessConfirm extends ContainerCraftConfirm {
         private InventoryPlayer inventory;
+        private EntityPlayer calculationPlayer;
         private Runnable onPlayerRead;
 
         private HeadlessConfirm() {
@@ -986,7 +1086,7 @@ class CraftConfirmCalculationCancellationTest {
         @Override
         public EntityPlayer getPlayer() {
             if (this.onPlayerRead != null) this.onPlayerRead.run();
-            return null;
+            return this.calculationPlayer;
         }
     }
 
@@ -999,6 +1099,8 @@ class CraftConfirmCalculationCancellationTest {
             new ContainerCraftConfirm.SyncableSubmitResult(CraftingSubmitResult.CPU_OFFLINE);
         private final KeyCounter missing = new KeyCounter();
         private HeadlessTerminal terminal;
+        private GenericStackInv inventory;
+        private CompositeStorage network;
         private Runnable onSubmit, onSuccess, onError, onDetail, onOutput;
         private CraftingSubmitErrorCode error;
         private int submissions, returns, errorReads, detailReads;
@@ -1014,6 +1116,8 @@ class CraftConfirmCalculationCancellationTest {
             var service = (ICraftingService) Proxy.newProxyInstance(
                 ICraftingService.class.getClassLoader(),
                 new Class<?>[]{ICraftingService.class}, (_, method, arguments) -> {
+                    if (method.getName().equals("getCraftingCpuStateChangeTick")) return 1L;
+                    if (method.getName().equals("canMergeJob")) return false;
                     if (!method.getName().equals("submitJob")) throw new AssertionError(method.getName());
                     submissions++;
                     forcedSubmission = (boolean) arguments[5];
@@ -1041,9 +1145,18 @@ class CraftConfirmCalculationCancellationTest {
                         }
                     };
                 });
+            var storage = (IStorageService) Proxy.newProxyInstance(IStorageService.class.getClassLoader(),
+                new Class<?>[]{IStorageService.class}, (_, method, _) -> {
+                    if (method.getName().equals("getCachedInventory")) return new KeyCounter();
+                    if (method.getName().equals("getInventory")) return network;
+                    throw new AssertionError(method.getName());
+                });
             original = (IGrid) Proxy.newProxyInstance(
-                IGrid.class.getClassLoader(), new Class<?>[]{IGrid.class},
-                (_, method, _) -> method.getName().equals("getCraftingService") ? service : null);
+                IGrid.class.getClassLoader(), new Class<?>[]{IGrid.class}, (_, method, _) -> switch (method.getName()) {
+                    case "getCraftingService" -> service;
+                    case "getStorageService" -> storage;
+                    default -> null;
+                });
             current[0] = original;
             var node = (IGridNode) Proxy.newProxyInstance(
                 IGridNode.class.getClassLoader(), new Class<?>[]{IGridNode.class},
@@ -1072,6 +1185,7 @@ class CraftConfirmCalculationCancellationTest {
             fillPlayers.add(player);
             PendingGridFills.playerJoined(player);
             terminal = allocate(HeadlessTerminal.class);
+            terminal.player = player;
             terminal.target = container.getTarget();
             terminal.node = (IGridNode) Proxy.newProxyInstance(
                 IGridNode.class.getClassLoader(), new Class<?>[]{IGridNode.class},
@@ -1083,6 +1197,24 @@ class CraftConfirmCalculationCancellationTest {
             PendingGridFills.set(player, fills, terminal, current[0]);
             set(container, "pendingFillsOrder", PendingGridFills.getOrder(player));
             return fills;
+        }
+
+        private void prepareDelivery() throws Exception {
+            var field = ContainerCraftingTerm.class.getDeclaredField("craftingGrid");
+            field.setAccessible(true);
+            field.set(terminal, new AppEngInternalInventory(9));
+            terminal.setLinkStatus(ILinkStatus.ofConnected());
+            inventory = new GenericStackInv(null, 1);
+            var key = AEItemKey.of(Items.APPLE);
+            inventory.setCapacity(key.getType(), 64);
+            inventory.setStack(0, new GenericStack(key, 1));
+            network = new CompositeStorage(Map.of(key.getType(), inventory));
+        }
+
+        private void updateFills() throws Exception {
+            var update = ContainerCraftingTerm.class.getDeclaredMethod("updatePendingGridFills");
+            update.setAccessible(true);
+            update.invoke(terminal);
         }
 
         private void close() {
@@ -1129,12 +1261,42 @@ class CraftConfirmCalculationCancellationTest {
     }
 
     private static final class HeadlessTerminal extends ContainerCraftingTerm {
+        private ProbePlayer player;
         private Object target;
         private IGridNode node;
         private Runnable onTargetRead;
 
         private HeadlessTerminal() {
             super(null, null);
+        }
+
+        @Override
+        public EntityPlayer getPlayer() {
+            return this.player;
+        }
+
+        @Override
+        public InventoryPlayer getPlayerInventory() {
+            return this.player.inventory;
+        }
+
+        @Override
+        public IEnergySource getEnergySource() {
+            return (amount, mode, multiplier) -> amount;
+        }
+
+        @Override
+        public IActionSource getActionSource() {
+            return IActionSource.empty();
+        }
+
+        @Override
+        protected int transferStackToContainer(ItemStack stack) {
+            return stack.getCount();
+        }
+
+        @Override
+        public void onCraftMatrixChanged(IInventory inventory) {
         }
 
         @Override

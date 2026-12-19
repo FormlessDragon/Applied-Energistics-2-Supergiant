@@ -36,6 +36,7 @@ import ae2.crafting.TemporaryPseudoCraftingProvider;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.inv.ListCraftingInventory;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
+import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
@@ -80,7 +81,7 @@ public class ExecutingCraftingJob {
     final Object2ObjectMap<IPatternDetails, TaskProgress> tasks = new Object2ObjectOpenHashMap<>();
     @Nullable
     final Integer playerId;
-    final Object2ObjectMap<AEItemKey, TemporaryPseudoCraftingProvider> temporaryProviders = new Object2ObjectOpenHashMap<>();
+    final Object2ObjectMap<IPatternDetails, TemporaryPseudoCraftingProvider> temporaryProviders = new Object2ObjectOpenHashMap<>();
     final ElapsedTimeTracker timeTracker;
     // Owner-thread scheduling state only; a new or restored job starts at the beginning.
     int schedulingCursor;
@@ -118,18 +119,8 @@ public class ExecutingCraftingJob {
 
         // Fill waiting for and tasks
         this.timeTracker = new ElapsedTimeTracker();
-        plan.emittedItems().forEach((entryKey, entryAmount) -> {
-            waitingFor.insert(entryKey, entryAmount, Actionable.MODULATE);
-            timeTracker.addMaxItems(entryAmount, entryKey.getType());
-        });
-        for (var it = Object2LongMaps.fastIterator(plan.patternTimes()); it.hasNext(); ) {
-            var entry = it.next();
-            tasks.computeIfAbsent(entry.getKey(), ignored -> new TaskProgress()).value += entry.getLongValue();
-            for (var output : entry.getKey().getOutputs()) {
-                var amount = output.amount() * entry.getLongValue() * output.what().getAmountPerUnit();
-                timeTracker.addMaxItems(amount, output.what().getType());
-            }
-        }
+        addWaitingFor(plan.emittedItems());
+        addTasks(plan);
         var order = CraftingDispatchOrder.forPlan(plan);
         if (!order.isEmpty()) this.dispatchOrder = new CraftingDispatchOrder(order);
         this.link = link;
@@ -197,9 +188,8 @@ public class ExecutingCraftingJob {
             if (details == null) {
                 throw new IllegalArgumentException("Unavailable saved temporary crafting pattern at " + i);
             }
-            var pseudoDetails = PseudoPatternDetails.wrap(details);
-            this.temporaryProviders.put(PseudoPatternDetails.unwrap(pseudoDetails).getDefinition(),
-                new TemporaryPseudoCraftingProvider(pseudoDetails));
+            var provider = new TemporaryPseudoCraftingProvider(details);
+            this.temporaryProviders.put(provider.pattern(), provider);
         }
 
         this.suspended = data.getBoolean(NBT_SUSPENDED);
@@ -283,7 +273,7 @@ public class ExecutingCraftingJob {
     }
 
     Iterable<ICraftingProvider> getProvidersForPattern(IPatternDetails details) {
-        var provider = this.temporaryProviders.get(PseudoPatternDetails.unwrap(details).getDefinition());
+        var provider = this.temporaryProviders.get(details);
         if (provider != null) {
             return List.of(provider);
         }
@@ -291,7 +281,16 @@ public class ExecutingCraftingJob {
     }
 
     boolean isTemporaryPattern(IPatternDetails details) {
-        return this.temporaryProviders.containsKey(PseudoPatternDetails.unwrap(details).getDefinition());
+        // The same encoded processing pattern can also be a real machine task of a merged order.
+        return PseudoPatternDetails.isPseudo(details) && this.temporaryProviders.containsKey(details);
+    }
+
+    /**
+     * A terminal order displays its primary result. Its other outputs stay with the player when crafting by hand.
+     */
+    List<GenericStack> scheduledOutputs(IPatternDetails pattern) {
+        var outputs = pattern.getOutputs();
+        return outputs.size() > 1 && isTemporaryPattern(pattern) ? List.of(outputs.getFirst()) : outputs;
     }
 
     /**
@@ -335,7 +334,7 @@ public class ExecutingCraftingJob {
                     var temporaryProvider = provider instanceof TemporaryPseudoCraftingProvider temporary
                         ? temporary
                         : new TemporaryPseudoCraftingProvider(pattern);
-                    this.temporaryProviders.put(PseudoPatternDetails.unwrap(pattern).getDefinition(), temporaryProvider);
+                    this.temporaryProviders.put(temporaryProvider.pattern(), temporaryProvider);
                 }
             }
         }
@@ -352,13 +351,13 @@ public class ExecutingCraftingJob {
         seedReservations = null;
         for (var it = Object2LongMaps.fastIterator(plan.patternTimes()); it.hasNext(); ) {
             var entry = it.next();
-            var progress = tasks.computeIfAbsent(entry.getKey(), ignored -> new TaskProgress());
-            progress.value = LongMath.saturatedAdd(progress.value, entry.getLongValue());
-            for (var output : entry.getKey().getOutputs()) {
-                var amount = LongMath.saturatedMultiply(output.amount(),
-                    LongMath.saturatedMultiply(entry.getLongValue(), output.what().getAmountPerUnit()));
-                timeTracker.addMaxItems(amount, output.what().getType());
-            }
+            var pattern = entry.getKey();
+            long crafts = entry.getLongValue();
+            var progress = tasks.computeIfAbsent(pattern, ignored -> new TaskProgress());
+            progress.value = LongMath.saturatedAdd(progress.value, crafts);
+            // Deliveries and the tracker both use raw key amounts. Unit conversion belongs to the display.
+            CollectionLoops.forEach(scheduledOutputs(pattern), output ->
+                timeTracker.addMaxItems(LongMath.saturatedMultiply(output.amount(), crafts), output.what().getType()));
         }
     }
 

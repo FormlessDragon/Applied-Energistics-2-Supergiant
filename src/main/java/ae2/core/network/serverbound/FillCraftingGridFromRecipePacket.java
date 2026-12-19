@@ -436,7 +436,7 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
 
             complete = false;
             if (useTemporaryPseudoCraft) {
-                addGridFill(gridFills, slot, ingredient, missingAmount, craftingService);
+                addGridFill(gridFills, slot, ingredient, plannedItem, missingAmount, craftingService);
             } else if (this.craftMissing && craftingService != null) {
                 Optional<AEItemKey> craftableKey = findCraftableKey(ingredient, craftingService);
                 if (craftableKey.isPresent()) {
@@ -463,10 +463,11 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
      * crafts for materials the network already holds, and the calculation then takes those from stock instead of
      * crafting them, handing the player a plan that never delivers the material.
      */
-    private void addGridFill(List<ICraftingGridContainer.GridFill> fills, int slot, Ingredient ingredient, int amount,
-                             @Nullable ICraftingService craftingService) {
-        AEItemKey key = null;
-        if (craftingService != null) {
+    private void addGridFill(List<ICraftingGridContainer.GridFill> fills, int slot, Ingredient ingredient,
+                             ItemStack plannedItem, int amount, @Nullable ICraftingService craftingService) {
+        // A partially filled slot can only accept the exact variant already placed in it.
+        AEItemKey key = AEItemKey.of(plannedItem);
+        if (key == null && craftingService != null) {
             key = findCraftableKey(ingredient, craftingService).orElse(null);
         }
         if (key == null) {

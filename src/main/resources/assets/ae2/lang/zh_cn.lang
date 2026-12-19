@@ -1742,6 +1742,7 @@ chat.ae2.PortableItemCellAutoPickupDisabled=自动拾取已禁用
 key.toggle_focus.desc=开关搜索框自动聚焦
 stat.ae2.items_extracted=物品已取出ME存储
 stat.ae2.items_inserted=物品已存入ME存储
+stat.ae2.recursive_networking=递归建网
 
 # The One Probe
 theoneprobe.ae2.channels=频道

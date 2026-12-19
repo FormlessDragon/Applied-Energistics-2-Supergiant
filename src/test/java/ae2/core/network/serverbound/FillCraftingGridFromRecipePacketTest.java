@@ -1,8 +1,16 @@
 package ae2.core.network.serverbound;
 
 import ae2.api.inventories.InternalInventory;
+import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
+import ae2.api.networking.crafting.ICraftingService;
 import ae2.api.networking.energy.IEnergySource;
+import ae2.api.networking.storage.IStorageService;
+import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.GenericStack;
+import ae2.api.stacks.KeyCounter;
+import ae2.api.storage.ILinkStatus;
+import ae2.container.interfaces.ICraftingGridContainer.GridFill;
 import ae2.container.me.items.ContainerCraftingTerm;
 import ae2.util.inv.AppEngInternalInventory;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -18,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
 
+import java.lang.reflect.Proxy;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -93,8 +102,42 @@ class FillCraftingGridFromRecipePacketTest {
         assertEquals(Items.APPLE, grid.getStackInSlot(4).getItem());
     }
 
+    @Test
+    void partialTransferOrdersOnlyTheMissingCountOfTheStackableVariant() {
+        var loader = getClass().getClassLoader();
+        var storage = (IStorageService) Proxy.newProxyInstance(loader, new Class<?>[]{IStorageService.class},
+            (_, method, _) -> method.getName().equals("getCachedInventory") ? new KeyCounter() : null);
+        var crafting = (ICraftingService) Proxy.newProxyInstance(loader, new Class<?>[]{ICraftingService.class},
+            (_, method, args) -> {
+                if (method.getName().equals("getFuzzyCraftable")) return args[0];
+                throw new AssertionError(method.getName());
+            });
+        var network = (IGrid) Proxy.newProxyInstance(loader, new Class<?>[]{IGrid.class},
+            (_, method, _) -> switch (method.getName()) {
+                case "getStorageService" -> storage;
+                case "getCraftingService" -> crafting;
+                default -> throw new AssertionError(method.getName());
+            });
+        terminal.node = (IGridNode) Proxy.newProxyInstance(loader, new Class<?>[]{IGridNode.class},
+            (_, method, _) -> method.getName().equals("grid") ? network : null);
+        var iron = AEItemKey.of(Items.IRON_INGOT);
+        var gold = AEItemKey.of(Items.GOLD_INGOT);
+        grid.setItemDirect(0, iron.toStack(2));
+        var templates = new ObjectArrayList<List<ItemStack>>(9);
+        for (int i = 0; i < 9; i++) templates.add(List.of());
+        templates.set(0, List.of(gold.toStack(3), iron.toStack(3)));
+        templates.set(1, List.of(gold.toStack(1), iron.toStack(1)));
+        new FillCraftingGridFromRecipePacket(terminal.windowId, null, templates, true,
+            List.of(new GenericStack(gold, 4)), List.of(new GenericStack(AEItemKey.of(Items.APPLE), 1)))
+            .handleServer(player);
+        assertEquals(2, grid.getStackInSlot(0).getCount());
+        assertEquals(List.of(new GridFill(0, iron, 1), new GridFill(1, gold, 1)), terminal.order);
+    }
+
     private static final class Terminal extends ContainerCraftingTerm {
         InternalInventory grid;
+        IGridNode node;
+        List<GridFill> order;
         int updates;
         int recipeSelections;
 
@@ -104,7 +147,17 @@ class FillCraftingGridFromRecipePacketTest {
 
         @Override
         public IGridNode getGridNode() {
-            return null;
+            return node;
+        }
+
+        @Override
+        public ILinkStatus getLinkStatus() {
+            return ILinkStatus.ofConnected();
+        }
+
+        @Override
+        public void startTemporaryPseudoCrafting(List<GridFill> gridFills, List<GenericStack> outputs) {
+            order = gridFills;
         }
 
         @Override

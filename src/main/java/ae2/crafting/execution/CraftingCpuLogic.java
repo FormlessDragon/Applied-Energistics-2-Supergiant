@@ -47,6 +47,7 @@ import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.hooks.ticking.TickHandler;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
 import ae2.me.service.CraftingService;
+import ae2.util.CollectionLoops;
 import com.google.common.base.Preconditions;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
@@ -151,6 +152,7 @@ public class CraftingCpuLogic {
         if (!PseudoPatternDetails.isPseudo(details)) {
             return false;
         }
+        if (job.hasPlaceholderFinalOutput()) return job.isTemporaryPattern(details);
         if (!(PseudoPatternDetails.unwrap(details) instanceof AEProcessingPattern)) {
             return false;
         }
@@ -470,9 +472,11 @@ public class CraftingCpuLogic {
     protected void recordPushedPseudoPattern(ExecutingCraftingJob job, IPatternDetails details,
                                              ICraftingInventory taskInventory, KeyCounter expectedOutputs,
                                              KeyCounter expectedContainerItems) {
-        var temporaryPattern = job.isTemporaryPattern(details);
-        if (temporaryPattern && taskInventory instanceof RealInputTrackingInventory taskInventoryView) {
+        if (taskInventory instanceof RealInputTrackingInventory taskInventoryView) {
+            // A terminal placeholder returns its inputs. Neither its displayed output nor the recipe's
+            // by-products are deliveries that the CPU can request or spend in another merged task.
             returnTemporaryPatternInputs(taskInventoryView);
+            return;
         }
         expectedOutputs.forEach((entryKey, entryAmount) -> {
             long waitingAmount = Math.min(entryAmount,
@@ -486,10 +490,8 @@ public class CraftingCpuLogic {
                 job.pseudoInventory.insert(entryKey, pseudoAmount, Actionable.MODULATE);
             }
         });
-        if (!temporaryPattern) {
-            expectedContainerItems.forEach((entryKey, entryAmount) -> inventory.insert(entryKey, entryAmount,
-                Actionable.MODULATE));
-        }
+        expectedContainerItems.forEach((entryKey, entryAmount) -> inventory.insert(entryKey, entryAmount,
+            Actionable.MODULATE));
     }
 
     public ICraftingSubmitResult tryMergeJob(IGrid grid, ICraftingPlan plan, IActionSource src, int priority) {
@@ -803,7 +805,9 @@ public class CraftingCpuLogic {
         }
 
         long inserted = amount;
-        if (what.matches(job.finalOutput)) {
+        // Only completing the terminal's placeholder can finish a batch. Real arrivals of the same key
+        // can be emitted, crafted, or supplied after a forced start.
+        if (what.matches(job.finalOutput) && !job.hasPlaceholderFinalOutput()) {
             long confirmedDelivery = 0;
             long intermediateAmount = Math.min(amount, job.remainingIntermediateFinalOutput);
             if (intermediateAmount > 0) {
@@ -1403,6 +1407,10 @@ public class CraftingCpuLogic {
         if (currentJob == null) {
             return 0;
         }
+        return pendingOutputs(currentJob).get(template);
+    }
+
+    private KeyCounter pendingOutputs(ExecutingCraftingJob currentJob) {
         if (this.pendingOutputSnapshotJob != currentJob
             || this.pendingOutputSnapshotRevision != this.taskRevision
             || this.pendingOutputSnapshot == null) {
@@ -1413,15 +1421,14 @@ public class CraftingCpuLogic {
                 if (value <= 0) {
                     continue;
                 }
-                for (var output : task.getKey().getOutputs()) {
-                    snapshot.add(output.what(), LongMath.saturatedMultiply(output.amount(), value));
-                }
+                CollectionLoops.forEach(currentJob.scheduledOutputs(task.getKey()), output ->
+                    snapshot.add(output.what(), LongMath.saturatedMultiply(output.amount(), value)));
             }
             this.pendingOutputSnapshotJob = currentJob;
             this.pendingOutputSnapshotRevision = this.taskRevision;
             this.pendingOutputSnapshot = snapshot;
         }
-        return this.pendingOutputSnapshot.get(template);
+        return this.pendingOutputSnapshot;
     }
 
     public long getStored(AEKey template) {
@@ -1469,12 +1476,7 @@ public class CraftingCpuLogic {
         if (this.job != null) {
             out.addAll(job.waitingFor.list);
             out.addAll(job.pseudoInventory.list);
-            for (var it = Object2ObjectMaps.fastIterator(job.tasks); it.hasNext(); ) {
-                var t = it.next();
-                for (var output : t.getKey().getOutputs()) {
-                    out.add(output.what(), LongMath.saturatedMultiply(output.amount(), t.getValue().value));
-                }
-            }
+            out.addAll(pendingOutputs(job));
         }
     }
 
@@ -1549,7 +1551,10 @@ public class CraftingCpuLogic {
         var key = job.finalOutput.what();
         long completedAmount = Math.min(expectedOutputs.get(key), job.remainingAmount);
         if (completedAmount <= 0) return;
-        job.pseudoInventory.extract(key, completedAmount, Actionable.MODULATE);
+        if (!job.hasPlaceholderFinalOutput()) {
+            job.pseudoInventory.extract(key, completedAmount, Actionable.MODULATE);
+        }
+        job.timeTracker.decrementItems(completedAmount, key.getType());
         postChange(key);
         job.remainingAmount -= completedAmount;
         if (job.remainingAmount <= 0) {

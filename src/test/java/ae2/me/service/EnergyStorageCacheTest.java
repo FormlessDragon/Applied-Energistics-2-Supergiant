@@ -3,20 +3,419 @@ package ae2.me.service;
 import ae2.api.config.AccessRestriction;
 import ae2.api.config.Actionable;
 import ae2.api.config.PowerMultiplier;
+import ae2.api.networking.GridFlags;
 import ae2.api.networking.energy.IAEPowerStorage;
+import ae2.api.networking.events.GridPowerStorageChanged;
+import ae2.core.AEConfig;
+import ae2.me.GridNode;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.init.Bootstrap;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EnergyStorageCacheTest {
+    @Test
+    void connectedGridsReadCommittedTotalsDuringTransfersWithoutWaitingOnStorage() throws Exception {
+        Bootstrap.register();
+        AEConfig.init();
+        var first = new EnergyService(null, null);
+        var second = new EnergyService(null, null);
+        first.getOverlayGridConnections().add(() -> List.of(second));
+        second.getOverlayGridConnections().add(() -> List.of(first));
+        var cell = new TestPowerStorage("cell", 100, 100, new ObjectArrayList<>());
+        first.getEnergyStorageGroup().register(cell);
+        var entered = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        cell.onExtract = () -> {
+            entered.countDown();
+            await(finish);
+        };
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            var draining = pool.submit(() -> first.extractAEPower(40, Actionable.MODULATE, PowerMultiplier.ONE));
+            try {
+                await(entered);
+                // None of these calls may wait for the paused extraction or enter the device again.
+                var simulation = pool.submit(() -> {
+                    assertEquals(0, second.getEnergyDemand(100));
+                    assertEquals(35, second.injectPower(35, Actionable.SIMULATE));
+                    assertEquals(100, first.extractAEPower(110, Actionable.SIMULATE, PowerMultiplier.ONE));
+                });
+                var reading = pool.submit(() -> {
+                    assertEquals(100, first.getStoredPower());
+                    assertEquals(100, second.getMaxStoredPower());
+                });
+                simulation.get(5, TimeUnit.SECONDS);
+                reading.get(5, TimeUnit.SECONDS);
+                assertEquals(1, cell.readCount);
+                finish.countDown();
+                assertEquals(40, draining.get(5, TimeUnit.SECONDS));
+                assertEquals(40, second.getEnergyDemand(100));
+                assertEquals(60, first.getStoredPower());
+            } finally {
+                finish.countDown();
+            }
+            assertSame(first.overlayGrid, second.overlayGrid);
+            assertEquals(2, cell.readCount, "only initial read and post-transfer refresh");
+            var left = pool.submit(() -> first.injectPower(35, Actionable.MODULATE));
+            var right = pool.submit(() -> second.injectPower(35, Actionable.MODULATE));
+            assertEquals(30, left.get(5, TimeUnit.SECONDS) + right.get(5, TimeUnit.SECONDS));
+            assertEquals(100, first.getStoredPower());
+            assertEquals(100, second.getStoredPower());
+        }
+    }
+
+    @Test
+    void simultaneousFirstAccessThroughQuartzFiberBuildsOneStorageCache() throws Exception {
+        Bootstrap.register();
+        AEConfig.init();
+        var first = new EnergyService(null, null);
+        var second = new EnergyService(null, null);
+        first.getOverlayGridConnections().add(() -> List.of(second));
+        second.getOverlayGridConnections().add(() -> List.of(first));
+        var cell = new TestPowerStorage("cell", 60, 100, new ObjectArrayList<>());
+        first.getEnergyStorageGroup().register(cell);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            for (int i = 1; i <= 32; i++) {
+                first.invalidateOverlayEnergyGrid();
+                var start = new CountDownLatch(2);
+                var left = pool.submit(() -> {
+                    start.countDown();
+                    await(start);
+                    return first.getStoredPower();
+                });
+                var right = pool.submit(() -> {
+                    start.countDown();
+                    await(start);
+                    return second.getEnergyDemand(100);
+                });
+                assertEquals(60, left.get(5, TimeUnit.SECONDS));
+                assertEquals(40, right.get(5, TimeUnit.SECONDS));
+                assertSame(first.overlayGrid, second.overlayGrid);
+                assertEquals(i, cell.readCount);
+            }
+        }
+    }
+
+    @Test
+    void valueAndRoutingEventsDiscardOnlyTheAffectedPublishedTotals() {
+        Bootstrap.register();
+        AEConfig.init();
+        var service = new EnergyService(null, null);
+        var first = new TestPowerStorage("first", 40, 100, new ObjectArrayList<>());
+        var second = new TestPowerStorage("second", 20, 100, new ObjectArrayList<>());
+        service.getEnergyStorageGroup().register(first);
+        service.getEnergyStorageGroup().register(second);
+        assertEquals(60, service.getStoredPower());
+        var overlay = service.overlayGrid;
+        first.current = 10;
+        var changed = new GridPowerStorageChanged(first, GridPowerStorageChanged.ChangeType.VALUES_CHANGED);
+        service.storagePowerChangeHandler(changed);
+        service.storagePowerChangeHandler(changed);
+        assertEquals(170, service.getEnergyDemand(200));
+        assertEquals(30, service.getStoredPower());
+        assertEquals(2, first.readCount);
+        assertEquals(1, second.readCount);
+
+        second.flow = AccessRestriction.WRITE;
+        service.storagePowerChangeHandler(new GridPowerStorageChanged(second, GridPowerStorageChanged.ChangeType.ROUTING_CHANGED));
+        assertEquals(10, service.extractAEPower(100, Actionable.SIMULATE, PowerMultiplier.ONE));
+        assertEquals(100, service.getMaxStoredPower());
+        assertEquals(10, service.getStoredPower());
+        assertSame(overlay, service.overlayGrid);
+    }
+
+    @Test
+    void concurrentWritersCannotSpendMoreThanTheSharedCellsAndReadersSeeCommittedValues() throws Exception {
+        Bootstrap.register();
+        AEConfig.init();
+        var first = new EnergyService(null, null);
+        var second = new EnergyService(null, null);
+        first.getOverlayGridConnections().add(() -> List.of(second));
+        second.getOverlayGridConnections().add(() -> List.of(first));
+        var cell = new TestPowerStorage("cell", 2000, 2000, new ObjectArrayList<>());
+        first.getEnergyStorageGroup().register(cell);
+        var start = new CountDownLatch(3);
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            var left = pool.submit(() -> drain(first, start));
+            var right = pool.submit(() -> drain(second, start));
+            var read = pool.submit(() -> {
+                start.countDown();
+                await(start);
+                double previous = 2000;
+                for (int i = 0; i < 10000; i++) {
+                    double stored = second.getStoredPower();
+                    assertTrue(stored >= 0 && stored <= previous);
+                    assertTrue(first.getEnergyDemand(2000) >= 2000 - stored);
+                    previous = stored;
+                }
+            });
+            assertEquals(2000, left.get(5, TimeUnit.SECONDS) + right.get(5, TimeUnit.SECONDS));
+            read.get(5, TimeUnit.SECONDS);
+            assertEquals(0, first.getStoredPower());
+            assertEquals(2000, second.getEnergyDemand(2000));
+            assertEquals(2001, cell.readCount);
+        }
+    }
+
+    private static double drain(EnergyService service, CountDownLatch start) {
+        start.countDown();
+        await(start);
+        double extracted = 0;
+        for (int i = 0; i < 1500; i++) {
+            extracted += service.extractAEPower(1, Actionable.MODULATE, PowerMultiplier.ONE);
+        }
+        return extracted;
+    }
+
+    @Test
+    void samplingAndClearingTransferStatisticsCannotLoseAnOverlappingTransfer() throws Exception {
+        var statistics = new EnergyPowerStatistics();
+        var start = new CountDownLatch(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var writing = pool.submit(() -> {
+                start.countDown();
+                await(start);
+                for (int i = 0; i < 10000; i++) {
+                    statistics.recordPowerExtraction(1);
+                    statistics.recordPowerInjection(2);
+                }
+            });
+            var sampling = pool.submit(() -> {
+                start.countDown();
+                await(start);
+                double extracted = 0;
+                double injected = 0;
+                do {
+                    extracted += statistics.takePowerExtraction();
+                    injected += statistics.takePowerInjection();
+                } while (!writing.isDone());
+                assertEquals(10000, extracted + statistics.takePowerExtraction());
+                assertEquals(20000, injected + statistics.takePowerInjection());
+            });
+            writing.get(5, TimeUnit.SECONDS);
+            sampling.get(5, TimeUnit.SECONDS);
+        }
+        statistics.recordPowerInjection(Double.MAX_VALUE);
+        statistics.recordPowerInjection(Double.MAX_VALUE);
+        assertEquals(Double.MAX_VALUE, statistics.takePowerInjection());
+        assertEquals(0, statistics.takePowerInjection());
+    }
+
+    @Test
+    void addingAndRemovingStorageNodesInvalidatesOnlyTheStorageList() {
+        Bootstrap.register();
+        AEConfig.init();
+        var service = new EnergyService(null, null);
+        var cell = new TestPowerStorage("node", 25, 50, new ObjectArrayList<>());
+        var node = new GridNode(null, new Object(), (_, _) -> {
+        }, EnumSet.noneOf(GridFlags.class));
+        node.addService(IAEPowerStorage.class, cell);
+        assertEquals(0, service.getStoredPower());
+        var overlay = service.overlayGrid;
+        service.addNode(node, null);
+        assertSame(overlay, service.overlayGrid);
+        assertEquals(25, service.getStoredPower());
+        assertEquals(50 + AEConfig.instance().getGridEnergyStoragePerNode(), service.getMaxStoredPower());
+        service.removeNode(node);
+        assertSame(overlay, service.overlayGrid);
+        assertEquals(0, service.getStoredPower());
+        assertEquals(0, service.getMaxStoredPower());
+        assertEquals(0, service.extractAEPower(25, Actionable.MODULATE, PowerMultiplier.ONE));
+        assertEquals(25, cell.current);
+    }
+
+    @Test
+    void topologyMergeAndSplitReplacesPublishedStorageForBothSides() {
+        Bootstrap.register();
+        AEConfig.init();
+        var first = new EnergyService(null, null);
+        var second = new EnergyService(null, null);
+        first.getEnergyStorageGroup().register(new TestPowerStorage("first", 25, 50, new ObjectArrayList<>()));
+        second.getEnergyStorageGroup().register(new TestPowerStorage("second", 50, 100, new ObjectArrayList<>()));
+        assertEquals(25, first.getStoredPower());
+        assertEquals(50, second.getStoredPower());
+        var previous = second.overlayGrid;
+        first.getOverlayGridConnections().add(() -> List.of(second));
+        second.getOverlayGridConnections().add(() -> List.of(first));
+        first.invalidateOverlayEnergyGrid();
+        assertEquals(75, first.getStoredPower());
+        assertEquals(150, second.getMaxStoredPower());
+        assertSame(first.overlayGrid, second.overlayGrid);
+        previous.invalidate();
+        assertEquals(75, second.getStoredPower());
+
+        first.getOverlayGridConnections().clear();
+        second.getOverlayGridConnections().clear();
+        second.invalidateOverlayEnergyGrid();
+        assertEquals(25, first.getStoredPower());
+        assertEquals(50, second.getStoredPower());
+        assertEquals(50, first.getMaxStoredPower());
+        assertEquals(100, second.getMaxStoredPower());
+    }
+
+    @Test
+    void sameThreadRecursionCannotSpendTheSameEnergyTwice() {
+        Bootstrap.register();
+        AEConfig.init();
+        var service = new EnergyService(null, null);
+        var cell = new TestPowerStorage("cell", 80, 100, new ObjectArrayList<>());
+        service.getEnergyStorageGroup().register(cell);
+        cell.onExtract = () -> {
+            assertEquals(0, service.extractAEPower(60, Actionable.MODULATE, PowerMultiplier.ONE));
+            assertEquals(20, service.injectPower(20, Actionable.MODULATE));
+        };
+        assertEquals(60, service.extractAEPower(60, Actionable.MODULATE, PowerMultiplier.ONE));
+        assertEquals(20, service.getStoredPower());
+        assertEquals(2, cell.readCount);
+    }
+
+    @Test
+    void disconnectDuringFirstDiscoveryCannotPublishTheOldTopology() throws Exception {
+        Bootstrap.register();
+        AEConfig.init();
+        var left = new EnergyService(null, null);
+        var right = new EnergyService(null, null);
+        left.getEnergyStorageGroup().register(new TestPowerStorage("left", 10, 100, new ObjectArrayList<>()));
+        right.getEnergyStorageGroup().register(new TestPowerStorage("right", 20, 100, new ObjectArrayList<>()));
+        var connected = new AtomicBoolean(true);
+        var discovered = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        left.getOverlayGridConnections().add(() -> {
+            boolean before = connected.get();
+            discovered.countDown();
+            await(finish);
+            return before ? List.of(right) : List.of();
+        });
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var discovery = pool.submit(left::getStoredPower);
+            await(discovered);
+            connected.set(false);
+            var notification = pool.submit(left::invalidateOverlayEnergyGrid);
+            try {
+                notification.get(100, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException waitingForDiscovery) {
+                // Invalidation can wait for the in-flight discovery, or mark its result stale.
+            } finally {
+                finish.countDown();
+            }
+            discovery.get(5, TimeUnit.SECONDS);
+            notification.get(5, TimeUnit.SECONDS);
+            assertEquals(10, left.getStoredPower());
+            assertEquals(20, right.getStoredPower());
+        }
+    }
+
+    @Test
+    void invalidationDuringTransferCannotOpenASecondRouteToTheSameCell() {
+        Bootstrap.register();
+        AEConfig.init();
+        for (boolean split : new boolean[]{false, true}) {
+            var left = new EnergyService(null, null);
+            var right = new EnergyService(null, null);
+            left.getOverlayGridConnections().add(() -> List.of(right));
+            right.getOverlayGridConnections().add(() -> List.of(left));
+            var cell = new TestPowerStorage("cell", 80, 100, new ObjectArrayList<>());
+            right.getEnergyStorageGroup().register(cell);
+            cell.onExtract = () -> {
+                cell.onExtract = null;
+                if (split) {
+                    left.getOverlayGridConnections().clear();
+                    right.getOverlayGridConnections().clear();
+                    right.invalidateOverlayEnergyGrid();
+                } else {
+                    right.storagePowerChangeHandler(new GridPowerStorageChanged(cell,
+                        GridPowerStorageChanged.ChangeType.ROUTING_CHANGED));
+                }
+                assertEquals(0, right.extractAEPower(60, Actionable.MODULATE, PowerMultiplier.ONE));
+                assertEquals(15, right.injectPower(15, Actionable.MODULATE));
+            };
+            assertEquals(60, left.extractAEPower(60, Actionable.MODULATE, PowerMultiplier.ONE));
+            assertEquals(20, cell.current);
+            assertEquals(20, right.getStoredPower());
+            assertEquals(split ? 0 : 20, left.getStoredPower());
+            assertEquals(20, right.extractAEPower(60, Actionable.MODULATE, PowerMultiplier.ONE));
+            assertEquals(0, cell.current);
+        }
+    }
+
+    @Test
+    void aNewlyConnectedServiceCannotReenterADeviceButIndependentGridsStillWork() {
+        Bootstrap.register();
+        AEConfig.init();
+        var service = new EnergyService(null, null);
+        var joining = new EnergyService(null, null);
+        var independent = new EnergyService(null, null);
+        var cell = new TestPowerStorage("cell", 80, 100, new ObjectArrayList<>());
+        service.getEnergyStorageGroup().register(cell);
+        independent.getEnergyStorageGroup().register(new TestPowerStorage("other", 10, 20, new ObjectArrayList<>()));
+        cell.onExtract = () -> {
+            cell.onExtract = null;
+            joining.getOverlayGridConnections().add(() -> List.of(service));
+            service.getOverlayGridConnections().add(() -> List.of(joining));
+            assertEquals(0, joining.extractAEPower(60, Actionable.MODULATE, PowerMultiplier.ONE));
+            assertEquals(5, independent.extractAEPower(5, Actionable.MODULATE, PowerMultiplier.ONE));
+        };
+        assertEquals(60, service.extractAEPower(60, Actionable.MODULATE, PowerMultiplier.ONE));
+        assertEquals(20, joining.getStoredPower());
+        assertEquals(20, service.getStoredPower());
+        assertEquals(5, independent.getStoredPower());
+    }
+
+    @Test
+    void channelUsageCountsForBothIdleDrainAndPowerState() throws Exception {
+        Bootstrap.register();
+        AEConfig.init();
+        var pathing = new PathingService(null) {
+            @Override
+            double getChannelPowerUsage() {
+                return 2;
+            }
+        };
+        var service = new EnergyService(null, pathing);
+        var cell = new TestPowerStorage("cell", 3.5, 100, new ObjectArrayList<>());
+        service.getEnergyStorageGroup().register(cell);
+        // Keep the isolated service inside its startup grace period, with no world to notify.
+        var grace = EnergyService.class.getDeclaredField("ticksSinceHasPowerChange");
+        grace.setAccessible(true);
+        grace.setLong(service, 0);
+        assertEquals(2, service.getIdlePowerUsage());
+        service.onServerEndTick();
+        assertEquals(1.5, service.getStoredPower());
+
+        var draw = EnergyService.class.getDeclaredField("drainPerTick");
+        draw.setAccessible(true);
+        draw.setDouble(service, 1);
+        assertEquals(3, service.getIdlePowerUsage());
+        service.onServerEndTick();
+        assertEquals(0, service.getStoredPower());
+        var powered = EnergyService.class.getDeclaredField("hasPower");
+        powered.setAccessible(true);
+        assertFalse(powered.getBoolean(service), "1.5 AE cannot cover a combined draw of 3 AE");
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+    }
+
     private static EnergyStorageGroup groupWith(IAEPowerStorage storage) {
         var group = new EnergyStorageGroup(new EnergyPowerStatistics());
         group.register(storage);

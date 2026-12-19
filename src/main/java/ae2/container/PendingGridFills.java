@@ -2,12 +2,13 @@ package ae2.container;
 
 import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.networking.IGrid;
-import ae2.api.stacks.KeyCounter;
 import ae2.container.implementations.ContainerCraftConfirm;
 import ae2.container.implementations.ContainerCraftingTree;
 import ae2.container.interfaces.ICraftingGridContainer;
 import ae2.container.interfaces.ICraftingGridContainer.GridFill;
 import ae2.hooks.ticking.TickHandler;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -16,7 +17,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -29,8 +29,8 @@ import java.util.UUID;
  * session, because they are sub-GUIs of the same terminal.
  */
 public final class PendingGridFills {
-    private static final Map<UUID, Order> pendingByPlayer = new Object2ObjectOpenHashMap<>();
-    private static final Map<UUID, PlayerSession> sessions = new Object2ObjectOpenHashMap<>();
+    private static final Object2ObjectMap<UUID, Order> pendingByPlayer = new Object2ObjectOpenHashMap<>();
+    private static final Object2ObjectMap<UUID, PlayerSession> sessions = new Object2ObjectOpenHashMap<>();
     private static boolean accepting;
 
     private PendingGridFills() {
@@ -48,9 +48,15 @@ public final class PendingGridFills {
 
     public static void set(EntityPlayer player, List<GridFill> fills, ICraftingGridContainer terminal,
                            @Nullable IGrid grid) {
+        prepare(player, fills, terminal, grid);
+    }
+
+    @Nullable
+    public static Order prepare(EntityPlayer player, List<GridFill> fills, ICraftingGridContainer terminal,
+                                @Nullable IGrid grid) {
         var session = session(player);
         if (session == null) {
-            return;
+            return null;
         }
         var playerId = player.getUniqueID();
         var previous = pendingByPlayer.get(playerId);
@@ -59,8 +65,17 @@ public final class PendingGridFills {
             var node = terminal.getGridNode();
             if (node != null && node.grid() == grid && session(player) == session
                 && pendingByPlayer.get(playerId) == previous) {
-                pendingByPlayer.put(playerId, new Order(session, fills, destination, grid));
+                var order = new Order(session, fills, destination, grid);
+                pendingByPlayer.put(playerId, order);
+                return order;
             }
+        }
+        return null;
+    }
+
+    public static void clearIfInactive(EntityPlayer player, @Nullable Order order) {
+        if (order != null && (order.fills.isEmpty() || !order.retainAfterConfirmation())) {
+            pendingByPlayer.remove(player.getUniqueID(), order);
         }
     }
 
@@ -170,7 +185,7 @@ public final class PendingGridFills {
     }
 
     public static void clearWorld(World level) {
-        var iterator = sessions.entrySet().iterator();
+        var iterator = Object2ObjectMaps.fastIterator(sessions);
         while (iterator.hasNext()) {
             var entry = iterator.next();
             if (entry.getValue().level.get() == level) {
@@ -206,20 +221,6 @@ public final class PendingGridFills {
         if (session != null && session.player.get() == player) {
             pendingByPlayer.remove(player.getUniqueID());
             sessions.remove(player.getUniqueID(), session);
-        }
-    }
-
-    /**
-     * Forgets the slots of materials that cannot be obtained at all, so the terminal does not keep showing slots that
-     * nothing will ever be put into.
-     */
-    public static void dropUnavailable(EntityPlayer player, KeyCounter missingItems) {
-        dropUnavailable(player, getOrder(player), missingItems);
-    }
-
-    public static void dropUnavailable(EntityPlayer player, @Nullable Order order, KeyCounter missingItems) {
-        if (order != null && getOrder(player) == order) {
-            order.fills.removeIf(fill -> missingItems.get(fill.what()) > 0);
         }
     }
 
@@ -335,8 +336,12 @@ public final class PendingGridFills {
             this.grid = new WeakReference<>(grid);
         }
 
+        public boolean canDeliver() {
+            return this.submitted || this.unconfirmed;
+        }
+
         private boolean retainAfterConfirmation() {
-            return this.submitting > 0 || this.submitted || this.unconfirmed;
+            return this.submitting > 0 || canDeliver();
         }
     }
 

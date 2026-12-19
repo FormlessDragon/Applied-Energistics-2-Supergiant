@@ -3,30 +3,44 @@ package ae2.crafting;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;
+import ae2.api.networking.security.IActionSource;
+import ae2.api.stacks.AEFluidKey;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AmountOverflowException;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
+import ae2.container.me.crafting.CraftingPlanSummary;
+import ae2.crafting.execution.CraftingCpuTestDriver;
+import ae2.crafting.execution.CraftingSubmitResult;
+import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.integration.data.CraftingTreeStackRegistry;
 import ae2.integration.data.LiteCraftTreeNode;
+import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
+import net.minecraftforge.fluids.FluidRegistry;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
+import static ae2.crafting.CraftingTestNetwork.key;
+import static ae2.crafting.CraftingTestNetwork.of;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Coverage for the batch order of the crafting terminal: one plan that carries a sub-plan per missing material, plus a
- * placeholder task that fakes the output of the transferred recipe.
+ * The crafting terminal plans its outstanding slot demands together and delivers them through one placeholder task.
  */
 class BatchCraftingPlanTest {
     private static AEItemKey mainOutput;
@@ -96,12 +110,398 @@ class BatchCraftingPlanTest {
 
         var batch = BatchCraftingPlan.combine(new GenericStack(mainOutput, 4), List.of(plan), List.of());
 
+        assertTrue(batch.simulation());
         assertEquals(2, batch.missingItems().get(rawMaterial),
             "a material no sub-plan can supply has to stay visible in the confirmation");
     }
 
+    private static GenericStack target(String name) {
+        return new GenericStack(key(name), 1);
+    }
+
+    private static BatchCraftingPlan batch(CraftingTestNetwork net, GenericStack... targets) {
+        return batch(net, List.of(targets), new GenericStack(key("final"), 4));
+    }
+
+    private static BatchCraftingPlan batch(CraftingTestNetwork net, List<GenericStack> targets, GenericStack output) {
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, targets, List.of(output));
+        var provider = new TemporaryPseudoCraftingProvider(new AEProcessingPattern(AEItemKey.of(encoded)));
+        var plan = net.planBatch(targets, provider);
+        assertEquals(targets, plan.batchTargets());
+        assertEquals(output, plan.finalOutput());
+        assertEquals(List.of(provider), plan.temporaryProviders());
+        assertEquals(1, plan.patternTimes().getLong(provider.pattern()));
+        return plan;
+    }
+
     @Test
-    void combineRejectsSimulationPlansAndEmptyBatches() {
+    void oneInventoryIsAllocatedOnceAcrossAllTargets() {
+        for (int stock = 0; stock <= 6; stock++) {
+            var net = new CraftingTestNetwork();
+            net.pattern("first", of("raw", 2), of("first", 1));
+            net.pattern("second", of("raw", 3), of("second", 1));
+            if (stock > 0) net.store("raw", stock);
+
+            var plan = batch(net, target("first"), target("second"));
+            assertEquals(Math.min(5, stock), plan.usedItems().get(key("raw")));
+            assertEquals(Math.max(5 - stock, 0), plan.missingItems().get(key("raw")));
+            assertEquals(stock < 5, plan.simulation());
+            assertEquals(stock < 5, CraftingPlanSummary.fromJob(net.grid(), plan).hasMissingEntries());
+            assertNull(CraftingTestNetwork.replay(plan));
+        }
+    }
+
+    @Test
+    void oneSmeltSuppliesBothTargetsEvenWhenTheOreIsMissing() {
+        for (int stock = 0; stock <= 2; stock++) {
+            var net = new CraftingTestNetwork();
+            var smelt = net.pattern("smelt", of("ore", 1), of("ingot", 4));
+            net.pattern("first", of("ingot", 2), of("first", 1));
+            net.pattern("second", of("ingot", 2), of("second", 1));
+            if (stock > 0) net.store("ore", stock);
+
+            var plan = batch(net, target("first"), target("second"));
+            assertEquals(1, plan.patternTimes().getLong(smelt));
+            assertEquals(Math.min(1, stock), plan.usedItems().get(key("ore")));
+            assertEquals(stock == 0 ? 1 : 0, plan.missingItems().get(key("ore")));
+            assertNull(CraftingTestNetwork.replay(plan));
+        }
+    }
+
+    @Test
+    void oneProducerCanSupplyTwoTargetsAndTheCpuReturnsBothAfterRestoringTheJob() throws Exception {
+        var net = new CraftingTestNetwork();
+        var both = net.pattern("both", of("raw", 1), of("first", 1, "second", 1));
+        net.store("raw", 1);
+        var plan = batch(net, target("first"), target("second"));
+        assertFalse(plan.simulation());
+        assertEquals(1, plan.patternTimes().getLong(both));
+        assertEquals(2, plan.patternTimes().size());
+
+        var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
+        plan.usedItems().forEach(cpu::stock);
+        var machine = new TestProvider(both);
+        assertEquals(1, cpu.run(machine, 8));
+        assertEquals(1, cpu.pending(key("first")));
+        assertEquals(1, cpu.pending(key("second")));
+        assertEquals(1, cpu.deliver(key("first"), 1));
+        cpu.saveAndRestore();
+        assertEquals(0, cpu.run(machine, 8));
+        assertEquals(1, cpu.deliver(key("second"), 1));
+        assertEquals(1, cpu.run(machine, 8));
+        assertEquals(0, cpu.remaining());
+        assertEquals(1, cpu.stored(key("first")));
+        assertEquals(1, cpu.stored(key("second")));
+        assertEquals(0, cpu.stored(key("final")));
+    }
+
+    @Test
+    void unavailableTargetDoesNotHideItsSiblingOrExposeThePlanningKey() {
+        var net = new CraftingTestNetwork();
+        net.pattern("loop", of("loop", 2), of("loop", 1));
+        var good = net.pattern("good", of("raw", 1), of("first", 1));
+        net.store("raw", 1);
+        var plan = batch(net, target("loop"), target("first"), target("unknown"));
+        assertTrue(plan.simulation());
+        assertEquals(1, plan.patternTimes().getLong(good));
+        assertEquals(2, plan.missingItems().size());
+        assertEquals(1, plan.missingItems().get(key("loop")));
+        assertEquals(1, plan.missingItems().get(key("unknown")));
+        assertEquals(1, plan.usedItems().get(key("raw")));
+        assertNull(CraftingTestNetwork.replay(plan));
+    }
+
+    @Test
+    void orderedConversionsKeepTheirDispatchStepsThroughThePlaceholder() throws Exception {
+        var fixture = CraftingFiniteStatePlanningTest.conversionFixture(18);
+        var plan = batch(fixture.net, List.of(new GenericStack(fixture.key("result"), 3)),
+            new GenericStack(mainOutput, 1));
+        assertFalse(plan.simulation());
+        assertFalse(plan.dispatchOrder().isEmpty());
+        assertNull(CraftingTestNetwork.replay(plan));
+        var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
+        plan.usedItems().forEach(cpu::stock);
+        cpu.saveAndRestore();
+        assertTrue(cpu.remaining() > 0);
+    }
+
+    @Test
+    void alternativeRecipeLeavesTheOnlySharedIngredientToTheOtherTarget() {
+        var net = new CraftingTestNetwork();
+        var preferred = net.pattern("preferred", 10, of("raw", 1), of("first", 1));
+        var alternate = net.pattern("alternate", 0, of("spare", 1), of("first", 1));
+        net.pattern("second", of("raw", 1), of("second", 1));
+        net.store("raw", 1);
+        net.store("spare", 1);
+
+        var plan = batch(net, target("first"), target("second"));
+        assertFalse(plan.simulation());
+        assertEquals(1, plan.usedItems().get(key("raw")));
+        assertEquals(1, plan.usedItems().get(key("spare")));
+        assertEquals(0, plan.patternTimes().getLong(preferred));
+        assertEquals(1, plan.patternTimes().getLong(alternate));
+        assertNull(CraftingTestNetwork.replay(plan));
+    }
+
+    @Test
+    void existingOutputStockAndRecipesCannotReplaceTheBatchOrLeakAcrossRequests() {
+        var net = new CraftingTestNetwork();
+        var normal = net.pattern("ordinary", of("cheap", 1), of("final", 4));
+        var first = net.pattern("first", of("raw", 2), of("first", 1));
+        var second = net.pattern("second", of("spare", 3), of("second", 1));
+        net.store("cheap", 1);
+        net.store("final", 40);
+        net.store("raw", 2);
+        assertEquals(1, net.plan("final", 4).patternTimes().getLong(normal));
+        var ordinaryGraph = net.cachedGraph("final");
+
+        var one = batch(net, target("first"));
+        assertFalse(one.simulation());
+        assertEquals(1, one.patternTimes().getLong(first));
+        assertEquals(0, one.patternTimes().getLong(normal));
+        assertEquals(2, one.usedItems().get(key("raw")));
+        var two = batch(net, new GenericStack(key("second"), 2));
+        assertEquals(2, two.patternTimes().getLong(second));
+        assertEquals(6, two.missingItems().get(key("spare")));
+        assertEquals(0, two.patternTimes().getLong(first));
+        assertSame(ordinaryGraph, net.cachedGraph("final"));
+        assertEquals(1, net.plan("final", 4).patternTimes().getLong(normal));
+    }
+
+    @Test
+    void displayedOutputCanItselfBeARealDependency() {
+        var net = new CraftingTestNetwork();
+        var dependency = net.pattern("dependency", of("raw", 1), of("final", 2));
+        net.pattern("first", of("final", 2), of("first", 1));
+        net.store("raw", 1);
+        var plan = batch(net, target("first"));
+        assertFalse(plan.simulation());
+        assertEquals(1, plan.patternTimes().getLong(dependency));
+        assertEquals(2, plan.intermediateFinalOutputAmount());
+        assertEquals(1, plan.usedItems().get(key("raw")));
+    }
+
+    @Test
+    void aForcedOrEmittedIngredientMatchingTheManualOutputDoesNotCompleteTheJob() throws Exception {
+        for (boolean emitted : new boolean[]{false, true}) {
+            var net = new CraftingTestNetwork();
+            var first = net.pattern("first", of("manual", 1), of("first", 1));
+            if (emitted) {
+                net.grid().getCraftingService().addGlobalCraftingProvider(new ICraftingProvider() {
+                    @Override
+                    public List<IPatternDetails> getAvailablePatterns() {
+                        return List.of();
+                    }
+
+                    @Override
+                    public Set<AEKey> getEmitableItems() {
+                        return Set.of(key("manual"));
+                    }
+
+                    @Override
+                    public boolean isBusy() {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean pushPattern(IPatternDetails details, KeyCounter[] inputs, int multiplier) {
+                        throw new AssertionError("An emitter has no patterns to push");
+                    }
+                });
+            }
+            var plan = batch(net, List.of(target("first")), target("manual"));
+            assertEquals(!emitted, plan.simulation());
+            assertEquals(1, (emitted ? plan.emittedItems() : plan.missingItems()).get(key("manual")));
+            var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
+            if (!emitted) cpu.waitForMissing(plan.missingItems());
+            cpu.saveAndRestore();
+            assertEquals(1, cpu.pending(key("manual")));
+            assertEquals(1, cpu.deliver(key("manual"), 1));
+            assertEquals(1, cpu.stored(key("manual")));
+            assertEquals(1, cpu.run(new TestProvider(first), 8));
+            assertEquals(1, cpu.pending(key("first")));
+            assertEquals(1, cpu.deliver(key("first"), 1));
+            assertEquals(1, cpu.run(new TestProvider(first), 8));
+            assertEquals(0, cpu.remaining());
+            assertEquals(1, cpu.stored(key("first")));
+            assertEquals(0, cpu.stored(key("manual")));
+        }
+    }
+
+    @Test
+    void mergedBatchesKeepIdenticalMachineAndPlaceholderDefinitionsSeparateAfterReload() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.store("plate", 2);
+        var first = batch(net, List.of(target("plate")), target("manual"));
+        var placeholder = first.temporaryProviders().getFirst().getAvailablePatterns().getFirst();
+        var real = net.addPattern(new AEProcessingPattern(placeholder.getDefinition()), 0);
+        var gear = net.pattern("gear", of("manual", 1), of("gear", 1));
+        var second = batch(net, List.of(target("gear")), target("manual"));
+        assertEquals(1, second.patternTimes().getLong(real));
+        assertEquals(1, second.patternTimes().getLong(gear));
+
+        var cpu = new CraftingCpuTestDriver(first, CraftingTestNetwork.world());
+        first.usedItems().forEach(cpu::stock);
+        cpu.merge(second);
+        cpu.saveAndRestore();
+        // Only the first order's placeholder can run while the actual processing machine is offline.
+        assertEquals(1, cpu.run(new TestProvider(gear), 8));
+        assertEquals(0, cpu.pending(key("manual")));
+        assertEquals(1, cpu.run(new TestProvider(real), 8));
+        assertEquals(1, cpu.pending(key("manual")));
+        assertEquals(1, cpu.deliver(key("manual"), 1));
+        assertEquals(1, cpu.run(new TestProvider(gear), 8));
+        assertEquals(1, cpu.deliver(key("gear"), 1));
+        assertEquals(1, cpu.run(new TestProvider(gear), 8));
+        assertEquals(0, cpu.remaining());
+        assertEquals(1, cpu.stored(key("plate")));
+        assertEquals(1, cpu.stored(key("gear")));
+        assertEquals(0, cpu.stored(key("manual")));
+    }
+
+    @Test
+    void virtualContainerReturnDoesNotHideARealBatchTargetOrDoubleItsQuantity() {
+        var net = new CraftingTestNetwork();
+        var maker = net.pattern("bucket", of("ingot", 3), of("bucket", 1));
+        net.store("ingot", 3);
+        var targets = List.of(target("bucket"));
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, targets, List.of(target("meal"), target("bucket"), target("wrapper")));
+        var provider = new TemporaryPseudoCraftingProvider(new AEProcessingPattern(AEItemKey.of(encoded)));
+        var plan = net.planBatch(targets, provider);
+        assertEquals(1, plan.patternTimes().getLong(maker));
+        var summary = CraftingPlanSummary.fromJob(net.grid(), plan);
+        assertTrue(summary.hasBatchTargets());
+        assertEquals(3, summary.entries().size());
+        var entries = summary.entries();
+        for (int i = 0, size = entries.size(); i < size; i++) {
+            var entry = entries.get(i);
+            assertFalse(entry.what().equals(key("wrapper")));
+            if (entry.batchTarget()) {
+                assertEquals(key("bucket"), entry.what());
+                assertEquals(1, entry.craftAmount());
+                assertEquals(1, entry.requestCount());
+            }
+        }
+    }
+
+    @Test
+    void cpuStatusCountsOnlyTheRealContainerAndTheDisplayedOutputAfterRestore() throws Exception {
+        var net = new CraftingTestNetwork();
+        net.pattern("bucket", of("ingot", 3), of("bucket", 1));
+        net.store("ingot", 3);
+        var targets = List.of(target("bucket"));
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, targets, List.of(target("meal"), target("bucket"), target("wrapper")));
+        var provider = new TemporaryPseudoCraftingProvider(new AEProcessingPattern(AEItemKey.of(encoded)));
+        var plan = net.planBatch(targets, provider);
+        var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
+        cpu.saveAndRestore();
+        assertEquals(1, cpu.scheduled(key("bucket")));
+        assertEquals(1, cpu.scheduled(key("meal")));
+        assertEquals(0, cpu.scheduled(key("wrapper")));
+        assertEquals(2, cpu.remainingWork());
+        var items = cpu.visibleItems();
+        assertEquals(1, items.get(key("bucket")));
+        assertEquals(0, items.get(key("wrapper")));
+    }
+
+    @Test
+    void fluidWorkUsesTheSameUnitsForNewMergedAndDeliveredOutputs() throws Exception {
+        var net = new CraftingTestNetwork();
+        var water = AEFluidKey.of(FluidRegistry.WATER);
+        var bucket = new GenericStack(water, AEFluidKey.AMOUNT_BUCKET);
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, List.of(target("ice")), List.of(bucket));
+        var melt = net.addPattern(new AEProcessingPattern(AEItemKey.of(encoded)), 0);
+        net.store("ice", 2);
+        var plan = batch(net, List.of(bucket), target("manual"));
+        assertFalse(plan.simulation());
+        var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
+        plan.usedItems().forEach(cpu::stock);
+        assertEquals(2, cpu.remainingWork());
+        cpu.merge(plan);
+        assertEquals(4, cpu.remainingWork());
+        cpu.saveAndRestore();
+        assertEquals(4, cpu.remainingWork());
+        var machine = new TestProvider(melt);
+        assertEquals(1, cpu.run(machine, 1));
+        assertEquals(AEFluidKey.AMOUNT_BUCKET, cpu.deliver(water, AEFluidKey.AMOUNT_BUCKET));
+        assertEquals(3, cpu.remainingWork());
+        for (int i = 0; i < 4 && cpu.remaining() > 0; i++) {
+            cpu.run(machine, 8);
+            if (cpu.pending(water) > 0) cpu.deliver(water, AEFluidKey.AMOUNT_BUCKET);
+        }
+        assertEquals(0, cpu.remaining());
+        assertEquals(0, cpu.remainingWork());
+        assertEquals(2L * AEFluidKey.AMOUNT_BUCKET, cpu.stored(water));
+    }
+
+    @Test
+    void sharedGraphDisplaysTheRealRecipeAndTheMaterialShortage() {
+        var fixture = new CraftingAdversarialFixtures.Fixture(1);
+        fixture.recipe("first", of("raw", 2), of("first", 1));
+        fixture.recipe("second", of("raw", 3), of("second", 1));
+        fixture.register(false);
+        fixture.stock("raw", 3);
+        var targets = List.of(new GenericStack(fixture.key("first"), 1), new GenericStack(fixture.key("second"), 1));
+        var plan = batch(fixture.net, targets, new GenericStack(mainOutput, 4));
+        var root = plan.requestDisplayTree().join();
+        assertEquals(plan.finalOutput(), root.output());
+        assertEquals(1, root.inputs().size());
+        var process = root.inputs().getFirst();
+        assertSame(plan.temporaryProviders().getFirst().getAvailablePatterns().getFirst(), process.pattern());
+        assertEquals(2, process.inputs().size());
+        assertSame(process, process.inputs().getFirst().parent());
+        assertSame(process, process.inputs().getLast().parent());
+        assertTrue(LiteCraftTreeNode.isMissing(root));
+
+        var stacks = new CraftingTreeStackRegistry();
+        var treeData = Unpooled.buffer();
+        var stackData = Unpooled.buffer();
+        try {
+            root.writeToBuffer(treeData, stacks);
+            stacks.write(stackData);
+            var clientStacks = new CraftingTreeStackRegistry();
+            clientStacks.read(stackData);
+            var decoded = LiteCraftTreeNode.fromBuffer(treeData, clientStacks, null);
+            assertEquals(plan.finalOutput(), decoded.output());
+            assertEquals(2, decoded.inputs().getFirst().inputs().size());
+            assertTrue(LiteCraftTreeNode.isMissing(decoded));
+        } finally {
+            treeData.release();
+            stackData.release();
+        }
+    }
+
+    @Test
+    void batchConfirmationReportsSharedShortagesAlongsideReadyTargets() {
+        var net = new CraftingTestNetwork();
+        net.pattern("first", of("raw", 2), of("first", 1));
+        net.pattern("second", of("raw", 3), of("second", 1));
+        net.pattern("ready", of("stock", 1), of("ready", 1));
+        net.store("stock", 1);
+        var batch = batch(net, target("ready"), target("first"), target("second"));
+        assertTrue(batch.simulation());
+        assertEquals(5, batch.missingItems().get(key("raw")));
+        assertEquals(1, batch.usedItems().get(key("stock")));
+        var summary = CraftingPlanSummary.fromJob(net.grid(), batch);
+        assertTrue(summary.simulation());
+        assertTrue(summary.hasBatchTargets());
+        assertEquals(key("raw"), summary.entries().getFirst().what());
+        assertEquals(5, summary.entries().getFirst().missingAmount());
+
+        var service = net.grid().getCraftingService();
+        assertEquals(CraftingSubmitResult.INCOMPLETE_PLAN,
+            service.submitJob(batch, null, null, true, IActionSource.empty()));
+        // Forced start can proceed to CPU selection. The test network has no CPUs.
+        assertEquals(CraftingSubmitResult.NO_CPU_FOUND,
+            service.submitJob(batch, null, null, true, IActionSource.empty(), true));
+    }
+
+    @Test
+    void combineRejectsPreviewOnlyPlansWithoutShortagesAndEmptyBatches() {
         var simulation = new TestPlan(new GenericStack(coal, 1), 5, new KeyCounter(), new KeyCounter());
         simulation.simulation = true;
 
@@ -264,7 +664,7 @@ class BatchCraftingPlanTest {
 
             @Override
             public boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
-                return patternDetails == pattern;
+                return patternDetails.equals(pattern);
             }
 
             @Override

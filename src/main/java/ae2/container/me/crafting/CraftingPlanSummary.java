@@ -22,15 +22,20 @@ import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.GenericStack;
 import ae2.crafting.BatchCraftingPlan;
 import ae2.crafting.TemporaryProviderCarrier;
+import ae2.util.CollectionLoops;
 import com.google.common.collect.ImmutableList;
 import com.google.common.math.LongMath;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectSet;
+import it.unimi.dsi.fastutil.objects.ObjectSets;
 import net.minecraft.network.PacketBuffer;
 
 import java.util.Collections;
@@ -63,49 +68,42 @@ public record CraftingPlanSummary(long usedBytes, boolean simulation, List<Craft
 
     public static CraftingPlanSummary fromJob(IGrid grid, ICraftingPlan job) {
         Object2ObjectMap<AEKey, KeyStats> plan = new Object2ObjectOpenHashMap<>();
-        var hiddenOutputs = getHiddenTemporaryOutputs(job);
+        var placeholders = getTemporaryPatterns(job);
+        var finalOutput = job.finalOutput().what();
         var batchTargets = getBatchTargets(job);
 
         job.usedItems().forEach((entryKey, entryAmount) -> mapping(plan, entryKey).stored += entryAmount);
         job.missingItems().forEach((entryKey, entryAmount) -> mapping(plan, entryKey).missing += entryAmount);
         job.emittedItems().forEach((entryKey, entryAmount) -> {
-            if (hiddenOutputs.contains(entryKey)) {
-                return;
-            }
             var entry = mapping(plan, entryKey);
             entry.stored += entryAmount;
             entry.crafting += entryAmount;
         });
-        for (Object2LongMap.Entry<IPatternDetails> entry : job.patternTimes().object2LongEntrySet()) {
-            var outputs = entry.getKey().getOutputs();
-            if (outputs instanceof RandomAccess) {
-                for (int i = 0, size = outputs.size(); i < size; i++) {
-                    var out = outputs.get(i);
-                    if (hiddenOutputs.contains(out.what())) {
-                        continue;
-                    }
-                    var stats = mapping(plan, out.what());
-                    stats.crafting = LongMath.saturatedAdd(stats.crafting,
-                        LongMath.saturatedMultiply(out.amount(), entry.getLongValue()));
-                    stats.requests = LongMath.saturatedAdd(stats.requests, entry.getLongValue());
-                }
+        for (var it = Object2LongMaps.fastIterator(job.patternTimes()); it.hasNext(); ) {
+            var entry = it.next();
+            var pattern = entry.getKey();
+            long crafts = entry.getLongValue();
+            if (placeholders.contains(pattern)) {
+                // Only this task's secondary outputs are virtual. Other tasks may actually craft the same keys.
+                var stats = mapping(plan, finalOutput);
+                stats.requests = LongMath.saturatedAdd(stats.requests, crafts);
+                continue;
+            }
+            var outputs = pattern.getOutputs();
+            if (outputs instanceof ObjectArrayList<?> list) {
+                Object[] items = list.elements();
+                for (int i = 0, size = list.size(); i < size; i++) addOutput(plan, (GenericStack) items[i], crafts);
+            } else if (outputs instanceof RandomAccess) {
+                for (int i = 0, size = outputs.size(); i < size; i++) addOutput(plan, outputs.get(i), crafts);
             } else {
-                for (var out : outputs) {
-                    if (hiddenOutputs.contains(out.what())) {
-                        continue;
-                    }
-                    var stats = mapping(plan, out.what());
-                    stats.crafting = LongMath.saturatedAdd(stats.crafting,
-                        LongMath.saturatedMultiply(out.amount(), entry.getLongValue()));
-                    stats.requests = LongMath.saturatedAdd(stats.requests, entry.getLongValue());
-                }
+                for (var out : outputs) addOutput(plan, out, crafts);
             }
         }
 
         List<CraftingPlanSummaryEntry> entries = new ObjectArrayList<>(plan.size());
         var cachedInventory = grid.getStorageService().getCachedInventory();
-        var finalOutput = job.finalOutput().what();
-        for (var out : plan.entrySet()) {
+        for (var it = Object2ObjectMaps.fastIterator(plan); it.hasNext(); ) {
+            var out = it.next();
             long missingAmount = out.getValue().missing;
             long storedAmount = out.getValue().stored;
             long craftAmount = out.getValue().crafting;
@@ -126,43 +124,25 @@ public record CraftingPlanSummary(long usedBytes, boolean simulation, List<Craft
         return new CraftingPlanSummary(job.bytes(), job.simulation(), entries);
     }
 
-    private static ObjectOpenHashSet<AEKey> getHiddenTemporaryOutputs(ICraftingPlan job) {
-        var hiddenOutputs = new ObjectOpenHashSet<AEKey>();
-        if (job instanceof TemporaryProviderCarrier carrier) {
-            var finalOutput = job.finalOutput().what();
-            for (var provider : carrier.temporaryProviders()) {
-                for (var pattern : provider.getAvailablePatterns()) {
-                    var outputs = pattern.getOutputs();
-                    if (outputs instanceof RandomAccess) {
-                        for (int i = 0, size = outputs.size(); i < size; i++) {
-                            var what = outputs.get(i).what();
-                            if (!what.equals(finalOutput)) {
-                                hiddenOutputs.add(what);
-                            }
-                        }
-                    } else {
-                        for (var output : outputs) {
-                            if (!output.what().equals(finalOutput)) {
-                                hiddenOutputs.add(output.what());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return hiddenOutputs;
+    private static void addOutput(Object2ObjectMap<AEKey, KeyStats> plan, GenericStack out, long crafts) {
+        var stats = mapping(plan, out.what());
+        stats.crafting = LongMath.saturatedAdd(stats.crafting, LongMath.saturatedMultiply(out.amount(), crafts));
+        stats.requests = LongMath.saturatedAdd(stats.requests, crafts);
     }
 
-    /**
-     * The materials a batch order crafts. A plan that produces its own output has none.
-     */
-    private static ObjectOpenHashSet<AEKey> getBatchTargets(ICraftingPlan job) {
-        var targets = new ObjectOpenHashSet<AEKey>();
-        if (job instanceof BatchCraftingPlan batchPlan) {
-            for (var target : batchPlan.batchTargets()) {
-                targets.add(target.what());
-            }
+    private static ObjectSet<IPatternDetails> getTemporaryPatterns(ICraftingPlan job) {
+        if (!(job instanceof TemporaryProviderCarrier carrier) || carrier.temporaryProviders().isEmpty()) {
+            return ObjectSets.emptySet();
         }
+        var patterns = new ObjectOpenHashSet<IPatternDetails>();
+        CollectionLoops.forEach(carrier.temporaryProviders(), provider -> patterns.addAll(provider.getAvailablePatterns()));
+        return patterns;
+    }
+
+    private static ObjectSet<AEKey> getBatchTargets(ICraftingPlan job) {
+        if (!(job instanceof BatchCraftingPlan batch)) return ObjectSets.emptySet();
+        var targets = new ObjectOpenHashSet<AEKey>(batch.batchTargets().size());
+        CollectionLoops.forEach(batch.batchTargets(), target -> targets.add(target.what()));
         return targets;
     }
 

@@ -56,6 +56,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -495,8 +496,16 @@ final class CraftingTestNetwork {
     }
 
     ICraftingPlan plan(AEKey what, long amount, CalculationStrategy strategy) {
-        var requester = requester();
-        var future = this.service.beginCraftingCalculation(world, requester, what, amount, strategy);
+        return awaitPlan(this.service.beginCraftingCalculation(world, requester(), what, amount, strategy), what, amount);
+    }
+
+    BatchCraftingPlan planBatch(List<GenericStack> targets, TemporaryPseudoCraftingProvider provider) {
+        var request = new BatchCraftingRequest(requester(), targets, provider);
+        var output = provider.pattern().getPrimaryOutput();
+        return (BatchCraftingPlan) awaitPlan(request.begin(world, this.service), output.what(), output.amount());
+    }
+
+    private ICraftingPlan awaitPlan(Future<ICraftingPlan> future, AEKey what, long amount) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
         try {
             while (!future.isDone()) {

@@ -32,9 +32,10 @@ import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
-import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -44,8 +45,15 @@ import java.util.Objects;
  * The topology cache records only connected services and owns passive-generator selection. The independently lazy
  * {@link EnergyStorageCache} contains storage references and aggregate values, so storage structure and routing
  * changes do not require another Quartz Fiber topology walk.
+ * <p>
+ * Queries and simulations read the last committed totals without touching live storage. Only real transfers,
+ * cold reads and events need exclusive access to the storage routes of this overlay. Storage callbacks on the
+ * same thread still reach the recursion checks.
  */
 class EnergyOverlayGrid {
+    // Only topology discovery and attachment use this lock. Never wait for a storage operation while holding it.
+    static final Object TOPOLOGY_LOCK = new Object();
+
     /**
      * Services in deterministic topology-discovery order.
      */
@@ -66,12 +74,12 @@ class EnergyOverlayGrid {
      * Null until a non-creative energy operation requests storage values or routing.
      */
     @Nullable
-    private EnergyStorageCache storageCache;
+    private volatile EnergyStorageCache storageCache;
 
     /**
      * Number of connected services that currently contain at least one creative energy cell.
      */
-    private int creativePowerServiceCount;
+    private volatile int creativePowerServiceCount;
 
     /**
      * Changes whenever an in-flight storage-cache build must not be installed.
@@ -79,20 +87,20 @@ class EnergyOverlayGrid {
     private long storageCacheRevision;
 
     /**
-     * Guards against storage callbacks recursively requesting another storage-cache build.
+     * Held across device callbacks, even if a callback discards the current route or splits the overlay.
      */
-    private boolean storageCacheBuildInProgress;
+    private boolean accessingStorage;
 
     /**
      * Cleared before this topology is detached from its services.
      */
-    private boolean valid = true;
+    private volatile boolean valid = true;
 
     private EnergyOverlayGrid(ObjectArrayList<EnergyService> energyServices) {
         this.energyServices = energyServices;
-        int serviceCount = energyServices.size();
-        for (int i = 0; i < serviceCount; i++) {
-            var service = energyServices.get(i);
+        Object[] services = energyServices.elements();
+        for (int i = 0, size = energyServices.size(); i < size; i++) {
+            var service = (EnergyService) services[i];
             this.energyStorageGroups.add(service.getEnergyStorageGroup());
             if (service.hasCreativeEnergyCell()) {
                 this.creativePowerServiceCount++;
@@ -103,57 +111,66 @@ class EnergyOverlayGrid {
     /**
      * Builds and shares a topology cache by discovering all services reachable from {@code startingService}.
      */
-    static void buildCache(EnergyService startingService) {
-        var connectedServices = new ReferenceOpenHashSet<EnergyService>();
-        var pendingServices = new ObjectArrayList<EnergyService>();
-        var discoveredServices = new ObjectArrayList<EnergyService>();
-        pendingServices.add(startingService);
+    static EnergyOverlayGrid buildCache(EnergyService startingService) {
+        while (true) {
+            EnergyOverlayGrid stale = null;
+            synchronized (TOPOLOGY_LOCK) {
+                var existing = startingService.overlayGrid;
+                if (existing != null) return existing;
 
-        while (!pendingServices.isEmpty()) {
-            var service = pendingServices.pop();
-            if (!connectedServices.add(service)) {
-                continue;
+                var connected = new ReferenceOpenHashSet<EnergyService>();
+                var pending = new ObjectArrayList<EnergyService>();
+                var discovered = new ObjectArrayList<EnergyService>();
+                pending.add(startingService);
+                while (!pending.isEmpty()) {
+                    var service = pending.pop();
+                    if (!connected.add(service)) continue;
+                    if (service.overlayGrid != null) {
+                        stale = service.overlayGrid;
+                        break;
+                    }
+                    discovered.add(service);
+                    for (var connection : service.getOverlayGridConnections()) {
+                        pending.addAll(connection.connectedEnergyServices());
+                    }
+                }
+                if (stale == null) {
+                    var overlay = new EnergyOverlayGrid(discovered);
+                    Object[] services = discovered.elements();
+                    for (int i = 0, size = discovered.size(); i < size; i++) {
+                        ((EnergyService) services[i]).overlayGrid = overlay;
+                    }
+                    return overlay;
+                }
             }
-
-            discoveredServices.add(service);
-            for (var connection : service.getOverlayGridConnections()) {
-                pendingServices.addAll(connection.connectedEnergyServices());
-            }
-        }
-
-        var overlayGrid = new EnergyOverlayGrid(discoveredServices);
-        int serviceCount = discoveredServices.size();
-        for (int i = 0; i < serviceCount; i++) {
-            var service = discoveredServices.get(i);
-            var previousOverlay = service.overlayGrid;
-            if (previousOverlay != null) {
-                AELog.error("Grid %s energy service already has a power graph assigned to it!", service.grid);
-                previousOverlay.invalidate();
-            }
-        }
-
-        for (int i = 0; i < serviceCount; i++) {
-            discoveredServices.get(i).overlayGrid = overlayGrid;
+            // Detach the old overlay outside the topology lock. A callback that finds its own active overlay
+            // must return through the invalid route until the outer transfer finishes.
+            if (!stale.invalidate()) return stale;
         }
     }
 
     /**
-     * Invalidates this topology and detaches only services that still point at this instance.
+     * A device callback may invalidate the topology in the middle of a transfer. Keep the services attached
+     * to the invalid overlay until the callback returns, so none of them can rebuild a route to the same device.
+     *
+     * @return whether the services have been detached
      */
-    void invalidate() {
-        if (!this.valid) {
-            return;
+    synchronized boolean invalidate() {
+        if (this.valid) {
+            this.valid = false;
+            this.currentPassiveGenerator = null;
+            invalidateStorageCache();
+            if (!this.accessingStorage) detach();
         }
+        return !this.accessingStorage;
+    }
 
-        this.valid = false;
-        this.currentPassiveGenerator = null;
-        invalidateStorageCache();
-
-        int serviceCount = this.energyServices.size();
-        for (int i = 0; i < serviceCount; i++) {
-            var service = this.energyServices.get(i);
-            if (service.overlayGrid == this) {
-                service.overlayGrid = null;
+    private void detach() {
+        synchronized (TOPOLOGY_LOCK) {
+            Object[] services = this.energyServices.elements();
+            for (int i = 0, size = this.energyServices.size(); i < size; i++) {
+                var service = (EnergyService) services[i];
+                if (service.overlayGrid == this) service.overlayGrid = null;
             }
         }
     }
@@ -168,7 +185,7 @@ class EnergyOverlayGrid {
     /**
      * Discards storage values and routing while retaining topology and passive-generator state.
      */
-    void invalidateStorageCache() {
+    synchronized void invalidateStorageCache() {
         this.storageCacheRevision++;
         var cache = this.storageCache;
         this.storageCache = null;
@@ -180,11 +197,20 @@ class EnergyOverlayGrid {
     /**
      * Marks values dirty without constructing an unused cache or invalidating the Quartz Fiber topology.
      */
-    void refreshStorageValues(EnergyStorageGroup service, IAEPowerStorage storage) {
+    synchronized void refreshStorage(EnergyStorageGroup service, IAEPowerStorage storage, boolean routingChanged) {
+        if (!this.valid) return;
+        if (!service.contains(storage)) {
+            AELog.warn("Ignoring a power-storage change event for an unregistered storage.");
+            return;
+        }
+        if (routingChanged) {
+            invalidateStorageCache();
+            return;
+        }
         var cache = this.storageCache;
-        if (cache != null && this.valid) {
+        if (cache != null) {
             cache.refreshStorage(service, storage);
-        } else if (this.storageCacheBuildInProgress) {
+        } else if (this.accessingStorage) {
             this.storageCacheRevision++;
         }
     }
@@ -192,46 +218,82 @@ class EnergyOverlayGrid {
     /**
      * Refreshes the inherent storage of one grid after its node count changed without rebuilding unrelated providers.
      */
-    void refreshLocalStorage(EnergyStorageGroup service, IAEPowerStorage storage) {
+    synchronized void refreshLocalStorage(EnergyStorageGroup service, IAEPowerStorage storage) {
         var cache = this.storageCache;
         if (cache != null && this.valid) {
             if (!cache.refreshStorageCapacity(service, storage)) {
                 invalidateStorageCache();
             }
-        } else if (this.storageCacheBuildInProgress) {
+        } else if (this.accessingStorage) {
             this.storageCacheRevision++;
         }
     }
 
     double getStoredPower(EnergyService requestingService) {
-        var cache = getStorageCache(requestingService);
-        return isCurrent(cache) ? cache.getStoredPower() : 0;
+        return readTotal(requestingService, EnergyStorageCache.STORED);
     }
 
     double getMaximumPower(EnergyService requestingService) {
-        var cache = getStorageCache(requestingService);
-        return isCurrent(cache) ? cache.getMaximumPower() : 0;
+        return readTotal(requestingService, EnergyStorageCache.MAXIMUM);
     }
 
     double getEnergyDemand(EnergyService requestingService, double maximumDemand) {
-        var cache = getStorageCache(requestingService);
-        return isCurrent(cache) ? cache.getEnergyDemand(maximumDemand) : 0;
+        return maximumDemand < StoredEnergyAmount.MIN_AMOUNT ? 0
+            : Math.min(maximumDemand, readTotal(requestingService, EnergyStorageCache.RECEIVABLE));
     }
 
     double extractPower(EnergyService requestingService, double amount, Actionable mode) {
-        if (amount < StoredEnergyAmount.MIN_AMOUNT) {
-            return 0;
+        if (amount < StoredEnergyAmount.MIN_AMOUNT) return 0;
+        if (mode == Actionable.SIMULATE) {
+            return Math.min(amount, readTotal(requestingService, EnergyStorageCache.EXTRACTABLE));
         }
-        var cache = getStorageCache(requestingService);
-        return isCurrent(cache) ? cache.extractPower(amount, mode) : 0;
+        return transfer(requestingService, amount, false);
     }
 
     double injectPower(EnergyService requestingService, double amount, Actionable mode) {
-        if (amount < StoredEnergyAmount.MIN_AMOUNT) {
-            return amount;
+        if (amount < StoredEnergyAmount.MIN_AMOUNT) return amount;
+        if (mode == Actionable.SIMULATE) {
+            return amount - getEnergyDemand(requestingService, amount);
         }
-        var cache = getStorageCache(requestingService);
-        return isCurrent(cache) ? cache.injectPower(amount, mode) : amount;
+        return transfer(requestingService, amount, true);
+    }
+
+    private double readTotal(EnergyService service, int index) {
+        var cache = this.storageCache;
+        if (cache != null) {
+            double value = cache.publishedTotal(index);
+            if (value >= 0) return value;
+        }
+        return refreshTotal(service, index);
+    }
+
+    private synchronized double refreshTotal(EnergyService service, int index) {
+        if (this.accessingStorage || !this.valid) return 0;
+        this.accessingStorage = true;
+        try {
+            var cache = getStorageCache(service);
+            return cache != null ? cache.readTotal(index) : 0;
+        } finally {
+            finishStorageAccess();
+        }
+    }
+
+    private synchronized double transfer(EnergyService service, double amount, boolean injection) {
+        if (this.accessingStorage || !this.valid) return injection ? amount : 0;
+        this.accessingStorage = true;
+        try {
+            var cache = getStorageCache(service);
+            if (cache == null) return injection ? amount : 0;
+            return injection ? cache.injectPower(amount, Actionable.MODULATE)
+                : cache.extractPower(amount, Actionable.MODULATE);
+        } finally {
+            finishStorageAccess();
+        }
+    }
+
+    private void finishStorageAccess() {
+        this.accessingStorage = false;
+        if (!this.valid) detach();
     }
 
     @Nullable
@@ -261,38 +323,19 @@ class EnergyOverlayGrid {
         this.creativePowerServiceCount--;
     }
 
+    @Nullable
     private EnergyStorageCache getStorageCache(EnergyService requestingService) {
         var cache = this.storageCache;
-        if (cache != null && cache.isValid()) {
-            return cache;
-        }
+        if (cache != null && cache.isValid()) return cache;
         this.storageCache = null;
 
-        if (this.storageCacheBuildInProgress) {
-            AELog.error("Power storage recursively requested the overlay storage cache while it was being built.");
-            this.storageCacheRevision++;
+        long buildRevision = this.storageCacheRevision;
+        cache = new EnergyStorageCache(this.energyStorageGroups);
+        if (!isAttachedTo(requestingService) || this.storageCacheRevision != buildRevision || !cache.isValid()) {
             return null;
         }
-
-        long buildRevision = this.storageCacheRevision;
-        this.storageCacheBuildInProgress = true;
-        try {
-            cache = new EnergyStorageCache(this.energyStorageGroups);
-        } finally {
-            this.storageCacheBuildInProgress = false;
-        }
-
-        if (isAttachedTo(requestingService) && this.storageCacheRevision == buildRevision) {
-            this.storageCache = cache;
-        } else {
-            cache.invalidate();
-        }
+        this.storageCache = cache;
         return cache;
-    }
-
-    @Contract("null -> false")
-    private boolean isCurrent(@Nullable EnergyStorageCache cache) {
-        return this.valid && cache != null && cache.isValid() && this.storageCache == cache;
     }
 }
 
@@ -300,33 +343,30 @@ class EnergyOverlayGrid {
  * Per-service power transferred by routed storage operations since the last statistics sample.
  */
 final class EnergyPowerStatistics {
-    private double powerExtraction;
-    private double powerInjection;
-
-    private static double addFinite(double current, double amount) {
-        double result = current + amount;
-        return Double.isFinite(result) ? result : Double.MAX_VALUE;
-    }
+    private static final VarHandle AMOUNT = MethodHandles.arrayElementVarHandle(double[].class);
+    private static final int EXTRACTION = 0;
+    private static final int INJECTION = 1;
+    private final double[] amounts = new double[2];
 
     void recordPowerExtraction(double amount) {
-        this.powerExtraction = addFinite(this.powerExtraction, amount);
+        AMOUNT.getAndAdd(this.amounts, EXTRACTION, amount);
     }
 
     void recordPowerInjection(double amount) {
-        this.powerInjection = addFinite(this.powerInjection, amount);
+        AMOUNT.getAndAdd(this.amounts, INJECTION, amount);
     }
 
-    double getPowerExtraction() {
-        return this.powerExtraction;
+    double takePowerExtraction() {
+        return Math.min(Double.MAX_VALUE, (double) AMOUNT.getAndSet(this.amounts, EXTRACTION, 0.0));
     }
 
-    double getPowerInjection() {
-        return this.powerInjection;
+    double takePowerInjection() {
+        return Math.min(Double.MAX_VALUE, (double) AMOUNT.getAndSet(this.amounts, INJECTION, 0.0));
     }
 
     void reset() {
-        this.powerExtraction = 0;
-        this.powerInjection = 0;
+        takePowerExtraction();
+        takePowerInjection();
     }
 }
 
@@ -375,8 +415,9 @@ final class EnergyStorageGroup {
 
     private void compact() {
         int write = 0;
-        for (int i = 0; i < this.storages.size(); i++) {
-            var storage = this.storages.get(i);
+        Object[] elements = this.storages.elements();
+        for (int i = 0, size = this.storages.size(); i < size; i++) {
+            var storage = (IAEPowerStorage) elements[i];
             if (storage != null) {
                 this.positions.put(storage, write);
                 this.storages.set(write++, storage);
@@ -391,8 +432,9 @@ final class EnergyStorageGroup {
     }
 
     void appendStorages(ObjectArrayList<IAEPowerStorage> destination) {
-        for (int i = 0; i < this.storages.size(); i++) {
-            var storage = this.storages.get(i);
+        Object[] elements = this.storages.elements();
+        for (int i = 0, size = this.storages.size(); i < size; i++) {
+            var storage = (IAEPowerStorage) elements[i];
             if (storage != null) {
                 destination.add(storage);
             }
@@ -413,6 +455,25 @@ final class EnergyStorageGroup {
  * identity allow a value event to refresh only its source, without per-storage snapshot objects.
  */
 final class EnergyStorageCache {
+    static final int STORED = 0;
+    static final int MAXIMUM = 1;
+    static final int EXTRACTABLE = 2;
+    static final int RECEIVABLE = 3;
+    private static final VarHandle PUBLISHED;
+
+    static {
+        try {
+            PUBLISHED = MethodHandles.lookup().findVarHandle(EnergyStorageCache.class, "published", long.class);
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    // The writer fills the inactive four slots and publishes them together. A reader stalled across two
+    // publications detects buffer reuse by the generation. Zero means a value event requires a fresh read.
+    private final double[] totals = new double[8];
+    private long generation;
+    private long published;
     private final ObjectArrayList<IAEPowerStorage> storages = new ObjectArrayList<>();
     private final Reference2ObjectMap<IAEPowerStorage, EnergyStorageGroup> owners = new Reference2ObjectOpenHashMap<>();
     private final Reference2IntOpenHashMap<IAEPowerStorage> indices = new Reference2IntOpenHashMap<>();
@@ -451,15 +512,18 @@ final class EnergyStorageCache {
     private int firstReceivable;
 
     EnergyStorageCache(ObjectArrayList<EnergyStorageGroup> groups) {
-        this.capacitySources = new int[groups.size()];
+        int groupCount = groups.size();
+        this.capacitySources = new int[groupCount];
         this.indices.defaultReturnValue(-1);
-        for (int i = 0; i < groups.size(); i++) {
-            var group = groups.get(i);
+        Object[] groupElements = groups.elements();
+        for (int i = 0; i < groupCount; i++) {
+            var group = (EnergyStorageGroup) groupElements[i];
             this.groupOrder.put(group, i);
             int start = this.storages.size();
             group.appendStorages(this.storages);
-            for (int j = start; j < this.storages.size(); j++) {
-                var storage = this.storages.get(j);
+            Object[] elements = this.storages.elements();
+            for (int j = start, end = this.storages.size(); j < end; j++) {
+                var storage = (IAEPowerStorage) elements[j];
                 if (this.owners.put(storage, group) != null) {
                     AELog.error("Power storage %s is registered in multiple grids of one overlay.", describeStorage(storage));
                     invalidate();
@@ -513,6 +577,36 @@ final class EnergyStorageCache {
 
     void invalidate() {
         this.valid = false;
+        PUBLISHED.setRelease(this, 0L);
+    }
+
+    double publishedTotal(int index) {
+        while (true) {
+            long stamp = (long) PUBLISHED.getAcquire(this);
+            if (stamp == 0) return -1;
+            double value = this.totals[((int) (stamp & 1) << 2) + index];
+            VarHandle.acquireFence();
+            if (stamp == (long) PUBLISHED.getOpaque(this)) return value;
+        }
+    }
+
+    double readTotal(int index) {
+        ensureValues();
+        return this.valid ? this.totals[((int) (this.generation & 1) << 2) + index] : 0;
+    }
+
+    private void publishTotals() {
+        if (!this.valid || this.totalsDirty || !this.pendingReads.isEmpty()) {
+            PUBLISHED.setRelease(this, 0L);
+            return;
+        }
+        long stamp = ++this.generation;
+        int offset = (int) (stamp & 1) << 2;
+        this.totals[offset + STORED] = this.storedPower;
+        this.totals[offset + MAXIMUM] = this.maximumPower;
+        this.totals[offset + EXTRACTABLE] = this.extractablePower;
+        this.totals[offset + RECEIVABLE] = this.receivablePower;
+        PUBLISHED.setRelease(this, stamp);
     }
 
     double getStoredPower() {
@@ -564,6 +658,7 @@ final class EnergyStorageCache {
         if (!this.dirty[index]) {
             this.dirty[index] = true;
             this.pendingReads.add(index);
+            PUBLISHED.setRelease(this, 0L);
         }
     }
 
@@ -587,6 +682,7 @@ final class EnergyStorageCache {
         int index = this.indices.getInt(storage);
         this.dirty[index] = false;
         readContribution(index);
+        publishTotals();
         return this.valid;
     }
 
@@ -599,8 +695,10 @@ final class EnergyStorageCache {
         if (!this.valid) {
             return;
         }
-        for (int i = 0; i < this.pendingReads.size() && this.valid; i++) {
-            int index = this.pendingReads.getInt(i);
+        if (this.pendingReads.isEmpty() && !this.totalsDirty && this.generation != 0) return;
+        int[] pending = this.pendingReads.elements();
+        for (int i = 0, size = this.pendingReads.size(); i < size && this.valid; i++) {
+            int index = pending[i];
             if (this.dirty[index]) {
                 this.dirty[index] = false;
                 readContribution(index);
@@ -610,6 +708,7 @@ final class EnergyStorageCache {
         if (this.totalsDirty && this.valid) {
             rebuildTotals();
         }
+        publishTotals();
     }
 
     private void readContribution(int index) {
@@ -693,12 +792,13 @@ final class EnergyStorageCache {
         this.extractablePower = 0;
         this.receivablePower = 0;
         this.capacities.clear();
-        for (int i = 0; i < this.storages.size(); i++) {
+        Object[] elements = this.storages.elements();
+        for (int i = 0, size = this.storages.size(); i < size; i++) {
             this.storedPower = addAmount(this.storedPower, this.storedContributions[i]);
             this.maximumPower = addAmount(this.maximumPower, this.maximumContributions[i]);
             this.extractablePower = addAmount(this.extractablePower, this.extractableContributions[i]);
             this.receivablePower = addAmount(this.receivablePower, this.receivableContributions[i]);
-            var group = this.owners.get(this.storages.get(i));
+            var group = this.owners.get(elements[i]);
             this.capacities.put(group, addAmount(this.capacities.getDouble(group), this.maximumContributions[i]));
         }
         this.totalsDirty = false;
@@ -709,9 +809,10 @@ final class EnergyStorageCache {
             return;
         }
         // Contributions use permanent registration indices. Only these routing indices are sorted.
+        Object[] storages = this.storages.elements();
         this.extractionOrder.sort((left, right) -> {
-            var leftGroup = this.owners.get(this.storages.get(left));
-            var rightGroup = this.owners.get(this.storages.get(right));
+            var leftGroup = this.owners.get(storages[left]);
+            var rightGroup = this.owners.get(storages[right]);
             if (leftGroup != rightGroup) {
                 int capacity = Double.compare(this.capacities.getDouble(rightGroup), this.capacities.getDouble(leftGroup));
                 return capacity != 0 ? capacity : Integer.compare(this.groupOrder.getInt(leftGroup), this.groupOrder.getInt(rightGroup));
@@ -721,22 +822,23 @@ final class EnergyStorageCache {
         });
         this.insertionOrder.clear();
         int start = 0;
-        while (start < this.extractionOrder.size()) {
-            var group = this.owners.get(this.storages.get(this.extractionOrder.getInt(start)));
+        int size = this.extractionOrder.size();
+        int[] order = this.extractionOrder.elements();
+        while (start < size) {
+            var group = this.owners.get(storages[order[start]]);
             int end = start + 1;
-            while (end < this.extractionOrder.size()
-                && this.owners.get(this.storages.get(this.extractionOrder.getInt(end))) == group) {
+            while (end < size && this.owners.get(storages[order[end]]) == group) {
                 end++;
             }
             int bandEnd = end;
             while (bandEnd > start) {
                 int bandStart = bandEnd - 1;
-                int priority = this.priorities[this.extractionOrder.getInt(bandStart)];
-                while (bandStart > start && this.priorities[this.extractionOrder.getInt(bandStart - 1)] == priority) {
+                int priority = this.priorities[order[bandStart]];
+                while (bandStart > start && this.priorities[order[bandStart - 1]] == priority) {
                     bandStart--;
                 }
                 for (int i = bandStart; i < bandEnd; i++) {
-                    int index = this.extractionOrder.getInt(i);
+                    int index = order[i];
                     this.extractionPositions[index] = i;
                     this.insertionPositions[index] = this.insertionOrder.size();
                     this.insertionOrder.add(index);
@@ -754,8 +856,8 @@ final class EnergyStorageCache {
         requirePowerAmount(amount, "amount");
         Objects.requireNonNull(mode, "mode");
         if (this.reading || this.operating) {
+            // Reject the nested request without discarding the route that still owns the in-flight transfer.
             AELog.error("Reentrant overlay energy operation.");
-            invalidate();
             return 0;
         }
         if (!this.valid || amount < StoredEnergyAmount.MIN_AMOUNT) {
@@ -774,18 +876,20 @@ final class EnergyStorageCache {
         double transferred = 0;
         int first = injection ? this.firstReceivable : this.firstExtractable;
         try {
-            for (int position = first; position < this.storages.size() && this.valid; position++) {
+            Object[] elements = this.storages.elements();
+            int[] order = (injection ? this.insertionOrder : this.extractionOrder).elements();
+            for (int position = first, size = this.storages.size(); position < size && this.valid; position++) {
                 double remaining = target - transferred;
                 if (remaining < StoredEnergyAmount.MIN_AMOUNT) {
                     break;
                 }
-                int index = (injection ? this.insertionOrder : this.extractionOrder).getInt(position);
+                int index = order[position];
                 double available = injection ? this.receivableContributions[index] : this.extractableContributions[index];
                 if (available < StoredEnergyAmount.MIN_AMOUNT) {
                     advanceEmptyPrefix(position, injection);
                     continue;
                 }
-                var storage = this.storages.get(index);
+                var storage = (IAEPowerStorage) elements[index];
                 this.activeStorage = storage;
                 try {
                     double request = Math.min(remaining, available);
@@ -820,6 +924,7 @@ final class EnergyStorageCache {
         } finally {
             this.activeStorage = null;
             this.operating = false;
+            publishTotals();
         }
         return transferred;
     }
