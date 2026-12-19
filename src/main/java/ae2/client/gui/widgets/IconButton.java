@@ -124,10 +124,13 @@ public abstract class IconButton extends GuiButton implements ITooltip {
         if (this.fitIconToBounds) {
             var background = this.hovered ? Icon.TOOLBAR_BUTTON_BACKGROUND_HOVER
                 : this.isFocused() ? Icon.TOOLBAR_BUTTON_BACKGROUND_FOCUS : Icon.TOOLBAR_BUTTON_BACKGROUND;
-            background.getBlitter().dest(this.x, this.y, this.width, this.height).zOffset(2).blit();
+            // The hover texture ends in a transparent row. Anchor its visible bottom edge after scaling.
+            int buttonY = this.y + yOffset;
+            background.getBlitter().srcHeight(background.height - yOffset)
+                .dest(this.x, buttonY, this.width, this.height - yOffset).zOffset(2).blit();
             if (icon != null) {
                 int side = Math.max(1, Math.min(this.width, this.height) - 2);
-                icon.getBlitter().dest(this.x + (this.width - side) / 2, this.y + (this.height - side) / 2, side, side)
+                icon.getBlitter().dest(this.x + (this.width - side) / 2, buttonY + (this.height - side) / 2, side, side)
                     .opacity(this.enabled ? 1F : 0.5F).zOffset(3).blit();
             }
         } else if (this.halfSize) {
