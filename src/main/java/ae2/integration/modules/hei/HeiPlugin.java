@@ -8,6 +8,9 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.upgrades.IUpgradeableItem;
 import ae2.api.upgrades.Upgrades;
 import ae2.client.gui.Icon;
+import ae2.client.gui.implementations.GuiCondenser;
+import ae2.client.gui.implementations.GuiCrystalAssembler;
+import ae2.client.gui.implementations.GuiInscriber;
 import ae2.client.gui.starmap.GuiStarmap;
 import ae2.client.gui.starmap.StarmapJeiBridge;
 import ae2.container.me.items.ContainerCraftingTerm;
@@ -70,6 +73,12 @@ public class HeiPlugin implements IModPlugin {
 
     static void clearIngredientSortRanks() {
         ingredientSortRanks = null;
+    }
+
+    static void registerRecipeClickAreas(IModRegistry registry) {
+        registry.addRecipeClickArea(GuiInscriber.class, 82, 39, 24, 16, InscriberRecipeCategory.UID);
+        registry.addRecipeClickArea(GuiCrystalAssembler.class, 81, 39, 42, 16, CrystalAssemblerRecipeCategory.UID);
+        registry.addRecipeClickArea(GuiCondenser.class, 70, 52, 28, 16, CondenserCategory.UID);
     }
 
     private static void registerInscriberRecipes(IModRegistry registry) {
@@ -369,6 +378,7 @@ public class HeiPlugin implements IModPlugin {
         registerCrystalAssemblerRecipes(registry);
         registerCrystalFixerRecipes(registry);
         registerCondenserRecipes(registry);
+        registerRecipeClickAreas(registry);
         registerTransformRecipes(registry);
         registerEntropyRecipes(registry);
         registerFacadeRecipes(registry);
