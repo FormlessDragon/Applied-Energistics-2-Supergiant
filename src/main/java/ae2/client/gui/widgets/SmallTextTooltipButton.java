@@ -72,23 +72,21 @@ public class SmallTextTooltipButton extends AE2Button implements ITooltip {
         this.hovered = mouseX >= this.x && mouseY >= this.y && mouseX < this.x + this.width
             && mouseY < this.y + this.height;
         Icon background = this.hovered ? Icon.TOOLBAR_BUTTON_BACKGROUND_HOVER : Icon.TOOLBAR_BUTTON_BACKGROUND;
-        background.getBlitter()
-                  .dest(this.x, this.y, this.width, this.height)
-                  .zOffset(2)
-                  .blit();
+        int yOffset = this.hovered ? 1 : 0;
+        SmallSquareButtonRenderer.drawFittedToolbarBackground(background, this.x, this.y, this.width, this.height, yOffset);
 
         int color = this.enabled ? 0xFFFFFFFF : 0xFF413F54;
-        renderScaledText(minecraft.fontRenderer, this.labelSupplier.get(), color, this.hovered ? 1 : 0);
+        renderScaledText(minecraft.fontRenderer, this.labelSupplier.get(), color, yOffset);
     }
 
     private void renderScaledText(FontRenderer fontRenderer, String text, int color, int yOffset) {
         float textWidth = fontRenderer.getStringWidth(text) * TEXT_SCALE;
         float textHeight = 8.0F * TEXT_SCALE;
         float textX = this.x + (this.width - textWidth) / 2.0F;
-        float textY = this.y + (this.height - textHeight) / 2.0F - yOffset * 0.5F;
+        float textY = this.y + (this.height - textHeight) / 2.0F + yOffset;
 
         GlStateManager.pushMatrix();
-        GlStateManager.translate(textX, textY, 0);
+        GlStateManager.translate(textX, textY, 3);
         GlStateManager.scale(TEXT_SCALE, TEXT_SCALE, 1.0F);
         fontRenderer.drawString(text, 0, 0, color, false);
         GlStateManager.popMatrix();

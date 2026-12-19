@@ -2,6 +2,7 @@ package ae2.client.gui.starmap;
 
 import ae2.api.client.AEKeyRendering;
 import ae2.api.stacks.GenericStack;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.widgets.GridSelectionPopup;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -102,7 +103,7 @@ final class StarmapPatternPicker {
         var mc = Minecraft.getMinecraft();
         GlStateManager.pushMatrix();
         GlStateManager.scale(2, 2, 1);
-        GuiStarmap.beginGuiLayer();
+        GuiRenderLayers.beginGuiLayer();
         x /= 2;
         y /= 2;
         StarmapPanelPaint.frame(bounds.x - 1, bounds.y - 1, bounds.width + 2, bounds.height + 2);

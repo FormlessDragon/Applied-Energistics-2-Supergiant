@@ -6,6 +6,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.starmap.StarmapPatternForm;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.me.items.GuiSetProcessingPatternAmount;
 import ae2.client.gui.me.patternaccess.ProviderSelectionOverlay;
 import ae2.client.gui.widgets.AETextField;
@@ -38,7 +39,6 @@ import net.minecraftforge.fml.common.Loader;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
-import org.lwjgl.opengl.GL11;
 
 import java.awt.Rectangle;
 import java.io.IOException;
@@ -121,15 +121,6 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
 
     private static @Nullable AEItemKey readDefinition(NBTTagCompound event, String key) {
         return event.hasKey(key, 10) ? AEItemKey.fromTag(event.getCompoundTag(key)) : null;
-    }
-
-    static void beginGuiLayer() {
-        GlStateManager.depthMask(true);
-        GlStateManager.depthFunc(GL11.GL_LEQUAL);
-        GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
-        GlStateManager.disableDepth();
-        RenderHelper.disableStandardItemLighting();
-        GlStateManager.color(1, 1, 1, 1);
     }
 
     private void openNetwork() {
@@ -616,11 +607,11 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
 
         GuiStarmap.overlay.draw(this);
         // Independent GUI layers share the framebuffer, but their item models must not share depth.
-        beginGuiLayer();
+        GuiRenderLayers.beginGuiLayer();
         GlStateManager.enableDepth();
         GlStateManager.color(1, 1, 1, 1);
         MinecraftForge.EVENT_BUS.post(new GuiScreenEvent.BackgroundDrawnEvent(this));
-        beginGuiLayer();
+        GuiRenderLayers.beginGuiLayer();
         GlStateManager.pushMatrix();
         GlStateManager.scale(viewport.renderScale(), viewport.renderScale(), 1);
         GlStateManager.color(1, 1, 1, 1);
@@ -693,7 +684,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         GlStateManager.pushMatrix();
         GlStateManager.scale(2, 2, 1);
         if (!carried.isEmpty()) {
-            beginGuiLayer();
+            GuiRenderLayers.beginGuiLayer();
             restoreStateForVanillaItemRender();
             float previousItemZ = itemRender.zLevel;
             try {
@@ -711,7 +702,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         if (!overlay && (carried.isEmpty() || controls.modifier.markAt(x / 2, y / 2) != null)) {
             var lines = tooltip(x, y);
             if (!lines.isEmpty()) {
-                beginGuiLayer();
+                GuiRenderLayers.beginGuiLayer();
                 GuiUtils.drawHoveringText(lines, x / 2, y / 2,
                     viewport.width() / 2, viewport.height() / 2, -1, fontRenderer);
             }

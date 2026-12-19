@@ -9,6 +9,7 @@ import ae2.api.config.ViewItems;
 import ae2.api.util.IConfigManager;
 import ae2.client.Point;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.Icon;
 import ae2.client.gui.Tooltip;
 import ae2.client.gui.me.common.GuiMEStorage;
@@ -201,11 +202,11 @@ final class StarmapTerminalToolbar {
     void drawPopup(int mouseX, int mouseY) {
         var mouse = new Point(mouseX, mouseY);
         if (settingPopup != null) {
-            GuiStarmap.beginGuiLayer();
+            GuiRenderLayers.beginGuiLayer();
             settingPopup.render(Minecraft.getMinecraft(), mouseX, mouseY);
         }
         if (typeWindow != null && typeWindow.isVisible()) {
-            GuiStarmap.beginGuiLayer();
+            GuiRenderLayers.beginGuiLayer();
             typeWindow.updateBeforeRender(mouse);
             typeWindow.drawAbsoluteLayer(ORIGIN, mouse);
         }

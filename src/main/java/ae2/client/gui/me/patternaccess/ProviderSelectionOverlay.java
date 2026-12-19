@@ -435,6 +435,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         this.screenOrigin = this.viewportWidth == 0 ? Point.fromTopLeft(this.parent.getBounds(true)) : Point.ZERO;
         Point overlayOrigin = getOverlayOrigin();
 
+        GuiRenderLayers.beginGuiLayer();
         GlStateManager.pushMatrix();
         GlStateManager.translate(0, 0, GuiRenderLayers.FLOATING_WINDOW);
         try {

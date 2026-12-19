@@ -2,6 +2,7 @@ package ae2.client.gui.starmap;
 
 import ae2.api.client.AEKeyRendering;
 import ae2.api.stacks.AmountFormat;
+import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.style.GuiStyleManager;
 import ae2.client.gui.widgets.AETextField;
 import ae2.core.localization.GuiText;
@@ -208,15 +209,15 @@ public final class StarmapControls {
                 font.drawStringWithShadow(text, (width - font.getStringWidth(text)) / 2f, 48, MUTED);
             }
             if (detail != null || help) {
-                GuiStarmap.beginGuiLayer();
+                GuiRenderLayers.beginGuiLayer();
                 drawPopup(x, y);
             }
             if (resultsOpen && chart.hasMatches()) {
-                GuiStarmap.beginGuiLayer();
+                GuiRenderLayers.beginGuiLayer();
                 drawResults(x, y);
             }
             if (modifier.isOpen()) {
-                GuiStarmap.beginGuiLayer();
+                GuiRenderLayers.beginGuiLayer();
                 modifier.draw(x, y);
             }
             if (System.currentTimeMillis() < noticeUntil) drawNotice();

@@ -192,6 +192,7 @@ public final class KeyTypeSelectionWindow<C extends AEBaseContainer & IKeyTypeSe
         int x = screenBounds.x + this.bounds.x;
         int y = screenBounds.y + this.bounds.y;
 
+        GlStateManager.disableDepth();
         GlStateManager.pushMatrix();
         GlStateManager.translate(0, 0, GuiRenderLayers.FLOATING_WINDOW);
         BackgroundGenerator.draw(this.bounds.width, this.bounds.height, x, y);

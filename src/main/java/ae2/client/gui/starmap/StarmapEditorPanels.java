@@ -477,7 +477,6 @@ public final class StarmapEditorPanels {
 
     void drawPicker(int x, int y) {
         if (!picker.isVisible()) return;
-        GuiStarmap.beginGuiLayer();
         GlStateManager.pushMatrix();
         try {
             GlStateManager.scale(UNIT, UNIT, 1);

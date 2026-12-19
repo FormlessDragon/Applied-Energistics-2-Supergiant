@@ -17,6 +17,12 @@ public final class SmallSquareButtonRenderer {
     private SmallSquareButtonRenderer() {
     }
 
+    static void drawFittedToolbarBackground(Icon background, int x, int y, int width, int height, int yOffset) {
+        // The hover texture ends in a transparent row. Anchor its visible bottom edge after scaling.
+        background.getBlitter().srcHeight(background.height - yOffset)
+            .dest(x, y + yOffset, width, height - yOffset).zOffset(2).blit();
+    }
+
     public static void drawBackground(int x, int y, int width, int height, boolean hovered) {
         Icon backgroundIcon = hovered
             ? Icon.SMALL_SQUARE_BUTTON_BACKGROUND_HOVER

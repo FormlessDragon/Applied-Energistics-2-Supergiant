@@ -124,22 +124,19 @@ public abstract class IconButton extends GuiButton implements ITooltip {
         if (this.fitIconToBounds) {
             var background = this.hovered ? Icon.TOOLBAR_BUTTON_BACKGROUND_HOVER
                 : this.isFocused() ? Icon.TOOLBAR_BUTTON_BACKGROUND_FOCUS : Icon.TOOLBAR_BUTTON_BACKGROUND;
-            // The hover texture ends in a transparent row. Anchor its visible bottom edge after scaling.
-            int buttonY = this.y + yOffset;
-            background.getBlitter().srcHeight(background.height - yOffset)
-                .dest(this.x, buttonY, this.width, this.height - yOffset).zOffset(2).blit();
+            SmallSquareButtonRenderer.drawFittedToolbarBackground(background, this.x, this.y, this.width, this.height, yOffset);
             if (icon != null) {
                 int side = Math.max(1, Math.min(this.width, this.height) - 2);
-                icon.getBlitter().dest(this.x + (this.width - side) / 2, buttonY + (this.height - side) / 2, side, side)
+                icon.getBlitter().dest(this.x + (this.width - side) / 2, this.y + yOffset + (this.height - side) / 2, side, side)
                     .opacity(this.enabled ? 1F : 0.5F).zOffset(3).blit();
             }
         } else if (this.halfSize) {
             float contentX = this.disableBackground ? this.x : this.x + 0.25F;
-            float contentY = this.disableBackground ? this.y : this.y + 0.5F;
+            float contentY = this.disableBackground ? this.y : this.y + (1 + yOffset) * 0.5F;
             if (!disableBackground) {
                 Icon backgroundIcon = this.hovered ? Icon.TOOLBAR_BUTTON_BACKGROUND_HOVER
                     : this.isFocused() ? Icon.TOOLBAR_BUTTON_BACKGROUND_FOCUS : Icon.TOOLBAR_BUTTON_BACKGROUND;
-                renderScaledBackground(backgroundIcon, this.x, this.y, 10);
+                renderScaledBackground(backgroundIcon, this.x, this.y + yOffset * 0.5F, 10);
             }
             if (!item.isEmpty()) {
                 renderItem(minecraft, item, contentX, contentY, 20);
@@ -275,7 +272,7 @@ public abstract class IconButton extends GuiButton implements ITooltip {
     }
 
     @SuppressWarnings("SameParameterValue")
-    private void renderScaledBackground(Icon icon, int x, int y, int zOffset) {
+    private void renderScaledBackground(Icon icon, int x, float y, int zOffset) {
         GlStateManager.pushMatrix();
         GlStateManager.translate(x, y, zOffset);
         GlStateManager.scale(0.5F, 0.5F, 1.0F);

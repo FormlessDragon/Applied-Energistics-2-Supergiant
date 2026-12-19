@@ -10,6 +10,7 @@ import ae2.core.AppEng;
 import ae2.core.localization.GuiText;
 import ae2.util.ColorData;
 import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.util.ResourceLocation;
 
 import java.awt.Rectangle;
@@ -98,6 +99,7 @@ public class ColorWindow extends ClickableArea {
             return;
         }
 
+        GlStateManager.disableDepth();
         this.background.dest(bounds.x + this.x, bounds.y + this.y).blit();
         for (Element element : this.elements) {
             element.area.draw();

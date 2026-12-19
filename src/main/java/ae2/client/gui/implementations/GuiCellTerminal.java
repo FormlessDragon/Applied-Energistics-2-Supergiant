@@ -3484,11 +3484,10 @@ public class GuiCellTerminal extends AEBaseGui<ContainerCellTerminal> implements
 
     private void drawToolConfirmOverlay(int mouseX, int mouseY) {
         ToolConfirmLayout layout = toolConfirmLayout();
+        GuiRenderLayers.beginGuiLayer();
         GlStateManager.pushMatrix();
         GlStateManager.translate(this.guiLeft, this.guiTop, GuiRenderLayers.CONFIRMATION);
         try {
-            GlStateManager.disableLighting();
-            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
             drawToolConfirmPanelBackground(layout.x, layout.y, layout.width, layout.height);
 
             String title = tr("networktools.confirm.title", toolName(this.pendingToolConfirm));

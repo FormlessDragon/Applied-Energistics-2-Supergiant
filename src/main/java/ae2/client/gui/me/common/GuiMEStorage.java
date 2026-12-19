@@ -602,6 +602,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
         int right = lastSlot.x() + 17;
         int bottom = lastSlot.y() + 17;
 
+        GlStateManager.disableDepth();
         drawGradientRect(left, top, right, bottom, 0x3F000000, 0x3F000000);
 
         ITextComponent statusDescription = linkStatus.statusDescription();

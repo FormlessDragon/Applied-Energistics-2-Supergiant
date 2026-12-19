@@ -225,6 +225,7 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
         int x = this.screenOrigin.x() + this.bounds.x;
         int y = this.screenOrigin.y() + this.bounds.y;
         Minecraft minecraft = this.parent.getMinecraft();
+        GuiRenderLayers.beginGuiLayer();
         GlStateManager.pushMatrix();
         try {
             GlStateManager.translate(x + this.renderOffsetX, y + this.renderOffsetY, GuiRenderLayers.FLOATING_WINDOW);
