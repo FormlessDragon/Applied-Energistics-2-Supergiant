@@ -42,11 +42,13 @@ import ae2.util.Platform;
 import ae2.util.inv.CarriedItemInventory;
 import ae2.util.inv.PlayerInternalInventory;
 import ae2.util.prioritylist.IPartitionList;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Items;
 import net.minecraft.inventory.InventoryCrafting;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.CraftingManager;
 import net.minecraft.item.crafting.IRecipe;
@@ -57,6 +59,7 @@ import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.fml.common.FMLCommonHandler;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -65,7 +68,6 @@ import java.util.List;
  */
 public class CraftingTermSlot extends AppEngCraftingSlot {
     private static final int GRID_SIZE = 9;
-
 
     private final InternalInventory craftInv;
     private final InternalInventory pattern;
@@ -86,20 +88,13 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         this.container = container;
     }
 
-    private static InventoryCrafting createRecipeInput(ObjectArrayList<ItemStack> stacks) {
+    private static InventoryCrafting createRecipeInput(ItemStack[] stacks) {
         InventoryCrafting recipeInput = new InventoryCrafting(ContainerConstants.EMPTY_CONTAINER, 3, 3);
         // Some mod recipes drain or otherwise mutate their input stacks when computing remainders.
-        Object[] elements = stacks.elements();
-        for (int slot = 0, size = stacks.size(); slot < size; slot++) {
-            recipeInput.setInventorySlotContents(slot, ((ItemStack) elements[slot]).copy());
+        for (int slot = 0; slot < GRID_SIZE; slot++) {
+            recipeInput.setInventorySlotContents(slot, stacks[slot].copy());
         }
         return recipeInput;
-    }
-
-    private static boolean areStacksEqual(ItemStack first, ItemStack second) {
-        return ItemStack.areItemsEqual(first, second)
-            && ItemStack.areItemStackTagsEqual(first, second)
-            && first.getCount() == second.getCount();
     }
 
     private static int getMaxTimesForTarget(InternalInventory target, ItemStack crafted, int upperLimit) {
@@ -117,10 +112,6 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
 
     private static boolean isAllowedByFilter(IPartitionList filter, AEItemKey key) {
         return filter == null || filter.isListed(key);
-    }
-
-    private static boolean shouldCheckFuzzy(ItemStack template) {
-        return template.hasTagCompound() || template.isItemStackDamageable();
     }
 
     private static boolean matchesPlannedInput(ItemStack actual, ItemStack expected) {
@@ -171,26 +162,17 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         CraftPlan plan = batch
             ? planBatchCraft(who, maxTimesToCraft)
             : planSingleCraft(who);
-        if (plan == null || plan.times() <= 0) {
+        if (plan == null) {
             return;
         }
 
-        ItemStack output = plan.crafted().copy();
-        output.setCount(plan.crafted().getCount() * plan.times());
+        ItemStack output = plan.crafted.copy();
+        output.setCount(plan.crafted.getCount() * plan.times);
         if (!target.simulateAdd(output).isEmpty()) {
             return;
         }
 
         executePlan(who, target, plan, output);
-    }
-
-    @Override
-    protected NonNullList<ItemStack> getRemainingItems(InventoryCrafting crafting, World world) {
-        IRecipe recipe = findRecipe(crafting, world);
-        if (recipe != null && recipe.matches(crafting, world)) {
-            return recipe.getRemainingItems(crafting);
-        }
-        return super.getRemainingItems(crafting, world);
     }
 
     private int getStackCraftLimit() {
@@ -202,349 +184,186 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
     }
 
     private CraftPlan planSingleCraft(EntityPlayer player) {
-        PlanContext ctx = createPlanContext(player);
-        if (ctx == null) {
-            return null;
-        }
-
-        CraftOperation operation = planSingleOperation(ctx);
-        if (operation == null) {
-            return null;
-        }
-        ctx.operations.add(operation);
-        // Refills are best-effort: a missing network refill must not cancel the craft itself.
-        addRefills(ctx, false);
-        return new CraftPlan(ctx.crafted, ctx.templateInputs, ctx.operations, ctx.refills, ctx.networkRequests,
-            ctx.requiredNetworkRequests, ctx.gridConsumes);
+        return planCraft(player, 1, false);
     }
 
     private CraftPlan planBatchCraft(EntityPlayer player, int maxTimesToCraft) {
-        PlanContext ctx = createPlanContext(player);
-        if (ctx == null) {
-            return null;
-        }
-
-        for (int crafted = 0; crafted < maxTimesToCraft; crafted++) {
-            CraftOperation operation = planBatchOperation(ctx);
-            if (operation == null) {
-                break;
-            }
-            ctx.operations.add(operation);
-        }
-
-        if (ctx.operations.isEmpty()) {
-            return null;
-        }
-
-        addRefills(ctx, true);
-        return new CraftPlan(ctx.crafted, ctx.templateInputs, ctx.operations, ctx.refills, ctx.networkRequests,
-            ctx.requiredNetworkRequests, ctx.gridConsumes);
+        return planCraft(player, maxTimesToCraft, true);
     }
 
-    private PlanContext createPlanContext(EntityPlayer player) {
-        var templateInputs = getTemplateInputs();
-        InventoryCrafting recipeInput = createRecipeInput(templateInputs);
-        IRecipe recipe = findRecipe(recipeInput, player.world);
+    private CraftPlan planCraft(EntityPlayer player, int limit, boolean batch) {
+        var inputs = new ItemStack[GRID_SIZE];
+        for (int slot = 0; slot < GRID_SIZE; slot++) {
+            inputs[slot] = this.pattern.getStackInSlot(slot).copy();
+        }
+
+        var matrix = createRecipeInput(inputs);
+        var recipe = findRecipe(matrix, player.world);
         setRecipeUsed(recipe);
-        if (recipe == null || !recipe.matches(recipeInput, player.world)) {
-            return null;
-        }
+        if (recipe == null || !recipe.matches(matrix, player.world)) return null;
 
-        ItemStack crafted = recipe.getCraftingResult(recipeInput);
-        if (crafted.isEmpty()) {
-            return null;
-        }
+        var crafted = recipe.getCraftingResult(matrix).copy();
+        if (crafted.isEmpty()) return null;
 
-        NonNullList<ItemStack> templateRemainders = recipe.getRemainingItems(recipeInput);
-        return new PlanContext(player, player.world, recipe, crafted, templateInputs, templateRemainders,
+        var plan = new CraftPlan(player, recipe, crafted, inputs,
             ViewCellItem.createItemFilter(this.container.getViewCells()));
-    }
-
-    private ObjectArrayList<ItemStack> getTemplateInputs() {
-        var result = new ObjectArrayList<ItemStack>(GRID_SIZE);
-        for (int slot = 0; slot < GRID_SIZE; slot++) {
-            result.add(this.pattern.getStackInSlot(slot).copy());
-        }
-        return result;
-    }
-
-    private CraftOperation planSingleOperation(PlanContext ctx) {
-        SlotUse[] uses = new SlotUse[GRID_SIZE];
-        var recipeInputs = new ObjectArrayList<>(ctx.templateInputs);
-
-        for (int slot = 0; slot < GRID_SIZE; slot++) {
-            ItemStack template = ctx.templateInputs.get(slot);
-            if (template.isEmpty()) {
-                continue;
-            }
-
-            SlotUse use = planSingleSlot(ctx, slot, template);
-            if (use == null) {
-                return null;
-            }
-            uses[slot] = use;
-            recipeInputs.set(slot, use.recipeInput());
-        }
-
-        return new CraftOperation(getRemainders(ctx, uses, recipeInputs));
-    }
-
-    private SlotUse planSingleSlot(PlanContext ctx, int slot, ItemStack template) {
-        FluidContainerInput fluidInput = getFluidContainerInput(ctx, slot, template);
-        if (fluidInput != null) {
-            SlotUse fluidUse = tryUseNetworkFluid(ctx, slot, template, fluidInput);
-            if (fluidUse != null) {
-                return fluidUse;
-            }
-
-            SlotUse bucketUse = tryUseNetworkItem(ctx, slot, template, CraftSource.NETWORK_FLUID_BUCKET_ITEM);
-            if (bucketUse != null) {
-                return bucketUse;
-            }
-
-            return tryUseGrid(ctx, slot, template);
-        }
-
-        SlotUse exactUse = tryUseNetworkItem(ctx, slot, template, CraftSource.NETWORK_EXACT_ITEM);
-        if (exactUse != null) {
-            return exactUse;
-        }
-
-        return tryUseGrid(ctx, slot, template);
-    }
-
-    private CraftOperation planBatchOperation(PlanContext ctx) {
-        SlotUse[] uses = new SlotUse[GRID_SIZE];
-        var recipeInputs = new ObjectArrayList<>(ctx.templateInputs);
-        boolean usedFuzzy = false;
-
-        for (int slot = 0; slot < GRID_SIZE; slot++) {
-            ItemStack template = ctx.templateInputs.get(slot);
-            if (template.isEmpty()) {
-                continue;
-            }
-
-            SlotUse use = planBatchSlot(ctx, slot, template, recipeInputs);
-            if (use == null) {
-                rollbackUses(ctx, uses);
-                return null;
-            }
-            if (use.source() == CraftSource.NETWORK_FUZZY_ITEM) {
-                usedFuzzy = true;
-            }
-            uses[slot] = use;
-            recipeInputs.set(slot, use.recipeInput());
-        }
-
-        if (usedFuzzy && !isSameRecipeOutput(ctx.recipe, recipeInputs, ctx.world, ctx.crafted)) {
-            rollbackUses(ctx, uses);
-            return null;
-        }
-
-        return new CraftOperation(getRemainders(ctx, uses, recipeInputs));
-    }
-
-    private SlotUse planBatchSlot(PlanContext ctx, int slot, ItemStack template, ObjectArrayList<ItemStack> recipeInputs) {
-        FluidContainerInput fluidInput = getFluidContainerInput(ctx, slot, template);
-        if (fluidInput != null) {
-            SlotUse fluidUse = tryUseNetworkFluid(ctx, slot, template, fluidInput);
-            if (fluidUse != null) {
-                return fluidUse;
-            }
-
-            SlotUse bucketUse = tryUseNetworkItem(ctx, slot, template, CraftSource.NETWORK_FLUID_BUCKET_ITEM);
-            if (bucketUse != null) {
-                return bucketUse;
-            }
-
-            return tryUseGrid(ctx, slot, template);
-        }
-
-        int remainingGrid = ctx.gridRemaining[slot] - ctx.gridConsumes[slot];
-        if (remainingGrid > 0) {
-            return tryUseGrid(ctx, slot, template);
-        }
-
-        SlotUse exactUse = tryUseNetworkItem(ctx, slot, template, CraftSource.NETWORK_EXACT_ITEM);
-        if (exactUse != null) {
-            return exactUse;
-        }
-
-        return tryUseFuzzyNetworkItem(ctx, slot, template, recipeInputs, true, true);
-    }
-
-    private SlotUse tryUseNetworkFluid(PlanContext ctx, int slot, ItemStack template,
-                                       FluidContainerInput fluidInput) {
-        if (canExtract(ctx, fluidInput.fluid(), fluidInput.amount())) {
-            addNetworkRequest(ctx, fluidInput.fluid(), fluidInput.amount(), true);
-            return new SlotUse(slot, CraftSource.NETWORK_FLUID_CONTENT, template.copy(), fluidInput.fluid(),
-                fluidInput.amount(), false, true);
-        }
-        return null;
-    }
-
-    private SlotUse tryUseNetworkItem(PlanContext ctx, int slot, ItemStack template, CraftSource source) {
-        AEItemKey key = AEItemKey.of(template);
-        if (key == null || !isAllowedByFilter(ctx.filter, key) || !canExtract(ctx, key, 1)) {
-            return null;
-        }
-
-        addNetworkRequest(ctx, key, 1, true);
-        return new SlotUse(slot, source, template.copy(), key, 1, false, false);
-    }
-
-    private SlotUse tryUseFuzzyNetworkItem(PlanContext ctx, int slot, ItemStack template,
-                                           ObjectArrayList<ItemStack> recipeInputs, boolean validateOutput, boolean required) {
-        AEItemKey requested = AEItemKey.of(template);
-        if (requested == null || !shouldCheckFuzzy(template)) {
-            return null;
-        }
-
-        for (Object2LongMap.Entry<AEKey> entry : ctx.getAvailableStacks().findFuzzy(requested,
-            FuzzyMode.IGNORE_ALL)) {
-            if (!(entry.getKey() instanceof AEItemKey itemKey)) {
-                continue;
-            }
-            if (itemKey.equals(requested) || itemKey.matches(ctx.crafted) || !isAllowedByFilter(ctx.filter, itemKey)) {
-                continue;
-            }
-            if (!canExtract(ctx, itemKey, 1)) {
-                continue;
-            }
-
-            ItemStack candidate = itemKey.toStack();
-            if (validateOutput) {
-                var adjustedInputs = new ObjectArrayList<>(recipeInputs);
-                adjustedInputs.set(slot, candidate);
-                if (!isSameRecipeOutput(ctx.recipe, adjustedInputs, ctx.world, ctx.crafted)) {
-                    continue;
+        // Inspect the first real return once. A recipe may drain its input or roll tool damage in this call.
+        var firstReturns = getRemainders(plan, matrix);
+        for (int slot = 0, size = Math.min(GRID_SIZE, firstReturns.size()); slot < size; slot++) {
+            var remainder = firstReturns.get(slot);
+            if (remainder.getItem() == Items.BUCKET && remainder.getCount() == 1) {
+                var contained = ContainerItemStrategies.getContainedStack(inputs[slot]);
+                if (contained != null && contained.what() instanceof AEFluidKey) {
+                    plan.fluids[slot] = contained;
                 }
             }
-
-            addNetworkRequest(ctx, itemKey, 1, required);
-            return new SlotUse(slot, CraftSource.NETWORK_FUZZY_ITEM, candidate, itemKey, 1, false, false);
         }
-        return null;
+
+        // The first round always uses the original grid or exact copies. Subsequent rounds can substitute.
+        if (!selectInputs(plan, inputs.clone(), batch ? null : firstReturns, CandidateCheck.DEFER)) return null;
+        commitRound(plan, firstReturns);
+        while (plan.times < limit) {
+            var next = plan.eventInputs.clone();
+            if (!selectInputs(plan, next, null, CandidateCheck.DEFER)) break;
+            var nextMatrix = createRecipeInput(next);
+            // Two tools or linked ingredients may have to change in lockstep. Try the whole matrix first.
+            if (!matchesOutput(plan, nextMatrix, CandidateCheck.CRAFT)) {
+                rollbackRequests(plan, GRID_SIZE);
+                next = plan.eventInputs.clone();
+                if (!selectInputs(plan, next, null, CandidateCheck.CRAFT)) break;
+                nextMatrix = createRecipeInput(next);
+                if (!matchesOutput(plan, nextMatrix, CandidateCheck.CRAFT)) {
+                    rollbackRequests(plan, GRID_SIZE);
+                    break;
+                }
+            }
+            commitRound(plan, getRemainders(plan, nextMatrix));
+        }
+        return plan;
     }
 
-    private SlotUse tryUseGrid(PlanContext ctx, int slot, ItemStack template) {
-        int remainingGrid = ctx.gridRemaining[slot] - ctx.gridConsumes[slot];
-        if (remainingGrid <= 0) {
-            return null;
-        }
-        ctx.gridConsumes[slot]++;
-        return new SlotUse(slot, CraftSource.GRID_ITEM, template.copy(), null, 0, true, false);
-    }
-
-    private void rollbackUses(PlanContext ctx, SlotUse[] uses) {
-        for (SlotUse use : uses) {
-            if (use == null) {
-                continue;
-            }
-            if (use.consumeGrid()) {
-                ctx.gridConsumes[use.slot()]--;
-            }
-            if (use.networkKey() != null && use.networkAmount() > 0) {
-                ctx.networkRequests.addTo(use.networkKey(), -use.networkAmount());
-                ctx.requiredNetworkRequests.addTo(use.networkKey(), -use.networkAmount());
-            }
+    private static NonNullList<ItemStack> getRemainders(CraftPlan plan, InventoryCrafting matrix) {
+        ForgeHooks.setCraftingPlayer(plan.player);
+        try {
+            return plan.recipe.getRemainingItems(matrix);
+        } finally {
+            ForgeHooks.setCraftingPlayer(null);
         }
     }
 
-    private void addRefills(PlanContext ctx, boolean validateFuzzy) {
+    private static void commitRound(CraftPlan plan, NonNullList<ItemStack> remainders) {
+        // Commit only complete rounds. A later shortage leaves the last usable tool and its NBT intact.
+        int size = remainders.size();
         for (int slot = 0; slot < GRID_SIZE; slot++) {
-            if (!shouldRefillSlot(ctx, slot)) {
-                continue;
+            var use = plan.uses[slot];
+            var previous = plan.returned[slot];
+            if (use != null) {
+                if (use.source() == CraftSource.GRID) plan.gridConsumes[slot]++;
+                if (use.source() == CraftSource.RETURNED) previous.shrink(1);
             }
-            ItemStack template = ctx.templateInputs.get(slot);
-
-            AEItemKey exact = AEItemKey.of(template);
-            if (exact != null && isAllowedByFilter(ctx.filter, exact) && canExtract(ctx, exact, 1)) {
-                addNetworkRequest(ctx, exact, 1, false);
-                ctx.refills.add(new Refill(slot, exact));
-                continue;
-            }
-
-            SlotUse fuzzyRefill = tryUseFuzzyNetworkItem(ctx, slot, template, ctx.templateInputs, validateFuzzy,
-                false);
-            if (fuzzyRefill != null && fuzzyRefill.networkKey() instanceof AEItemKey refillKey) {
-                ctx.refills.add(new Refill(slot, refillKey));
-            }
+            if (!previous.isEmpty()) plan.extras.add(new SlotRemainder(slot, previous));
+            plan.returned[slot] = slot < size && (use == null || use.source() != CraftSource.FLUID)
+                ? remainders.get(slot).copy() : ItemStack.EMPTY;
         }
+        plan.times++;
     }
 
-    private boolean shouldRefillSlot(PlanContext ctx, int slot) {
-        if (ctx.templateInputs.get(slot).isEmpty() || ctx.gridRemaining[slot] - ctx.gridConsumes[slot] > 0) {
-            return false;
-        }
-
-        for (CraftOperation operation : ctx.operations) {
-            if (slot < operation.remainders().size() && !operation.remainders().get(slot).isEmpty()) {
+    private boolean selectInputs(CraftPlan plan, ItemStack[] inputs, NonNullList<ItemStack> singleReturns,
+                                 CandidateCheck check) {
+        int returnSlots = singleReturns == null ? 0 : singleReturns.size();
+        for (int slot = 0; slot < GRID_SIZE; slot++) {
+            var template = plan.eventInputs[slot];
+            if (template.isEmpty()) continue;
+            boolean useGridFirst = singleReturns == null || template.isItemStackDamageable()
+                || slot < returnSlots && !singleReturns.get(slot).isEmpty();
+            var use = selectInput(plan, slot, template, inputs, useGridFirst, check);
+            if (use == null) {
+                rollbackRequests(plan, slot);
                 return false;
             }
+            plan.uses[slot] = use;
+            inputs[slot] = use.input();
+            if (use.key() != null) plan.networkRequests.addTo(use.key(), use.amount());
         }
         return true;
     }
 
-    private NonNullList<ItemStack> getRemainders(PlanContext ctx, SlotUse[] uses, ObjectArrayList<ItemStack> recipeInputs) {
-        InventoryCrafting crafting = createRecipeInput(recipeInputs);
-        ForgeHooks.setCraftingPlayer(ctx.player);
-        NonNullList<ItemStack> remainders;
-        try {
-            remainders = getRemainingItems(crafting, ctx.world);
-        } finally {
-            ForgeHooks.setCraftingPlayer(null);
+    private SlotUse selectInput(CraftPlan plan, int slot, ItemStack template, ItemStack[] inputs,
+                                boolean useGridFirst, CandidateCheck check) {
+        var returned = plan.returned[slot];
+        if (!returned.isEmpty() && canSubstitute(plan, inputs, slot, returned, check)) {
+            return new SlotUse(CraftSource.RETURNED, returned, null, 0);
         }
 
-        for (SlotUse use : uses) {
-            if (use != null && use.suppressRemainder() && use.slot() < remainders.size()) {
-                remainders.set(use.slot(), ItemStack.EMPTY);
+        var fluid = plan.fluids[slot];
+        if (fluid != null && canExtract(plan, fluid.what(), fluid.amount())) {
+            return new SlotUse(CraftSource.FLUID, template, fluid.what(), fluid.amount());
+        }
+
+        int remaining = template.getCount() - plan.gridConsumes[slot];
+        if (remaining == 0) return selectNetworkItem(plan, inputs, slot, check);
+        if (!useGridFirst || fluid != null) {
+            var exact = plan.key(slot);
+            if (isAllowedByFilter(plan.filter, exact) && canExtract(plan, exact, 1)) {
+                return new SlotUse(CraftSource.NETWORK, template, exact, 1);
             }
         }
-        return remainders;
+        if (remaining != template.getCount()) {
+            template = template.copy();
+            template.setCount(remaining);
+        }
+        return new SlotUse(CraftSource.GRID, template, null, 0);
     }
 
-    private boolean isSameRecipeOutput(IRecipe recipe, ObjectArrayList<ItemStack> recipeInputs, World world,
-                                       ItemStack expected) {
-        InventoryCrafting adjustedInput = createRecipeInput(recipeInputs);
-        if (!recipe.matches(adjustedInput, world)) {
-            return false;
+    private SlotUse selectNetworkItem(CraftPlan plan, ItemStack[] inputs, int slot, CandidateCheck check) {
+        var exact = plan.key(slot);
+        if (isAllowedByFilter(plan.filter, exact) && canExtract(plan, exact, 1)
+            && canSubstitute(plan, inputs, slot, exact.getReadOnlyStack(), check)) {
+            return new SlotUse(CraftSource.NETWORK, exact.getReadOnlyStack(), exact, 1);
         }
-        return areStacksEqual(recipe.getCraftingResult(adjustedInput), expected);
-    }
-
-    private FluidContainerInput getFluidContainerInput(PlanContext ctx, int slot, ItemStack template) {
-        GenericStack contained = ContainerItemStrategies.getContainedStack(template);
-        if (contained == null || !(contained.what() instanceof AEFluidKey fluidKey)) {
-            return null;
-        }
-
-        if (slot >= ctx.templateRemainders.size()) {
-            return null;
-        }
-        ItemStack remainder = ctx.templateRemainders.get(slot);
-        if (remainder.getCount() == 1 && remainder.getItem() == Items.BUCKET) {
-            return new FluidContainerInput(fluidKey, contained.amount());
+        for (var key : plan.variants(slot)) {
+            if (canExtract(plan, key, 1) && canSubstitute(plan, inputs, slot, key.getReadOnlyStack(), check)) {
+                return new SlotUse(CraftSource.NETWORK, key.getReadOnlyStack(), key, 1);
+            }
         }
         return null;
     }
 
-    private boolean canExtract(PlanContext ctx, AEKey key, long amount) {
-        long total = amount + ctx.networkRequests.getLong(key);
+    private static void rollbackRequests(CraftPlan plan, int end) {
+        for (int i = 0; i < end; i++) {
+            var use = plan.uses[i];
+            if (use != null && use.key() != null) plan.networkRequests.addTo(use.key(), -use.amount());
+        }
+    }
+
+    private static boolean canSubstitute(CraftPlan plan, ItemStack[] inputs, int slot,
+                                         ItemStack candidate, CandidateCheck check) {
+        if (check == CandidateCheck.DEFER) return true;
+        var previous = inputs[slot];
+        inputs[slot] = candidate;
+        boolean matches = matchesOutput(plan, createRecipeInput(inputs), check);
+        inputs[slot] = previous;
+        return matches;
+    }
+
+    private static boolean matchesOutput(CraftPlan plan, InventoryCrafting matrix, CandidateCheck check) {
+        if (!plan.recipe.matches(matrix, plan.player.world)) return false;
+        var result = plan.recipe.getCraftingResult(matrix);
+        // Only the next displayed recipe may change its output count or NBT. A batch is one actual stack.
+        return check == CandidateCheck.REFILL ? !result.isEmpty() && result.getItem() == plan.crafted.getItem()
+            && result.getMetadata() == plan.crafted.getMetadata()
+            : ItemStack.areItemStacksEqual(result, plan.crafted);
+    }
+
+    private boolean canExtract(CraftPlan plan, AEKey key, long amount) {
+        long total = amount + plan.networkRequests.getLong(key);
         return StorageHelper.poweredExtraction(this.energySource, this.storage, key, total, this.actionSource,
             Actionable.SIMULATE) >= total;
     }
 
-    private void addNetworkRequest(PlanContext ctx, AEKey key, long amount, boolean required) {
-        ctx.networkRequests.addTo(key, amount);
-        if (required) {
-            ctx.requiredNetworkRequests.addTo(key, amount);
-        }
-    }
-
-    private void executePlan(EntityPlayer player, InternalInventory target, CraftPlan plan, ItemStack output) {
-        var escrow = new AEKey2LongMap.OpenHashMap();
-        for (Object2LongMap.Entry<AEKey> entry : plan.requiredNetworkRequests.object2LongEntrySet()) {
+    private boolean extractNetwork(CraftPlan plan, AEKey2LongMap escrow) {
+        for (var it = Object2LongMaps.fastIterator(plan.networkRequests); it.hasNext(); ) {
+            var entry = it.next();
             long amount = entry.getLongValue();
             if (amount <= 0) {
                 continue;
@@ -552,25 +371,31 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
             long extracted = StorageHelper.poweredExtraction(this.energySource, this.storage, entry.getKey(), amount,
                 this.actionSource, Actionable.MODULATE);
             if (extracted < 0 || extracted > amount) {
-                refundEscrow(player, escrow);
-                return;
+                refundEscrow(plan.player, escrow);
+                return false;
             }
             if (extracted < amount) {
                 if (extracted > 0) {
                     escrow.addTo(entry.getKey(), extracted);
                 }
-                refundEscrow(player, escrow);
-                return;
+                refundEscrow(plan.player, escrow);
+                return false;
             }
             escrow.addTo(entry.getKey(), extracted);
         }
+        return true;
+    }
+
+    private void executePlan(EntityPlayer player, InternalInventory target, CraftPlan plan, ItemStack output) {
+        var escrow = new AEKey2LongMap.OpenHashMap();
+        if (!extractNetwork(plan, escrow)) return;
 
         for (int slot = 0; slot < plan.gridConsumes.length; slot++) {
             int amount = plan.gridConsumes[slot];
             if (amount <= 0) {
                 continue;
             }
-            ItemStack expected = plan.eventInputs.get(slot);
+            ItemStack expected = plan.eventInputs[slot];
             ItemStack current = this.craftInv.getStackInSlot(slot);
             if (current.getCount() < amount || !matchesPlannedInput(current, expected)) {
                 refundEscrow(player, escrow);
@@ -585,7 +410,7 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
                 continue;
             }
             ItemStack extracted = this.craftInv.extractItem(slot, amount, false);
-            if (extracted.getCount() != amount || !matchesPlannedInput(extracted, plan.eventInputs.get(slot))) {
+            if (extracted.getCount() != amount || !matchesPlannedInput(extracted, plan.eventInputs[slot])) {
                 if (!extracted.isEmpty()) {
                     restoreCraftingInput(player, slot, extracted);
                 }
@@ -605,9 +430,9 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
             gridReceipts[slot] = extracted;
         }
 
-        LastCraftingRecipeTracker.remember(player, plan.eventInputs());
+        LastCraftingRecipeTracker.remember(player, ObjectArrayList.wrap(plan.eventInputs));
 
-        onCrafted(player, output, plan.eventInputs());
+        onCrafted(player, output, plan.eventInputs);
 
         ItemStack extra = target.addItems(output);
         if (!extra.isEmpty()) {
@@ -623,14 +448,15 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
     }
 
     private void refundEscrow(EntityPlayer player, AEKey2LongMap escrow) {
-        for (Object2LongMap.Entry<AEKey> entry : escrow.object2LongEntrySet()) {
+        for (var it = Object2LongMaps.fastIterator(escrow); it.hasNext(); ) {
+            var entry = it.next();
             long amount = entry.getLongValue();
             if (amount <= 0) {
                 continue;
             }
             long inserted = StorageHelper.poweredInsert(this.energySource, this.storage, entry.getKey(), amount,
                 this.actionSource);
-            long remaining = Math.max(0, amount - Math.clamp(amount, 0, inserted));
+            long remaining = amount - inserted;
             if (remaining > 0) {
                 var drops = new ObjectArrayList<ItemStack>();
                 entry.getKey().addDrops(remaining, drops, player.world, player.getPosition());
@@ -649,21 +475,22 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         }
     }
 
-    private void onCrafted(EntityPlayer player, ItemStack output, ObjectArrayList<ItemStack> eventInputs) {
+    private void onCrafted(EntityPlayer player, ItemStack output, ItemStack[] eventInputs) {
         onCrafting(output, output.getCount());
         output.getItem().onCreated(output, player.world, player);
         FMLCommonHandler.instance().firePlayerCraftingEvent(player, output, createRecipeInput(eventInputs));
     }
 
     private void applyRemainders(EntityPlayer player, CraftPlan plan) {
-        for (CraftOperation operation : plan.operations()) {
-            NonNullList<ItemStack> remainders = operation.remainders();
-            for (int slot = 0; slot < Math.min(remainders.size(), this.craftInv.size()); slot++) {
-                ItemStack remainder = remainders.get(slot);
-                if (!remainder.isEmpty()) {
-                    insertRemainder(player, slot, remainder.copy());
-                }
-            }
+        // The last return owns the slot. Older containers must not displace a tool still in use.
+        for (int slot = 0; slot < GRID_SIZE; slot++) {
+            var stack = plan.returned[slot];
+            if (!stack.isEmpty()) insertRemainder(player, slot, stack);
+        }
+        Object[] extras = plan.extras.elements();
+        for (int i = 0, size = plan.extras.size(); i < size; i++) {
+            var extra = (SlotRemainder) extras[i];
+            insertRemainder(player, extra.slot(), extra.stack());
         }
     }
 
@@ -687,16 +514,59 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
     }
 
     private void applyRefills(CraftPlan plan) {
-        for (Refill refill : plan.refills()) {
-            if (!this.craftInv.getStackInSlot(refill.slot()).isEmpty()) {
-                continue;
+        int emptySlots = 0;
+        for (int slot = 0; slot < GRID_SIZE; slot++) {
+            if (plan.gridConsumes[slot] > 0 && this.craftInv.getStackInSlot(slot).isEmpty()) emptySlots |= 1 << slot;
+        }
+        if (emptySlots == 0) return;
+
+        // A refill is optional and independent of the paid batch. Reserve it against the inventory left after
+        // crafting. The original ingredient stands in for slots for which there is no replacement in stock.
+        var inputs = plan.eventInputs.clone();
+        for (int slot = 0; slot < GRID_SIZE; slot++) {
+            var current = this.craftInv.getStackInSlot(slot);
+            if (!current.isEmpty()) inputs[slot] = current.copy();
+        }
+        int selected = selectRefills(plan, inputs, emptySlots, CandidateCheck.DEFER);
+        if (selected == 0) return;
+        if (!matchesOutput(plan, createRecipeInput(inputs), CandidateCheck.REFILL)) {
+            for (int bits = selected; bits != 0; bits &= bits - 1) {
+                int slot = Integer.numberOfTrailingZeros(bits);
+                inputs[slot] = plan.eventInputs[slot];
             }
-            long extracted = StorageHelper.poweredExtraction(this.energySource, this.storage, refill.key(), 1,
-                this.actionSource, Actionable.MODULATE);
-            if (extracted == 1) {
-                this.craftInv.setItemDirect(refill.slot(), refill.key().toStack());
+            selected = selectRefills(plan, inputs, emptySlots, CandidateCheck.REFILL);
+            if (selected == 0) return;
+        }
+
+        var escrow = new AEKey2LongMap.OpenHashMap();
+        if (!extractNetwork(plan, escrow)) return;
+        // A storage callback may have filled one of our slots. Never overwrite it or install half a linked refill.
+        for (int slot = 0; slot < GRID_SIZE; slot++) {
+            var current = this.craftInv.getStackInSlot(slot);
+            var expected = (emptySlots & 1 << slot) != 0 ? ItemStack.EMPTY : inputs[slot];
+            if (!ItemStack.areItemStacksEqual(current, expected)) {
+                refundEscrow(plan.player, escrow);
+                return;
             }
         }
+        for (int bits = selected; bits != 0; bits &= bits - 1) {
+            int slot = Integer.numberOfTrailingZeros(bits);
+            this.craftInv.setItemDirect(slot, inputs[slot].copy());
+        }
+    }
+
+    private int selectRefills(CraftPlan plan, ItemStack[] inputs, int emptySlots, CandidateCheck check) {
+        plan.networkRequests.clear();
+        int selected = 0;
+        for (int bits = emptySlots; bits != 0; bits &= bits - 1) {
+            int slot = Integer.numberOfTrailingZeros(bits);
+            var use = selectNetworkItem(plan, inputs, slot, check);
+            if (use == null) continue;
+            inputs[slot] = use.input();
+            plan.networkRequests.addTo(use.key(), 1);
+            selected |= 1 << slot;
+        }
+        return selected;
     }
 
     IRecipe findRecipe(InventoryCrafting recipeInput, World world) {
@@ -710,71 +580,90 @@ public class CraftingTermSlot extends AppEngCraftingSlot {
         return CraftingManager.findMatchingRecipe(recipeInput, world);
     }
 
+    private enum CandidateCheck {
+        DEFER, CRAFT, REFILL
+    }
+
     private enum CraftSource {
-        NETWORK_EXACT_ITEM,
-        NETWORK_FUZZY_ITEM,
-        NETWORK_FLUID_CONTENT,
-        NETWORK_FLUID_BUCKET_ITEM,
-        GRID_ITEM
+        GRID, NETWORK, FLUID, RETURNED
     }
 
-    private record SlotUse(int slot, CraftSource source, ItemStack recipeInput, AEKey networkKey, long networkAmount,
-                           boolean consumeGrid, boolean suppressRemainder) {
+    private record SlotUse(CraftSource source, ItemStack input, AEKey key, long amount) {
     }
 
-    private record Refill(int slot, AEItemKey key) {
+    private record SlotRemainder(int slot, ItemStack stack) {
     }
 
-    private record CraftOperation(NonNullList<ItemStack> remainders) {
-    }
-
-    private record CraftPlan(ItemStack crafted, ObjectArrayList<ItemStack> eventInputs, List<CraftOperation> operations,
-                             List<Refill> refills, AEKey2LongMap networkRequests,
-                             AEKey2LongMap requiredNetworkRequests, int[] gridConsumes) {
-        int times() {
-            return operations.size();
-        }
-    }
-
-    private record FluidContainerInput(AEFluidKey fluid, long amount) {
-    }
-
-    private final class PlanContext {
+    private final class CraftPlan {
         final EntityPlayer player;
-        final World world;
         final IRecipe recipe;
         final ItemStack crafted;
-        final ObjectArrayList<ItemStack> templateInputs;
-        final NonNullList<ItemStack> templateRemainders;
+        final ItemStack[] eventInputs;
         final IPartitionList filter;
-        final int[] gridRemaining = new int[GRID_SIZE];
         final int[] gridConsumes = new int[GRID_SIZE];
         final AEKey2LongMap networkRequests = new AEKey2LongMap.OpenHashMap();
-        final AEKey2LongMap requiredNetworkRequests = new AEKey2LongMap.OpenHashMap();
-        final List<CraftOperation> operations = new ObjectArrayList<>();
-        final List<Refill> refills = new ObjectArrayList<>();
+        final ItemStack[] returned = new ItemStack[GRID_SIZE];
+        final ObjectArrayList<SlotRemainder> extras = new ObjectArrayList<>();
+        final SlotUse[] uses = new SlotUse[GRID_SIZE];
+        final GenericStack[] fluids = new GenericStack[GRID_SIZE];
+        final AEItemKey[] keys = new AEItemKey[GRID_SIZE];
+        final AEItemKey[][] alternatives = new AEItemKey[GRID_SIZE][];
         KeyCounter availableStacks;
+        int times;
 
-        PlanContext(EntityPlayer player, World world, IRecipe recipe, ItemStack crafted,
-                    ObjectArrayList<ItemStack> templateInputs,
-                    NonNullList<ItemStack> templateRemainders, IPartitionList filter) {
+        CraftPlan(EntityPlayer player, IRecipe recipe, ItemStack crafted, ItemStack[] eventInputs,
+                  IPartitionList filter) {
             this.player = player;
-            this.world = world;
             this.recipe = recipe;
             this.crafted = crafted;
-            this.templateInputs = templateInputs;
-            this.templateRemainders = templateRemainders;
+            this.eventInputs = eventInputs;
             this.filter = filter;
-            for (int slot = 0; slot < GRID_SIZE; slot++) {
-                this.gridRemaining[slot] = templateInputs.get(slot).getCount();
-            }
+            Arrays.fill(this.returned, ItemStack.EMPTY);
         }
 
-        KeyCounter getAvailableStacks() {
+        AEItemKey key(int slot) {
+            if (this.keys[slot] == null) this.keys[slot] = AEItemKey.of(this.eventInputs[slot]);
+            return this.keys[slot];
+        }
+
+        AEItemKey[] variants(int slot) {
+            var cached = this.alternatives[slot];
+            if (cached != null) return cached;
+
             if (this.availableStacks == null) {
-                this.availableStacks = CraftingTermSlot.this.storage.getAvailableStacks();
+                var node = container.getGridNode();
+                this.availableStacks = node == null ? storage.getAvailableStacks()
+                    : node.grid().getStorageService().getCachedInventory();
             }
-            return this.availableStacks;
+
+            var template = this.eventInputs[slot];
+            var requested = key(slot);
+            var candidates = new ObjectArrayList<AEItemKey>();
+            var visited = new ReferenceOpenHashSet<Item>();
+            visited.add(template.getItem());
+            addVariants(requested, requested, candidates);
+            // Shapeless, mirrored and offset recipes need not use the grid index in getIngredients().
+            // The complete selected recipe, not the ingredient list, decides whether a variant is legal.
+            var ingredients = this.recipe.getIngredients();
+            for (int i = 0, size = ingredients.size(); i < size; i++) {
+                var ingredient = ingredients.get(i);
+                if (!ingredient.apply(template)) continue;
+                for (var stack : ingredient.getMatchingStacks()) {
+                    if (!stack.isEmpty() && visited.add(stack.getItem())) {
+                        addVariants(AEItemKey.of(stack), requested, candidates);
+                    }
+                }
+            }
+            return this.alternatives[slot] = candidates.toArray(AEItemKey[]::new);
+        }
+
+        private void addVariants(AEItemKey group, AEItemKey requested, ObjectArrayList<AEItemKey> candidates) {
+            this.availableStacks.forEachFuzzy(group, FuzzyMode.IGNORE_ALL, (key, amount) -> {
+                if (amount > 0 && key instanceof AEItemKey item && !item.equals(requested)
+                    && !item.matches(this.crafted) && isAllowedByFilter(this.filter, item)) {
+                    candidates.add(item);
+                }
+            });
         }
     }
 }
