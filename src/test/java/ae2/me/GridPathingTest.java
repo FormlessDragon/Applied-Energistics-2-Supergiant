@@ -12,6 +12,7 @@ package ae2.me;
 
 import ae2.api.config.Actionable;
 import ae2.api.config.PowerMultiplier;
+import ae2.api.implementations.blockentities.IWirelessAccessPoint;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.networking.GridFlags;
@@ -29,14 +30,25 @@ import ae2.api.networking.pathing.ChannelMode;
 import ae2.api.networking.pathing.ControllerState;
 import ae2.api.networking.pathing.IPathingService;
 import ae2.api.stacks.AEItemKey;
+import ae2.api.upgrades.IUpgradeInventory;
+import ae2.api.upgrades.UpgradeInventories;
+import ae2.api.util.DimensionalBlockPos;
+import ae2.helpers.WirelessTerminalGuiHost;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.items.tools.powered.WirelessTerminalItem;
 import ae2.me.pathfinding.ChannelFinalizer;
 import ae2.me.pathfinding.PathingCalculation;
 import ae2.me.pathfinding.PathingCalculationTestAccess;
 import ae2.me.service.ActivePatternProviderDirectory;
+import ae2.util.HeightTestWorld;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumFacing;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
@@ -50,10 +62,12 @@ import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -73,6 +87,69 @@ class GridPathingTest {
     void destroyNodes() {
         for (int i = nodes.size() - 1; i >= 0; i--) {
             nodes.get(i).destroy();
+        }
+    }
+
+    @Test
+    void assignableMachineSnapshotsTrackOnlyRelevantNodesAndKeepExactQueriesIntact() {
+        class Host implements Runnable {
+            @Override
+            public void run() {}
+        }
+        var host = new Host() {};
+        var first = trackingNode(host, true);
+        var grid = Grid.create(first);
+        var second = trackingNode(host, false);
+        second.setGrid(grid);
+        var snapshot = grid.getMachinesAssignableTo(Runnable.class);
+        assertEquals(List.of(host), snapshot);
+        assertEquals(snapshot, grid.getMachinesAssignableTo(Host.class));
+        assertTrue(grid.getMachines(Host.class).isEmpty());
+        assertTrue(grid.getActiveMachines(Runnable.class).isEmpty());
+        Assertions.assertThrows(UnsupportedOperationException.class, snapshot::clear);
+
+        grid.markMachineStateChanged();
+        trackingNode(new Object(), true).setGrid(grid);
+        assertSame(snapshot, grid.getMachinesAssignableTo(Runnable.class));
+        var other = Grid.create(trackingNode(new Object(), true));
+        assertTrue(other.getMachinesAssignableTo(Runnable.class).isEmpty());
+        first.setGrid(other);
+        assertEquals(snapshot, other.getMachinesAssignableTo(Runnable.class));
+        assertEquals(snapshot, grid.getMachinesAssignableTo(Runnable.class));
+        second.destroy();
+        assertTrue(grid.getMachinesAssignableTo(Host.class).isEmpty());
+        assertTrue(grid.getMachinesAssignableTo(Runnable.class).isEmpty());
+        assertEquals(List.of(host), snapshot);
+    }
+
+    @Test
+    void wirelessTerminalChecksLiveSignalsFromThirdPartyAccessPoints() throws Exception {
+        try (var ignored = HeightTestWorld.bootstrap()) {
+            var world = HeightTestWorld.allocate(SignalWorld.class);
+            var player = HeightTestWorld.allocate(EntityPlayerMP.class);
+            player.world = world;
+            var grid = Grid.create(trackingNode(new Object(), true));
+            var near = new AccessPoint(grid, world, 3);
+            var far = new AccessPoint(grid, world, 7);
+            new AccessPoint(grid, HeightTestWorld.allocate(SignalWorld.class), 1);
+            var item = new LinkedTerminal(grid);
+            var stack = new ItemStack(item);
+            var terminal = new WirelessTerminalGuiHost<>(item, player, p -> stack, (p, subGui) -> {}) {
+                @Override
+                public boolean consumeIdlePower(Actionable action) {
+                    return true;
+                }
+            };
+            assertSame(near.node, terminal.getActionableNode());
+            near.node.active = false;
+            world.time++;
+            terminal.refreshConnectionState();
+            assertSame(far.node, terminal.getActionableNode());
+            player.posX = 30;
+            world.time++;
+            terminal.refreshConnectionState();
+            assertNull(terminal.getActionableNode());
+            assertFalse(terminal.getLinkStatus().connected());
         }
     }
 
@@ -682,6 +759,75 @@ class GridPathingTest {
             int result = activeQueries;
             activeQueries = 0;
             return result;
+        }
+    }
+
+    private static final class SignalWorld extends WorldServer {
+        long time;
+
+        private SignalWorld() {
+            super(null, null, null, 0, null);
+        }
+
+        @Override
+        public long getTotalWorldTime() {
+            return time;
+        }
+    }
+
+    private static final class LinkedTerminal extends WirelessTerminalItem {
+        private final IGrid grid;
+
+        LinkedTerminal(IGrid grid) {
+            super(100, "signal_test", ItemStack::new, WirelessTerminalGuiHost::new, "signal_test", 0, false);
+            this.grid = grid;
+        }
+
+        @Override
+        public IGrid getLinkedGrid(ItemStack item, WirelessTerminalItem terminal, World level,
+                                   Consumer<ITextComponent> errorConsumer) {
+            return grid;
+        }
+
+        @Override
+        public IUpgradeInventory getUpgrades(ItemStack stack) {
+            return UpgradeInventories.empty();
+        }
+    }
+
+    private final class AccessPoint implements IWirelessAccessPoint {
+        private final DimensionalBlockPos location;
+        private final TrackingGridNode node;
+
+        AccessPoint(Grid grid, World world, int x) {
+            location = new DimensionalBlockPos(world, x, 0, 0);
+            node = trackingNode(this, true);
+            node.setGrid(grid);
+        }
+
+        @Override
+        public DimensionalBlockPos getLocation() {
+            return location;
+        }
+
+        @Override
+        public double getRange() {
+            return 10;
+        }
+
+        @Override
+        public boolean isActive() {
+            return node.active;
+        }
+
+        @Override
+        public IGrid getGrid() {
+            return node.grid();
+        }
+
+        @Override
+        public IGridNode getActionableNode() {
+            return node;
         }
     }
 

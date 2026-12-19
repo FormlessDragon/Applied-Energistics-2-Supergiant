@@ -37,7 +37,6 @@ import ae2.items.tools.powered.WirelessTerminalItem;
 import ae2.items.tools.powered.WirelessTerminals;
 import ae2.me.helpers.PlayerSource;
 import ae2.me.storage.NullInventory;
-import ae2.tile.networking.TileWirelessAccessPoint;
 import ae2.tile.qnb.TileQuantumBridge;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.InternalInventoryHost;
@@ -363,7 +362,9 @@ public class WirelessTerminalGuiHost<T extends WirelessTerminalItem> extends Ite
             double bestSqDistance = Double.MAX_VALUE;
             double bestSqRemainingRange = Double.MIN_VALUE;
 
-            for (var wap : targetGrid.getMachines(TileWirelessAccessPoint.class)) {
+            var accessPoints = targetGrid.getMachinesAssignableTo(IWirelessAccessPoint.class);
+            for (int i = 0, size = accessPoints.size(); i < size; i++) {
+                var wap = accessPoints.get(i);
                 var signal = getAccessPointSignal(wap);
                 if (signal.distanceSquared < bestSqDistance) {
                     bestSqDistance = signal.distanceSquared;

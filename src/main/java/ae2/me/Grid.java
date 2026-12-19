@@ -47,6 +47,8 @@ import com.google.gson.stream.JsonWriter;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.crash.CrashReportCategory;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.World;
@@ -54,6 +56,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -66,6 +69,7 @@ public class Grid implements IGrid {
     private static int nextSerial = 0;
 
     private final SetMultimap<Class<?>, IGridNode> machines = MultimapBuilder.hashKeys().hashSetValues().build();
+    private Reference2ObjectOpenHashMap<Class<?>, List<?>> machineSnapshots;
     private final GridServiceContainer services;
     private final int serialNumber = nextSerial++; // useful to keep track of grids in toString() for debugging purposes
     // Becomes null after the last node has left the grid.
@@ -136,6 +140,7 @@ public class Grid implements IGrid {
 
         var machineClass = gridNode.getOwner().getClass();
         this.machines.remove(machineClass, gridNode);
+        invalidateMachineSnapshots(machineClass);
         this.activeMachineSetRevision++;
 
         if (this.pivot == gridNode) {
@@ -153,7 +158,9 @@ public class Grid implements IGrid {
 
     void add(GridNode gridNode, @Nullable NBTTagCompound savedData) {
         // track node.
-        this.machines.put(gridNode.getOwner().getClass(), gridNode);
+        var machineClass = gridNode.getOwner().getClass();
+        this.machines.put(machineClass, gridNode);
+        invalidateMachineSnapshots(machineClass);
         this.activeMachineSetRevision++;
 
         for (var service : services.services().values()) {
@@ -204,6 +211,32 @@ public class Grid implements IGrid {
             }
         }
         return resultBuilder.build();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T> List<T> getMachinesAssignableTo(Class<T> type) {
+        if (machineSnapshots == null) {
+            machineSnapshots = new Reference2ObjectOpenHashMap<>(2);
+        }
+        var snapshot = machineSnapshots.get(type);
+        if (snapshot == null) {
+            snapshot = IGrid.super.getMachinesAssignableTo(type);
+            machineSnapshots.put(type, snapshot);
+        }
+        return (List<T>) snapshot;
+    }
+
+    private void invalidateMachineSnapshots(Class<?> machineClass) {
+        if (machineSnapshots == null || machineSnapshots.isEmpty()) {
+            return;
+        }
+        var iterator = Reference2ObjectMaps.fastIterator(machineSnapshots);
+        while (iterator.hasNext()) {
+            if (iterator.next().getKey().isAssignableFrom(machineClass)) {
+                iterator.remove();
+            }
+        }
     }
 
     @Override

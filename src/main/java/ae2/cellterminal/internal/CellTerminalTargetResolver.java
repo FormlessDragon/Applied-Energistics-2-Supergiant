@@ -13,6 +13,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.fml.common.FMLCommonHandler;
@@ -73,28 +74,21 @@ public final class CellTerminalTargetResolver {
         return storageBus;
     }
 
-    static @Nullable TileInterface resolveInterfaceTile(CellTerminalTargetLocator locator) {
-        requireKind(locator, INTERFACE_TILE_KIND);
-        TileEntity tile = getWorld(locator).getTileEntity(locator.pos());
-        return tile instanceof TileInterface tileInterface ? tileInterface : null;
-    }
-
-    static @Nullable InterfacePart resolveInterfacePart(CellTerminalTargetLocator locator) {
-        requireKind(locator, INTERFACE_PART_KIND);
-        EnumFacing side = Objects.requireNonNull(locator.side(), "Interface part locator requires side");
-        var part = PartHelper.getPart(getWorld(locator), locator.pos(), side);
-        return part instanceof InterfacePart interfacePart ? interfacePart : null;
-    }
-
     static InterfaceLogicHost requireInterfaceHost(CellTerminalTargetLocator locator) {
-        TileInterface tileInterface = resolveInterfaceTile(locator);
-        if (tileInterface != null) {
-            return tileInterface;
-        }
+        return requireInterfaceHost(locator, getWorld(locator));
+    }
 
-        InterfacePart interfacePart = resolveInterfacePart(locator);
-        if (interfacePart != null) {
-            return interfacePart;
+    static InterfaceLogicHost requireInterfaceHost(CellTerminalTargetLocator locator, IBlockAccess level) {
+        if (INTERFACE_PART_KIND.equals(locator.kindId())) {
+            EnumFacing side = Objects.requireNonNull(locator.side(), "Interface part locator requires side");
+            if (PartHelper.getPart(level, locator.pos(), side) instanceof InterfacePart part) {
+                return part;
+            }
+        } else {
+            requireKind(locator, INTERFACE_TILE_KIND);
+            if (level.getTileEntity(locator.pos()) instanceof TileInterface tile) {
+                return tile;
+            }
         }
 
         throw new IllegalStateException("Failed to resolve Cell Terminal interface host for locator: " + locator);

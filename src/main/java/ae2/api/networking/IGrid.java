@@ -31,8 +31,10 @@ import ae2.api.networking.spatial.ISpatialService;
 import ae2.api.networking.storage.IStorageService;
 import ae2.api.networking.ticking.ITickManager;
 import com.google.gson.stream.JsonWriter;
+import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -87,6 +89,22 @@ public interface IGrid {
      */
 
     <T> Set<T> getMachines(Class<T> machineClass);
+
+    /**
+     * Returns an immutable snapshot of hosts implementing the given interface or extending the given class.
+     * Each host occurs once even if it has several nodes. Power and channel state are not filtered.
+     */
+    default <T> List<T> getMachinesAssignableTo(Class<T> type) {
+        var hosts = new ReferenceLinkedOpenHashSet<T>();
+        for (var machineClass : getMachineClasses()) {
+            if (type.isAssignableFrom(machineClass)) {
+                for (var node : getMachineNodes(machineClass)) {
+                    hosts.add(type.cast(node.getOwner()));
+                }
+            }
+        }
+        return List.copyOf(hosts);
+    }
 
     /**
      * Get machines connected to the network via grid nodes that are powered and have their needed channels.

@@ -15,15 +15,12 @@ import ae2.parts.storagebus.StorageBusPart;
 import ae2.tile.misc.TileInterface;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
-import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
-import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.text.ITextComponent;
-import net.minecraft.world.World;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.Comparator;
@@ -33,33 +30,6 @@ import java.util.UUID;
 
 public final class InterfaceSubnetScanner implements CellTerminalScanner.Subnet {
     private static final ResourceLocation ID = AppEng.makeId("cell_terminal/interface_subnet_scanner");
-
-    private static Iterable<EnumFacing> interfaceHostFacings(InterfaceLogicHost interfaceHost) {
-        if (interfaceHost instanceof InterfacePart interfacePart && interfacePart.getSide() != null) {
-            return List.of(interfacePart.getSide());
-        }
-        return List.of(EnumFacing.values());
-    }
-
-    private static @Nullable World interfaceHostLevel(InterfaceLogicHost interfaceHost) {
-        if (interfaceHost instanceof TileInterface tileInterface) {
-            return tileInterface.getWorld();
-        }
-        if (interfaceHost instanceof InterfacePart interfacePart) {
-            return interfacePart.getLevel();
-        }
-        return null;
-    }
-
-    private static @Nullable BlockPos interfaceHostPos(InterfaceLogicHost interfaceHost) {
-        if (interfaceHost instanceof TileInterface tileInterface) {
-            return tileInterface.getPos();
-        }
-        if (interfaceHost instanceof InterfacePart interfacePart) {
-            return interfacePart.getTileEntity().getPos();
-        }
-        return null;
-    }
 
     @Override
     public ResourceLocation getId() {
@@ -73,7 +43,9 @@ public final class InterfaceSubnetScanner implements CellTerminalScanner.Subnet 
         scanInboundConnections(grid, subnetBuilders);
 
         var result = new ObjectArrayList<CellTerminalSubnetTarget>(subnetBuilders.size());
-        for (var builder : subnetBuilders.values()) {
+        var iterator = Reference2ObjectMaps.fastIterator(subnetBuilders);
+        while (iterator.hasNext()) {
+            var builder = iterator.next().getValue();
             String subnetId = builder.requirePersistentSubnetId();
             result.add(NativeCellTerminalTargets.createSubnetTarget(
                 NativeCellTerminalTargets.stableSubnetId(builder.anchorLocator),
@@ -86,7 +58,9 @@ public final class InterfaceSubnetScanner implements CellTerminalScanner.Subnet 
     }
 
     private void scanOutboundConnections(IGrid mainGrid, Reference2ObjectMap<IGrid, SubnetBuilder> subnetBuilders) {
-        for (var storageBus : StorageBusScanner.storageBuses(mainGrid)) {
+        var buses = mainGrid.getMachinesAssignableTo(StorageBusPart.class);
+        for (int i = 0, size = buses.size(); i < size; i++) {
+            var storageBus = buses.get(i);
             if (storageBus.getSide() == null) {
                 continue;
             }
@@ -108,32 +82,37 @@ public final class InterfaceSubnetScanner implements CellTerminalScanner.Subnet 
     }
 
     private void scanInboundConnections(IGrid mainGrid, Reference2ObjectMap<IGrid, SubnetBuilder> subnetBuilders) {
-        var interfaceHosts = new ObjectArrayList<InterfaceLogicHost>();
-        interfaceHosts.addAll(mainGrid.getMachines(TileInterface.class));
-        interfaceHosts.addAll(mainGrid.getMachines(InterfacePart.class));
-        for (InterfaceLogicHost interfaceHost : interfaceHosts) {
-            World level = interfaceHostLevel(interfaceHost);
-            BlockPos pos = interfaceHostPos(interfaceHost);
-            if (level == null || pos == null) {
-                continue;
-            }
-            for (EnumFacing facing : interfaceHostFacings(interfaceHost)) {
-                TileEntity neighborTile = level.getTileEntity(pos.offset(facing));
-                if (!(neighborTile instanceof IPartHost partHost)) {
-                    continue;
-                }
-                IPart neighborPart = partHost.getPart(facing.getOpposite());
-                if (!(neighborPart instanceof StorageBusPart storageBus) || storageBus.getSide() == null) {
-                    continue;
-                }
-                if (!(storageBus.getMainNode().getGrid() instanceof Grid subnetGrid) || subnetGrid == mainGrid) {
-                    continue;
-                }
-                acceptBuilder(subnetBuilders, subnetGrid, interfaceHost)
-                    .addConnection(new CellTerminalSubnetConnection(
-                        NativeCellTerminalTargets.createStorageBusTarget(storageBus), false));
+        var tiles = mainGrid.getMachinesAssignableTo(TileInterface.class);
+        for (int i = 0, size = tiles.size(); i < size; i++) {
+            var tile = tiles.get(i);
+            for (var facing : EnumFacing.VALUES) {
+                scanInboundConnection(mainGrid, subnetBuilders, tile, facing);
             }
         }
+        var parts = mainGrid.getMachinesAssignableTo(InterfacePart.class);
+        for (int i = 0, size = parts.size(); i < size; i++) {
+            var part = parts.get(i);
+            var facing = part.getSide();
+            if (facing != null) {
+                scanInboundConnection(mainGrid, subnetBuilders, part, facing);
+            }
+        }
+    }
+
+    private void scanInboundConnection(IGrid mainGrid, Reference2ObjectMap<IGrid, SubnetBuilder> subnetBuilders,
+                                       InterfaceLogicHost host, EnumFacing facing) {
+        var tile = host.getTileEntity();
+        var level = tile.getWorld();
+        if (level == null || !(level.getTileEntity(tile.getPos().offset(facing)) instanceof IPartHost partHost)) {
+            return;
+        }
+        IPart neighborPart = partHost.getPart(facing.getOpposite());
+        if (!(neighborPart instanceof StorageBusPart bus) || bus.getSide() == null
+            || !(bus.getMainNode().getGrid() instanceof Grid subnetGrid) || subnetGrid == mainGrid) {
+            return;
+        }
+        acceptBuilder(subnetBuilders, subnetGrid, host).addConnection(
+            new CellTerminalSubnetConnection(NativeCellTerminalTargets.createStorageBusTarget(bus), false));
     }
 
     private SubnetBuilder acceptBuilder(Reference2ObjectMap<IGrid, SubnetBuilder> subnetBuilders, IGrid subnetGrid,
@@ -200,7 +179,8 @@ public final class InterfaceSubnetScanner implements CellTerminalScanner.Subnet 
             if (subnetId == null || subnetId.isEmpty()) {
                 subnetId = "subnet@" + UUID.randomUUID();
             }
-            for (var anchor : this.anchors) {
+            for (int i = 0, size = anchors.size(); i < size; i++) {
+                var anchor = anchors.get(i);
                 if (!subnetId.equals(anchor.getCellTerminalSubnetId())) {
                     anchor.setCellTerminalSubnetId(subnetId);
                 }
