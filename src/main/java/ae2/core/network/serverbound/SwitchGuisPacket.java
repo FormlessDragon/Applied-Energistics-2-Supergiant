@@ -1,6 +1,5 @@
 package ae2.core.network.serverbound;
 
-import ae2.api.config.YesNo;
 import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.stacks.AEKeyType;
 import ae2.api.storage.ISubGuiHost;
@@ -8,13 +7,11 @@ import ae2.api.storage.ITerminalHost;
 import ae2.container.AEBaseContainer;
 import ae2.container.GuiIds;
 import ae2.container.ISubGui;
+import ae2.container.implementations.AbstractPatternInventoryContainer;
 import ae2.container.implementations.ContainerCellRestriction;
-import ae2.container.implementations.ContainerCellWorkbench;
 import ae2.container.implementations.ContainerCraftAmount;
 import ae2.container.implementations.ContainerCraftConfirm;
 import ae2.container.implementations.ContainerCraftingStatus;
-import ae2.container.implementations.ContainerCrystalAssembler;
-import ae2.container.implementations.ContainerInscriber;
 import ae2.container.implementations.ContainerOutputSides;
 import ae2.container.implementations.ContainerPortableCellPickupFilter;
 import ae2.container.implementations.ContainerPortableVoidCell;
@@ -22,6 +19,7 @@ import ae2.container.implementations.ContainerPriority;
 import ae2.container.implementations.ContainerSetStockAmount;
 import ae2.container.implementations.ContainerWirelessMagnet;
 import ae2.container.implementations.ContainerWorkInterval;
+import ae2.container.interfaces.ICraftingStatusSource;
 import ae2.container.me.common.ContainerMEStorage;
 import ae2.core.definitions.AEItems;
 import ae2.core.gui.PatternContainerGuiReturnContext;
@@ -288,13 +286,11 @@ public class SwitchGuisPacket extends ServerboundPacket {
 
     private static boolean canSwitchFrom(AEBaseContainer source, GuiIds.GuiKey target) {
         return switch (target) {
-            case CRAFTING_STATUS -> source instanceof ContainerMEStorage meStorage
-                && supportsCraftingStatus(meStorage);
-            case OUTPUT_SIDES -> source instanceof ContainerInscriber inscriber
-                && inscriber.getAutoExport() == YesNo.YES
-                || source instanceof ContainerCrystalAssembler assembler
-                && assembler.getAutoExport() == YesNo.YES;
-            case PRIORITY -> source.getTarget() instanceof IPriorityHost;
+            case CRAFTING_STATUS -> source instanceof ICraftingStatusSource terminal
+                && terminal.canOpenCraftingStatus();
+            case OUTPUT_SIDES -> !(source instanceof ContainerOutputSides)
+                && source.getTarget() instanceof IOutputSideConfigHost host && host.canConfigureOutputSides();
+            case PRIORITY -> !(source instanceof ContainerPriority) && source.getTarget() instanceof IPriorityHost;
             case WORK_INTERVAL -> source.getTarget() instanceof IWorkIntervalHost;
             case WIRELESS_MAGNET -> source.getTarget() instanceof WirelessTerminalGuiHost<?> wirelessHost
                 && wirelessHost.getUpgrades().isInstalled(AEItems.MAGNET_CARD.item());
@@ -306,23 +302,8 @@ public class SwitchGuisPacket extends ServerboundPacket {
                 || (source instanceof ContainerPortableVoidCell
                 && source.getTarget() instanceof PortableVoidCellGuiHost portableVoidCellHost
                 && PortableItemCellAutoPickup.isSupported(portableVoidCellHost.getItemStack()));
-            case CELL_RESTRICTION -> source instanceof ContainerCellWorkbench cellWorkbench
-                && cellWorkbench.canRestrictCell();
-            default -> false;
-        };
-    }
-
-    private static boolean supportsCraftingStatus(ContainerMEStorage source) {
-        return switch (source.getGuiKey()) {
-            case ME_STORAGE_TERMINAL,
-                 BASIC_CELL_CHEST,
-                 CRAFTING_TERMINAL,
-                 PATTERN_ENCODING_TERMINAL,
-                 PATTERN_STARMAP_DISPATCHER,
-                 WIRELESS_TERMINAL,
-                 WIRELESS_CRAFTING_TERMINAL,
-                 WIRELESS_PATTERN_ENCODING_TERMINAL,
-                 WIRELESS_PEA_TERMINAL -> true;
+            case CELL_RESTRICTION -> !(source instanceof ContainerCellRestriction)
+                && source.getTarget() instanceof ICellWorkbenchHost host && host.canRestrictCell();
             default -> false;
         };
     }
@@ -394,6 +375,16 @@ public class SwitchGuisPacket extends ServerboundPacket {
         if (!(player.openContainer instanceof ISubGui currentSubGui)) {
             InitNetwork.CHANNEL.sendTo(new RestorePreviousGuiPacket(player.inventoryContainer.windowId), player);
             return;
+        }
+        if (currentSubGui instanceof AEBaseContainer child) {
+            var parent = AbstractPatternInventoryContainer.remoteParentOf(child);
+            if (parent != null && parent.getReturnToContainerOverride() instanceof AEBaseContainer terminal) {
+                if (parent.canInteractWith(player)) {
+                    PatternContainerGuiReturnContext.openFromContainer(player, terminal,
+                        () -> currentSubGui.getHost().returnToMainContainer(player, currentSubGui));
+                }
+                return;
+            }
         }
         currentSubGui.getHost().returnToMainContainer(player, currentSubGui);
     }

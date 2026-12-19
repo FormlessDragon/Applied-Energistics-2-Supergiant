@@ -25,7 +25,6 @@ import ae2.api.inventories.InternalInventory;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.storage.StorageCells;
-import ae2.api.storage.cells.IBasicCellItem;
 import ae2.api.storage.cells.ICellWorkbenchItem;
 import ae2.api.storage.cells.StorageCell;
 import ae2.api.upgrades.IUpgradeInventory;
@@ -240,15 +239,11 @@ public class ContainerCellWorkbench extends UpgradeableContainer<ICellWorkbenchH
     }
 
     public ItemStack getWorkbenchItem() {
-        InternalInventory cells = Objects.requireNonNull(getHost().getSubInventory(ISegmentedInventory.CELLS));
-        return cells.getStackInSlot(0);
+        return getHost().getWorkbenchItem();
     }
 
     public boolean canRestrictCell() {
-        ItemStack stack = getWorkbenchItem();
-        return !stack.isEmpty()
-            && stack.getItem() instanceof IBasicCellItem basicCellItem
-            && basicCellItem.isStorageCell(stack);
+        return getHost().canRestrictCell();
     }
 
     public CopyMode getCopyMode() {

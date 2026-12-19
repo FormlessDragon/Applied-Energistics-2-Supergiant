@@ -56,6 +56,7 @@ import ae2.container.ToolboxInventory;
 import ae2.container.guisync.GuiSync;
 import ae2.container.guisync.ILinkStatusAwareContainer;
 import ae2.container.implementations.ContainerCraftAmount;
+import ae2.container.interfaces.ICraftingStatusSource;
 import ae2.container.interfaces.IKeyTypeSelectionContainer;
 import ae2.container.slot.AppEngSlot;
 import ae2.container.slot.RestrictedInputSlot;
@@ -107,7 +108,7 @@ import java.util.function.Consumer;
 
 public class ContainerMEStorage extends AEBaseContainer
     implements IConfigurableObject, IMEInteractionHandler, ILinkStatusAwareContainer,
-    IKeyTypeSelectionContainer {
+    ICraftingStatusSource, IKeyTypeSelectionContainer {
 
     private static final short SEARCH_KEY_TYPES_ID = 101;
     protected final MEStorage storage;
@@ -981,6 +982,7 @@ public class ContainerMEStorage extends AEBaseContainer
         return this.host instanceof KeyTypeSelectionHost;
     }
 
+    @Override
     public ITerminalHost getHost() {
         return host;
     }

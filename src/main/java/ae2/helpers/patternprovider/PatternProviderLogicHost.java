@@ -34,7 +34,6 @@ import ae2.container.ISubGui;
 import ae2.core.gui.GuiOpener;
 import ae2.core.gui.locator.GuiHostLocator;
 import ae2.helpers.IPriorityHost;
-import ae2.parts.AEBasePart;
 import ae2.starmap.StarmapGrid;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.tileentity.TileEntity;
@@ -80,12 +79,7 @@ public interface PatternProviderLogicHost
     }
 
     default void openGui(EntityPlayer player, GuiHostLocator ignoredLocator, boolean returnedFromSubScreen) {
-        if (this instanceof AEBasePart) {
-            GuiOpener.openPartGui(player, GuiIds.GuiKey.PATTERN_PROVIDER, (AEBasePart) this,
-                returnedFromSubScreen);
-        } else {
-            GuiOpener.openGui(player, GuiIds.GuiKey.PATTERN_PROVIDER, getTileEntity(), returnedFromSubScreen);
-        }
+        GuiOpener.openMachineGui(player, GuiIds.GuiKey.PATTERN_PROVIDER, this, getTileEntity(), returnedFromSubScreen);
     }
 
     @Override

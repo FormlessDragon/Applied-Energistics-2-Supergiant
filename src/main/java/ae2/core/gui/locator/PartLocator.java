@@ -1,5 +1,6 @@
 package ae2.core.gui.locator;
 
+import ae2.api.parts.IPart;
 import ae2.api.parts.PartHelper;
 import ae2.core.AELog;
 import net.minecraft.entity.player.EntityPlayer;
@@ -52,6 +53,10 @@ public final class PartLocator implements GuiHostLocator {
         }
 
         return null;
+    }
+
+    public boolean stillHosts(EntityPlayer player, IPart part) {
+        return valid && player.world.isBlockLoaded(pos) && PartHelper.getPart(player.world, pos, side) == part;
     }
 
     public void writeToPacket(PacketBuffer buf) {

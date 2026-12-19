@@ -22,7 +22,10 @@ import ae2.container.AEBaseContainer;
 import ae2.container.ISubGui;
 import ae2.core.gui.locator.GuiHostLocator;
 import ae2.helpers.IPriorityHost;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.tileentity.TileEntity;
+import org.jetbrains.annotations.NotNull;
 
 public class ContainerPriority extends AEBaseContainer implements ISubGui {
 
@@ -58,6 +61,12 @@ public class ContainerPriority extends AEBaseContainer implements ISubGui {
 
     public int getPriorityValue() {
         return priorityValue;
+    }
+
+    @Override
+    protected boolean canInteractiveDistance(@NotNull EntityPlayer player, @NotNull TileEntity tile) {
+        var parent = AbstractPatternInventoryContainer.remoteParentOf(this);
+        return parent != null ? parent.canInteractWith(player) : super.canInteractiveDistance(player, tile);
     }
 
     @Override

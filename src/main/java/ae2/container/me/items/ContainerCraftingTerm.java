@@ -128,13 +128,29 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
         this(GuiIds.GuiKey.CRAFTING_TERMINAL, ip, host, true);
     }
 
+    public static @Nullable ContainerCraftingTerm tryCreate(InventoryPlayer inventory, ITerminalHost host) {
+        var grid = findCraftingGrid(host);
+        return grid == null ? null : new ContainerCraftingTerm(GuiIds.GuiKey.CRAFTING_TERMINAL, inventory, host, true, grid);
+    }
+
+    private static @Nullable InternalInventory findCraftingGrid(ITerminalHost host) {
+        if (!(host instanceof ISegmentedInventory inventories)) {
+            return null;
+        }
+        var grid = inventories.getSubInventory(CraftingTerminalPart.INV_CRAFTING);
+        return grid != null && grid.size() == GRID_WIDTH * GRID_HEIGHT ? grid : null;
+    }
+
     protected ContainerCraftingTerm(GuiIds.GuiKey guiKey, InventoryPlayer ip, ITerminalHost host,
                                     boolean bindInventory) {
-        super(guiKey, ip, host, bindInventory);
-        Preconditions.checkArgument(host instanceof ISegmentedInventory,
-            "Crafting terminal host must implement ISegmentedInventory");
+        this(guiKey, ip, host, bindInventory, Preconditions.checkNotNull(findCraftingGrid(host),
+            "Crafting terminal host must provide a 3x3 crafting inventory"));
+    }
 
-        this.craftingGrid = ((ISegmentedInventory) host).getSubInventory(CraftingTerminalPart.INV_CRAFTING);
+    private ContainerCraftingTerm(GuiIds.GuiKey guiKey, InventoryPlayer ip, ITerminalHost host,
+                                  boolean bindInventory, InternalInventory grid) {
+        super(guiKey, ip, host, bindInventory);
+        this.craftingGrid = grid;
 
         for (int i = 0; i < this.craftingSlots.length; i++) {
             int x = GRID_LEFT + i % GRID_WIDTH * 18;

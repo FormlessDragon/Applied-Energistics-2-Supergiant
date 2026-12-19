@@ -5,6 +5,8 @@ import ae2.api.implementations.guiobjects.IGuiItem;
 import ae2.api.implementations.guiobjects.IPortableTerminal;
 import ae2.api.implementations.guiobjects.ItemGuiHost;
 import ae2.api.implementations.items.WirelessTerminalDefinition;
+import ae2.api.storage.IPEATermContainerHost;
+import ae2.api.storage.IPatternAccessTermContainerHost;
 import ae2.api.storage.ITerminalHost;
 import ae2.api.util.ICustomName;
 import ae2.client.gui.implementations.GuiAdvancedIOBus;
@@ -135,12 +137,16 @@ import ae2.core.gui.locator.GuiHostLocators;
 import ae2.core.gui.locator.ItemGuiHostLocator;
 import ae2.core.gui.locator.PartLocator;
 import ae2.helpers.ICellWorkbenchHost;
+import ae2.helpers.IPatternTerminalGuiHost;
+import ae2.helpers.InterfaceLogicHost;
+import ae2.helpers.RequesterTerminalHost;
 import ae2.helpers.WirelessCraftingTerminalGuiHost;
 import ae2.helpers.WirelessPEATerminalGuiHost;
 import ae2.helpers.WirelessPatternAccessTerminalGuiHost;
 import ae2.helpers.WirelessPatternEncodingTerminalGuiHost;
 import ae2.helpers.WirelessRequesterTerminalGuiHost;
 import ae2.helpers.WirelessTerminalGuiHost;
+import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.items.contents.AdvancedMemoryCardGuiHost;
 import ae2.items.contents.ConfigModifierGuiHost;
 import ae2.items.contents.NetworkToolGuiHost;
@@ -169,28 +175,17 @@ import ae2.parts.automation.special.ODStorageBusPart;
 import ae2.parts.automation.special.PreciseExportBusPart;
 import ae2.parts.automation.special.PreciseStorageBusPart;
 import ae2.parts.automation.special.ThresholdExportBusPart;
-import ae2.parts.crafting.PatternProviderPart;
-import ae2.parts.encoding.PEATerminalPart;
-import ae2.parts.encoding.PatternEncodingTerminalPart;
-import ae2.parts.misc.InterfacePart;
-import ae2.parts.reporting.CraftingTerminalPart;
-import ae2.parts.reporting.ItemTerminalPart;
-import ae2.parts.reporting.PatternAccessTerminalPart;
-import ae2.parts.reporting.RequesterTerminalPart;
 import ae2.parts.storagebus.StorageBusPart;
 import ae2.tile.AEBaseTile;
 import ae2.tile.crafting.ICraftingCPUTileEntity;
 import ae2.tile.crafting.TileMolecularAssembler;
-import ae2.tile.crafting.TilePatternProvider;
 import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import ae2.tile.crafting.TileRequester;
 import ae2.tile.misc.TileCaner;
-import ae2.tile.misc.TileCellWorkbench;
 import ae2.tile.misc.TileCondenser;
 import ae2.tile.misc.TileCrystalAssembler;
 import ae2.tile.misc.TileIngredientBuffer;
 import ae2.tile.misc.TileInscriber;
-import ae2.tile.misc.TileInterface;
 import ae2.tile.misc.TileVibrationChamber;
 import ae2.tile.networking.TileController;
 import ae2.tile.networking.TileWirelessAccessPoint;
@@ -294,11 +289,23 @@ public class AEGuiHandler implements IGuiHandler {
         if (host == null) {
             return null;
         }
-        return initContainer(factory.apply(host), locator, guiId);
+        var container = factory.apply(host);
+        return container == null ? null : initContainer(container, locator, guiId);
     }
 
     private static <C extends AEBaseContainer> C initTileContainer(C container, TileEntity te, int guiId) {
         return initContainer(container, GuiHostLocators.forTile(te), guiId);
+    }
+
+    private static <H, C extends AEBaseContainer> @Nullable C createMachineContainer(
+        EntityPlayer player, @Nullable TileEntity tile, int guiId, int x, int y, int z, Class<H> hostType,
+        Function<H, C> factory
+    ) {
+        if (tile != null) {
+            var container = hostType.isInstance(tile) ? factory.apply(hostType.cast(tile)) : null;
+            return container == null ? null : initTileContainer(container, tile, guiId);
+        }
+        return createPartContainer(player, partLocator(guiId, x, y, z), guiId, hostType, factory);
     }
 
     private static <C extends AEBaseContainer> C initContainer(C container, GuiHostLocator locator, int guiId) {
@@ -381,16 +388,12 @@ public class AEGuiHandler implements IGuiHandler {
                 }
             }
             case CELL_WORKBENCH -> {
-                if (te instanceof TileCellWorkbench) {
-                    return initTileContainer(new ContainerCellWorkbench(player.inventory, (TileCellWorkbench) te), te,
-                        ID);
-                }
+                return createMachineContainer(player, te, ID, x, y, z, ICellWorkbenchHost.class,
+                    host -> new ContainerCellWorkbench(player.inventory, host));
             }
             case CELL_RESTRICTION -> {
-                if (te instanceof TileCellWorkbench) {
-                    return initTileContainer(new ContainerCellRestriction(player.inventory, (TileCellWorkbench) te), te,
-                        ID);
-                }
+                return createMachineContainer(player, te, ID, x, y, z, ICellWorkbenchHost.class,
+                    host -> host.canRestrictCell() ? new ContainerCellRestriction(player.inventory, host) : null);
             }
             case CONDENSER -> {
                 if (te instanceof TileCondenser) {
@@ -465,19 +468,11 @@ public class AEGuiHandler implements IGuiHandler {
                 }
             }
             case INTERFACE -> {
-                if (te instanceof TileInterface) {
-                    return initTileContainer(new ContainerInterface(player.inventory, (TileInterface) te),
-                        te, ID);
-                }
-                return createPartContainer(player, partLocator(ID, x, y, z), ID, InterfacePart.class,
+                return createMachineContainer(player, te, ID, x, y, z, InterfaceLogicHost.class,
                     host -> new ContainerInterface(player.inventory, host));
             }
             case PATTERN_PROVIDER -> {
-                if (te instanceof TilePatternProvider) {
-                    return initTileContainer(new ContainerPatternProvider(player.inventory, (TilePatternProvider) te),
-                        te, ID);
-                }
-                return createPartContainer(player, partLocator(ID, x, y, z), ID, PatternProviderPart.class,
+                return createMachineContainer(player, te, ID, x, y, z, PatternProviderLogicHost.class,
                     host -> new ContainerPatternProvider(player.inventory, host));
             }
             case PATTERN_STARMAP_DISPATCHER -> {
@@ -587,7 +582,7 @@ public class AEGuiHandler implements IGuiHandler {
                     host -> new ContainerThresholdLevelEmitter(player.inventory, host));
             }
             case ME_STORAGE_TERMINAL -> {
-                return createPartContainer(player, partLocator(ID, x, y, z), ID, ItemTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ITerminalHost.class,
                     host -> new ContainerMEStorage(GuiIds.GuiKey.ME_STORAGE_TERMINAL, player.inventory, host));
             }
             case CELL_TERMINAL -> {
@@ -595,23 +590,23 @@ public class AEGuiHandler implements IGuiHandler {
                     host -> new ContainerCellTerminal(player.inventory, host));
             }
             case CRAFTING_TERMINAL -> {
-                return createPartContainer(player, partLocator(ID, x, y, z), ID, CraftingTerminalPart.class,
-                    host -> new ContainerCraftingTerm(player.inventory, host));
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, ITerminalHost.class,
+                    host -> ContainerCraftingTerm.tryCreate(player.inventory, host));
             }
             case PATTERN_ENCODING_TERMINAL -> {
-                return createPartContainer(player, partLocator(ID, x, y, z), ID, PatternEncodingTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, IPatternTerminalGuiHost.class,
                     host -> new ContainerPatternEncodingTerm(player.inventory, host));
             }
             case PATTERN_ACCESS_TERMINAL -> {
-                return createPartContainer(player, partLocator(ID, x, y, z), ID, PatternAccessTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, IPatternAccessTermContainerHost.class,
                     host -> new ContainerPatternAccessTerm(player.inventory, host));
             }
             case PEA_TERMINAL -> {
-                return createPartContainer(player, partLocator(ID, x, y, z), ID, PEATerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, IPEATermContainerHost.class,
                     host -> new ContainerPEATerm(player.inventory, host));
             }
             case REQUESTER_TERMINAL -> {
-                return createPartContainer(player, partLocator(ID, x, y, z), ID, RequesterTerminalPart.class,
+                return createPartContainer(player, partLocator(ID, x, y, z), ID, RequesterTerminalHost.class,
                     host -> new ContainerRequesterTerm(player.inventory, host));
             }
             case QUARTZ_KNIFE -> {
@@ -772,21 +767,16 @@ public class AEGuiHandler implements IGuiHandler {
                 }
             }
             case CELL_WORKBENCH -> {
-                if (te instanceof TileCellWorkbench) {
-                    ContainerCellWorkbench container = initTileContainer(new ContainerCellWorkbench(player.inventory,
-                        (TileCellWorkbench) te), te, ID);
-                    return new GuiCellWorkbench(container, player.inventory,
-                        customTitle(((AEBaseTile) te).getCustomName()),
-                        GuiStyleManager.loadStyleDoc("/screens/cell_workbench.json"));
-                }
+                var container = createMachineContainer(player, te, ID, x, y, z, ICellWorkbenchHost.class,
+                    host -> new ContainerCellWorkbench(player.inventory, host));
+                return container == null ? null : new GuiCellWorkbench(container, player.inventory, container.getGuiTitle(),
+                    GuiStyleManager.loadStyleDoc("/screens/cell_workbench.json"));
             }
             case CELL_RESTRICTION -> {
-                if (te instanceof TileCellWorkbench) {
-                    ContainerCellRestriction container = initTileContainer(new ContainerCellRestriction(player.inventory,
-                        (TileCellWorkbench) te), te, ID);
-                    return new GuiCellRestriction(container, player.inventory,
-                        GuiStyleManager.loadStyleDoc("/screens/cell_restriction.json"));
-                }
+                var container = createMachineContainer(player, te, ID, x, y, z, ICellWorkbenchHost.class,
+                    host -> new ContainerCellRestriction(player.inventory, host));
+                return container == null ? null : new GuiCellRestriction(container, player.inventory,
+                    GuiStyleManager.loadStyleDoc("/screens/cell_restriction.json"));
             }
             case CONDENSER -> {
                 if (te instanceof TileCondenser) {
@@ -906,36 +896,16 @@ public class AEGuiHandler implements IGuiHandler {
                 }
             }
             case INTERFACE -> {
-                if (te instanceof TileInterface) {
-                    ContainerInterface container = initTileContainer(new ContainerInterface(player.inventory,
-                        (TileInterface) te), te, ID);
-                    return new GuiInterface(container, player.inventory, null,
-                        GuiStyleManager.loadStyleDoc("/screens/interface.json"));
-                }
-                ContainerInterface interfacePartContainer = createPartContainer(player,
-                    partLocator(ID, x, y, z), ID,
-                    InterfacePart.class, host -> new ContainerInterface(player.inventory, host));
-                if (interfacePartContainer != null) {
-                    return new GuiInterface(interfacePartContainer, player.inventory, null,
-                        GuiStyleManager.loadStyleDoc("/screens/interface.json"));
-                }
-                return null;
+                var container = createMachineContainer(player, te, ID, x, y, z, InterfaceLogicHost.class,
+                    host -> new ContainerInterface(player.inventory, host));
+                return container == null ? null : new GuiInterface(container, player.inventory, null,
+                    GuiStyleManager.loadStyleDoc("/screens/interface.json"));
             }
             case PATTERN_PROVIDER -> {
-                if (te instanceof TilePatternProvider) {
-                    ContainerPatternProvider container = initTileContainer(new ContainerPatternProvider(
-                        player.inventory, (TilePatternProvider) te), te, ID);
-                    return new GuiPatternProvider(container, player.inventory, null,
-                        GuiStyleManager.loadStyleDoc("/screens/pattern_provider.json"));
-                }
-                ContainerPatternProvider patternProviderPartContainer = createPartContainer(player,
-                    partLocator(ID, x, y, z), ID,
-                    PatternProviderPart.class, host -> new ContainerPatternProvider(player.inventory, host));
-                if (patternProviderPartContainer != null) {
-                    return new GuiPatternProvider(patternProviderPartContainer, player.inventory, null,
-                        GuiStyleManager.loadStyleDoc("/screens/pattern_provider.json"));
-                }
-                return null;
+                var container = createMachineContainer(player, te, ID, x, y, z, PatternProviderLogicHost.class,
+                    host -> new ContainerPatternProvider(player.inventory, host));
+                return container == null ? null : new GuiPatternProvider(container, player.inventory, null,
+                    GuiStyleManager.loadStyleDoc("/screens/pattern_provider.json"));
             }
             case PATTERN_STARMAP_DISPATCHER -> {
                 if (te instanceof TilePatternStarmapDispatcher dispatcher) {
@@ -1117,7 +1087,7 @@ public class AEGuiHandler implements IGuiHandler {
             case ME_STORAGE_TERMINAL -> {
                 ContainerMEStorage storageTerminalContainer = createPartContainer(player,
                     partLocator(ID, x, y, z), ID,
-                    ItemTerminalPart.class,
+                    ITerminalHost.class,
                     host -> new ContainerMEStorage(GuiIds.GuiKey.ME_STORAGE_TERMINAL, player.inventory, host));
                 if (storageTerminalContainer != null) {
                     return new GuiMEStorage<>(storageTerminalContainer, player.inventory, null,
@@ -1132,9 +1102,8 @@ public class AEGuiHandler implements IGuiHandler {
                 return cellTerminalContainer == null ? null : new GuiCellTerminal(cellTerminalContainer, player.inventory);
             }
             case CRAFTING_TERMINAL -> {
-                ContainerCraftingTerm craftingTerminalContainer = createPartContainer(player,
-                    partLocator(ID, x, y, z), ID,
-                    CraftingTerminalPart.class, host -> new ContainerCraftingTerm(player.inventory, host));
+                var craftingTerminalContainer = createPartContainer(player, partLocator(ID, x, y, z), ID,
+                    ITerminalHost.class, host -> ContainerCraftingTerm.tryCreate(player.inventory, host));
                 if (craftingTerminalContainer != null) {
                     return new GuiCraftingTerm(craftingTerminalContainer, player.inventory, null,
                         GuiStyleManager.loadStyleDoc("/screens/terminals/crafting_terminal.json"));
@@ -1144,7 +1113,7 @@ public class AEGuiHandler implements IGuiHandler {
             case PATTERN_ENCODING_TERMINAL -> {
                 ContainerPatternEncodingTerm patternEncodingTerminalContainer = createPartContainer(player,
                     partLocator(ID, x, y, z), ID,
-                    PatternEncodingTerminalPart.class,
+                    IPatternTerminalGuiHost.class,
                     host -> new ContainerPatternEncodingTerm(player.inventory, host));
                 if (patternEncodingTerminalContainer != null) {
                     return new GuiPatternEncodingTerm(patternEncodingTerminalContainer, player.inventory, null,
@@ -1155,7 +1124,7 @@ public class AEGuiHandler implements IGuiHandler {
             case PATTERN_ACCESS_TERMINAL -> {
                 ContainerPatternAccessTerm patternAccessTerminalContainer = createPartContainer(player,
                     partLocator(ID, x, y, z), ID,
-                    PatternAccessTerminalPart.class,
+                    IPatternAccessTermContainerHost.class,
                     host -> new ContainerPatternAccessTerm(player.inventory, host));
                 if (patternAccessTerminalContainer != null) {
                     return new GuiPatternAccessTerm(patternAccessTerminalContainer, player.inventory, null,
@@ -1166,7 +1135,7 @@ public class AEGuiHandler implements IGuiHandler {
             case PEA_TERMINAL -> {
                 ContainerPEATerm peaTermContainer = createPartContainer(player,
                     partLocator(ID, x, y, z), ID,
-                    PEATerminalPart.class,
+                    IPEATermContainerHost.class,
                     host -> new ContainerPEATerm(player.inventory, host));
                 if (peaTermContainer != null) {
                     return new GuiPEATerm(peaTermContainer, player.inventory, null,
@@ -1176,7 +1145,7 @@ public class AEGuiHandler implements IGuiHandler {
             case REQUESTER_TERMINAL -> {
                 ContainerRequesterTerm requesterTerminalContainer = createPartContainer(player,
                     partLocator(ID, x, y, z), ID,
-                    RequesterTerminalPart.class,
+                    RequesterTerminalHost.class,
                     host -> new ContainerRequesterTerm(player.inventory, host));
                 if (requesterTerminalContainer != null) {
                     return new GuiRequesterTerm(requesterTerminalContainer, player.inventory, null,

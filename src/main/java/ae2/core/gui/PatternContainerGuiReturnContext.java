@@ -24,6 +24,11 @@ public final class PatternContainerGuiReturnContext {
     private PatternContainerGuiReturnContext() {
     }
 
+    public static boolean isOpeningFromPatternAccessTerminal(EntityPlayer player) {
+        var source = ACTIVE_RETURN_CONTAINER.get();
+        return source instanceof IPatternAccess && source.getPlayer() == player;
+    }
+
     public static <C extends AEBaseContainer & IPatternAccess> void openFromPatternAccessTerminal(
         EntityPlayer player, C returnContainer, Runnable openAction
     ) {

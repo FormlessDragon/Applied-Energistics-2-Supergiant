@@ -1,6 +1,7 @@
 package ae2.core.gui;
 
 import ae2.api.implementations.items.WirelessTerminalDefinition;
+import ae2.api.parts.IPart;
 import ae2.api.parts.IPartHost;
 import ae2.container.GuiIds;
 import ae2.core.AppEngBase;
@@ -34,6 +35,26 @@ public final class GuiOpener {
 
     public static void openPartGui(EntityPlayer player, GuiIds.GuiKey key, AEBasePart part) {
         openPartGui(player, key, part, false);
+    }
+
+    public static void openMachineGui(EntityPlayer player, GuiIds.GuiKey key, Object machine, TileEntity tile,
+                                      boolean returnedFromSubScreen) {
+        if (machine instanceof AEBasePart part) {
+            openPartGui(player, key, part, returnedFromSubScreen);
+        } else if (!(machine instanceof IPart)) {
+            openGui(player, key, tile, returnedFromSubScreen);
+        } else if (tile instanceof IPartHost bus) {
+            // IPart does not expose its side. Resolve it by identity, including the central slot.
+            for (var side : EnumFacing.VALUES) {
+                if (bus.getPart(side) == machine) {
+                    openPartGui(player, key, bus, side, returnedFromSubScreen);
+                    return;
+                }
+            }
+            if (bus.getPart(null) == machine) {
+                openPartGui(player, key, bus, null, returnedFromSubScreen);
+            }
+        }
     }
 
     public static void openPartGui(EntityPlayer player, GuiIds.GuiKey key, AEBasePart part,

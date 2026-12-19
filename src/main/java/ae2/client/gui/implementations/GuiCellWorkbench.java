@@ -25,7 +25,6 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.storage.AEKeySlotFilter;
-import ae2.api.storage.cells.IBasicCellItem;
 import ae2.api.storage.cells.ICellWorkbenchItem;
 import ae2.client.gui.Icon;
 import ae2.client.gui.style.GuiStyle;
@@ -90,7 +89,7 @@ public class GuiCellWorkbench extends GuiUpgradeable<ContainerCellWorkbench> {
         this.copyMode.setState(this.container.getCopyMode() == CopyMode.CLEAR_ON_REMOVE);
         this.fuzzyMode.set(this.container.getFuzzyMode());
         boolean fuzzyVisible = container.getUpgrades().isInstalled(AEItems.FUZZY_CARD.item());
-        boolean restrictionVisible = canRestrictCell();
+        boolean restrictionVisible = this.container.canRestrictCell();
         boolean previousPageVisible = this.container.getPageCount() > 1 && this.container.getCurrentPage() > 0;
         boolean nextPageVisible = this.container.getPageCount() > 1
             && this.container.getCurrentPage() + 1 < this.container.getPageCount();
@@ -122,13 +121,6 @@ public class GuiCellWorkbench extends GuiUpgradeable<ContainerCellWorkbench> {
 
     private void openCellRestriction() {
         InitNetwork.sendToServer(SwitchGuisPacket.openSubGui(GuiIds.GuiKey.CELL_RESTRICTION));
-    }
-
-    private boolean canRestrictCell() {
-        ItemStack stack = this.container.getWorkbenchItem();
-        return !stack.isEmpty()
-            && stack.getItem() instanceof IBasicCellItem basicCellItem
-            && basicCellItem.isStorageCell(stack);
     }
 
     @Override

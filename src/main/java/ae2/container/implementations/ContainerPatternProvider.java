@@ -14,10 +14,8 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.util.IConfigManager;
 import ae2.api.util.IConfigurableObject;
-import ae2.container.AEBaseContainer;
 import ae2.container.SlotSemantics;
 import ae2.container.guisync.GuiSync;
-import ae2.container.me.patternaccess.ContainerPatternAccessTerm;
 import ae2.container.slot.AppEngSlot;
 import ae2.container.slot.RestrictedInputSlot;
 import ae2.helpers.patternprovider.PatternProviderCapacity;
@@ -32,13 +30,11 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.Slot;
 import net.minecraft.item.ItemStack;
-import net.minecraft.tileentity.TileEntity;
 import org.jetbrains.annotations.NotNull;
-
 
 import java.util.List;
 
-public class ContainerPatternProvider extends AEBaseContainer
+public class ContainerPatternProvider extends AbstractPatternInventoryContainer
     implements IConfigurableObject, PatternModifierPanel.Host {
 
     public static final String ACTION_SET_PAGE = "setPage";
@@ -46,8 +42,6 @@ public class ContainerPatternProvider extends AEBaseContainer
     private final PatternProviderLogic logic;
     private final List<AppEngSlot> patternSlots = new ObjectArrayList<>();
     private final PatternModifierPanel patternModifierPanel;
-    @GuiSync(12)
-    public boolean remote;
     @GuiSync(3)
     public BlockingMode blockingMode = BlockingMode.NO;
     @GuiSync(4)
@@ -78,7 +72,6 @@ public class ContainerPatternProvider extends AEBaseContainer
         super(playerInventory, host);
         this.host = host;
         this.logic = host.getLogic();
-        this.remote = playerInventory.player.openContainer instanceof ContainerPatternAccessTerm;
         this.registerClientAction(ACTION_SET_PAGE, Integer.class, this::setPage);
 
         AppEngInternalInventory patternInventory = this.logic.getPatternInv();
@@ -108,10 +101,6 @@ public class ContainerPatternProvider extends AEBaseContainer
             return 0;
         }
         return Math.clamp(page, 0, pageCount - 1);
-    }
-
-    protected boolean canInteractiveDistance(@NotNull EntityPlayer player, @NotNull TileEntity tileEntityHost) {
-        return remote ? tileEntityHost.hasWorld() && tileEntityHost.getWorld().isBlockLoaded(tileEntityHost.getPos()) : super.canInteractiveDistance(player, tileEntityHost);
     }
 
     @Override

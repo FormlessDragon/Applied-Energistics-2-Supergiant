@@ -40,6 +40,7 @@ import ae2.container.slot.FakeSlotFilterSupport;
 import ae2.container.slot.RestrictedInputSlot;
 import ae2.core.AELog;
 import ae2.core.gui.locator.GuiHostLocator;
+import ae2.core.gui.locator.PartLocator;
 import ae2.core.network.ClientboundPacket;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.clientbound.GuiDataSyncPacket;
@@ -366,12 +367,9 @@ public abstract class AEBaseContainer extends Container {
         }
 
         if (tileEntityHost == null) {
-            if (this.partHost instanceof AEBasePart basePart) {
-                IPartHost host = basePart.getHost();
-                if (host == null || !host.isInWorld() || host.getPart(basePart.getSide()) != basePart) {
-                    setValidContainer(false);
-                    return false;
-                }
+            if (this.partHost != null && !isPartStillPresent(player)) {
+                setValidContainer(false);
+                return false;
             }
             return true;
         }
@@ -384,6 +382,14 @@ public abstract class AEBaseContainer extends Container {
 
     protected boolean canInteractiveDistance(@NotNull EntityPlayer player, @NotNull TileEntity tileEntityHost) {
         return player.getDistanceSq(tileEntityHost.getPos()) <= 64.0D;
+    }
+
+    private boolean isPartStillPresent(EntityPlayer player) {
+        if (this.partHost instanceof AEBasePart part) {
+            IPartHost host = part.getHost();
+            return host != null && host.isInWorld() && host.getPart(part.getSide()) == part;
+        }
+        return !(this.locator instanceof PartLocator partLocator) || partLocator.stillHosts(player, this.partHost);
     }
 
     @Override
@@ -887,12 +893,9 @@ public abstract class AEBaseContainer extends Container {
         }
 
         if (isServerSide()) {
-            if (this.partHost instanceof AEBasePart basePart) {
-                IPartHost host = basePart.getHost();
-                if (host == null || !host.isInWorld() || host.getPart(basePart.getSide()) != basePart) {
-                    setValidContainer(false);
-                    return;
-                }
+            if (this.partHost != null && !isPartStillPresent(getPlayer())) {
+                setValidContainer(false);
+                return;
             }
 
             if (this.tileEntityHost != null && (this.tileEntityHost.isInvalid()

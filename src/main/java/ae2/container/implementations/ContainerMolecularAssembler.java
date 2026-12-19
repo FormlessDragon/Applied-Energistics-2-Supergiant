@@ -8,7 +8,6 @@ import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.util.IConfigManager;
 import ae2.api.util.IConfigurableObject;
-import ae2.container.AEBaseContainer;
 import ae2.container.SlotSemantics;
 import ae2.container.guisync.GuiSync;
 import ae2.container.slot.AppEngSlot;
@@ -26,7 +25,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
-public class ContainerMolecularAssembler extends AEBaseContainer
+public class ContainerMolecularAssembler extends AbstractPatternInventoryContainer
     implements IConfigurableObject, PatternModifierPanel.Host {
     public static final String ACTION_SET_PAGE = "setPage";
 

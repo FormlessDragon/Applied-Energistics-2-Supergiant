@@ -9,7 +9,6 @@ import ae2.container.ISubGui;
 import ae2.core.gui.GuiOpener;
 import ae2.core.gui.locator.GuiHostLocator;
 import ae2.helpers.externalstorage.GenericStackInv;
-import ae2.parts.AEBasePart;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
@@ -72,11 +71,7 @@ public interface InterfaceLogicHost extends IConfigurableObject, IUpgradeableObj
     }
 
     default void openGui(EntityPlayer player, GuiHostLocator ignoredLocator, boolean returnedFromSubScreen) {
-        if (this instanceof AEBasePart part) {
-            GuiOpener.openPartGui(player, GuiIds.GuiKey.INTERFACE, part, returnedFromSubScreen);
-        } else {
-            GuiOpener.openGui(player, GuiIds.GuiKey.INTERFACE, getTileEntity(), returnedFromSubScreen);
-        }
+        GuiOpener.openMachineGui(player, GuiIds.GuiKey.INTERFACE, this, getTileEntity(), returnedFromSubScreen);
     }
 
     @Override
