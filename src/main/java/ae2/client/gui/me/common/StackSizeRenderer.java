@@ -30,23 +30,28 @@ import net.minecraft.client.renderer.GlStateManager;
  * @since rv0
  */
 public class StackSizeRenderer {
-    private static void renderSizeLabelInternal(FontRenderer fontRenderer, float xPos, float yPos, String text,
-                                                boolean largeFonts) {
-        final float scaleFactor = largeFonts ? 0.85f : 0.666f;
-        final float inverseScaleFactor = 1.0f / scaleFactor;
-        final int offset = largeFonts ? 0 : -1;
+    private static final float SMALL_SCALE = 0.666f;
 
+    private static void drawLabel(FontRenderer fontRenderer, int x, int y, String text) {
         GlStateManager.disableLighting();
         GlStateManager.disableDepth();
         GlStateManager.disableBlend();
-        final int x = (int) ((xPos + offset + 16.0f + 2.0f - fontRenderer.getStringWidth(text) * scaleFactor)
-            * inverseScaleFactor);
-        final int y = (int) ((yPos + offset + 16.0f - 5.0f * scaleFactor) * inverseScaleFactor);
         fontRenderer.drawString(text, x + 1, y + 1, 0x413f54);
         fontRenderer.drawString(text, x, y, 0xffffff);
         GlStateManager.enableBlend();
         GlStateManager.enableDepth();
         GlStateManager.enableLighting();
+    }
+
+    public static void renderCraftableMarker(FontRenderer fontRenderer, int xPos, int yPos) {
+        // Anchor before scaling so both strokes survive at GUI scale 1. Minecraft already
+        // halves Unicode glyphs and draws their baseline lower than the ASCII font.
+        boolean unicode = fontRenderer.getUnicodeFlag();
+        GlStateManager.pushMatrix();
+        GlStateManager.translate(xPos + 2, unicode ? yPos - 2 : yPos, GuiRenderLayers.ITEM_AMOUNT);
+        if (!unicode) GlStateManager.scale(SMALL_SCALE, SMALL_SCALE, SMALL_SCALE);
+        drawLabel(fontRenderer, 0, 0, "+");
+        GlStateManager.popMatrix();
     }
 
     public static void renderSizeLabel(FontRenderer fontRenderer, float xPos, float yPos, String text) {
@@ -55,14 +60,16 @@ public class StackSizeRenderer {
 
     public static void renderSizeLabel(FontRenderer fontRenderer, float xPos, float yPos, String text,
                                        boolean largeFonts) {
-        final float scaleFactor = largeFonts ? 0.85f : 0.666f;
-
+        final float scaleFactor = largeFonts ? 0.85f : SMALL_SCALE;
+        final float inverseScaleFactor = 1.0f / scaleFactor;
+        final int offset = largeFonts ? 0 : -1;
+        final int x = (int) ((xPos + offset + 16.0f + 2.0f - fontRenderer.getStringWidth(text) * scaleFactor)
+            * inverseScaleFactor);
+        final int y = (int) ((yPos + offset + 16.0f - 5.0f * scaleFactor) * inverseScaleFactor);
         GlStateManager.pushMatrix();
         GlStateManager.translate(0, 0, GuiRenderLayers.ITEM_AMOUNT);
         GlStateManager.scale(scaleFactor, scaleFactor, scaleFactor);
-
-        renderSizeLabelInternal(fontRenderer, xPos, yPos, text, largeFonts);
-
+        drawLabel(fontRenderer, x, y, text);
         GlStateManager.popMatrix();
     }
 

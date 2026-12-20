@@ -19,16 +19,11 @@ import ae2.mixins.hei.AccessorRecipeLayout;
 import ae2.parts.encoding.EncodingMode;
 import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
-import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import mezz.jei.api.gui.IGuiIngredient;
 import mezz.jei.api.gui.IRecipeLayout;
-import mezz.jei.api.ingredients.VanillaTypes;
 import mezz.jei.api.recipe.IRecipeWrapper;
 import mezz.jei.api.recipe.VanillaRecipeCategoryUid;
 import mezz.jei.api.recipe.transfer.IRecipeTransferError;
@@ -84,6 +79,10 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
     }
 
     private static Ingredient createIngredient(List<ItemStack> stacks) {
+        if (stacks.size() == 1) {
+            var stack = stacks.getFirst();
+            return stack == null || stack.isEmpty() ? Ingredient.EMPTY : Ingredient.fromStacks(stack);
+        }
         ItemStack[] matchingStacks = CollectionLoops.filterMap(stacks, stack -> stack != null && !stack.isEmpty(), ItemStack::copy).toArray(ItemStack[]::new);
         return matchingStacks.length == 0 ? Ingredient.EMPTY : Ingredient.fromStacks(matchingStacks);
     }
@@ -268,72 +267,30 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
             PatternTransferPlan.serializeCandidateKeyTags(packedInputs));
     }
 
-    private RecipeTransferSlots findTransferSlots(C container,
-                                                  IRecipeLayout recipeLayout) {
+    static RecipeTransferSlots findTransferSlots(ContainerPatternEncodingTerm container, IRecipeLayout recipeLayout) {
         IntList missingSlots = new IntArrayList();
         IntList craftableSlots = new IntArrayList();
         IClientRepo repo = container.getClientRepo();
-        var ingredientGroup = recipeLayout.getIngredientsGroup(VanillaTypes.ITEM);
-        if (repo == null) {
+        if (repo == null || !container.getLinkStatus().connected()) {
             return new RecipeTransferSlots(missingSlots, craftableSlots);
         }
-        Object2IntMap<Object> reservedAmounts = new Object2IntOpenHashMap<>();
-        var map = ingredientGroup.getGuiIngredients();
-        if (map.isEmpty()) {
-            return new RecipeTransferSlots(missingSlots, craftableSlots);
-        }
+        var inputs = GenericIngredientHelper.orderedSlots(recipeLayout.getItemStacks().getGuiIngredients(), true);
+        var reservedAmounts = new Object2IntOpenHashMap<Object>(inputs.size());
+        Object[] elements = inputs.elements();
+        for (int i = 0, size = inputs.size(); i < size; i++) {
+            @SuppressWarnings("unchecked")
+            var slot = (GenericIngredientHelper.GuiSlot<ItemStack>) elements[i];
+            var stacks = slot.ingredient().getAllIngredients();
+            if (stacks.isEmpty()) continue;
+            var ingredient = createIngredient(stacks);
+            if (ingredient == Ingredient.EMPTY) continue;
 
-        if (map instanceof Int2ObjectMap<? extends IGuiIngredient<ItemStack>> m) {
-            for (var it = Int2ObjectMaps.fastIterator(m); it.hasNext(); ) {
-                var entry = it.next();
-                IGuiIngredient<ItemStack> guiIngredient = entry.getValue();
-                if (guiIngredient == null || !guiIngredient.isInput()) {
-                    continue;
-                }
-
-                List<ItemStack> allIngredients = guiIngredient.getAllIngredients();
-                if (allIngredients.isEmpty()) {
-                    continue;
-                }
-
-                Ingredient ingredient = createIngredient(allIngredients);
-                if (ingredient == Ingredient.EMPTY || container.hasIngredient(ingredient, reservedAmounts)) {
-                    continue;
-                }
-
-                if (isCraftable(repo, ingredient)) {
-                    craftableSlots.add(entry.getIntKey());
-                } else {
-                    missingSlots.add(entry.getIntKey());
-                }
-            }
-        } else {
-            for (var entry : map.entrySet()) {
-                Integer guiSlotKey = entry.getKey();
-                if (guiSlotKey == null) {
-                    continue;
-                }
-                int guiSlot = guiSlotKey;
-                IGuiIngredient<ItemStack> guiIngredient = entry.getValue();
-                if (guiIngredient == null || !guiIngredient.isInput()) {
-                    continue;
-                }
-
-                List<ItemStack> allIngredients = guiIngredient.getAllIngredients();
-                if (allIngredients.isEmpty()) {
-                    continue;
-                }
-
-                Ingredient ingredient = createIngredient(allIngredients);
-                if (ingredient == Ingredient.EMPTY || container.hasIngredient(ingredient, reservedAmounts)) {
-                    continue;
-                }
-
-                if (isCraftable(repo, ingredient)) {
-                    craftableSlots.add(guiSlot);
-                } else {
-                    missingSlots.add(guiSlot);
-                }
+            // Encoding describes future crafts. A craftable alternative leaves stock available
+            // for later slots that cannot be crafted.
+            if (isCraftable(repo, ingredient)) {
+                craftableSlots.add(slot.index());
+            } else if (!container.hasIngredient(ingredient, reservedAmounts)) {
+                missingSlots.add(slot.index());
             }
         }
         return new RecipeTransferSlots(missingSlots, craftableSlots);
@@ -415,6 +372,6 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
         return null;
     }
 
-    private record RecipeTransferSlots(IntList missingGuiSlots, IntList craftableGuiSlots) {
+    record RecipeTransferSlots(IntList missingGuiSlots, IntList craftableGuiSlots) {
     }
 }

@@ -37,6 +37,28 @@ class RepoRefreshTest {
     }
 
     @Test
+    void duplicateKeysRemainCraftableUntilTheirLastCraftableSerialDisappears() {
+        var repo = Repo.forLookup();
+        var apple = AEItemKey.of(Items.APPLE);
+        var stick = AEItemKey.of(Items.STICK);
+        repo.handleUpdate(true, List.of(new GridInventoryEntry(1, apple, 0, 0, true),
+            new GridInventoryEntry(2, apple, 8, 0, true), new GridInventoryEntry(3, apple, 1, 0, false)));
+        assertTrue(repo.isCraftable(apple));
+        repo.handleUpdate(false, List.of(new GridInventoryEntry(1, null, 0, 0, false)));
+        assertTrue(repo.isCraftable(apple));
+        repo.handleUpdate(false, List.of(new GridInventoryEntry(2, null, 8, 0, false)));
+        assertFalse(repo.isCraftable(apple));
+        repo.handleUpdate(false, List.of(new GridInventoryEntry(3, null, 0, 0, true)));
+        assertTrue(repo.isCraftable(apple));
+        repo.handleUpdate(false, List.of(new GridInventoryEntry(3, stick, 0, 0, true)));
+        assertFalse(repo.isCraftable(apple));
+        assertTrue(repo.isCraftable(stick));
+        repo.handleUpdate(true, List.of(new GridInventoryEntry(1, apple, 0, 0, true)));
+        assertFalse(repo.isCraftable(stick));
+        assertTrue(repo.isCraftable(apple));
+    }
+
+    @Test
     void refreshReadsTypesOnceAndFrozenSlotsFollowKeysWhenSerialsChange() throws Exception {
         var loaded = PinnedKeys.class.getDeclaredField("playerPinsLoaded");
         loaded.setAccessible(true);

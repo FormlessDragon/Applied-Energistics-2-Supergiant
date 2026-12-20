@@ -11,6 +11,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.client.Point;
 import ae2.client.gui.me.common.GuiTerminalSettings;
 import ae2.client.gui.me.common.GuiTerminalSettings.GeneralSetting;
+import ae2.client.gui.me.common.Repo;
 import ae2.client.gui.me.common.RepoSlot;
 import ae2.client.gui.me.items.GuiPatternImportPrioritySettings;
 import ae2.client.gui.me.items.GuiPatternItemRenamer;
@@ -81,6 +82,7 @@ public class GuiPEATerm extends AbstractPatternAccessTerm<ContainerPEATerm> impl
         super(container, playerInventory, title, GuiText.PatternEncodingAccessTerminalShort.text(), style,
             "pattern encoding access terminal", GUI_FOOTER_HEIGHT);
 
+        container.setClientRepo(Repo.forLookup());
         this.providerSelectionOverlay = new ProviderSelectionOverlay<>(this);
         addMode(EncodingMode.CRAFTING, new CraftingEncodingPanel(this, widgets), 0);
         addMode(EncodingMode.PROCESSING, new ProcessingEncodingPanel(this, widgets), 1);

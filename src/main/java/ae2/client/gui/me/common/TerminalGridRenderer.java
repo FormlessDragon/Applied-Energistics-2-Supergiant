@@ -214,7 +214,7 @@ public final class TerminalGridRenderer {
             String amount = slot.formattedAmount(entry, format);
             StackSizeRenderer.renderSizeLabel(mc.fontRenderer, slot.xPos, slot.yPos, amount, useLargeFonts);
             if (craftable) {
-                StackSizeRenderer.renderSizeLabel(mc.fontRenderer, slot.xPos - 11, slot.yPos - 11, "+", false);
+                StackSizeRenderer.renderCraftableMarker(mc.fontRenderer, slot.xPos, slot.yPos);
             }
         }
 

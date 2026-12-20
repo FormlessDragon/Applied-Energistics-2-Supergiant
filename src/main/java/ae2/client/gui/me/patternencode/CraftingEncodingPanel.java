@@ -87,6 +87,11 @@ public class CraftingEncodingPanel extends EncodingModePanel {
         }
     }
 
+    @Override
+    public void drawForegroundLayer(Rectangle bounds, Point mouse) {
+        drawCraftableInputs(container.getCraftingGridSlots(), 0);
+    }
+
     private void drawSlotGreenBG(Rectangle bounds, Slot slot) {
         int x = bounds.x + slot.xPos;
         int y = bounds.y + slot.yPos;

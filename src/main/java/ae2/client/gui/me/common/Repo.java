@@ -45,6 +45,7 @@ import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongLongPair;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -100,8 +101,11 @@ public class Repo implements IClientRepo {
      * Live server entries keyed by AEKey so a frozen view can resolve the current serial.
      */
     private final Object2ObjectOpenHashMap<AEKey, GridInventoryEntry> liveEntriesByKey = new Object2ObjectOpenHashMap<>();
+    @Nullable
+    private Object2IntOpenHashMap<AEKey> craftableSerialCounts;
     private final RepoSearch search = new RepoSearch();
     private final IScrollSource src;
+    @Nullable
     private final ISortSource sortSrc;
     private Map<AEKey, LongLongPair> flowRates = new Object2ObjectOpenHashMap<>();
     private long flowSourceGeneration = Long.MIN_VALUE;
@@ -119,9 +123,14 @@ public class Repo implements IClientRepo {
     private Runnable updateViewListener;
     private boolean paused;
 
-    public Repo(IScrollSource src, ISortSource sortSrc) {
+    public Repo(IScrollSource src, @Nullable ISortSource sortSrc) {
         this.src = src;
         this.sortSrc = sortSrc;
+    }
+
+    /** Terminals without a storage grid only need the live indexes for ingredient lookups. */
+    public static IClientRepo forLookup() {
+        return new Repo(() -> 0, null);
     }
 
     private static boolean takeOverSlotOccupiedByRemovedItem(GridInventoryEntry serverEntry,
@@ -257,6 +266,7 @@ public class Repo implements IClientRepo {
     }
 
     public final void updateView() {
+        if (sortSrc == null) return;
         // GuiMEStorage materializes its selected key types. Share one snapshot across this refresh only.
         var filters = new ViewFilters(this.sortSrc.getSortDisplay(), this.sortSrc.getSortKeyTypes(),
             this.sortSrc.getPinDisplayMode() == PinDisplayMode.LOCKED_GRID);
@@ -593,6 +603,7 @@ public class Repo implements IClientRepo {
         this.search.clearCache();
         this.entriesByItemId.clear();
         this.liveEntriesByKey.clear();
+        this.craftableSerialCounts = null;
     }
 
     public final boolean hasPinnedRow() {
@@ -861,6 +872,7 @@ public class Repo implements IClientRepo {
     private void addLiveEntry(GridInventoryEntry entry) {
         if (entry.what() != null) {
             this.liveEntriesByKey.put(entry.what(), entry);
+            if (craftableSerialCounts != null && entry.craftable()) craftableSerialCounts.addTo(entry.what(), 1);
         }
     }
 
@@ -872,6 +884,26 @@ public class Repo implements IClientRepo {
         if (current == entry) {
             this.liveEntriesByKey.remove(entry.what());
         }
+        if (craftableSerialCounts != null && entry.craftable() && craftableSerialCounts.addTo(entry.what(), -1) == 1) {
+            craftableSerialCounts.removeInt(entry.what());
+        }
+    }
+
+    @Override
+    public boolean isCraftable(AEKey what) {
+        // Distinct server serials can share a client key. Only build the extra index if that
+        // actually happens, so looking up each visible encoding slot never rescans the grid.
+        if (craftableSerialCounts == null) {
+            if (hasUniqueKeys()) {
+                var entry = liveEntriesByKey.get(what);
+                return entry != null && entry.craftable();
+            }
+            craftableSerialCounts = new Object2IntOpenHashMap<>();
+            for (var entry : entries.values()) {
+                if (entry.craftable()) craftableSerialCounts.addTo(entry.what(), 1);
+            }
+        }
+        return craftableSerialCounts.containsKey(what);
     }
 
     public final GridInventoryEntry getByKey(AEKey what) {

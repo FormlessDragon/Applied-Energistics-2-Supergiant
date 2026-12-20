@@ -155,6 +155,11 @@ public class ProcessingEncodingPanel extends EncodingModePanel {
     }
 
     @Override
+    public void drawForegroundLayer(Rectangle bounds, Point mouse) {
+        drawCraftableInputs(container.getProcessingInputSlots(), scrollbar.getCurrentScroll() * 3);
+    }
+
+    @Override
     public boolean onMouseWheel(Point mousePos, double delta) {
         if (!getMouseWheelArea().contains(mousePos.x(), mousePos.y())) {
             return false;
