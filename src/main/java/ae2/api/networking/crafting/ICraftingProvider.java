@@ -75,9 +75,10 @@ public interface ICraftingProvider extends IGridNodeService {
      * Instruct a provider to craft one of the patterns.
      *
      * @param patternDetails details
-     * @param inputHolder    the requested stacks, for each input slot of the pattern
+     * @param inputHolder    the total stacks for all copies, grouped by pattern input slot
      * @param multiplier     the number of pattern pushes merged into this request
-     * @return if the pattern was successfully pushed.
+     * @return true if this provider has taken responsibility for every input in the batch.
+     *         Returning false tells the CPU to reclaim the entire batch and requires zero side effects.
      */
     boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier);
 

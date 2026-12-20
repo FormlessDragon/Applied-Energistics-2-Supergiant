@@ -55,6 +55,11 @@ public interface ICraftingMachine {
     @Nullable
     PatternContainerGroup getCraftingMachineInfo();
 
+    /**
+     * Accept the total inputs for {@code multiplier} copies. Returning true transfers ownership of the
+     * entire batch to this machine, including any inputs it must buffer for later processing.
+     * Returning false must leave all inputs untouched so that the CPU can reclaim them.
+     */
     boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputs, int multiplier, EnumFacing ejectionDirection);
 
     boolean acceptsPlans();

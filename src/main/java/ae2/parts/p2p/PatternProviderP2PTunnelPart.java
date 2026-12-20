@@ -1,6 +1,5 @@
 package ae2.parts.p2p;
 
-import ae2.api.AECapabilities;
 import ae2.api.behaviors.GenericInternalInventory;
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IPatternDetails;
@@ -24,6 +23,7 @@ import ae2.helpers.patternprovider.PatternProviderLogic;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.helpers.patternprovider.PatternProviderReturnInventory;
 import ae2.helpers.patternprovider.PatternProviderTarget;
+import ae2.helpers.patternprovider.PatternProviderTargets;
 import ae2.items.parts.PartModels;
 import ae2.text.TextComponentItemStack;
 import ae2.util.Platform;
@@ -65,11 +65,9 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
     private final GenericInternalInventory returnInventoryApi = new ReturnInventoryApi();
     private int nextOutputIndex;
     @Nullable
+    private TunnelIdentity identity;
+    @Nullable
     private TunnelIdentity lastInput;
-    @Nullable
-    private AEItemKey plannedPattern;
-    @Nullable
-    private PatternProviderP2PTunnelPart plannedOutput;
 
     public PatternProviderP2PTunnelPart(IPartItem<?> partItem) {
         super(partItem);
@@ -147,42 +145,47 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
     }
 
     public List<PatternProviderP2PTunnelPart> getOutputsInAttemptOrder() {
-        return getOutputsInAttemptOrder(null);
-    }
-
-    public List<PatternProviderP2PTunnelPart> getOutputsInAttemptOrder(@Nullable PatternProviderP2PTunnelPart preferred) {
-        List<PatternProviderP2PTunnelPart> outputs = getOutputs();
-        int preferredIndex = preferred == null ? -1 : outputs.indexOf(preferred);
-        int start = preferredIndex >= 0 ? preferredIndex : normalizeOutputIndex(this.nextOutputIndex, outputs.size());
-        if (start == 0) {
-            return outputs;
-        }
-
-        Collections.rotate(outputs, outputs.size() - start);
+        var outputs = getOutputs();
+        int start = normalizeOutputIndex(nextOutputIndex, outputs.size());
+        if (start != 0) Collections.rotate(outputs, -start);
         return outputs;
     }
 
-    public void planOutputForPattern(IPatternDetails patternDetails, PatternProviderP2PTunnelPart outputTunnel) {
-        this.plannedPattern = patternDetails.getDefinition();
-        this.plannedOutput = outputTunnel;
-    }
+    /** A pending delivery stays with the output that accepted the first part of this batch. */
+    public record OutputRoute(short frequency, @Nullable TunnelIdentity output) {
+        public static final OutputRoute UNRESOLVED = new OutputRoute((short) 0, null);
 
-    @Nullable
-    public PatternProviderP2PTunnelPart consumePlannedOutput(IPatternDetails patternDetails) {
-        PatternProviderP2PTunnelPart output = this.plannedOutput;
-        if (this.plannedPattern == null || !this.plannedPattern.equals(patternDetails.getDefinition())) {
-            output = null;
+        public static OutputRoute of(PatternProviderP2PTunnelPart output) {
+            return new OutputRoute(output.getFrequency(), TunnelIdentity.of(output));
         }
-        this.plannedPattern = null;
-        this.plannedOutput = null;
-        return output;
+
+        public NBTTagCompound writeToTag() {
+            var tag = output == null ? new NBTTagCompound() : output.writeToTag();
+            tag.setShort("freq", frequency);
+            return tag;
+        }
+
+        public static OutputRoute readFromTag(NBTTagCompound tag) {
+            // An unreadable output must still be treated as remote, never as a local inventory.
+            var identity = readIdentity(tag);
+            return identity == null ? UNRESOLVED : new OutputRoute(tag.getShort("freq"), identity);
+        }
+
+        public boolean matchesFrequency(PatternProviderP2PTunnelPart input, PatternProviderP2PTunnelPart candidate) {
+            return frequency != 0 && input.getFrequency() == frequency && candidate.getFrequency() == frequency;
+        }
     }
 
     public void onRemotePushSucceeded(PatternProviderP2PTunnelPart outputTunnel) {
-        List<PatternProviderP2PTunnelPart> outputs = getOutputs();
-        int outputIndex = outputs.indexOf(outputTunnel);
-        if (outputIndex >= 0) {
-            this.nextOutputIndex = normalizeOutputIndex(outputIndex + 1, outputs.size());
+        var outputs = getOutputsInAttemptOrder();
+        onRemotePushSucceeded(outputTunnel, outputs.indexOf(outputTunnel), outputs.size());
+    }
+
+    /** The attempt index is relative to the rotated snapshot returned by getOutputsInAttemptOrder(). */
+    public void onRemotePushSucceeded(PatternProviderP2PTunnelPart outputTunnel, int attemptIndex, int outputCount) {
+        if (attemptIndex >= 0) {
+            int first = normalizeOutputIndex(nextOutputIndex, outputCount);
+            nextOutputIndex = normalizeOutputIndex(first + attemptIndex + 1, outputCount);
             getHost().markForSave();
         }
         outputTunnel.rememberLastInput(this);
@@ -204,22 +207,8 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
             return null;
         }
 
-        IPatternProviderBatchTarget batchTarget = machine instanceof IPatternProviderBatchTarget direct
-            ? direct
-            : null;
-        TileEntity blockEntity = target.tileEntity();
-        if (blockEntity instanceof IPatternProviderBatchTarget directTile) {
-            batchTarget = directTile;
-        }
-        if (batchTarget == null && blockEntity.hasCapability(AECapabilities.PATTERN_PROVIDER_BATCH_TARGET,
-            target.side())) {
-            IPatternProviderBatchTarget capabilityTarget = blockEntity.getCapability(
-                AECapabilities.PATTERN_PROVIDER_BATCH_TARGET, target.side());
-            if (capabilityTarget != null) {
-                batchTarget = capabilityTarget;
-            }
-        }
-        return new RemoteMachineTarget(machine, batchTarget, target.side());
+        var batch = PatternProviderTargets.batchTarget(target.tileEntity(), machine, target.side());
+        return new RemoteMachineTarget(machine, batch, target.side());
     }
 
     @Nullable
@@ -232,14 +221,18 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
         if (target == null) {
             return null;
         }
-        return PatternProviderTarget.get(getLevel(), target.pos(), target.side(), actionSource);
+        if (target.tileEntity() instanceof IPartHost host
+            && host.getPart(target.side()) instanceof PatternProviderP2PTunnelPart) return null;
+        return PatternProviderTargets.get(target.tileEntity(), target.side(), actionSource);
     }
 
     @Override
     @Nullable
     public PatternContainerGroup getCraftingMachineInfo() {
         Set<PatternContainerGroup> groups = new ObjectLinkedOpenHashSet<>();
-        for (PatternProviderP2PTunnelPart output : getOutputsInAttemptOrder()) {
+        var outputs = getOutputsInAttemptOrder();
+        for (int i = 0, size = outputs.size(); i < size; i++) {
+            var output = outputs.get(i);
             TargetSide target = output.getTargetSide();
             if (target == null) {
                 continue;
@@ -263,8 +256,9 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
                                                        .setStyle(new Style().setBold(true).setColor(TextFormatting.WHITE)));
         for (PatternContainerGroup group : groups) {
             tooltip.add(group.name().createCopy());
-            for (ITextComponent line : group.tooltip()) {
-                tooltip.add(new TextComponentString("  ").appendSibling(line.createCopy()));
+            var lines = group.tooltip();
+            for (int i = 0, size = lines.size(); i < size; ++i) {
+                tooltip.add(new TextComponentString("  ").appendSibling(lines.get(i).createCopy()));
             }
         }
 
@@ -319,7 +313,9 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
             return null;
         }
 
-        TileEntity adjacent = getLevel().getTileEntity(getTileEntity().getPos().offset(side));
+        var pos = getTileEntity().getPos().offset(side);
+        if (!getLevel().isBlockLoaded(pos)) return null;
+        TileEntity adjacent = getLevel().getTileEntity(pos);
         if (adjacent instanceof PatternProviderLogicHost host) {
             return host.getLogic();
         }
@@ -351,7 +347,7 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
         }
 
         var world = DimensionManager.getWorld(this.lastInput.dimension());
-        if (world == null) {
+        if (world == null || !world.isBlockLoaded(this.lastInput.pos())) {
             return null;
         }
 
@@ -372,6 +368,7 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
         }
 
         BlockPos targetPos = getTileEntity().getPos().offset(side);
+        if (!getLevel().isBlockLoaded(targetPos)) return null;
         TileEntity target = getLevel().getTileEntity(targetPos);
         return target == null ? null : new TargetSide(targetPos, target, side.getOpposite());
     }
@@ -390,10 +387,16 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
     private record TargetSide(BlockPos pos, TileEntity tileEntity, EnumFacing side) {
     }
 
-    private record TunnelIdentity(int dimension, BlockPos pos, EnumFacing side) {
-        static TunnelIdentity of(PatternProviderP2PTunnelPart tunnel) {
-            return new TunnelIdentity(tunnel.getLevel().provider.getDimension(), tunnel.getTileEntity().getPos(),
-                tunnel.getSide());
+    public record TunnelIdentity(int dimension, BlockPos pos, EnumFacing side) {
+        public static TunnelIdentity of(PatternProviderP2PTunnelPart tunnel) {
+            int dimension = tunnel.getLevel().provider.getDimension();
+            var pos = tunnel.getTileEntity().getPos();
+            var side = tunnel.getSide();
+            var identity = tunnel.identity;
+            if (identity == null || identity.dimension != dimension || identity.side != side || !identity.pos.equals(pos)) {
+                tunnel.identity = identity = new TunnelIdentity(dimension, pos.toImmutable(), side);
+            }
+            return identity;
         }
 
         NBTTagCompound writeToTag() {
@@ -410,11 +413,13 @@ public class PatternProviderP2PTunnelPart extends P2PTunnelPart<PatternProviderP
     private class InputStorageApi implements MEStorage {
         @Override
         public long insert(AEKey what, long amount, Actionable mode, IActionSource source) {
-            if (isOutput() || amount <= 0) {
+            if (!acceptsPlans() || amount <= 0) {
                 return 0;
             }
 
-            for (PatternProviderP2PTunnelPart output : getOutputsInAttemptOrder()) {
+            var outputs = getOutputsInAttemptOrder();
+            for (int i = 0, size = outputs.size(); i < size; i++) {
+                var output = outputs.get(i);
                 PatternProviderTarget target = output.findRemoteExternalTarget(source);
                 if (target == null) {
                     continue;

@@ -18,7 +18,6 @@
 
 package ae2.helpers.patternprovider;
 
-import ae2.api.AECapabilities;
 import ae2.api.config.Actionable;
 import ae2.api.config.BlockingMode;
 import ae2.api.config.LockCraftingMode;
@@ -53,6 +52,7 @@ import ae2.api.parts.IPart;
 import ae2.api.parts.IPartHost;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
@@ -69,17 +69,19 @@ import ae2.core.settings.TickRates;
 import ae2.helpers.InterfaceLogicHost;
 import ae2.helpers.WirelessTerminalActions;
 import ae2.helpers.patternprovider.PatternProviderMergeHelper.ExternalTarget;
-import ae2.helpers.patternprovider.PatternProviderMergeHelper.TargetMatch;
 import ae2.me.helpers.MachineSource;
 import ae2.me.service.CraftingService;
 import ae2.parts.p2p.PatternProviderP2PTunnelPart;
+import ae2.parts.p2p.PatternProviderP2PTunnelPart.OutputRoute;
+import ae2.parts.p2p.PatternProviderP2PTunnelPart.TunnelIdentity;
 import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.InternalInventoryHost;
 import ae2.util.inv.PlayerInternalInventory;
 import ae2.util.inv.filter.IAEItemFilter;
 
-import com.google.common.math.LongMath;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
@@ -88,9 +90,9 @@ import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import it.unimi.dsi.fastutil.objects.Reference2IntArrayMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.entity.player.InventoryPlayer;
@@ -117,6 +119,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 public class PatternProviderLogic implements InternalInventoryHost, ICraftingProvider {
     public static final String NBT_PATTERNS = "patterns";
@@ -128,6 +132,8 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     public static final String NBT_PENDING_SEND_LIST = "pendingSendList";
     public static final String NBT_RETURN_INV = "returnInv";
     private static final String NBT_PENDING_SEND_STACK = "stack";
+    private static final String NBT_PENDING_SEND_OUTPUT = "outputTunnel";
+    private static final String NBT_PENDING_SEND_DIRECT = "direct";
     private static final String NBT_PENDING_SEND_DIRECTION = "direction";
     private static final String MEMORY_CARD_SETTINGS = "settings";
     private static final String MEMORY_CARD_PRIORITY = "priority";
@@ -145,7 +151,12 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     private List<IPatternDetails> availablePatterns = this.patterns;
     private final ObjectSet<AEItemKey> patternKeys = new ObjectOpenHashSet<>();
     private final ObjectSet<AEKey> patternInputs = new ObjectOpenHashSet<>();
-    private final ObjectList<PendingSend> pendingSendList = new ObjectArrayList<>();
+    // Direct deliveries own a face. A tunnel delivery owns only its physical output, even if the
+    // same output can be reached from a second input. Do not keep live tunnels or handlers here.
+    private final PendingSend[] pendingDirect = new PendingSend[EnumFacing.VALUES.length];
+    private int pendingDirectMask;
+    @Nullable
+    private Object2ObjectOpenHashMap<TunnelIdentity, PendingSend> pendingOutputs;
     private final PatternProviderReturnInventory returnInv;
     private final PatternProviderTargetCache[] targetCaches = new PatternProviderTargetCache[6];
     private long terminalContentsVersion;
@@ -153,12 +164,11 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     private YesNo redstoneState = YesNo.UNDECIDED;
     private UnlockCraftingEvent unlockEvent;
     private GenericStack unlockStack;
-    private int roundRobinIndex;
+    private int nextExternalSide;
     private boolean wasProviderActive;
-    private boolean hasLastSuccessfulPatternHash;
-    private int lastSuccessfulPatternHash;
+    private boolean pushing;
     @Nullable
-    private PendingMergePush pendingMergePush;
+    private AEItemKey lastSuccessfulPattern;
 
     @SuppressWarnings("unused")
     public PatternProviderLogic(IManagedGridNode mainNode, PatternProviderLogicHost host) {
@@ -211,7 +221,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     private static int countItem(InventoryPlayer inventory, ItemStack needle) {
         int total = 0;
-        for (int i = 0; i < inventory.getSizeInventory(); i++) {
+        for (int i = 0, size = inventory.getSizeInventory(); i < size; i++) {
             ItemStack stack = inventory.getStackInSlot(i);
             if (!stack.isEmpty() && ItemStack.areItemsEqual(stack, needle)
                 && ItemStack.areItemStackTagsEqual(stack, needle)) {
@@ -234,22 +244,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     @Nullable
     private static EnumFacing readDirection(byte ordinal) {
         return ordinal >= 0 && ordinal < EnumFacing.VALUES.length ? EnumFacing.VALUES[ordinal] : null;
-    }
-
-    private static @Nullable IPatternProviderBatchTarget getBatchTarget(World level, BlockPos pos, EnumFacing side,
-                                                                        @Nullable IPatternProviderBatchTarget fallback) {
-        TileEntity blockEntity = level.getTileEntity(pos);
-        if (blockEntity instanceof IPatternProviderBatchTarget direct) {
-            return direct;
-        }
-        if (blockEntity != null && blockEntity.hasCapability(AECapabilities.PATTERN_PROVIDER_BATCH_TARGET, side)) {
-            IPatternProviderBatchTarget batchTarget = blockEntity.getCapability(
-                AECapabilities.PATTERN_PROVIDER_BATCH_TARGET, side);
-            if (batchTarget != null) {
-                return batchTarget;
-            }
-        }
-        return fallback;
     }
 
     private static void returnToPlayer(EntityPlayer player, ItemStack stack) {
@@ -305,7 +299,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     }
 
     public void onNeighborChanged(EnumFacing side) {
-        for (int i = 0; i < this.extensions.size(); i++) {
+        for (int i = 0, size = this.extensions.size(); i < size; i++) {
             this.extensions.get(i).onNeighborChanged(side);
         }
     }
@@ -320,6 +314,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         this.upgrades.writeToNBT(tag, "upgrades");
         tag.setInteger(NBT_PRIORITY, this.priority);
 
+        if (this.unlockEvent != UnlockCraftingEvent.RESULT) tag.removeTag(NBT_UNLOCK_STACK);
         if (this.unlockEvent == UnlockCraftingEvent.REDSTONE_POWER) {
             tag.setByte(NBT_UNLOCK_EVENT, (byte) 1);
         } else if (this.unlockEvent == UnlockCraftingEvent.RESULT && this.unlockStack != null) {
@@ -327,16 +322,23 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             tag.setTag(NBT_UNLOCK_STACK, GenericStack.writeTag(this.unlockStack));
         } else if (this.unlockEvent == UnlockCraftingEvent.REDSTONE_PULSE) {
             tag.setByte(NBT_UNLOCK_EVENT, (byte) 3);
+        } else {
+            tag.removeTag(NBT_UNLOCK_EVENT);
         }
 
         NBTTagList pendingSendListTag = new NBTTagList();
-        for (int i = 0, size = this.pendingSendList.size(); i < size; i++) {
-            PendingSend pendingSend = this.pendingSendList.get(i);
-            NBTTagCompound pendingSendTag = new NBTTagCompound();
-            pendingSendTag.setTag(NBT_PENDING_SEND_STACK, GenericStack.writeTag(pendingSend.stack()));
-            pendingSendTag.setByte(NBT_PENDING_SEND_DIRECTION, (byte) pendingSend.direction().ordinal());
-            pendingSendListTag.appendTag(pendingSendTag);
-        }
+        forEachPending(pending -> {
+            for (var it = Object2LongMaps.fastIterator(pending.amounts); it.hasNext(); ) {
+                var entry = it.next();
+                var pendingTag = new NBTTagCompound();
+                pendingTag.setTag(NBT_PENDING_SEND_STACK,
+                    GenericStack.writeTag(new GenericStack(entry.getKey(), entry.getLongValue())));
+                pendingTag.setByte(NBT_PENDING_SEND_DIRECTION, (byte) pending.direction.ordinal());
+                if (pending.remote != null) pendingTag.setTag(NBT_PENDING_SEND_OUTPUT, pending.remote.writeToTag());
+                else if (!pending.legacy) pendingTag.setBoolean(NBT_PENDING_SEND_DIRECT, true);
+                pendingSendListTag.appendTag(pendingTag);
+            }
+        });
         tag.setTag(NBT_PENDING_SEND_LIST, pendingSendListTag);
         tag.removeTag(NBT_SEND_LIST);
         tag.removeTag(NBT_SEND_DIRECTION);
@@ -366,15 +368,18 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             ? GenericStack.readTag(tag.getCompoundTag(NBT_UNLOCK_STACK))
             : null;
 
-        this.pendingSendList.clear();
+        clearPending();
         if (tag.hasKey(NBT_PENDING_SEND_LIST, Constants.NBT.TAG_LIST)) {
             NBTTagList pendingSendListTag = tag.getTagList(NBT_PENDING_SEND_LIST, Constants.NBT.TAG_COMPOUND);
-            for (int i = 0; i < pendingSendListTag.tagCount(); i++) {
+            for (int i = 0, size = pendingSendListTag.tagCount(); i < size; i++) {
                 NBTTagCompound pendingSendTag = pendingSendListTag.getCompoundTagAt(i);
                 GenericStack stack = GenericStack.readTag(pendingSendTag.getCompoundTag(NBT_PENDING_SEND_STACK));
                 EnumFacing direction = readDirection(pendingSendTag.getByte(NBT_PENDING_SEND_DIRECTION));
-                if (stack != null && direction != null) {
-                    this.pendingSendList.add(new PendingSend(stack, direction));
+                if (stack != null && stack.amount() > 0 && direction != null) {
+                    var remote = pendingSendTag.hasKey(NBT_PENDING_SEND_OUTPUT)
+                        ? OutputRoute.readFromTag(pendingSendTag.getCompoundTag(NBT_PENDING_SEND_OUTPUT)) : null;
+                    boolean legacy = remote == null && !pendingSendTag.getBoolean(NBT_PENDING_SEND_DIRECT);
+                    restorePending(stack, direction, remote, legacy);
                 }
             }
         } else if (tag.hasKey(NBT_SEND_LIST, Constants.NBT.TAG_LIST)) {
@@ -383,10 +388,10 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
                 ? readDirection(tag.getByte(NBT_SEND_DIRECTION))
                 : null;
             var stacks = GenericStack.readList(sendListTag);
-            for (int i = 0; i < stacks.size(); i++) {
+            for (int i = 0, size = stacks.size(); i < size; i++) {
                 var stack = stacks.get(i);
-                if (stack != null && direction != null) {
-                    this.pendingSendList.add(new PendingSend(stack, direction));
+                if (stack != null && stack.amount() > 0 && direction != null) {
+                    restorePending(stack, direction, null, false);
                 }
             }
         }
@@ -435,11 +440,11 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             if (pseudo) this.availablePatterns.add(entry.pseudo());
             this.patternKeys.add(entry.key);
             for (var key : entry.inputs()) this.patternInputs.add(key);
-            if (this.hasLastSuccessfulPatternHash && getPatternHash(entry.details()) == this.lastSuccessfulPatternHash) {
+            if (this.lastSuccessfulPattern != null && this.lastSuccessfulPattern.equals(entry.details().getDefinition())) {
                 keepLastPattern = true;
             }
         }
-        this.hasLastSuccessfulPatternHash = keepLastPattern;
+        if (!keepLastPattern) this.lastSuccessfulPattern = null;
         this.terminalContentsVersion++;
         ICraftingProvider.requestUpdate(this.mainNode);
     }
@@ -456,196 +461,320 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     @Override
     public boolean pushPattern(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier) {
-        var basePatternDetails = PseudoPatternDetails.unwrap(patternDetails);
-        if (!this.pendingSendList.isEmpty() || !this.mainNode.isActive() || !this.patterns.contains(basePatternDetails)) {
-            return false;
-        }
+        return dispatch(patternDetails, inputHolder, multiplier, null);
+    }
 
-        if (getCraftingLockedReason() != LockCraftingMode.NONE) {
-            return false;
-        }
+    public boolean pushPatternThroughP2P(PatternProviderP2PTunnelPart inputTunnel, IPatternDetails patternDetails,
+                                         KeyCounter[] inputHolder, int multiplier) {
+        return dispatch(patternDetails, inputHolder, multiplier, inputTunnel);
+    }
 
-        if (this.pendingMergePush != null && this.pendingMergePush.matches(basePatternDetails)) {
-            PendingMergePush mergePush = this.pendingMergePush;
-            this.pendingMergePush = null;
-            return mergePush.push(inputHolder, multiplier);
-        }
+    private boolean dispatch(IPatternDetails patternDetails, KeyCounter[] inputHolder, int multiplier,
+                             @Nullable PatternProviderP2PTunnelPart inputTunnel) {
+        var pattern = PseudoPatternDetails.unwrap(patternDetails);
+        if (multiplier <= 0 || !acceptsPattern(pattern) || multiplier > 1 && !allowsMerging(pattern)) return false;
 
-        this.pendingMergePush = null;
-        PushTargetSet targetSet = collectPushTargets();
-        if (targetSet == null) {
-            return false;
-        }
-
-        Object[] machines = targetSet.machineTargets.elements();
-        for (int i = 0, size = targetSet.machineTargets.size(); i < size; i++) {
-            var machineTarget = (MachinePushTarget) machines[i];
-            if (machineTarget.machine.pushPattern(basePatternDetails, inputHolder, 1,
-                machineTarget.ejectionDirection)) {
-                onPushPatternSuccess(basePatternDetails);
+        // A CPU may abandon a probe (no energy, missing inputs, cancellation). Never retain a handler or
+        // a planned tunnel output across calls. Commit against the actual extracted keys and live targets.
+        pushing = true;
+        try {
+            if (inputTunnel != null) {
+                if (!dispatchThroughP2P(inputTunnel, pattern, inputHolder, multiplier)) return false;
+                onPushPatternSuccess(pattern);
                 return true;
             }
-        }
-
-        if (!basePatternDetails.supportsPushInputsToExternalInventory()) {
+            var targets = collectPushTargets();
+            if (targets == null) return false;
+            Object[] machines = targets.machineTargets.elements();
+            for (int i = 0, size = targets.machineTargets.size(); i < size; i++) {
+                var target = (MachinePushTarget) machines[i];
+                boolean accepted = target.machine instanceof PatternProviderP2PTunnelPart input
+                    ? dispatchThroughP2P(input, pattern, inputHolder, multiplier)
+                    : pushMachine(target.machine, target.batchTarget, target.ejectionDirection, pattern, inputHolder, multiplier);
+                if (accepted) {
+                    onPushPatternSuccess(pattern);
+                    return true;
+                }
+            }
+            if (!pattern.supportsPushInputsToExternalInventory() || targets.externalTargets.isEmpty()) return false;
+            var amounts = PatternProviderMergeHelper.totals(inputHolder);
+            int destinations = targets.externalTargets.size();
+            for (int start = 0; start < destinations; ) {
+                var delivery = planExternal(pattern, amounts, targets.externalTargets, 1, multiplier, start);
+                if (delivery == null) return false;
+                if (delivery.send(pattern, inputHolder)) {
+                    nextExternalSide = targets.externalTargets.get(delivery.lastIndex).direction().ordinal() + 1;
+                    onPushPatternSuccess(pattern);
+                    return true;
+                }
+                // All writes were refused. Only in this case may we try another destination.
+                start = delivery.lastIndex + 1;
+            }
             return false;
+        } finally {
+            pushing = false;
         }
+    }
 
-        if (this.configManager.getSetting(Settings.PATTERN_PROVIDER_OUTPUT_SIDE_MODE)
-            == PatternProviderOutputSideMode.SPLIT_BY_INGREDIENTS_TYPE) {
-            return pushPatternSplitByIngredientsType(basePatternDetails, inputHolder, targetSet.externalTargets);
-        }
+    /** The CPU can skip an unavailable provider before extracting even a single copy. */
+    public boolean canAccept(IPatternDetails pattern) {
+        return acceptsPattern(PseudoPatternDetails.unwrap(pattern)) && !isBusy();
+    }
 
-        return pushPatternSingleSide(basePatternDetails, inputHolder, targetSet.externalTargets);
+    private boolean acceptsPattern(IPatternDetails pattern) {
+        return !pushing && mainNode.isActive() && getCraftingLockedReason() == LockCraftingMode.NONE
+            && patterns.contains(pattern);
     }
 
     @Override
     public boolean canMergePatternPush(IPatternDetails patternDetails) {
-        var basePatternDetails = PseudoPatternDetails.unwrap(patternDetails);
-        if (!canMergePatternPushBasic(basePatternDetails)) {
-            return false;
-        }
-        if (!basePatternDetails.supportsPushInputsToExternalInventory()) {
-            return true;
-        }
-        PushTargetSet targets = collectPushTargets();
-        if (targets == null || targets.externalTargets.isEmpty()) {
-            return true;
-        }
-        if (getInsertionMode() == PatternProviderInsertionMode.PREFER_EMPTY
-            && shouldUseSinglePushForPreferEmpty(basePatternDetails, targets)) {
-            return false;
-        }
-        return !targets.machineTargets.isEmpty()
-            || !shouldUseSinglePushForPartialExternalTarget(basePatternDetails, targets);
+        var pattern = PseudoPatternDetails.unwrap(patternDetails);
+        return acceptsPattern(pattern) && allowsMerging(pattern);
+    }
+
+    private boolean allowsMerging(IPatternDetails pattern) {
+        return configManager.getSetting(Settings.LOCK_CRAFTING_MODE) != LockCraftingMode.LOCK_UNTIL_RESULT
+            && (configManager.getSetting(Settings.BLOCKING_MODE) == BlockingMode.NO || shouldBypassBlockingFor(pattern))
+            && getInsertionMode() != PatternProviderInsertionMode.EMPTY_ONLY;
     }
 
     @Override
     public int getMaxPatternPushMultiplier(IPatternDetails patternDetails, int maxMultiplier) {
-        this.pendingMergePush = null;
-        var basePatternDetails = PseudoPatternDetails.unwrap(patternDetails);
-        if (maxMultiplier <= 0 || !canMergePatternPushBasic(basePatternDetails)) {
-            return 0;
-        }
+        var pattern = PseudoPatternDetails.unwrap(patternDetails);
+        if (maxMultiplier <= 0 || !acceptsPattern(pattern) || !allowsMerging(pattern)) return 0;
+        var targets = collectPushTargets();
+        if (targets == null) return 0;
 
-        PushTargetSet targetSet = collectPushTargets();
-        if (targetSet == null) {
-            return 0;
-        }
-
-        Object[] machines = targetSet.machineTargets.elements();
-        for (int i = 0, size = targetSet.machineTargets.size(); i < size; i++) {
-            var machineTarget = (MachinePushTarget) machines[i];
-            IPatternProviderBatchTarget batchTarget = machineTarget.batchTarget;
-            if (batchTarget == null) {
+        var inputs = PatternProviderMergeHelper.definitionInputs(pattern);
+        KeyCounter[] single = null;
+        boolean singleMachine = false;
+        Object[] machines = targets.machineTargets.elements();
+        for (int i = 0, size = targets.machineTargets.size(); i < size; i++) {
+            var target = (MachinePushTarget) machines[i];
+            // Only the CPU knows the available variant. Still require an actual destination,
+            // not just a tunnel input whose outputs are all disconnected or already occupied.
+            if (inputs == null) {
+                if (!(target.machine instanceof PatternProviderP2PTunnelPart input)
+                    || hasFreeOutput(input, pattern.supportsPushInputsToExternalInventory())) return 1;
                 continue;
             }
-            int definitionMultiplier = batchTarget.getMaxPatternPushMultiplier(basePatternDetails,
-                buildPatternInputHolder(basePatternDetails), maxMultiplier, machineTarget.ejectionDirection);
-            if (definitionMultiplier <= 0) {
+            if (target.batchTarget == null) {
+                singleMachine = true;
                 continue;
             }
-            int multiplier = Math.min(definitionMultiplier, maxMultiplier);
-            this.pendingMergePush = new MachineMergePush(basePatternDetails, targetSet.machineTargets, i, multiplier);
-            return multiplier;
+            if (single == null) single = buildPatternInputHolder(pattern);
+            int limit = target.batchTarget.getMaxPatternPushMultiplier(pattern, single,
+                maxMultiplier, target.ejectionDirection);
+            if (limit > 0) return Math.min(maxMultiplier, limit);
         }
-
-        if (!basePatternDetails.supportsPushInputsToExternalInventory()) {
-            return 0;
+        // A single-only neighbor is a fallback. It must not cap another destination's merged batch.
+        if (pattern.supportsPushInputsToExternalInventory() && !targets.externalTargets.isEmpty()) {
+            if (inputs == null) return 1;
+            var plan = planExternal(pattern, inputs, targets.externalTargets, maxMultiplier, 1, 0);
+            if (plan != null) return plan.limit;
         }
-
-        PendingMergePush mergePush;
-        if (this.configManager.getSetting(Settings.PATTERN_PROVIDER_OUTPUT_SIDE_MODE)
-            == PatternProviderOutputSideMode.SPLIT_BY_INGREDIENTS_TYPE) {
-            mergePush = prepareSplitMergePush(basePatternDetails, targetSet.externalTargets, maxMultiplier);
-        } else {
-            mergePush = prepareSingleSideMergePush(basePatternDetails, targetSet.externalTargets, maxMultiplier);
-        }
-
-        if (mergePush == null || mergePush.multiplier() <= 0) {
-            return 0;
-        }
-        this.pendingMergePush = mergePush;
-        return mergePush.multiplier();
+        return singleMachine ? 1 : 0;
     }
 
-    private boolean canMergePatternPushBasic(IPatternDetails patternDetails) {
-        if (!this.mainNode.isActive() || !this.patterns.contains(patternDetails)
-            || !this.pendingSendList.isEmpty() || getCraftingLockedReason() != LockCraftingMode.NONE) {
-            return false;
+    /**
+     * For interchangeable inputs, ask the CPU for one real, available set for a candidate destination.
+     * This selection is local to the current attempt. The provider never retains a view of CPU inventory.
+     */
+    @Nullable
+    public InputSelection selectInputs(IPatternDetails details, int limit,
+                                       Function<InputFilter, KeyCounter[]> preview) {
+        var pattern = PseudoPatternDetails.unwrap(details);
+        if (limit <= 0 || !acceptsPattern(pattern)) return null;
+        var targets = collectPushTargets();
+        if (targets == null) return null;
+        InputSelection fallback = null;
+        if (!targets.machineTargets.isEmpty()) {
+            var unit = preview.apply((slot, key, amount) -> true);
+            if (unit == null) return null;
+            Object[] machines = targets.machineTargets.elements();
+            for (int i = 0, size = targets.machineTargets.size(); i < size; ++i) {
+                var machine = (MachinePushTarget) machines[i];
+                if (machine.machine instanceof PatternProviderP2PTunnelPart input) {
+                    var outputs = input.getOutputsInAttemptOrder();
+                    for (int j = 0, count = outputs.size(); j < count; ++j) {
+                        var output = outputs.get(j);
+                        if (hasPendingOutput(output)) continue;
+                        var remote = output.findRemoteMachineTarget();
+                        if (remote != null) {
+                            var selection = machineInputs(pattern, unit, limit, remote.batchTarget(),
+                                remote.ejectionDirection(), preview);
+                            if (selection != null) return selection;
+                        } else if (pattern.supportsPushInputsToExternalInventory()) {
+                            var target = output.findRemoteExternalTarget(actionSource);
+                            if (target == null) continue;
+                            var selection = externalInputs(pattern, target, limit, preview);
+                            if (selection != null) return selection;
+                        }
+                    }
+                } else if (machine.batchTarget == null) {
+                    fallback = new InputSelection(unit, 1);
+                } else {
+                    var selection = machineInputs(pattern, unit, limit, machine.batchTarget,
+                        machine.ejectionDirection, preview);
+                    if (selection != null) return selection;
+                }
+            }
         }
-        if (this.configManager.getSetting(Settings.LOCK_CRAFTING_MODE) == LockCraftingMode.LOCK_UNTIL_RESULT) {
-            return false;
+        if (!pattern.supportsPushInputsToExternalInventory() || targets.externalTargets.isEmpty()) return fallback;
+        Object[] elements = targets.externalTargets.elements();
+        int count = targets.externalTargets.size();
+        if (count > 1 && configManager.getSetting(Settings.PATTERN_PROVIDER_OUTPUT_SIDE_MODE)
+            == PatternProviderOutputSideMode.SPLIT_BY_INGREDIENTS_TYPE) {
+            var mode = getInsertionMode();
+            var unit = preview.apply((slot, key, amount) -> {
+                for (int i = 0; i < count; ++i) {
+                    var target = ((ExternalTarget) elements[i]).target();
+                    if (!isTargetBlocked(target, pattern)
+                        && target.insert(key, amount, Actionable.SIMULATE, mode) > 0) return true;
+                }
+                return false;
+            });
+            if (unit == null) return fallback;
+            var delivery = planExternal(pattern, PatternProviderMergeHelper.totals(unit),
+                targets.externalTargets, limit, 1, 0);
+            if (delivery != null) return new InputSelection(unit, delivery.limit);
         }
-        if (!shouldBypassBlockingFor(patternDetails)
-            && this.configManager.getSetting(Settings.BLOCKING_MODE) != BlockingMode.NO) {
-            return false;
+        for (int i = 0; i < count; ++i) {
+            var target = (ExternalTarget) elements[i];
+            var selection = externalInputs(pattern, target.target(), limit, preview);
+            if (selection != null) return selection;
         }
-        return getInsertionMode() != PatternProviderInsertionMode.EMPTY_ONLY;
+        return fallback;
+    }
+
+    private static @Nullable InputSelection machineInputs(IPatternDetails pattern, KeyCounter[] unit, int limit,
+                                                          @Nullable IPatternProviderBatchTarget batch, EnumFacing side,
+                                                          Function<InputFilter, KeyCounter[]> preview) {
+        if (batch == null) return new InputSelection(unit, 1);
+        int accepted = batch.getMaxPatternPushMultiplier(pattern, unit, limit, side);
+        if (accepted > 0) return new InputSelection(unit, Math.min(limit, accepted));
+
+        // A machine can only validate a complete set. Probe each declared replacement independently,
+        // without expanding the Cartesian product of all interchangeable slots.
+        var slots = pattern.getInputs();
+        for (int i = 0; i < slots.length; i++) {
+            var variants = slots[i].possibleInputs();
+            if (variants.length < 2) continue;
+            int replace = i;
+            for (var variant : variants) {
+                if (unit[i].get(variant.what()) > 0) continue;
+                var candidate = preview.apply((slot, key, amount) -> slot != replace || key.equals(variant.what()));
+                if (candidate == null) continue;
+                accepted = batch.getMaxPatternPushMultiplier(pattern, candidate, limit, side);
+                if (accepted > 0) return new InputSelection(candidate, Math.min(limit, accepted));
+            }
+        }
+        return null;
+    }
+
+    private @Nullable InputSelection externalInputs(IPatternDetails pattern, PatternProviderTarget target, int limit,
+                                                    Function<InputFilter, KeyCounter[]> preview) {
+        if (isTargetBlocked(target, pattern)) return null;
+        var mode = getInsertionMode();
+        var unit = preview.apply((slot, key, amount) -> target.insert(key, amount, Actionable.SIMULATE, mode) > 0);
+        if (unit == null) return null;
+        int accepted = PatternProviderMergeHelper.findMaxExternalMultiplier(target,
+            PatternProviderMergeHelper.totals(unit), limit, mode, true);
+        return accepted > 0 ? new InputSelection(unit, accepted) : null;
+    }
+
+    @FunctionalInterface
+    public interface InputFilter {
+        boolean test(int slot, AEKey key, long amount);
+    }
+
+    public record InputSelection(KeyCounter[] inputs, int limit) {
+    }
+
+    private static boolean pushMachine(ICraftingMachine machine, @Nullable IPatternProviderBatchTarget batch,
+                                       EnumFacing side, IPatternDetails pattern, KeyCounter[] inputs, int copies) {
+        if (batch == null) {
+            if (copies > 1) return false;
+        } else {
+            var single = inputs;
+            if (copies > 1) {
+                single = new KeyCounter[inputs.length];
+                for (int i = 0; i < inputs.length; i++) {
+                    var unit = single[i] = new KeyCounter();
+                    if (inputs[i].anyMatch((key, amount) -> {
+                        if (amount % copies != 0) return true;
+                        unit.add(key, amount / copies);
+                        return false;
+                    })) return false;
+                }
+            }
+            if (batch.getMaxPatternPushMultiplier(pattern, single, copies, side) < copies) return false;
+        }
+        return machine.pushPattern(pattern, inputs, copies, side);
     }
 
     private @Nullable PushTargetSet collectPushTargets() {
-        TileEntity blockEntity = this.host.getTileEntity();
-        World level = blockEntity.getWorld();
-        if (level == null) {
-            return null;
+        var targets = new PushTargetSet(new ObjectArrayList<>(), new ObjectArrayList<>());
+        if (!findPushTargets(targets)) return null;
+        // A blocked or drained face changes the list's indices. Resume after the actual face that
+        // received the last delivery, without changing the priority of crafting machines.
+        var external = targets.externalTargets;
+        int size = external.size();
+        if (size > 1 && nextExternalSide > 0 && nextExternalSide < EnumFacing.VALUES.length) {
+            Object[] elements = external.elements();
+            int first = 0;
+            while (first < size && ((ExternalTarget) elements[first]).direction().ordinal() < nextExternalSide) first++;
+            if (first > 0 && first < size) Collections.rotate(external, -first);
         }
-
-        var machineTargets = new ObjectArrayList<MachinePushTarget>();
-        var externalTargets = new ObjectArrayList<ExternalTarget>();
-        for (EnumFacing direction : getActiveSides()) {
-            BlockPos adjacentPos = blockEntity.getPos().offset(direction);
-            EnumFacing adjacentSide = direction.getOpposite();
-
-            ICraftingMachine craftingMachine = ICraftingMachine.of(level, adjacentPos, adjacentSide);
-            if (craftingMachine != null && craftingMachine.acceptsPlans()) {
-                IPatternProviderBatchTarget directBatch = craftingMachine instanceof IPatternProviderBatchTarget batch
-                    ? batch
-                    : null;
-                IPatternProviderBatchTarget batchTarget = getBatchTarget(level, adjacentPos, adjacentSide,
-                    directBatch);
-                machineTargets.add(new MachinePushTarget(craftingMachine, batchTarget, adjacentSide));
-                continue;
-            }
-
-            PatternProviderTarget adapter = findAdapter(direction);
-            if (adapter != null) {
-                externalTargets.add(new ExternalTarget(direction, adapter));
-            }
-        }
-
-        if (!externalTargets.isEmpty()) {
-            this.roundRobinIndex %= externalTargets.size();
-            Collections.rotate(externalTargets, -this.roundRobinIndex);
-        }
-        return new PushTargetSet(machineTargets, externalTargets);
+        return targets;
     }
 
-    private boolean pushPatternSingleSide(IPatternDetails patternDetails, KeyCounter[] inputHolder,
-                                          ObjectArrayList<ExternalTarget> possibleTargets) {
-        TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(possibleTargets, inputHolder,
-            getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
-        if (match != null) {
-            ExternalTarget target = match.target();
-            patternDetails.pushInputsToExternalInventory(inputHolder, (what, amount) -> {
-                long inserted = target.target().insert(what, amount, Actionable.MODULATE, getInsertionMode());
-                if (inserted < amount) {
-                    this.addToSendList(what, amount - inserted, target.direction());
+    /** A busy check stops at the first free route and never simulates an insertion. */
+    private boolean findPushTargets(@Nullable PushTargetSet targets) {
+        var tile = host.getTileEntity();
+        if (!(tile.getWorld() instanceof WorldServer level)) return false;
+        for (var direction : getActiveSides()) {
+            if (pendingDirect[direction.ordinal()] != null) continue;
+            var pos = tile.getPos().offset(direction);
+            if (!level.isBlockLoaded(pos)) continue;
+            var adjacent = level.getTileEntity(pos);
+            var side = direction.getOpposite();
+            var machine = ICraftingMachine.of(adjacent, side);
+            if (machine != null && machine.acceptsPlans()) {
+                if (targets == null) {
+                    if (!(machine instanceof PatternProviderP2PTunnelPart input) || hasFreeOutput(input, true)) return true;
+                    continue;
                 }
-            });
-            onPushPatternSuccess(patternDetails);
-            this.saveChanges();
-            this.sendStacksOut();
-            this.roundRobinIndex += match.matchedTargetIndex() + 1;
-            return true;
+                var batch = PatternProviderTargets.batchTarget(adjacent, machine, side);
+                targets.machineTargets.add(new MachinePushTarget(machine, batch, side));
+            } else if (!(machine instanceof PatternProviderP2PTunnelPart)) {
+                // A disconnected tunnel must not be treated as an ordinary storage with unbound routing.
+                var adapter = findAdapter(level, pos, direction, adjacent);
+                if (adapter == null) continue;
+                if (targets == null) return true;
+                targets.externalTargets.add(new ExternalTarget(direction, adapter));
+            }
         }
+        return targets != null && (!targets.machineTargets.isEmpty() || !targets.externalTargets.isEmpty());
+    }
 
+    private boolean hasPendingOutput(PatternProviderP2PTunnelPart output) {
+        return pendingOutputs != null && pendingOutputs.containsKey(TunnelIdentity.of(output));
+    }
+
+    private boolean hasFreeOutput(PatternProviderP2PTunnelPart input, boolean allowExternal) {
+        var outputs = input.getOutputs();
+        for (int i = 0, size = outputs.size(); i < size; i++) {
+            var output = outputs.get(i);
+            if (!hasPendingOutput(output) && (output.findRemoteMachineTarget() != null
+                || allowExternal && output.findRemoteExternalTarget(actionSource) != null)) return true;
+        }
         return false;
     }
 
     @Override
     public boolean isBusy() {
-        return !this.pendingSendList.isEmpty();
+        return pushing || hasPending() && !findPushTargets(null);
     }
 
     public boolean resetCraftingLock() {
@@ -660,8 +789,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     private void onPushPatternSuccess(IPatternDetails pattern) {
         this.resetCraftingLock();
-        this.hasLastSuccessfulPatternHash = true;
-        this.lastSuccessfulPatternHash = getPatternHash(pattern);
+        this.lastSuccessfulPattern = pattern.getDefinition();
 
         LockCraftingMode lockMode = this.configManager.getSetting(Settings.LOCK_CRAFTING_MODE);
         if (lockMode == LockCraftingMode.LOCK_UNTIL_PULSE) {
@@ -734,197 +862,119 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
 
     private boolean shouldBypassBlockingFor(IPatternDetails patternDetails) {
         return this.configManager.getSetting(Settings.PATTERN_PROVIDER_BLOCKING_TYPE) == PatternProviderBlockingType.SMART
-            && this.hasLastSuccessfulPatternHash
-            && this.lastSuccessfulPatternHash == getPatternHash(patternDetails);
-    }
-
-    private int getPatternHash(IPatternDetails patternDetails) {
-        return patternDetails.getDefinition().hashCode();
-    }
-
-    private boolean pushPatternSplitByIngredientsType(IPatternDetails patternDetails, KeyCounter[] inputHolder,
-                                                      ObjectArrayList<ExternalTarget> possibleTargets) {
-        Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitInputsByType(inputHolder);
-        Reference2ObjectMap<AEKeyType, ExternalTarget> targetsByType = new Reference2ObjectOpenHashMap<>();
-        int highestMatchedTargetIndex = -1;
-
-        for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
-            var entry = it.next();
-            TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(possibleTargets, entry.getValue(),
-                getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
-            if (match == null) {
-                return false;
-            }
-            targetsByType.put(entry.getKey(), match.target());
-            highestMatchedTargetIndex = Math.max(highestMatchedTargetIndex, match.matchedTargetIndex());
-        }
-
-        patternDetails.pushInputsToExternalInventory(inputHolder, (what, amount) -> {
-            ExternalTarget target = targetsByType.get(what.getType());
-            long inserted = target.target().insert(what, amount, Actionable.MODULATE, getInsertionMode());
-            if (inserted < amount) {
-                this.addToSendList(what, amount - inserted, target.direction());
-            }
-        });
-        onPushPatternSuccess(patternDetails);
-        this.saveChanges();
-        this.sendStacksOut();
-        this.roundRobinIndex += highestMatchedTargetIndex + 1;
-        return true;
+            && this.lastSuccessfulPattern != null && this.lastSuccessfulPattern.equals(patternDetails.getDefinition());
     }
 
     @Nullable
-    private PendingMergePush prepareSingleSideMergePush(IPatternDetails patternDetails,
-                                                        ObjectArrayList<ExternalTarget> possibleTargets,
-                                                        int maxMultiplier) {
-        TargetMatch match = PatternProviderMergeHelper.findMergedSinglePushTarget(possibleTargets,
-            buildPatternInputHolder(patternDetails), maxMultiplier, getInsertionMode(),
-            target -> this.isTargetBlocked(target.target(), patternDetails) || shouldUseSinglePushForInsertionMode(target));
-        if (match != null) {
-            return new SingleTargetMergePush(patternDetails, match.target(), match.matchedTargetIndex(),
-                match.multiplier());
+    private Delivery planExternal(IPatternDetails pattern, AEKey2LongMap amounts,
+                                  ObjectArrayList<ExternalTarget> targets, int limit, int copies, int start) {
+        var delivery = new Delivery(getInsertionMode(), limit);
+        if (targets.size() > 1 && amounts.size() > 1
+            && configManager.getSetting(Settings.PATTERN_PROVIDER_OUTPUT_SIDE_MODE)
+            == PatternProviderOutputSideMode.SPLIT_BY_INGREDIENTS_TYPE) {
+            var groups = PatternProviderMergeHelper.split(amounts);
+            delivery.byType = new Reference2ObjectArrayMap<>(groups.size());
+            for (var it = Reference2ObjectMaps.fastIterator(groups); it.hasNext(); ) {
+                var entry = it.next();
+                var target = delivery.select(pattern, targets, entry.getValue(), copies, start);
+                if (target == null) return null;
+                delivery.byType.put(entry.getKey(), target);
+            }
+        } else {
+            delivery.single = delivery.select(pattern, targets, amounts, copies, start);
+            if (delivery.single == null) return null;
         }
-        return null;
+        return delivery;
     }
 
-    @Nullable
-    private PendingMergePush prepareSplitMergePush(IPatternDetails patternDetails,
-                                                   ObjectArrayList<ExternalTarget> possibleTargets,
-                                                   int maxMultiplier) {
-        Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitPatternInputsByType(patternDetails);
-        Reference2ObjectMap<AEKeyType, ExternalTarget> targetsByType = new Reference2ObjectOpenHashMap<>();
-        int highestMatchedTargetIndex = -1;
-        int multiplier = maxMultiplier;
+    /** One attempt only. All destinations are chosen before the first write, including split outputs. */
+    private final class Delivery implements IPatternDetails.PatternInputSink {
+        private final PatternProviderInsertionMode mode;
+        private int limit;
+        private int lastIndex = -1;
+        private ExternalTarget single;
+        private Reference2ObjectMap<AEKeyType, ExternalTarget> byType;
+        private OutputRoute remote;
+        private boolean inserted;
+        @Nullable
+        private PendingSend[] remainders;
 
-        for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
-            var entry = it.next();
-            TargetMatch match = PatternProviderMergeHelper.findMergedSinglePushTarget(possibleTargets, entry.getValue(),
-                multiplier, getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails)
-                    || shouldUseSinglePushForInsertionMode(target));
-            if (match == null) {
-                return null;
-            }
-            targetsByType.put(entry.getKey(), match.target());
-            multiplier = Math.min(multiplier, match.multiplier());
-            highestMatchedTargetIndex = Math.max(highestMatchedTargetIndex, match.matchedTargetIndex());
+        Delivery(PatternProviderInsertionMode mode, int limit) {
+            this.mode = mode;
+            this.limit = limit;
         }
 
-        if (multiplier <= 0) {
+        @Nullable
+        ExternalTarget select(IPatternDetails pattern, ObjectArrayList<ExternalTarget> targets,
+                              AEKey2LongMap amounts, int copies, int start) {
+            Object[] elements = targets.elements();
+            for (int i = start, size = targets.size(); i < size; i++) {
+                var target = (ExternalTarget) elements[i];
+                if (isTargetBlocked(target.target(), pattern)) continue;
+                if (copies > 1 && mode == PatternProviderInsertionMode.PREFER_EMPTY && target.target().hasEmptySlots()) {
+                    continue;
+                }
+                int accepted = PatternProviderMergeHelper.findMaxExternalMultiplier(target.target(), amounts,
+                    limit, mode, copies == 1);
+                if (accepted > 0) {
+                    limit = accepted;
+                    lastIndex = Math.max(lastIndex, i);
+                    return target;
+                }
+            }
             return null;
         }
-        return new SplitTargetMergePush(patternDetails, targetsByType, highestMatchedTargetIndex, multiplier);
-    }
 
-    private boolean shouldUseSinglePushForInsertionMode(ExternalTarget target) {
-        return getInsertionMode() == PatternProviderInsertionMode.PREFER_EMPTY && target.target().hasEmptySlots();
-    }
-
-    private boolean shouldUseSinglePushForPreferEmpty(IPatternDetails patternDetails, PushTargetSet targetSet) {
-        if (this.configManager.getSetting(Settings.PATTERN_PROVIDER_OUTPUT_SIDE_MODE)
-            == PatternProviderOutputSideMode.SPLIT_BY_INGREDIENTS_TYPE) {
-            Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitInputsByType(
-                buildPatternInputHolder(patternDetails));
-            for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
-                var inputs = it.next().getValue();
-                ExternalTarget target = findFirstExternalTarget(patternDetails, inputs, targetSet.externalTargets);
-                if (target != null && target.target().hasEmptySlots()) {
-                    return true;
-                }
+        boolean send(IPatternDetails pattern, KeyCounter[] inputs) {
+            pattern.pushInputsToExternalInventory(inputs, this);
+            // Only this attempt's shortfalls are provisional. A rejection must never release another
+            // destination's queue, including when the next attempt is another face of this provider.
+            if (!inserted) return false;
+            if (remainders != null) {
+                boolean wake = !hasPending();
+                for (var pending : remainders) if (pending != null) enqueue(pending);
+                saveChanges();
+                if (wake) mainNode.ifPresent((grid, node) -> grid.getTickManager().alertDevice(node));
             }
-            return false;
+            return true;
         }
 
-        KeyCounter[] inputHolder = buildPatternInputHolder(patternDetails);
-        ExternalTarget target = findFirstExternalTarget(patternDetails, inputHolder, targetSet.externalTargets);
-        return target != null && target.target().hasEmptySlots();
-    }
-
-    private boolean shouldUseSinglePushForPartialExternalTarget(IPatternDetails patternDetails, PushTargetSet targetSet) {
-        if (this.configManager.getSetting(Settings.PATTERN_PROVIDER_OUTPUT_SIDE_MODE)
-            == PatternProviderOutputSideMode.SPLIT_BY_INGREDIENTS_TYPE) {
-            Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitInputsByType(
-                buildPatternInputHolder(patternDetails));
-            for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
-                var inputs = it.next().getValue();
-                TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(targetSet.externalTargets, inputs,
-                    getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
-                if (match == null) {
-                    return false;
-                }
-                if (!PatternProviderMergeHelper.acceptsAllFully(match.target().target(), inputs, 1,
-                    getInsertionMode())) {
-                    return true;
-                }
-            }
-            return false;
+        @Override
+        public void pushInput(AEKey key, long amount) {
+            if (amount <= 0) return;
+            var target = single != null ? single : byType.get(key.getType());
+            long sent = target.target().insert(key, amount, Actionable.MODULATE, mode);
+            if (sent > 0) inserted = true;
+            if (sent >= amount) return;
+            // A delivery uses either a single tunnel output or up to six direct faces.
+            if (remainders == null) remainders = new PendingSend[EnumFacing.VALUES.length];
+            int index = target.direction().ordinal();
+            var pending = remainders[index];
+            if (pending == null) remainders[index] = pending = new PendingSend(target.direction(), remote, false);
+            pending.amounts.addTo(key, amount - sent);
         }
-
-        KeyCounter[] inputHolder = buildPatternInputHolder(patternDetails);
-        TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(targetSet.externalTargets, inputHolder,
-            getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
-        return match != null && !PatternProviderMergeHelper.acceptsAllFully(match.target().target(), inputHolder, 1,
-            getInsertionMode());
     }
 
-    @Nullable
-    private ExternalTarget findFirstExternalTarget(IPatternDetails patternDetails, KeyCounter[] inputHolder,
-                                                   ObjectArrayList<ExternalTarget> possibleTargets) {
-        TargetMatch match = PatternProviderMergeHelper.findSinglePushTarget(possibleTargets, inputHolder,
-            getInsertionMode(), target -> this.isTargetBlocked(target.target(), patternDetails));
-        return match == null ? null : match.target();
-    }
-
-    private Reference2ObjectMap<AEKeyType, KeyCounter[]> splitInputsByType(KeyCounter[] inputHolder) {
-        Reference2ObjectMap<AEKeyType, KeyCounter[]> result = new Reference2ObjectOpenHashMap<>();
-        for (int slot = 0; slot < inputHolder.length; slot++) {
-            int inputSlot = slot;
-            inputHolder[slot].forEach((key, amount) -> {
-                KeyCounter[] perTypeInput = result.computeIfAbsent(key.getType(), ignored -> {
-                    KeyCounter[] counters = new KeyCounter[inputHolder.length];
-                    for (int i = 0; i < counters.length; i++) {
-                        counters[i] = new KeyCounter();
-                    }
-                    return counters;
-                });
-                perTypeInput[inputSlot].add(key, amount);
-            });
-        }
-        return result;
-    }
-
-    private Reference2ObjectMap<AEKeyType, KeyCounter[]> splitPatternInputsByType(IPatternDetails patternDetails) {
-        return splitInputsByType(buildPatternInputHolder(patternDetails));
-    }
-
-    private KeyCounter[] buildPatternInputHolder(IPatternDetails patternDetails) {
+    private static KeyCounter[] buildPatternInputHolder(IPatternDetails patternDetails) {
+        // definitionInputs has already verified the single candidate and the per-slot product.
         IInput[] inputs = patternDetails.getInputs();
         KeyCounter[] inputHolder = new KeyCounter[inputs.length];
         for (int slot = 0; slot < inputs.length; slot++) {
             inputHolder[slot] = new KeyCounter();
-            GenericStack[] possibleInputs = inputs[slot].possibleInputs();
-            if (possibleInputs.length > 0) {
-                GenericStack input = possibleInputs[0];
-                long amount = LongMath.saturatedMultiply(input.amount(), inputs[slot].getMultiplier());
-                inputHolder[slot].add(input.what(), amount);
-            }
+            var input = inputs[slot].possibleInputs()[0];
+            inputHolder[slot].add(input.what(), input.amount() * inputs[slot].getMultiplier());
         }
         return inputHolder;
     }
 
     @Nullable
-    private PatternProviderTarget findAdapter(EnumFacing side) {
-        if (this.targetCaches[side.ordinal()] == null) {
-            TileEntity blockEntity = this.host.getTileEntity();
-            World level = blockEntity.getWorld();
-            if (!(level instanceof WorldServer)) {
-                return null;
-            }
-
-            this.targetCaches[side.ordinal()] = new PatternProviderTargetCache((WorldServer) level,
-                blockEntity.getPos().offset(side), side.getOpposite(), this.actionSource);
+    private PatternProviderTarget findAdapter(WorldServer level, BlockPos pos, EnumFacing side, @Nullable TileEntity tile) {
+        var cache = targetCaches[side.ordinal()];
+        if (cache == null) {
+            cache = new PatternProviderTargetCache(level, pos, side.getOpposite(), actionSource);
+            targetCaches[side.ordinal()] = cache;
         }
-
-        return this.targetCaches[side.ordinal()].find();
+        return cache.find(tile);
     }
 
     public void invalidateTargetCaches() {
@@ -935,50 +985,129 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         return this.configManager.getSetting(Settings.PATTERN_PROVIDER_INSERTION_MODE);
     }
 
-    private void addToSendList(AEKey what, long amount, EnumFacing direction) {
-        if (amount > 0) {
-            this.pendingSendList.add(new PendingSend(new GenericStack(what, amount), direction));
-            this.mainNode.ifPresent((grid, node) -> grid.getTickManager().alertDevice(node));
+    private boolean hasPending() {
+        return pendingDirectMask != 0 || pendingOutputs != null;
+    }
+
+    private void clearPending() {
+        Arrays.fill(pendingDirect, null);
+        pendingDirectMask = 0;
+        pendingOutputs = null;
+    }
+
+    private void forEachPending(Consumer<PendingSend> action) {
+        if (pendingDirectMask != 0) {
+            for (var pending : pendingDirect) if (pending != null) action.accept(pending);
+        }
+        if (pendingOutputs != null) {
+            for (var it = Object2ObjectMaps.fastIterator(pendingOutputs); it.hasNext(); ) {
+                action.accept(it.next().getValue());
+            }
         }
     }
 
+    private void enqueue(PendingSend pending) {
+        if (pending.remote == null || pending.remote.output() == null) {
+            int index = pending.direction.ordinal();
+            pendingDirect[index] = pending;
+            pendingDirectMask |= 1 << index;
+        } else {
+            if (pendingOutputs == null) pendingOutputs = new Object2ObjectOpenHashMap<>(2);
+            pendingOutputs.put(pending.remote.output(), pending);
+        }
+    }
+
+    private void restorePending(GenericStack stack, EnumFacing direction, @Nullable OutputRoute remote, boolean legacy) {
+        var pending = remote == null || remote.output() == null ? pendingDirect[direction.ordinal()]
+            : pendingOutputs == null ? null : pendingOutputs.get(remote.output());
+        if (pending == null) {
+            pending = new PendingSend(direction, remote, legacy);
+            enqueue(pending);
+        }
+        pending.amounts.addTo(stack.what(), stack.amount());
+    }
+
+    @Nullable
+    private PatternProviderTarget findPendingTarget(WorldServer level, BlockPos origin, PendingSend pending) {
+        if (pending.remote == OutputRoute.UNRESOLVED) return null;
+        var pos = origin.offset(pending.direction);
+        if (!level.isBlockLoaded(pos)) return null;
+        var tile = level.getTileEntity(pos);
+        var machine = ICraftingMachine.of(tile, pending.direction.getOpposite());
+        // Older P2P queues recorded the tunnel face (opposite the provider face) and no output ID.
+        // Keep ambiguous material recoverable as drops instead of guessing which machine owns it.
+        if (pending.legacy && host.getTargets().contains(pending.direction.getOpposite())) {
+            var opposite = origin.offset(pending.direction.getOpposite());
+            if (!level.isBlockLoaded(opposite)) return null;
+            if (ICraftingMachine.of(level, opposite, pending.direction) instanceof PatternProviderP2PTunnelPart) {
+                pending.remote = OutputRoute.UNRESOLVED;
+                saveChanges();
+                return null;
+            }
+        }
+        // A newly placed tunnel cannot inherit a direct delivery and forward it to an arbitrary output.
+        if (machine instanceof PatternProviderP2PTunnelPart) return null;
+        return findAdapter(level, pos, pending.direction, tile);
+    }
+
     private boolean sendStacksOut() {
-        if (this.pendingSendList.isEmpty()) return false;
-        TileEntity blockEntity = this.host.getTileEntity();
-        World level = blockEntity.getWorld();
-        if (level == null) {
-            return false;
-        }
-
+        if (pushing || !hasPending()) return false;
+        var tile = host.getTileEntity();
+        if (!(tile.getWorld() instanceof WorldServer level)) return false;
         boolean changed = false;
-        for (int i = 0; i < this.pendingSendList.size(); i++) {
-            PendingSend pendingSend = this.pendingSendList.get(i);
-            GenericStack stack = pendingSend.stack();
-            PatternProviderTarget adapter = findAdapter(pendingSend.direction());
-            if (adapter == null) {
-                continue;
+        var mode = getInsertionMode();
+        pushing = true;
+        try {
+            for (int mask = pendingDirectMask; mask != 0; mask &= mask - 1) {
+                int index = Integer.numberOfTrailingZeros(mask);
+                var pending = pendingDirect[index];
+                var target = findPendingTarget(level, tile.getPos(), pending);
+                if (target == null || !pending.retry(target, mode)) continue;
+                changed = true;
+                if (pending.amounts.isEmpty()) {
+                    pendingDirect[index] = null;
+                    pendingDirectMask &= ~(1 << index);
+                }
             }
+            if (pendingOutputs != null && retryOutputs(level, tile.getPos(), mode)) changed = true;
+        } finally {
+            pushing = false;
+        }
+        if (changed) saveChanges();
+        return changed;
+    }
 
-            long inserted = adapter.insert(stack.what(), stack.amount(), Actionable.MODULATE, getInsertionMode());
-            if (inserted >= stack.amount()) {
-                this.pendingSendList.remove(i--);
+    private boolean retryOutputs(WorldServer level, BlockPos origin, PatternProviderInsertionMode mode) {
+        // Resolve each input and enumerate its live outputs once, even if every output has a queue.
+        int sides = 0;
+        for (var it = Object2ObjectMaps.fastIterator(pendingOutputs); it.hasNext(); ) {
+            sides |= 1 << it.next().getValue().direction.ordinal();
+        }
+        boolean changed = false;
+        for (; sides != 0; sides &= sides - 1) {
+            var direction = EnumFacing.VALUES[Integer.numberOfTrailingZeros(sides)];
+            var pos = origin.offset(direction);
+            if (!level.isBlockLoaded(pos)
+                || !(ICraftingMachine.of(level, pos, direction.getOpposite()) instanceof PatternProviderP2PTunnelPart input)
+                || !input.acceptsPlans()) continue;
+            var outputs = input.getOutputs();
+            for (int i = 0, size = outputs.size(); i < size; i++) {
+                var output = outputs.get(i);
+                var identity = TunnelIdentity.of(output);
+                var pending = pendingOutputs.get(identity);
+                if (pending == null || pending.direction != direction || !pending.remote.matchesFrequency(input, output)) continue;
+                var target = output.findRemoteExternalTarget(actionSource);
+                if (target == null || !pending.retry(target, mode)) continue;
                 changed = true;
-            } else if (inserted > 0) {
-                this.pendingSendList.set(i, new PendingSend(new GenericStack(stack.what(), stack.amount() - inserted),
-                    pendingSend.direction()));
-                changed = true;
+                if (pending.amounts.isEmpty()) pendingOutputs.remove(identity);
             }
         }
-
-        if (changed) {
-            this.saveChanges();
-        }
-
+        if (pendingOutputs.isEmpty()) pendingOutputs = null;
         return changed;
     }
 
     private boolean hasWorkToDo() {
-        return !this.pendingSendList.isEmpty() || !this.returnInv.isEmpty();
+        return hasPending() || !this.returnInv.isEmpty();
     }
 
     private boolean doWork() {
@@ -987,9 +1116,9 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             return false;
         }
 
-        return this.returnInv.injectIntoNetwork(grid.getStorageService().getInventory(), this.actionSource,
-            this::onStackReturnedToNetwork)
-            | this.sendStacksOut();
+        boolean returned = !returnInv.isEmpty() && returnInv.injectIntoNetwork(grid.getStorageService().getInventory(),
+            actionSource, this::onStackReturnedToNetwork);
+        return sendStacksOut() || returned;
     }
 
     public AppEngInternalInventory getPatternInv() {
@@ -1048,10 +1177,8 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         TileEntity blockEntity = this.host.getTileEntity();
         World level = blockEntity.getWorld();
         if (level != null) {
-            for (int i = 0, size = this.pendingSendList.size(); i < size; i++) {
-                GenericStack stack = this.pendingSendList.get(i).stack();
-                stack.what().addDrops(stack.amount(), drops, level, blockEntity.getPos());
-            }
+            forEachPending(pending -> pending.amounts.forEachEntry(
+                (key, amount) -> key.addDrops(amount, drops, level, blockEntity.getPos())));
             this.returnInv.addDrops(drops, level, blockEntity.getPos());
         }
     }
@@ -1059,7 +1186,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     public void clearContent() {
         this.patternInventory.clear();
         this.upgrades.clear();
-        this.pendingSendList.clear();
+        clearPending();
         this.returnInv.clear();
     }
 
@@ -1071,98 +1198,67 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
                                                      IPatternDetails patternDetails,
                                                      KeyCounter[] inputs,
                                                      int maxMultiplier) {
-        var basePatternDetails = PseudoPatternDetails.unwrap(patternDetails);
-        if (maxMultiplier <= 0 || !canMergePatternPushBasic(basePatternDetails)) {
-            return 0;
-        }
-
+        var pattern = PseudoPatternDetails.unwrap(patternDetails);
+        if (maxMultiplier <= 0 || !acceptsPattern(pattern) || !allowsMerging(pattern) || !canUseTunnel(inputTunnel)) return 0;
         var outputs = inputTunnel.getOutputsInAttemptOrder();
+        AEKey2LongMap amounts = null;
         for (int i = 0, size = outputs.size(); i < size; i++) {
-            var outputTunnel = outputs.get(i);
-            PatternProviderP2PTunnelPart.RemoteMachineTarget machineTarget = outputTunnel.findRemoteMachineTarget();
-            if (machineTarget != null) {
-                int multiplier;
-                if (machineTarget.batchTarget() != null) {
-                    multiplier = machineTarget.batchTarget().getMaxPatternPushMultiplier(basePatternDetails, inputs,
-                        maxMultiplier, machineTarget.ejectionDirection());
-                } else {
-                    // A non-batch machine can still accept a single push through the P2P tunnel.
-                    multiplier = 1;
-                }
-                if (multiplier > 0) {
-                    inputTunnel.planOutputForPattern(basePatternDetails, outputTunnel);
-                    return Math.min(multiplier, maxMultiplier);
-                }
+            var output = outputs.get(i);
+            if (hasPendingOutput(output)) continue;
+            var machine = output.findRemoteMachineTarget();
+            if (machine != null) {
+                if (machine.batchTarget() == null) return 1;
+                int accepted = machine.batchTarget().getMaxPatternPushMultiplier(pattern, inputs,
+                    maxMultiplier, machine.ejectionDirection());
+                if (accepted > 0) return Math.min(accepted, maxMultiplier);
                 continue;
             }
-
-            PatternProviderTarget externalTarget = outputTunnel.findRemoteExternalTarget(this.actionSource);
-            if (externalTarget == null || !basePatternDetails.supportsPushInputsToExternalInventory()
-                || isTargetBlocked(externalTarget, basePatternDetails)) {
-                continue;
-            }
-
-            int multiplier = PatternProviderMergeHelper.findMaxExternalMultiplier(externalTarget, inputs,
-                maxMultiplier, getInsertionMode());
-            if (multiplier > 0) {
-                inputTunnel.planOutputForPattern(basePatternDetails, outputTunnel);
-                return multiplier;
-            }
+            if (!pattern.supportsPushInputsToExternalInventory()) continue;
+            var target = output.findRemoteExternalTarget(actionSource);
+            if (target == null || isTargetBlocked(target, pattern)) continue;
+            if (amounts == null) amounts = PatternProviderMergeHelper.totals(inputs);
+            int accepted = PatternProviderMergeHelper.findMaxExternalMultiplier(target, amounts,
+                maxMultiplier, getInsertionMode(), true);
+            if (accepted > 0) return accepted;
         }
-
         return 0;
     }
 
-    public boolean pushPatternThroughP2P(PatternProviderP2PTunnelPart inputTunnel,
-                                         IPatternDetails patternDetails,
-                                         KeyCounter[] inputHolder,
-                                         int multiplier) {
-        var basePatternDetails = PseudoPatternDetails.unwrap(patternDetails);
-        PatternProviderP2PTunnelPart plannedOutput = inputTunnel.consumePlannedOutput(basePatternDetails);
-        var outputs = inputTunnel.getOutputsInAttemptOrder(plannedOutput);
-        for (int i = 0, size = outputs.size(); i < size; i++) {
-            var outputTunnel = outputs.get(i);
-            PatternProviderP2PTunnelPart.RemoteMachineTarget machineTarget = outputTunnel.findRemoteMachineTarget();
-            if (machineTarget != null) {
-                if (machineTarget.batchTarget() != null) {
-                    int acceptedMultiplier = machineTarget.batchTarget().getMaxPatternPushMultiplier(basePatternDetails,
-                        inputHolder, multiplier, machineTarget.ejectionDirection());
-                    if (acceptedMultiplier < multiplier) {
-                        continue;
-                    }
-                } else if (multiplier > 1) {
-                    continue;
-                }
-                if (machineTarget.machine().pushPattern(basePatternDetails, inputHolder, multiplier,
-                    machineTarget.ejectionDirection())) {
-                    inputTunnel.onRemotePushSucceeded(outputTunnel);
-                    return true;
-                }
-                continue;
-            }
+    private boolean canUseTunnel(PatternProviderP2PTunnelPart input) {
+        var side = input.getSide();
+        return side != null && pendingDirect[side.getOpposite().ordinal()] == null && input.acceptsPlans();
+    }
 
-            PatternProviderTarget externalTarget = outputTunnel.findRemoteExternalTarget(this.actionSource);
-            if (externalTarget == null || isTargetBlocked(externalTarget, basePatternDetails)
-                || !basePatternDetails.supportsPushInputsToExternalInventory()
-                || !PatternProviderMergeHelper.acceptsAllFully(externalTarget, inputHolder, 1, getInsertionMode())
-                || inputTunnel.getSide() == null) {
-                continue;
+    private boolean dispatchThroughP2P(PatternProviderP2PTunnelPart inputTunnel, IPatternDetails pattern,
+                                       KeyCounter[] inputs, int multiplier) {
+        if (!canUseTunnel(inputTunnel)) return false;
+        var side = inputTunnel.getSide();
+        var outputs = inputTunnel.getOutputsInAttemptOrder();
+        AEKey2LongMap amounts = null;
+        var mode = getInsertionMode();
+        for (int i = 0, size = outputs.size(); i < size; ++i) {
+            var output = outputs.get(i);
+            if (hasPendingOutput(output)) continue;
+            var machine = output.findRemoteMachineTarget();
+            if (machine != null) {
+                if (!pushMachine(machine.machine(), machine.batchTarget(), machine.ejectionDirection(),
+                    pattern, inputs, multiplier)) continue;
+            } else {
+                if (!pattern.supportsPushInputsToExternalInventory()) continue;
+                var target = output.findRemoteExternalTarget(actionSource);
+                if (target == null || isTargetBlocked(target, pattern)) continue;
+                if (multiplier > 1 && mode == PatternProviderInsertionMode.PREFER_EMPTY && target.hasEmptySlots()) continue;
+                if (amounts == null) amounts = PatternProviderMergeHelper.totals(inputs);
+                if (PatternProviderMergeHelper.findMaxExternalMultiplier(target, amounts, 1,
+                    mode, multiplier == 1) == 0) continue;
+                var delivery = new Delivery(mode, 1);
+                delivery.single = new ExternalTarget(side.getOpposite(), target);
+                delivery.remote = OutputRoute.of(output);
+                if (!delivery.send(pattern, inputs)) continue;
             }
-
-            basePatternDetails.pushInputsToExternalInventory(inputHolder, (what, amount) -> {
-                if (amount > 0) {
-                    long inserted = externalTarget.insert(what, amount, Actionable.MODULATE, getInsertionMode());
-                    if (inserted < amount) {
-                        addToSendList(what, amount - inserted, inputTunnel.getSide());
-                    }
-                }
-            });
-            inputTunnel.onRemotePushSucceeded(outputTunnel);
-            this.saveChanges();
-            this.sendStacksOut();
+            inputTunnel.onRemotePushSucceeded(output, i, size);
             return true;
         }
-
         return false;
     }
 
@@ -1307,7 +1403,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             for (PatternContainerGroup group : groups) {
                 tooltip.add(group.name().createCopy());
                 var lines = group.tooltip();
-                for (int i = 0; i < lines.size(); i++) {
+                for (int i = 0, size = lines.size(); i < size; i++) {
                     tooltip.add(new TextComponentString("  ").appendSibling(lines.get(i).createCopy()));
                 }
             }
@@ -1417,14 +1513,6 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     }
 
 
-    private interface PendingMergePush {
-        boolean matches(IPatternDetails patternDetails);
-
-        int multiplier();
-
-        boolean push(KeyCounter[] inputHolder, int multiplier);
-    }
-
     private record MachinePushTarget(ICraftingMachine machine, @Nullable IPatternProviderBatchTarget batchTarget,
                                      EnumFacing ejectionDirection) {
     }
@@ -1433,170 +1521,43 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
                                  ObjectArrayList<ExternalTarget> externalTargets) {
     }
 
-    private record PendingSend(GenericStack stack, EnumFacing direction) {
-    }
+    private static final class PendingSend {
+        final EnumFacing direction;
+        @Nullable
+        OutputRoute remote;
+        final boolean legacy;
+        final AEKey2LongMap amounts = new AEKey2LongMap.LinkdOpenHashMap(2);
+        private int failedRetries;
 
-    private final class MachineMergePush implements PendingMergePush {
-        private final IPatternDetails patternDetails;
-        private final ObjectArrayList<MachinePushTarget> targets;
-        private final int matchedTargetIndex;
-        private final int multiplier;
-
-        private MachineMergePush(IPatternDetails patternDetails, ObjectArrayList<MachinePushTarget> targets,
-                                 int matchedTargetIndex, int multiplier) {
-            this.patternDetails = patternDetails;
-            this.targets = targets;
-            this.matchedTargetIndex = matchedTargetIndex;
-            this.multiplier = multiplier;
+        PendingSend(EnumFacing direction, @Nullable OutputRoute remote, boolean legacy) {
+            this.direction = direction;
+            this.remote = remote;
+            this.legacy = legacy;
         }
 
-        @Override
-        public boolean matches(IPatternDetails patternDetails) {
-            return this.patternDetails == patternDetails || this.patternDetails.getDefinition().equals(patternDetails.getDefinition());
-        }
-
-        @Override
-        public int multiplier() {
-            return this.multiplier;
-        }
-
-        @Override
-        public boolean push(KeyCounter[] inputHolder, int multiplier) {
-            Object[] elements = this.targets.elements();
-            for (int i = this.matchedTargetIndex, size = this.targets.size(); i < size; i++) {
-                if (tryPushToTarget((MachinePushTarget) elements[i], inputHolder, multiplier)) {
-                    return true;
-                }
-            }
-
-            for (int i = 0; i < this.matchedTargetIndex; i++) {
-                if (tryPushToTarget((MachinePushTarget) elements[i], inputHolder, multiplier)) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private boolean tryPushToTarget(MachinePushTarget target, KeyCounter[] inputHolder, int multiplier) {
-            if (target.batchTarget == null) {
-                return false;
-            }
-            if (!(target.machine instanceof PatternProviderP2PTunnelPart)) {
-                int acceptedMultiplier = target.batchTarget.getMaxPatternPushMultiplier(this.patternDetails,
-                    inputHolder, multiplier, target.ejectionDirection);
-                if (acceptedMultiplier < multiplier) {
-                    return false;
-                }
-            }
-            if (target.machine.pushPattern(this.patternDetails, inputHolder, multiplier, target.ejectionDirection)) {
-                onPushPatternSuccess(this.patternDetails);
-                return true;
-            }
-            return false;
-        }
-    }
-
-    private final class SingleTargetMergePush implements PendingMergePush {
-        private final IPatternDetails patternDetails;
-        private final ExternalTarget target;
-        private final int matchedTargetIndex;
-        private final int multiplier;
-
-        private SingleTargetMergePush(IPatternDetails patternDetails, ExternalTarget target, int matchedTargetIndex,
-                                      int multiplier) {
-            this.patternDetails = patternDetails;
-            this.target = target;
-            this.matchedTargetIndex = matchedTargetIndex;
-            this.multiplier = multiplier;
-        }
-
-        @Override
-        public boolean matches(IPatternDetails patternDetails) {
-            return this.patternDetails == patternDetails || this.patternDetails.getDefinition().equals(patternDetails.getDefinition());
-        }
-
-        @Override
-        public int multiplier() {
-            return this.multiplier;
-        }
-
-        @Override
-        public boolean push(KeyCounter[] inputHolder, int multiplier) {
-            if (multiplier > this.multiplier) {
-                return false;
-            }
-            if (!PatternProviderMergeHelper.acceptsAllFully(this.target.target(), inputHolder, 1,
-                getInsertionMode())) {
-                return false;
-            }
-            this.patternDetails.pushInputsToExternalInventory(inputHolder, (what, amount) -> {
-                if (amount > 0) {
-                    this.target.target().insert(what, amount, Actionable.MODULATE, getInsertionMode());
-                }
-            });
-            onPushPatternSuccess(this.patternDetails);
-            saveChanges();
-            sendStacksOut();
-            roundRobinIndex += this.matchedTargetIndex + 1;
-            return true;
-        }
-    }
-
-    private final class SplitTargetMergePush implements PendingMergePush {
-        private final IPatternDetails patternDetails;
-        private final Reference2ObjectMap<AEKeyType, ExternalTarget> targetsByType;
-        private final int highestMatchedTargetIndex;
-        private final int multiplier;
-
-        private SplitTargetMergePush(IPatternDetails patternDetails,
-                                     Reference2ObjectMap<AEKeyType, ExternalTarget> targetsByType,
-                                     int highestMatchedTargetIndex,
-                                     int multiplier) {
-            this.patternDetails = patternDetails;
-            this.targetsByType = targetsByType;
-            this.highestMatchedTargetIndex = highestMatchedTargetIndex;
-            this.multiplier = multiplier;
-        }
-
-        @Override
-        public boolean matches(IPatternDetails patternDetails) {
-            return this.patternDetails == patternDetails || this.patternDetails.getDefinition().equals(patternDetails.getDefinition());
-        }
-
-        @Override
-        public int multiplier() {
-            return this.multiplier;
-        }
-
-        @Override
-        public boolean push(KeyCounter[] inputHolder, int multiplier) {
-            if (multiplier > this.multiplier) {
-                return false;
-            }
-            Reference2ObjectMap<AEKeyType, KeyCounter[]> inputsByType = splitInputsByType(inputHolder);
-            for (var it = Reference2ObjectMaps.fastIterator(inputsByType); it.hasNext(); ) {
+        boolean retry(PatternProviderTarget target, PatternProviderInsertionMode mode) {
+            // Some handlers refuse large offers instead of returning a partial receipt. After two
+            // stalled ticks, reduce the offer across ticks, keeping one write per key and tick.
+            int shift = Math.max(0, failedRetries - 1);
+            boolean changed = false;
+            boolean canReduce = false;
+            for (var it = Object2LongMaps.fastIterator(amounts); it.hasNext(); ) {
                 var entry = it.next();
-                ExternalTarget target = this.targetsByType.get(entry.getKey());
-                if (target == null || !PatternProviderMergeHelper.acceptsAllFully(target.target(), entry.getValue(),
-                    1, getInsertionMode())) {
-                    return false;
+                long remaining = entry.getLongValue();
+                long offered = Math.max(1, remaining >>> shift);
+                long sent = target.insert(entry.getKey(), offered, Actionable.MODULATE, mode);
+                if (sent <= 0) {
+                    canReduce |= offered > 1;
+                    continue;
                 }
+                if (sent == remaining) it.remove();
+                else entry.setValue(remaining - sent);
+                changed = true;
             }
-            this.patternDetails.pushInputsToExternalInventory(inputHolder, (what, amount) -> {
-                ExternalTarget target = this.targetsByType.get(what.getType());
-                if (amount > 0) {
-                    target.target().insert(what, amount, Actionable.MODULATE, getInsertionMode());
-                }
-            });
-            onPushPatternSuccess(this.patternDetails);
-            saveChanges();
-            sendStacksOut();
-            roundRobinIndex += this.highestMatchedTargetIndex + 1;
-            return true;
+            failedRetries = changed || !canReduce ? 0 : failedRetries + 1;
+            return changed;
         }
     }
-
 
     private class Ticker implements IGridTickable {
         @Override

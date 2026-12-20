@@ -470,9 +470,27 @@ and crafting CPU operation cost. Addon providers that cannot guarantee this equi
 
 Pattern providers that dispatch into adjacent machines may use
 `ae2.api.implementations.blockentities.IPatternProviderBatchTarget` on the adjacent crafting machine to ask for a
-direction-specific maximum receive count. Without that interface, AE2 falls back to the normal one-pattern crafting
-machine path. For external inventories, AE2 probes the selected target group with simulated inserts and does not split
-one merged dispatch across unrelated fallback directions.
+direction-specific maximum receive count. Its `inputs` describe **one copy**. A probe must leave the machine unchanged.
+The CPU can reduce the count to match its inventory, energy or operation budget, or abandon the attempt. A machine
+without the batch interface can still receive one copy through `ICraftingMachine.pushPattern`.
+
+The input counters passed to `pushPattern` contain **the entire batch**. Returning `false` means no resources were
+accepted. The CPU can then reclaim all inputs without spending energy or recording expected outputs. After any
+successful insertion the provider owns the whole batch and returns `true`. It keeps any unaccepted amounts, including
+ingredients that were completely refused, and retries them on grid ticks. The CPU accounts for the batch once.
+
+The built-in provider chooses all destinations before writing. It simulates shared slots and tanks together and
+can route different key types to different faces in split mode. Each direct face and each P2P output has its own
+queue. An unfinished delivery prevents new batches only on that destination. Other destinations remain available
+for round-robin dispatch, subject to blocking mode and the provider's redstone and result locks. A split batch
+requires an available destination for every ingredient type before the first write.
+
+Retries stay on the original face. P2P retries also require the original input connection, frequency, output
+dimension, position and face. A disconnected output keeps its queue. A retry never advances round-robin selection
+or charges the CPU again. Reloading the world or cancelling a CPU job does not reclaim the queued inputs.
+
+If an older save contains a tunnel delivery without a known output, the provider keeps the items when it detects
+the ambiguous route. Breaking the provider recovers those inputs without sending them to a different machine.
 
 #### Pattern Containers and Assembler Patterns
 

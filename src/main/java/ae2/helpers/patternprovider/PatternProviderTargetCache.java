@@ -19,65 +19,28 @@
 package ae2.helpers.patternprovider;
 
 import ae2.api.behaviors.ExternalStorageStrategy;
-import ae2.api.config.PatternProviderInsertionMode;
 import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEKeyType;
-import ae2.parts.automation.StackWorldBehaviors;
-import net.minecraft.item.ItemStack;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.WorldServer;
-import net.minecraftforge.items.IItemHandler;
-
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Map;
-
 class PatternProviderTargetCache {
-    private final WorldServer level;
-    private final BlockPos pos;
     private final EnumFacing side;
     private final IActionSource src;
-    private final Map<AEKeyType, ExternalStorageStrategy> strategies;
+    private final Reference2ObjectMap<AEKeyType, ExternalStorageStrategy> strategies;
 
     PatternProviderTargetCache(WorldServer level, BlockPos pos, EnumFacing side, IActionSource src) {
-        this.level = level;
-        this.pos = pos;
         this.side = side;
         this.src = src;
-        this.strategies = StackWorldBehaviors.createExternalStorageStrategies(level, pos, side);
-    }
-
-    static ItemStack insertIntoItemHandler(IItemHandler handler, ItemStack stack, boolean simulate,
-                                           PatternProviderInsertionMode mode) {
-        return switch (mode) {
-            case DEFAULT -> insertIntoAllItemSlots(handler, stack, simulate);
-            case PREFER_EMPTY -> insertIntoAllItemSlots(handler, insertIntoEmptyItemSlots(handler, stack, simulate),
-                simulate);
-            case EMPTY_ONLY -> insertIntoEmptyItemSlots(handler, stack, simulate);
-        };
-    }
-
-    private static ItemStack insertIntoAllItemSlots(IItemHandler handler, ItemStack stack, boolean simulate) {
-        ItemStack remaining = stack;
-        for (int slot = 0; slot < handler.getSlots() && !remaining.isEmpty(); slot++) {
-            remaining = handler.insertItem(slot, remaining, simulate);
-        }
-        return remaining;
-    }
-
-    private static ItemStack insertIntoEmptyItemSlots(IItemHandler handler, ItemStack stack, boolean simulate) {
-        ItemStack remaining = stack;
-        for (int slot = 0; slot < handler.getSlots() && !remaining.isEmpty(); slot++) {
-            if (handler.getStackInSlot(slot).isEmpty()) {
-                remaining = handler.insertItem(slot, remaining, simulate);
-            }
-        }
-        return remaining;
+        this.strategies = PatternProviderTargets.extensions(level, pos, side);
     }
 
     @Nullable
-    PatternProviderTarget find() {
-        return PatternProviderTargets.get(this.level, this.pos, this.side, this.src, this.strategies);
+    PatternProviderTarget find(@Nullable TileEntity tile) {
+        return PatternProviderTargets.get(tile, this.side, this.src, this.strategies);
     }
 }

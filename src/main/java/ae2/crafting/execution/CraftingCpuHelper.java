@@ -25,12 +25,18 @@ import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEKey;
+import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.CraftingAssemblerSimulation;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.inv.ListCraftingInventory;
+import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.helpers.patternprovider.PatternProviderLogic.InputFilter;
+import ae2.helpers.patternprovider.PseudoPatternDetails;
+import ae2.util.CollectionLoops;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.nbt.NBTTagCompound;
@@ -87,16 +93,18 @@ public class CraftingCpuHelper {
     }
 
     public static double calculatePatternPower(KeyCounter[] craftingContainer) {
-        // Calculate power.
-        double sum = 0;
+        var power = new PatternPower();
+        for (var slot : craftingContainer) slot.forEach(power);
+        return power.sum;
+    }
 
-        for (var itemHolder : craftingContainer) {
-            for (var anInput : itemHolder) {
-                sum += ((double) anInput.getLongValue()) / ((double) anInput.getKey().getType().getAmountPerOperation());
-            }
+    private static final class PatternPower implements ObjLongConsumer<AEKey> {
+        double sum;
+
+        @Override
+        public void accept(AEKey key, long amount) {
+            sum += (double) amount / key.getAmountPerOperation();
         }
-
-        return sum;
     }
 
     public static double calculatePatternPower(IPatternDetails details, int multiplier) {
@@ -121,6 +129,14 @@ public class CraftingCpuHelper {
         KeyCounter expectedContainerItems,
         int multiplier) {
 
+        return extractPatternInputs(details, sourceInv, level, expectedOutputs, expectedContainerItems, multiplier, null);
+    }
+
+    static KeyCounter @Nullable [] extractPatternInputs(IPatternDetails details, ICraftingInventory sourceInv,
+                                                        World level, KeyCounter expectedOutputs,
+                                                        KeyCounter expectedContainerItems, int multiplier,
+                                                        KeyCounter @Nullable [] selected) {
+        if (multiplier <= 0) return null;
         if (details instanceof IAssemblerPattern assembler) {
             return CraftingAssemblerSimulation.extractInputs(assembler, sourceInv, level, expectedOutputs, expectedContainerItems, multiplier);
         }
@@ -129,17 +145,43 @@ public class CraftingCpuHelper {
         var inputs = details.getInputs();
         KeyCounter[] inputHolder = new KeyCounter[inputs.length];
         boolean found = true;
+        boolean exact = isNativeProcessingPattern(details);
 
         for (int x = 0; x < inputs.length; x++) {
             var list = inputHolder[x] = new KeyCounter();
-            long remainingMultiplier = inputs[x].getMultiplier() * multiplier;
+            long unit = inputs[x].getMultiplier();
+            if (unit > Long.MAX_VALUE / multiplier) {
+                found = false;
+                break;
+            }
+            long remainingMultiplier = unit * multiplier;
+            if (exact) {
+                var key = inputs[x].possibleInputs()[0].what();
+                if (sourceInv.extract(key, remainingMultiplier, Actionable.SIMULATE) < remainingMultiplier) {
+                    found = false;
+                    break;
+                }
+                long taken = sourceInv.extract(key, remainingMultiplier, Actionable.MODULATE);
+                if (taken > 0) list.add(key, taken);
+                if (taken != remainingMultiplier) {
+                    found = false;
+                    break;
+                }
+                continue;
+            }
             // Extraction can remove the last stack of a key and rehash the backing fuzzy inventory index.
             // Finish traversing that index before mutating it, including unsuccessful partial extractions.
             var templates = new ObjectArrayList<>(getValidItemTemplates(sourceInv, inputs[x], level).iterator());
             Object[] elements = templates.elements();
             for (int i = 0, size = templates.size(); i < size; i++) {
                 var template = (InputTemplate) elements[i];
-                long extracted = extractTemplates(sourceInv, template, remainingMultiplier);
+                long wanted = remainingMultiplier;
+                if (selected != null) {
+                    long amount = selected[x].get(template.key()) * multiplier - list.get(template.key());
+                    if (amount < template.amount()) continue;
+                    wanted = Math.min(wanted, amount / template.amount());
+                }
+                long extracted = extractTemplates(sourceInv, template, wanted);
                 if (extracted <= 0) {
                     continue;
                 }
@@ -170,18 +212,62 @@ public class CraftingCpuHelper {
             return null;
         }
 
-        // Add pattern outputs.
-        for (var output : details.getOutputs()) {
-            expectedOutputs.add(output.what(), KeyAmounts.multiply(output.what(), output.amount(), multiplier));
-        }
-
+        CollectionLoops.forEach(details.getOutputs(), output ->
+            expectedOutputs.add(output.what(), KeyAmounts.multiply(output.what(), output.amount(), multiplier)));
         return inputHolder;
+    }
+
+    static boolean isNativeProcessingPattern(IPatternDetails pattern) {
+        return PseudoPatternDetails.unwrap(pattern).getClass() == AEProcessingPattern.class;
+    }
+
+    static KeyCounter @Nullable [] previewInputs(IPatternDetails pattern, ICraftingInventory source, World level,
+                                                 InputFilter accepts) {
+        var inputs = pattern.getInputs();
+        var slots = new KeyCounter[inputs.length];
+        var preview = new SimulatedExtractionInventory(source);
+        // Reserve fixed slots first. An earlier alternative must not consume the only available
+        // ingredient for a later fixed slot. Keep the machine's original slot order in the result.
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < inputs.length; ++i) {
+                if ((inputs[i].possibleInputs().length > 1) != (pass == 1)) continue;
+                slots[i] = new KeyCounter();
+                if (!simulateInput(inputs[i], preview, level, 1, i, slots[i], accepts)) return null;
+            }
+        }
+        return slots;
+    }
+
+    private static int availableCopies(ICraftingInventory source, AEKey key, long unit, int limit) {
+        long request = unit > Long.MAX_VALUE / limit ? Long.MAX_VALUE : unit * limit;
+        return (int) (source.extract(key, request, Actionable.SIMULATE) / unit);
+    }
+
+    static int availableCopies(KeyCounter[] inputs, ICraftingInventory source, int limit) {
+        var totals = new AEKey2LongMap.CheckedOpenHashMap(inputs.length);
+        for (var slot : inputs) slot.forEach(totals::addTo);
+        for (var it = Object2LongMaps.fastIterator(totals); it.hasNext(); ) {
+            var entry = it.next();
+            limit = availableCopies(source, entry.getKey(), entry.getLongValue(), limit);
+            if (limit == 0) break;
+        }
+        return limit;
     }
 
     public static int getMaxExtractablePatternMultiplier(IPatternDetails details, ICraftingInventory sourceInv,
                                                          World level, int maxMultiplier) {
         if (maxMultiplier <= 0) {
             return 0;
+        }
+
+        // Native processing patterns already condense each exact key into a single input. A read of
+        // the protected inventory per key gives the precise limit, even for partially stocked batches.
+        if (isNativeProcessingPattern(details)) {
+            for (var input : details.getInputs()) {
+                maxMultiplier = availableCopies(sourceInv, input.possibleInputs()[0].what(), input.getMultiplier(), maxMultiplier);
+                if (maxMultiplier == 0) break;
+            }
+            return maxMultiplier;
         }
 
         if (!canExtractPatternInputs(details, sourceInv, level, 1)) {
@@ -213,25 +299,35 @@ public class CraftingCpuHelper {
         if (details instanceof IAssemblerPattern assembler) {
             return CraftingAssemblerSimulation.extractInputs(assembler, simulatedInv, level, new KeyCounter(), new KeyCounter(), multiplier) != null;
         }
-        for (var input : details.getInputs()) {
-            long remainingMultiplier = input.getMultiplier() * multiplier;
-            for (var template : getValidItemTemplates(simulatedInv, input, level)) {
-                long extracted = extractTemplates(simulatedInv, template, remainingMultiplier);
-                if (extracted <= 0) {
-                    continue;
-                }
-
-                remainingMultiplier -= extracted;
-                if (remainingMultiplier == 0) {
-                    break;
-                }
-            }
-
-            if (remainingMultiplier > 0) {
-                return false;
-            }
+        var inputs = details.getInputs();
+        for (int i = 0; i < inputs.length; ++i) {
+            if (!simulateInput(inputs[i], simulatedInv, level, multiplier, i, null, null)) return false;
         }
         return true;
+    }
+
+    private static boolean simulateInput(IPatternDetails.IInput input, SimulatedExtractionInventory source,
+                                         World level, int multiplier, int slot, @Nullable KeyCounter selected,
+                                         @Nullable InputFilter accepts) {
+        long unitCount = input.getMultiplier();
+        if (unitCount > Long.MAX_VALUE / multiplier) return false;
+        long remaining = unitCount * multiplier;
+        if (remaining == 0) return true;
+        for (var template : getValidItemTemplates(source, input, level)) {
+            var key = template.key();
+            long unit = template.amount();
+            if (unit <= 0) continue;
+            long request = unit > Long.MAX_VALUE / remaining ? Long.MAX_VALUE : unit * remaining;
+            long copies = source.extract(key, request, Actionable.SIMULATE) / unit;
+            if (copies == 0) continue;
+            long amount = copies * unit;
+            if (accepts != null && !accepts.test(slot, key, amount)) continue;
+            source.reserved.add(key, amount);
+            if (selected != null) selected.add(key, amount);
+            remaining -= copies;
+            if (remaining == 0) return true;
+        }
+        return false;
     }
 
     public static void reinjectPatternInputs(ICraftingInventory sourceInv,

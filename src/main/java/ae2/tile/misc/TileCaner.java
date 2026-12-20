@@ -524,7 +524,6 @@ public class TileCaner extends AENetworkedPoweredTile
     public boolean hasCapability(@NotNull Capability<?> capability, @Nullable EnumFacing facing) {
         return capability == AECapabilities.GENERIC_INTERNAL_INV
             || capability == AECapabilities.CRAFTING_MACHINE
-            || capability == AECapabilities.PATTERN_PROVIDER_BATCH_TARGET
             || capability == CapabilityItemHandler.ITEM_HANDLER_CAPABILITY
             || super.hasCapability(capability, facing);
     }
@@ -536,9 +535,6 @@ public class TileCaner extends AENetworkedPoweredTile
             return (T) this.stuff;
         }
         if (capability == AECapabilities.CRAFTING_MACHINE) {
-            return (T) this;
-        }
-        if (capability == AECapabilities.PATTERN_PROVIDER_BATCH_TARGET) {
             return (T) this;
         }
         if (capability == CapabilityItemHandler.ITEM_HANDLER_CAPABILITY) {

@@ -19,6 +19,7 @@ package ae2.crafting.execution;
 
 import ae2.api.config.Actionable;
 import ae2.api.config.PowerMultiplier;
+import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.features.IPlayerRegistry;
 import ae2.api.networking.IGrid;
@@ -43,6 +44,7 @@ import ae2.crafting.TemporaryProviderCarrier;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.inv.ListCraftingInventory;
 import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.helpers.patternprovider.PatternProviderLogic;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.hooks.ticking.TickHandler;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
@@ -684,6 +686,25 @@ public class CraftingCpuLogic {
         if (remainingPatternBudget <= 0) {
             return 0;
         }
+        // A false merge answer also covers locks and offline providers. Don't extract and immediately
+        // reinject a single recipe every scheduling pass while the provider cannot take it.
+        var patternProvider = provider.getClass() == PatternProviderLogic.class ? (PatternProviderLogic) provider : null;
+        if (!mergePush && patternProvider != null && !patternProvider.canAccept(details)) return 0;
+        // The built-in provider can select interchangeable inputs against the protected CPU inventory.
+        // Respect the normal merge API for addon providers and fixed patterns.
+        if (patternProvider != null && hasAlternativeInputs(details)) {
+            var source = job.protectInputs(details, inventory);
+            int limit = mergePush ? (int) Math.min(progress.value, remainingPatternBudget) : 1;
+            var choice = patternProvider.selectInputs(details, limit,
+                accepts -> CraftingCpuHelper.previewInputs(details, source, level, accepts));
+            if (choice == null || !isDispatchJobCurrent(job)) return 0;
+            limit = CraftingCpuHelper.availableCopies(choice.inputs(), source, choice.limit());
+            if (limit == 0) return 0;
+            limit = getMaxEnergyAffordableMultiplier(CraftingCpuHelper.calculatePatternPower(choice.inputs()),
+                energyService, limit);
+            return tryPushPattern(job, provider, details, finalOutputPseudoPattern, energyService, level, progress,
+                limit, choice.inputs());
+        }
         if (!mergePush) {
             return tryPushPattern(job, provider, details, finalOutputPseudoPattern, energyService, level, progress, 1);
         }
@@ -716,16 +737,31 @@ public class CraftingCpuLogic {
             maxMultiplier);
     }
 
+    private static boolean hasAlternativeInputs(IPatternDetails details) {
+        if (CraftingCpuHelper.isNativeProcessingPattern(details) || details instanceof IAssemblerPattern) return false;
+        for (var input : details.getInputs()) {
+            if (input.possibleInputs().length > 1) return true;
+        }
+        return false;
+    }
+
     protected int tryPushPattern(ExecutingCraftingJob job, ICraftingProvider provider, IPatternDetails details,
                                  boolean finalOutputPseudoPattern, IEnergyService energyService, World level,
                                  ExecutingCraftingJob.TaskProgress progress,
                                  int multiplier) {
+        return tryPushPattern(job, provider, details, finalOutputPseudoPattern, energyService, level, progress,
+            multiplier, null);
+    }
+
+    private int tryPushPattern(ExecutingCraftingJob job, ICraftingProvider provider, IPatternDetails details,
+                               boolean finalOutputPseudoPattern, IEnergyService energyService, World level,
+                               ExecutingCraftingJob.TaskProgress progress, int multiplier, KeyCounter @Nullable [] selected) {
         if (multiplier <= 0 || !isDispatchJobCurrent(job)) {
             return 0;
         }
 
-        if (!canAttemptMultiplier(CraftingCpuHelper.calculatePatternPower(details, 1), energyService, multiplier)
-            || !isDispatchJobCurrent(job)) {
+        if (selected == null && (!canAttemptMultiplier(CraftingCpuHelper.calculatePatternPower(details, 1),
+            energyService, multiplier) || !isDispatchJobCurrent(job))) {
             return 0;
         }
         var expectedOutputs = new KeyCounter();
@@ -736,7 +772,7 @@ public class CraftingCpuLogic {
             : protectedInventory;
         @Nullable
         var craftingContainer = CraftingCpuHelper.extractPatternInputs(details, taskInventory, level,
-            expectedOutputs, expectedContainerItems, multiplier);
+            expectedOutputs, expectedContainerItems, multiplier, selected);
         if (craftingContainer == null) {
             return 0;
         }

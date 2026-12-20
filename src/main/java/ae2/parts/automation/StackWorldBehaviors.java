@@ -10,6 +10,8 @@ import ae2.api.storage.AEKeyFilter;
 import ae2.util.CowMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.enchantment.Enchantment;
 import net.minecraft.tileentity.TileEntity;
@@ -138,13 +140,20 @@ public final class StackWorldBehaviors {
     }
 
     public static Map<AEKeyType, ExternalStorageStrategy> createExternalStorageStrategies(WorldServer level,
-                                                                                          BlockPos fromPos, EnumFacing fromSide) {
-        var strategies = new Reference2ObjectOpenHashMap<AEKeyType, ExternalStorageStrategy>(
-            externalStorageStrategies.getMap().size());
-        for (var entry : externalStorageStrategies.getMap().entrySet()) {
+                                                                                         BlockPos fromPos, EnumFacing fromSide) {
+        return createExternalStorageStrategies(level, fromPos, fromSide, _ -> true);
+    }
+
+    public static Reference2ObjectMap<AEKeyType, ExternalStorageStrategy> createExternalStorageStrategies(
+        WorldServer level, BlockPos fromPos, EnumFacing fromSide, Predicate<AEKeyType> include) {
+        var factories = externalStorageStrategies.getMap();
+        Reference2ObjectMap<AEKeyType, ExternalStorageStrategy> strategies = null;
+        for (var entry : factories.entrySet()) {
+            if (!include.test(entry.getKey())) continue;
+            if (strategies == null) strategies = new Reference2ObjectOpenHashMap<>(factories.size());
             strategies.put(entry.getKey(), entry.getValue().create(level, fromPos, fromSide));
         }
-        return strategies;
+        return strategies == null ? Reference2ObjectMaps.emptyMap() : strategies;
     }
 
     public static PlacementStrategy createPlacementStrategies(WorldServer level, BlockPos fromPos, EnumFacing fromSide,
