@@ -18,6 +18,7 @@
 
 package ae2.worldgen.meteorite;
 
+import ae2.api.features.MeteoriteWarmup;
 import ae2.core.AEConfig;
 import ae2.util.ChunkSections;
 import ae2.worldgen.meteorite.fallout.FalloutMode;
@@ -55,15 +56,17 @@ public class MeteoriteStructure {
             return false;
         }
 
-        int centerX = (chunkX << 4) + random.nextInt(16);
-        int centerZ = (chunkZ << 4) + random.nextInt(16);
-        float radius = 2.0f + random.nextFloat() * 6.0f;
+        var plan = MeteoriteWarmup.Plan.draw(chunkX, chunkZ, random);
+        int centerX = plan.centerX();
+        int centerZ = plan.centerZ();
+        float radius = plan.radius();
         int yOffset = (int) Math.ceil(radius) + 1;
+        MeteoriteWarmup.beforeCenter(worldServer, plan);
         Biome spawnBiome = world.getBiome(new BlockPos(centerX, world.getSeaLevel(), centerZ));
-        int centerY = getMeteoriteCenterY(world, centerX, centerZ, radius, yOffset, spawnBiome);
+        int centerY = getMeteoriteCenterY(world, plan, yOffset, spawnBiome);
 
         BlockPos pos = new BlockPos(centerX, centerY, centerZ);
-        boolean craterLake = locateWaterAroundTheCrater(world, pos, radius);
+        boolean craterLake = locateWaterAroundTheCrater(world, plan, centerY);
         CraterType craterType = determineCraterType(spawnBiome, random);
         boolean pureCrater = random.nextFloat() > 0.9f;
         FalloutMode fallout = FalloutMode.fromBiome(spawnBiome);
@@ -77,7 +80,7 @@ public class MeteoriteStructure {
 
     private static Random createChunkRandom(World world, int chunkX, int chunkZ) {
         long seed = world.getSeed() ^ ((long) chunkX * 341873128712L) ^ ((long) chunkZ * 132897987541L);
-        return new Random(seed);
+        return MeteoritesWorldData.placementRandom(seed);
     }
 
     public static boolean isDimensionAllowed(World world) {
@@ -92,25 +95,16 @@ public class MeteoriteStructure {
     }
 
     static boolean locateWaterAroundTheCrater(World world, BlockPos pos, float radius) {
+        return locateWaterAroundTheCrater(world, new MeteoriteWarmup.Plan(pos.getX(), pos.getZ(), radius), pos.getY());
+    }
+
+    private static boolean locateWaterAroundTheCrater(World world, MeteoriteWarmup.Plan plan, int centerY) {
         int seaLevel = world.getSeaLevel();
-        int maxY = seaLevel - 1;
-        double h = pos.getY() - radius + 1;
-        var oceanFloor = new OceanFloorScan(world);
-        for (int dx = -32; dx <= 32; dx++) {
-            int dxSquared = dx * dx;
-            // Reject rows outside the ring using the closest and farthest possible z, without rounding radii.
-            if (maxY <= h + dxSquared * 0.0175 || maxY >= h + (dxSquared + 32 * 32) * 0.02) {
-                continue;
-            }
-            for (int dz = -32; dz <= 32; dz++) {
-                int distanceFrom = dxSquared + dz * dz;
-                if (maxY > h + distanceFrom * 0.0175 && maxY < h + distanceFrom * 0.02
-                    && oceanFloor.find(pos.getX() + dx, pos.getZ() + dz, seaLevel) < seaLevel) {
-                    return true;
-                }
-            }
+        if (world instanceof WorldServer server) {
+            MeteoriteWarmup.beforeRim(server, plan, centerY, seaLevel);
         }
-        return false;
+        var oceanFloor = new OceanFloorScan(world);
+        return plan.visitRim(centerY, seaLevel, (x, z) -> oceanFloor.find(x, z, seaLevel) < seaLevel);
     }
 
     private static CraterType determineCraterType(Biome biome, Random random) {
@@ -174,9 +168,15 @@ public class MeteoriteStructure {
 
     static int getMeteoriteCenterY(World world, int centerX, int centerZ, float radius, int yOffset,
                                    Biome spawnBiome) {
+        return getMeteoriteCenterY(world, new MeteoriteWarmup.Plan(centerX, centerZ, radius), yOffset, spawnBiome);
+    }
+
+    private static int getMeteoriteCenterY(World world, MeteoriteWarmup.Plan plan, int yOffset, Biome spawnBiome) {
+        int centerX = plan.centerX();
+        int centerZ = plan.centerZ();
         boolean ocean = BiomeDictionary.hasType(spawnBiome, Type.OCEAN);
         StatsAccumulator stats = new StatsAccumulator();
-        int scanRadius = Math.max(1, (int) (radius * 2.0f));
+        int scanRadius = plan.scanRadius();
         var oceanFloor = ocean ? new OceanFloorScan(world) : null;
         var surfacePos = new BlockPos.MutableBlockPos();
         for (int x = -scanRadius; x <= scanRadius; x++) {

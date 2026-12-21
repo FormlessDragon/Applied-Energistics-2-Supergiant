@@ -34,6 +34,27 @@ AE2 为你的模组提供了多种扩展点。下表列出了在常规 Forge 模
 
 一般来说，这些注册表都是同步（线程安全）的，可以在模组加载期间使用。请在受影响系统开始参与游戏之前完成注册。模组初始化之后的更改，可能使已经创建的网络、存储元件、模型、升级物品栏或充能器物品栏保留过时的假设。
 
+## 陨石地形预热与分步放置
+
+在初始化时调用 `ae2.api.features.MeteoriteWarmup.setHandler(handler)` 注册单个可选处理器，传入 `null` 即关闭。回调在所属服务端主线程内同步调用。
+
+```java
+void offer(WorldServer world, MeteoriteWarmup.Phase phase,
+           int originChunkX, int originChunkZ, int chunkX, int chunkZ)
+```
+
+处理器只为最后两个参数指定的目标区块提交有界的预热任务，随即返回。不要同步供块、填充、等待或持有世界引用，不要在工作线程访问活世界。世界卸载时应取消过期任务。`CENTER` 和 `RIM` 的原点是陨石候选区块，分别在读取群系及中心地表之前、确定真实中心高度后查询环带之前触发。`PLACEMENT` 的原点是待写入区块，提示包括可能收到通知的四个正交邻块。收到或丢弃提示都不会替代真实查询。
+
+服务端可以对预计要填充的原点提前调用 `int MeteoriteWarmup.preview(WorldServer world, int chunkX, int chunkZ, int limit)`。一次交付可能解锁本块、西、北、西北四个填充原点。预览只预测中心采样，不读取区块和存档，可能覆盖已生成区域。返回值是本次尝试发出的提示数。所有阶段共享每世界每服务器 tick 64 个去重目标。可在服务端线程读取 `MeteoriteWarmup.diagnostics(world)` 的 `center()`、`rim()`、`placement()` 和 `failures()`，并与调度器的接收、命中和等待数据对照。
+
+纯值方法 `ae2.worldgen.MeteoriteWorldGen.plan(long seed, int chunkX, int chunkZ)` 在候选或概率判定失败时返回 `null`。计划提供 `centerX()`、`centerZ()`、`radius()` 和 `scanRadius()`。中心采样覆盖正负半径的闭区间，先 x 后 z。`visitRim(int centerY, int seaLevel, ColumnVisitor visitor)` 按原序传入候选列的方块 x、z，访问器返回 true 即停止。纯值计划不检查维度、完成记录或现场地形。
+
+服务端配置 `worldGen.meteoritePlacementStepsPerTick` 独立控制分步放置，默认 0 立即完成，可设 4096 试用。每个世界在 tick 末最多推进一个已加载的陨石区块，每 64 步检查一次 2 毫秒软时限。单次方块回调与末尾指南针扫描仍可能超时。缺失或待卸载的区块等待自然加载。队列上限为 2048 个分片，无法入队的新批次同步执行。服务端可用 `MeteoritesWorldData.get(world).pendingPlacementCount()` 和 `hasPendingPlacement(x, z)` 查询积压。
+
+调用 `MeteoritesWorldData.get(world).placementDiagnostics()` 可查看本次加载后的待办、切片数、已完成分片、容量回退、无可用区块的 tick 数、上次步数和最高切片耗时（纳秒）。分步模式只清理坑面写入时新产生的无归属物品，保护切片之间留下的掉落物。
+
+存档仅在有待办时写入 `pendingMeteoritePlacements`，保存批次、下一步和区块随机数状态。关闭开关后仍按每 tick 4096 步恢复旧任务，降级前应等待待办清零。开启后其他生成器、玩家、流体和世界共享随机数可能在部分结构已放置时介入。正常保存重载按切片边界恢复，世界数据文件和区块文件之间没有崩溃原子性保证。
+
 ## 物品与流体键
 
 在 AE2 中，物品与流体类型由键（key）表示。`AEKey` 是所有键的基类，无论是表示物品（`AEItemKey`）还是流体（`AEFluidKey`）。AE2 的大多数接口都是通用的：它们接受任意 `AEKey`，无论它表示流体、物品还是附加模组提供的键类型。

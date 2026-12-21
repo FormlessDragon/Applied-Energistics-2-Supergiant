@@ -18,6 +18,7 @@
 
 package ae2.worldgen.meteorite;
 
+import ae2.api.features.MeteoriteWarmup;
 import ae2.server.services.compass.ServerCompassService;
 import ae2.worldgen.meteorite.fallout.FalloutMode;
 import net.minecraft.nbt.NBTTagCompound;
@@ -86,6 +87,9 @@ public class MeteoriteStructurePiece {
     }
 
     public void postProcess(World world, Random rand, StructureBoundingBox chunkBounds) {
+        if (world instanceof WorldServer server) {
+            MeteoriteWarmup.beforePlacement(server, chunkBounds.minX >> 4, chunkBounds.minZ >> 4);
+        }
         MeteoritePlacer.place(world, settings, chunkBounds, rand);
         updateCompass(world, chunkBounds);
     }

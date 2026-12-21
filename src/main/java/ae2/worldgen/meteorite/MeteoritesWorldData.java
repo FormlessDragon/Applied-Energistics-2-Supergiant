@@ -1,5 +1,6 @@
 package ae2.worldgen.meteorite;
 
+import ae2.core.AEConfig;
 import ae2.server.services.compass.ServerCompassService;
 import ae2.util.MeteoriteCompassSearch;
 import it.unimi.dsi.fastutil.longs.Long2BooleanLinkedOpenHashMap;
@@ -61,6 +62,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     private final Long2IntOpenHashMap compassTargetCountsByChunk = new Long2IntOpenHashMap();
     private final Long2BooleanLinkedOpenHashMap generatedChunks = new Long2BooleanLinkedOpenHashMap();
     private final Long2ObjectLinkedOpenHashMap<BitSet> completedMeteoriteChunks = new Long2ObjectLinkedOpenHashMap<>();
+    private final MeteoritePlacementQueue placements = new MeteoritePlacementQueue();
     private final Object2ObjectOpenHashMap<String, LegacySpawnDataFileSignature> legacySpawnDataFailedFiles =
         new Object2ObjectOpenHashMap<>();
     private boolean loadFailed;
@@ -135,7 +137,7 @@ public class MeteoritesWorldData extends WorldSavedData {
         return new File(new File(worldDir, "AE2"), "spawndata");
     }
 
-    private static int getCompletedChunkIndex(PlacedMeteoriteSettings settings, int chunkX, int chunkZ) {
+    static int getCompletedChunkIndex(PlacedMeteoriteSettings settings, int chunkX, int chunkZ) {
         int meteorChunkX = settings.pos().getX() >> 4;
         int meteorChunkZ = settings.pos().getZ() >> 4;
         int relativeX = chunkX - meteorChunkX + CHUNK_RADIUS;
@@ -450,7 +452,8 @@ public class MeteoritesWorldData extends WorldSavedData {
         if (meteoriteBucket != null) {
             for (PlacedMeteoriteSettings settings : meteoriteBucket) {
                 BlockPos pos = settings.pos();
-                if (includeGeneratedMeteoriteTarget.test(pos) && seen.add(pos.toLong())) {
+                if (!placements.contains(pos.toLong(), pos.getX() >> 4, pos.getZ() >> 4)
+                    && includeGeneratedMeteoriteTarget.test(pos) && seen.add(pos.toLong())) {
                     result.add(pos);
                 }
             }
@@ -468,13 +471,58 @@ public class MeteoritesWorldData extends WorldSavedData {
         return result;
     }
 
+    /** Only the generator's own random sequence may be suspended. Arbitrary caller RNGs remain synchronous. */
+    public static Random placementRandom(long seed) {
+        return AEConfig.WORLD_GEN.meteoritePlacementStepsPerTick > 0 ? new MeteoriteRandom(seed) : new Random(seed);
+    }
+
+    public boolean hasPendingPlacement(int chunkX, int chunkZ) {
+        requireValid();
+        return placements.hasChunk(chunkX, chunkZ);
+    }
+
+    public int pendingPlacementCount() {
+        requireValid();
+        return placements.size();
+    }
+
+    /** Server-thread counters since this world's data was loaded. Only pending work is persisted. */
+    public record PlacementDiagnostics(int pendingPieces, long slices, long finishedPieces, long synchronousFallbacks,
+                                       long dormantTicks, int lastSteps, long maxSliceNanos) {
+    }
+
+    public PlacementDiagnostics placementDiagnostics() {
+        requireValid();
+        return placements.diagnostics();
+    }
+
+    void tickPlacements(WorldServer world, int maxSteps) {
+        requireValid();
+        placements.tick(world, this, maxSteps);
+    }
+
+    void setPlacementWorldOpen(boolean open) {
+        placements.setOpen(open);
+    }
+
+    boolean isCompleted(PlacedMeteoriteSettings settings, int chunkX, int chunkZ) {
+        int index = getCompletedChunkIndex(settings, chunkX, chunkZ);
+        BitSet bits = completedMeteoriteChunks.get(settings.pos().toLong());
+        return index >= 0 && bits != null && bits.get(index);
+    }
+
     public void completeChunk(World world, int chunkX, int chunkZ, Random random) {
+        requireValid();
         // Placement can re-enter generation. Snapshot in region order, but claim each piece only just before use.
         var candidates = snapshotMeteorites(
             Math.floorDiv(chunkX - CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS),
             Math.floorDiv(chunkX + CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS),
             Math.floorDiv(chunkZ - CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS),
             Math.floorDiv(chunkZ + CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS));
+        if (!candidates.isEmpty() && random instanceof MeteoriteRandom owned && world instanceof WorldServer server
+            && placements.enqueue(server, this, candidates, chunkX, chunkZ, owned)) {
+            return;
+        }
         StructureBoundingBox chunkBounds = null;
         for (var settings : candidates) {
             // The completion bitmap covers exactly the piece's horizontal bounds.
@@ -487,7 +535,7 @@ public class MeteoritesWorldData extends WorldSavedData {
             }
             new MeteoriteStructurePiece(settings).postProcess(world, random, chunkBounds);
         }
-        markGenerated(chunkX, chunkZ);
+        if (!placements.hasChunk(chunkX, chunkZ)) markGenerated(chunkX, chunkZ);
     }
 
     @Override
@@ -506,6 +554,7 @@ public class MeteoritesWorldData extends WorldSavedData {
         compassTargetCountsByChunk.clear();
         generatedChunks.clear();
         completedMeteoriteChunks.clear();
+        placements.clear();
         legacySpawnDataFailedFiles.clear();
         legacySpawnDataChecked = nbt.getBoolean(TAG_LEGACY_SPAWN_DATA_CHECKED);
         legacySpawnDataSignature = nbt.hasKey(TAG_LEGACY_SPAWN_DATA_SIGNATURE, NBT.TAG_STRING)
@@ -572,6 +621,7 @@ public class MeteoritesWorldData extends WorldSavedData {
                 legacySpawnDataFailedFiles.put(signature.name(), signature);
             }
         }
+        placements.read(nbt, meteorites, this);
         loadFailed = false;
     }
 
@@ -624,6 +674,7 @@ public class MeteoritesWorldData extends WorldSavedData {
             completedTags.appendTag(completedTag);
         }
         compound.setTag("completed", completedTags);
+        placements.write(compound);
 
         NBTTagList failedLegacyFiles = new NBTTagList();
         for (LegacySpawnDataFileSignature signature : legacySpawnDataFailedFiles.values()) {
@@ -635,6 +686,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     public boolean markChunkCompleted(PlacedMeteoriteSettings settings, int chunkX, int chunkZ) {
+        if (placements.contains(settings.pos().toLong(), chunkX, chunkZ)) return false;
         int completionIndex = getCompletedChunkIndex(settings, chunkX, chunkZ);
         if (completionIndex < 0) {
             return false;

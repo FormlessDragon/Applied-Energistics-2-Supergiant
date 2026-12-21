@@ -21,6 +21,7 @@ package ae2.worldgen.meteorite;
 import ae2.core.AEConfig;
 import ae2.core.definitions.AEBlocks;
 import ae2.util.ChunkSections;
+import ae2.worldgen.meteorite.MeteoritePlacementCursor.Phase;
 import ae2.worldgen.meteorite.fallout.Fallout;
 import ae2.worldgen.meteorite.fallout.FalloutCopy;
 import ae2.worldgen.meteorite.fallout.FalloutMode;
@@ -31,16 +32,19 @@ import net.minecraft.block.BlockDirectional;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.init.Blocks;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import java.util.function.BooleanSupplier;
 
 public final class MeteoritePlacer {
     private final IBlockState skyStone;
@@ -62,9 +66,11 @@ public final class MeteoritePlacer {
     private final boolean pureCrater;
     private final boolean craterLake;
     private final StructureBoundingBox boundingBox;
+    private final @Nullable MeteoritePlacementCursor cursor;
 
     private MeteoritePlacer(World level, PlacedMeteoriteSettings settings, StructureBoundingBox boundingBox,
-                            Random random) {
+                            Random random, @Nullable MeteoritePlacementCursor cursor) {
+        this.cursor = cursor;
         this.boundingBox = boundingBox;
         this.level = level;
         this.random = random;
@@ -82,7 +88,8 @@ public final class MeteoritePlacer {
         double realCrater = meteoriteSize * 2 + 5;
         this.crater = realCrater * realCrater;
 
-        this.quartzBlocks = getQuartzBudList();
+        this.quartzBlocks = getQuartzBudList(cursor == null ? AEConfig.instance().isSpawnFlawlessOnlyEnabled()
+            : cursor.flawlessOnly);
         this.quartzBuds = Arrays.asList(
             AEBlocks.SMALL_QUARTZ_BUD.block().getDefaultState(),
             AEBlocks.MEDIUM_QUARTZ_BUD.block().getDefaultState(),
@@ -98,12 +105,125 @@ public final class MeteoritePlacer {
 
     public static void place(World world, PlacedMeteoriteSettings settings, StructureBoundingBox boundingBox,
                              Random random) {
-        MeteoritePlacer placer = new MeteoritePlacer(world, settings, boundingBox, random);
-        placer.place();
+        var previous = MeteoriteCraterDrops.suspend();
+        try {
+            MeteoritePlacer placer = new MeteoritePlacer(world, settings, boundingBox, random, null);
+            placer.place();
+        } finally {
+            MeteoriteCraterDrops.restore(previous);
+        }
     }
 
-    private List<IBlockState> getQuartzBudList() {
-        if (AEConfig.instance().isSpawnFlawlessOnlyEnabled()) {
+    static MeteoritePlacer resume(World level, PlacedMeteoriteSettings settings, StructureBoundingBox bounds,
+                                  Random random, @Nullable NBTTagCompound progress) {
+        boolean fresh = progress == null || progress.isEmpty();
+        var cursor = fresh ? new MeteoritePlacementCursor() : MeteoritePlacementCursor.read(settings, bounds, progress);
+        var placer = new MeteoritePlacer(level, settings, bounds, random, cursor);
+        if (fresh) {
+            if (placer.placeCrater) {
+                cursor.begin(Phase.CRATER, bounds.minX, placer.y - 5, bounds.minZ, placer.craterTop());
+            } else {
+                placer.beginStone(cursor);
+            }
+        }
+        return placer;
+    }
+
+    static void validateProgress(PlacedMeteoriteSettings settings, StructureBoundingBox bounds, NBTTagCompound progress) {
+        MeteoritePlacementCursor.read(settings, bounds, progress);
+    }
+
+    NBTTagCompound saveProgress() {
+        if (cursor == null) throw new IllegalStateException("Synchronous placement has no cursor");
+        return cursor.write();
+    }
+
+    // The block and its bud or scheduled water update form one indivisible operation. Even a single
+    // downward pillar can yield between blocks. The caller owns the chunk RNG and checkpoints it alongside us.
+    boolean advance(int maxSteps) {
+        return advance(maxSteps, null);
+    }
+
+    boolean advance(int maxSteps, @Nullable BooleanSupplier canContinue) {
+        if (cursor == null) throw new IllegalStateException("Synchronous placement has no cursor");
+        if (cursor.running) return false;
+        cursor.running = true;
+        var previous = MeteoriteCraterDrops.suspend();
+        cursor.remaining = Math.max(0, maxSteps);
+        cursor.canContinue = canContinue;
+        try {
+            return runSlice(cursor);
+        } finally {
+            cursor.canContinue = null;
+            cursor.running = false;
+            MeteoriteCraterDrops.restore(previous);
+        }
+    }
+
+    int remainingSteps() {
+        if (cursor == null) throw new IllegalStateException("Synchronous placement has no cursor");
+        return cursor.remaining;
+    }
+
+    private boolean runSlice(MeteoritePlacementCursor cursor) {
+        while (cursor.remaining > 0) {
+            switch (cursor.phase) {
+                case CRATER -> {
+                    try (var drops = new MeteoriteCraterDrops(level, dropBounds())) {
+                        if (!placeCrater(cursor, drops)) return false;
+                    }
+                    beginStone(cursor);
+                }
+                case STONE -> {
+                    if (!placeMeteoriteSkyStone(cursor)) return false;
+                    cursor.phase = Phase.CHEST;
+                }
+                case CHEST -> {
+                    if (!cursor.take()) return false;
+                    if (boundingBox.isVecInside(pos)) placeChest();
+                    if (placeCrater) {
+                        cursor.begin(Phase.DECAY, minX(x - 30), y - 9, minZ(z - 30), y + 29);
+                    } else {
+                        beginLake(cursor);
+                    }
+                }
+                case DECAY -> {
+                    if (!decay(cursor)) return false;
+                    beginLake(cursor);
+                }
+                case LAKE_LEVEL -> {
+                    if (!cursor.take()) return false;
+                    int top = level.getSeaLevel() - 1;
+                    if (top >= y - 5) {
+                        cursor.begin(Phase.LAKE, boundingBox.minX, y - 5, boundingBox.minZ, top);
+                    } else {
+                        cursor.phase = Phase.DONE;
+                    }
+                }
+                case LAKE -> {
+                    if (!placeCraterLake(cursor)) return false;
+                    cursor.phase = Phase.DONE;
+                }
+                case DONE -> { return true; }
+            }
+        }
+        return cursor.phase == Phase.DONE;
+    }
+
+    private void beginStone(MeteoritePlacementCursor cursor) {
+        cursor.begin(Phase.STONE, minX(x - 8), y - 8, minZ(z - 8), y + 7);
+    }
+
+    private void beginLake(MeteoritePlacementCursor cursor) {
+        if (craterLake) {
+            cursor.begin(Phase.LAKE_LEVEL, boundingBox.minX, y - 5, boundingBox.minZ, y - 5);
+        } else {
+            cursor.phase = Phase.DONE;
+        }
+    }
+
+    private List<IBlockState> getQuartzBudList(boolean flawlessOnly) {
+        if (flawlessOnly) {
             return Collections.singletonList(AEBlocks.FLAWLESS_BUDDING_QUARTZ.block().getDefaultState());
         }
         return Arrays.asList(
@@ -116,16 +236,20 @@ public final class MeteoritePlacer {
 
     public void place() {
         if (placeCrater) {
-            this.placeCrater();
+            this.placeCrater(null, null);
+            removeDrops();
         }
 
-        this.placeMeteorite();
+        placeMeteoriteSkyStone(null);
+        if (boundingBox.isVecInside(pos)) {
+            placeChest();
+        }
 
         if (placeCrater) {
-            this.decay();
+            this.decay(null);
         }
         if (craterLake) {
-            this.placeCraterLake();
+            this.placeCraterLake(null);
         }
     }
 
@@ -171,8 +295,12 @@ public final class MeteoritePlacer {
         return craterBase + (dx * dx + dz * dz) * 0.02;
     }
 
-    private void placeCrater() {
-        int maxY = ChunkSections.maxBlockY(level.getChunk(boundingBox.minX >> 4, boundingBox.minZ >> 4), y + 30);
+    private int craterTop() {
+        return ChunkSections.maxBlockY(level.getChunk(boundingBox.minX >> 4, boundingBox.minZ >> 4), y + 30);
+    }
+
+    private boolean placeCrater(@Nullable MeteoritePlacementCursor progress, @Nullable MeteoriteCraterDrops drops) {
+        int maxY = progress == null ? craterTop() : progress.maxY;
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
         IBlockState filler = craterType.getFiller().getDefaultState();
         IBlockState air = Blocks.AIR.getDefaultState();
@@ -180,55 +308,67 @@ public final class MeteoritePlacer {
         // The nearest column has the lowest floor. Reject whole layers and rows without reordering writes.
         int nearestZ = minZ(z);
         double lowestFloor = craterFloor(minX(x), nearestZ);
-        for (int j = y - 5; j <= maxY; j++) {
+        int i = progress == null ? boundingBox.minX : progress.x;
+        int k = progress == null ? boundingBox.minZ : progress.z;
+        for (int j = progress == null ? y - 5 : progress.y; j <= maxY; j++) {
             if (j <= lowestFloor) {
+                if (progress != null && !progress.take(i, j, k)) return false;
                 continue;
             }
-            for (int i = boundingBox.minX; i <= boundingBox.maxX; i++) {
+            for (; i <= boundingBox.maxX; i++) {
                 if (j <= craterFloor(i, nearestZ)) {
+                    if (progress != null && !progress.take(i, j, k)) return false;
                     continue;
                 }
-                for (int k = boundingBox.minZ; k <= boundingBox.maxZ; k++) {
+                for (; k <= boundingBox.maxZ; k++) {
+                    if (progress != null && !progress.take(i, j, k)) return false;
                     if (j > craterFloor(i, k)) {
                         blockPos.setPos(i, j, k);
                         IBlockState currentBlock = level.getBlockState(blockPos);
                         boolean fill = craterType != CraterType.NORMAL && j < y && currentBlock.isFullBlock();
-                        this.putter.put(level, blockPos, currentBlock, fill ? filler : air);
+                        if (drops == null) {
+                            this.putter.put(level, blockPos, currentBlock, fill ? filler : air);
+                        } else {
+                            drops.put(putter, blockPos, currentBlock, fill ? filler : air);
+                        }
                     }
                 }
+                k = boundingBox.minZ;
             }
+            i = boundingBox.minX;
         }
+        return true;
+    }
 
-        for (EntityItem e : level.getEntitiesWithinAABB(EntityItem.class,
-            new AxisAlignedBB(minX(x - 30), y - 5, minZ(z - 30), maxX(x + 30), y + 30, maxZ(z + 30)))) {
+    private AxisAlignedBB dropBounds() {
+        return new AxisAlignedBB(minX(x - 30), y - 5, minZ(z - 30), maxX(x + 30), y + 30, maxZ(z + 30));
+    }
+
+    private void removeDrops() {
+        for (EntityItem e : level.getEntitiesWithinAABB(EntityItem.class, dropBounds())) {
             e.setDead();
         }
     }
 
-    private void placeMeteorite() {
-        this.placeMeteoriteSkyStone();
-
-        if (boundingBox.isVecInside(pos)) {
-            placeChest();
-        }
-    }
-
     private void placeChest() {
-        if (AEConfig.instance().isSpawnPressesInMeteoritesEnabled()) {
+        if (cursor == null ? AEConfig.instance().isSpawnPressesInMeteoritesEnabled() : cursor.presses) {
             this.putter.put(level, pos, AEBlocks.MYSTERIOUS_CUBE.block().getDefaultState());
         }
     }
 
-    private void placeMeteoriteSkyStone() {
+    private boolean placeMeteoriteSkyStone(@Nullable MeteoritePlacementCursor progress) {
         final int meteorXLength = minX(x - 8);
         final int meteorXHeight = maxX(x + 8);
         final int meteorZLength = minZ(z - 8);
         final int meteorZHeight = maxZ(z + 8);
 
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int i = meteorXLength; i <= meteorXHeight; i++) {
-            for (int j = y - 8; j < y + 8; j++) {
-                for (int k = meteorZLength; k <= meteorZHeight; k++) {
+        int j = progress == null ? y - 8 : progress.y;
+        int k = progress == null ? meteorZLength : progress.z;
+        for (int i = progress == null ? meteorXLength : progress.x; i <= meteorXHeight; i++) {
+            for (; j < y + 8; j++) {
+                for (; k <= meteorZHeight; k++) {
+                    if (progress != null && !progress.take(i, j, k)) return false;
                     pos.setPos(i, j, k);
                     int dx = i - x;
                     int dy = j - y;
@@ -250,12 +390,15 @@ public final class MeteoritePlacer {
                         }
                     }
                 }
+                k = meteorZLength;
             }
+            j = y - 8;
         }
+        return true;
     }
 
-    private void decay() {
-        double randomShit = 0;
+    private boolean decay(@Nullable MeteoritePlacementCursor progress) {
+        int fallen = progress == null ? 0 : progress.fallen;
 
         final int meteorXLength = minX(x - 30);
         final int meteorXHeight = maxX(x + 30);
@@ -265,9 +408,15 @@ public final class MeteoritePlacer {
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
         BlockPos.MutableBlockPos blockPosUp = new BlockPos.MutableBlockPos();
         BlockPos.MutableBlockPos blockPosDown = new BlockPos.MutableBlockPos();
-        for (int i = meteorXLength; i <= meteorXHeight; i++) {
-            for (int k = meteorZLength; k <= meteorZHeight; k++) {
-                for (int j = y - 9; j < y + 30; j++) {
+        int k = progress == null ? meteorZLength : progress.z;
+        int j = progress == null ? y - 9 : progress.y;
+        for (int i = progress == null ? meteorXLength : progress.x; i <= meteorXHeight; i++) {
+            for (; k <= meteorZHeight; k++) {
+                for (; j < y + 30; j++) {
+                    if (progress != null && !progress.take(i, j, k)) {
+                        progress.fallen = fallen;
+                        return false;
+                    }
                     blockPos.setPos(i, j, k);
                     blockPosUp.setPos(i, j + 1, k);
                     blockPosDown.setPos(i, j - 1, k);
@@ -282,7 +431,7 @@ public final class MeteoritePlacer {
                         if (!level.isAirBlock(blockPosUp)) {
                             final IBlockState stateUp = level.getBlockState(blockPosUp);
                             level.setBlockState(blockPos, stateUp, 3);
-                        } else if (randomShit < 100 * this.crater) {
+                        } else if (fallen < 100 * this.crater) {
                             final double dx = i - x;
                             final double dy = j - y;
                             final double dz = k - z;
@@ -296,7 +445,7 @@ public final class MeteoritePlacer {
 
                                 if (!xf.getMaterial().isLiquid() && !xf.getBlock().isAir(xf, level, blockPosDown)
                                     && height > 0 && random.nextDouble() > 0.6) {
-                                    randomShit++;
+                                    fallen++;
                                     this.type.getRandomFall(level, blockPos);
                                 }
                             }
@@ -312,18 +461,24 @@ public final class MeteoritePlacer {
                         }
                     }
                 }
+                j = y - 9;
             }
+            k = meteorZLength;
         }
+        return true;
     }
 
-    private void placeCraterLake() {
-        final int maxY = level.getSeaLevel() - 1;
+    private boolean placeCraterLake(@Nullable MeteoritePlacementCursor progress) {
+        final int maxY = progress == null ? level.getSeaLevel() - 1 : progress.maxY;
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
 
-        for (int currentX = boundingBox.minX; currentX <= boundingBox.maxX; currentX++) {
-            for (int currentZ = boundingBox.minZ; currentZ <= boundingBox.maxZ; currentZ++) {
+        int currentZ = progress == null ? boundingBox.minZ : progress.z;
+        int currentY = progress == null ? y - 5 : progress.y;
+        for (int currentX = progress == null ? boundingBox.minX : progress.x; currentX <= boundingBox.maxX; currentX++) {
+            for (; currentZ <= boundingBox.maxZ; currentZ++) {
                 double floor = craterFloor(currentX, currentZ);
-                for (int currentY = y - 5; currentY <= maxY; currentY++) {
+                for (; currentY <= maxY; currentY++) {
+                    if (progress != null && !progress.take(currentX, currentY, currentZ)) return false;
                     if (currentY > floor) {
                         blockPos.setPos(currentX, currentY, currentZ);
                         IBlockState currentBlock = level.getBlockState(blockPos);
@@ -335,24 +490,26 @@ public final class MeteoritePlacer {
                             }
                         }
                     } else if (maxY + (maxY - currentY) * 2 + 2 > floor) {
-                        blockPos.setPos(currentX, currentY, currentZ);
-                        pillarDownSlopeBlocks(blockPos);
+                        int depth = progress == null ? 0 : progress.depth;
+                        blockPos.setPos(currentX, currentY - depth, currentZ);
+                        while (!placeEnclosingBlock(blockPos) && ++depth < 20) {
+                            if (progress != null && !progress.take(currentX, currentY, currentZ)) {
+                                progress.depth = depth;
+                                return false;
+                            }
+                            blockPos.move(EnumFacing.DOWN);
+                        }
+                        if (progress != null) progress.depth = 0;
                     } else {
                         // The slope limit only decreases, and the floor is already above the waterline.
                         break;
                     }
                 }
+                currentY = y - 5;
             }
+            currentZ = boundingBox.minZ;
         }
-    }
-
-    private void pillarDownSlopeBlocks(BlockPos.MutableBlockPos enclosingBlockPos) {
-        for (int i = 0; i < 20; i++) {
-            if (placeEnclosingBlock(enclosingBlockPos)) {
-                break;
-            }
-            enclosingBlockPos.move(EnumFacing.DOWN);
-        }
+        return true;
     }
 
     private boolean placeEnclosingBlock(BlockPos.MutableBlockPos enclosingBlockPos) {

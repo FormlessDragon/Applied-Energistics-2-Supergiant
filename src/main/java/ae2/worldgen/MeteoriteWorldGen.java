@@ -1,5 +1,6 @@
 package ae2.worldgen;
 
+import ae2.api.features.MeteoriteWarmup;
 import ae2.util.MeteoriteCompassSearch;
 import ae2.worldgen.meteorite.MeteoriteStructure;
 import ae2.worldgen.meteorite.MeteoritesWorldData;
@@ -8,6 +9,7 @@ import net.minecraft.world.World;
 import net.minecraft.world.chunk.IChunkProvider;
 import net.minecraft.world.gen.IChunkGenerator;
 import net.minecraftforge.fml.common.IWorldGenerator;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Random;
 
@@ -25,11 +27,11 @@ public final class MeteoriteWorldGen implements IWorldGenerator {
         }
 
         MeteoritesWorldData worldData = MeteoritesWorldData.get(world);
-        if (worldData.hasGenerated(chunkX, chunkZ)) {
+        if (worldData.hasGenerated(chunkX, chunkZ) || worldData.hasPendingPlacement(chunkX, chunkZ)) {
             return;
         }
 
-        Random random = createStructureRandom(world.getSeed(), chunkX, chunkZ);
+        Random random = MeteoritesWorldData.placementRandom(getLargeFeatureSeed(world.getSeed(), chunkX, chunkZ, 0L));
         if (!isCandidateChunk(world.getSeed(), chunkX, chunkZ)) {
             worldData.completeChunk(world, chunkX, chunkZ, random);
             return;
@@ -42,6 +44,16 @@ public final class MeteoriteWorldGen implements IWorldGenerator {
         }
 
         completeNearbyGeneratedChunks(world, worldData, chunkX, chunkZ);
+    }
+
+    /**
+     * Predict the horizontal sampling plan from values alone. A null result means the region candidate or
+     * the initial spawn roll rejected this chunk. Dimension restrictions and saved data are checked live.
+     */
+    public static @Nullable MeteoriteWarmup.Plan plan(long worldSeed, int chunkX, int chunkZ) {
+        if (!isCandidateChunk(worldSeed, chunkX, chunkZ)) return null;
+        var random = new Random(getLargeFeatureSeed(worldSeed, chunkX, chunkZ, 0L));
+        return random.nextBoolean() ? MeteoriteWarmup.Plan.draw(chunkX, chunkZ, random) : null;
     }
 
     private static boolean isCandidateChunk(long worldSeed, int chunkX, int chunkZ) {
@@ -67,9 +79,11 @@ public final class MeteoriteWorldGen implements IWorldGenerator {
                 if (nearbyChunkX == chunkX && nearbyChunkZ == chunkZ) {
                     continue;
                 }
-                if (worldData.hasGenerated(nearbyChunkX, nearbyChunkZ)) {
+                if (worldData.hasGenerated(nearbyChunkX, nearbyChunkZ)
+                    || worldData.hasPendingPlacement(nearbyChunkX, nearbyChunkZ)) {
                     worldData.completeChunk(world, nearbyChunkX, nearbyChunkZ,
-                        createStructureRandom(world.getSeed(), nearbyChunkX, nearbyChunkZ));
+                        MeteoritesWorldData.placementRandom(getLargeFeatureSeed(world.getSeed(),
+                            nearbyChunkX, nearbyChunkZ, 0L)));
                 }
             }
         }
@@ -77,10 +91,6 @@ public final class MeteoriteWorldGen implements IWorldGenerator {
 
     private static Random createPlacementRandom(long worldSeed, int regionX, int regionZ) {
         return new Random(getLargeFeatureSeed(worldSeed, regionX, regionZ, SALT));
-    }
-
-    private static Random createStructureRandom(long worldSeed, int chunkX, int chunkZ) {
-        return new Random(getLargeFeatureSeed(worldSeed, chunkX, chunkZ, 0L));
     }
 
     private static long getLargeFeatureSeed(long worldSeed, int x, int z, long salt) {

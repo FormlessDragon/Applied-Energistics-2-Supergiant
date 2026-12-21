@@ -1114,6 +1114,12 @@ public class AEConfig {
         @Config.Name("meteoriteDimensionWhitelist")
         @Config.Comment("Dimensions that may generate meteorites.")
         public int[] meteoriteDimensionWhitelist = new int[]{0};
+        @Config.Name("meteoritePlacementStepsPerTick")
+        @Config.Comment({"Experimental. Set to 0 for immediate placement, or a positive per-world work limit",
+            "to spread meteorite placement across ticks (try 4096). This changes when players, fluids and other",
+            "generators observe blocks. Saved work resumes in loaded chunks even after disabling this option."})
+        @Config.RangeInt(min = 0, max = 65536)
+        public int meteoritePlacementStepsPerTick;
         @Config.Name("spatialDimensionId")
         @Config.Comment("Dimension id for the spatial storage dimension.")
         @Config.RangeInt()

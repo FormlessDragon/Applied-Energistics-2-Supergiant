@@ -40,10 +40,9 @@ public final class HeightTestWorld extends WorldServer {
     public int minY, maxY, groundY;
     public int worldDirectoryLookups;
     public Map<BlockPos, IBlockState> changes;
-    private Map<ChunkPos, HeightChunk> chunks;
     private MapStorage storage;
     private ISaveHandler saves;
-    private HeightChunkProvider chunkProvider;
+    private ChunkProviderServer chunkProvider;
 
     private HeightTestWorld() {
         super(null, null, null, 0, null);
@@ -74,7 +73,6 @@ public final class HeightTestWorld extends WorldServer {
         world.maxY = maxY;
         world.groundY = groundY;
         world.changes = new Object2ObjectOpenHashMap<>();
-        world.chunks = new Object2ObjectOpenHashMap<>();
         world.storage = new MapStorage(null);
         world.saves = (ISaveHandler) Proxy.newProxyInstance(ISaveHandler.class.getClassLoader(),
             new Class<?>[]{ISaveHandler.class}, (_, method, _) -> {
@@ -84,8 +82,7 @@ public final class HeightTestWorld extends WorldServer {
                 }
                 return null;
             });
-        world.chunkProvider = allocate(HeightChunkProvider.class);
-        world.chunkProvider.world = world;
+        world.chunkProvider = new ChunkProviderServer(world, null, null);
         set(World.class, world, "provider", new WorldProviderSurface());
         set(World.class, world, "rand", new Random(17));
         set(World.class, world, "playerEntities", new ObjectArrayList<>());
@@ -135,8 +132,8 @@ public final class HeightTestWorld extends WorldServer {
     @Override
     public IBlockState getBlockState(BlockPos pos) {
         if (pos.getY() < minY || pos.getY() > maxY) return Blocks.AIR.getDefaultState();
-        var chunk = chunks.get(new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4));
-        if (chunk != null) return chunk.sections[(pos.getY() - minY) >> 4]
+        var chunk = chunkProvider.loadedChunks.get(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
+        if (chunk != null) return chunk.getBlockStorageArray()[(pos.getY() - minY) >> 4]
             .get(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
         return changes.getOrDefault(pos, (pos.getY() <= groundY ? Blocks.STONE : Blocks.AIR).getDefaultState());
     }
@@ -157,7 +154,12 @@ public final class HeightTestWorld extends WorldServer {
 
     @Override
     public Chunk getChunk(int x, int z) {
-        return chunks.computeIfAbsent(new ChunkPos(x, z), _ -> new HeightChunk(this, x, z));
+        var chunk = chunkProvider.getLoadedChunk(x, z);
+        if (chunk == null) {
+            chunk = new HeightChunk(this, x, z);
+            chunkProvider.loadedChunks.put(ChunkPos.asLong(x, z), chunk);
+        }
+        return chunk;
     }
 
     @Override
@@ -225,18 +227,10 @@ public final class HeightTestWorld extends WorldServer {
         public IBlockState getBlockState(BlockPos pos) {
             return level.getBlockState(pos);
         }
-    }
-
-    private static final class HeightChunkProvider extends ChunkProviderServer {
-        HeightTestWorld world;
-
-        private HeightChunkProvider() {
-            super(null, null, null);
-        }
 
         @Override
-        public Chunk getLoadedChunk(int x, int z) {
-            return world.chunks.get(new ChunkPos(x, z));
+        public boolean isLoaded() {
+            return level.getChunkProvider().loadedChunks.get(ChunkPos.asLong(x, z)) == this;
         }
     }
 }

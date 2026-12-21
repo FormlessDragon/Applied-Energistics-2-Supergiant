@@ -40,6 +40,49 @@ In general, these registries are synchronized and may be used during mod loading
 starts using the affected systems. Changes after mod initialization can leave already-created grids, storage cells,
 models, upgrade inventories, or charger inventories with stale assumptions.
 
+## Meteorite terrain hints and placement
+
+Install one optional `ae2.api.features.MeteoriteWarmup.Handler` with `MeteoriteWarmup.setHandler(handler)`.
+Pass `null` to disable it. The callback runs inline on the owning server thread.
+
+```java
+void offer(WorldServer world, MeteoriteWarmup.Phase phase,
+           int originChunkX, int originChunkZ, int chunkX, int chunkZ)
+```
+
+Enqueue bounded preparation for the last two chunk coordinates and return immediately. Do not supply chunks,
+populate terrain, wait, retain the world or access live world state on a worker. Cancel stale work on world unload.
+The origin is the candidate chunk for `CENTER` and `RIM`, and the piece chunk for `PLACEMENT`. AE2 sends the hints
+before the biome and center samples, after determining the actual center height and before rim sampling, and
+before placement respectively. Placement includes the four direct neighbors that may receive notifications.
+AE2 still makes the original world queries in order. A dropped or failed hint cannot veto generation.
+
+For more lead time call `int MeteoriteWarmup.preview(WorldServer world, int chunkX, int chunkZ, int limit)`
+on the server thread for an expected population origin. A delivered chunk can unlock itself and its west,
+north and northwest neighbors. Preview predicts center samples without reading chunks or save data. It returns
+the number of attempted offers, including speculative ones for previously generated chunks. All phases share
+64 distinct targets per world and server tick. Compare `MeteoriteWarmup.diagnostics(world)` counts for
+`center()`, `rim()`, `placement()` and `failures()` with the scheduler's own acceptance, hit and wait metrics.
+
+`ae2.worldgen.MeteoriteWorldGen.plan(long seed, int chunkX, int chunkZ)` is a pure prediction. It returns
+`null` on a failed candidate or spawn roll. The immutable plan exposes `centerX()`, `centerZ()`, `radius()`,
+`scanRadius()` and `visitRim(int centerY, int seaLevel, ColumnVisitor visitor)`. The center square is inclusive,
+x then z. The rim visitor receives block x and z in sampling order and returns true to stop. Predictions do not
+check dimension rules, saved completion or live terrain.
+
+The independent server option `worldGen.meteoritePlacementStepsPerTick` defaults to 0 for immediate placement.
+Try 4096 to opt in. Each world advances one loaded piece at tick end, with a 2 ms soft limit checked every
+64 steps. Individual block callbacks and the final compass scan can run longer. Missing and unloading chunks wait
+for natural loading. At 2048 pending pieces, new work that cannot fit runs synchronously. Inspect
+`MeteoritesWorldData.get(world).placementDiagnostics()` on the server thread for queue depth, slices, completed pieces,
+capacity fallbacks, dormant ticks, last step count and peak slice time in nanoseconds since load.
+Use `hasPendingPlacement(x, z)` for a specific chunk. In sliced mode only unowned items spawned during crater
+writes are cleaned up, protecting items left between ticks.
+The optional `pendingMeteoritePlacements` save tag holds ordered batches, the next operation and the chunk RNG.
+Turning the option off drains saved work at 4096 steps per tick. Finish pending work before downgrading.
+Other generators, players, fluid ticks and the shared world RNG can interleave with partial structures in this mode.
+Normal save/reload resumes at slice boundaries. World data and chunk files do not form an atomic crash journal.
+
 ## Item and Fluid Keys
 
 Item and fluid types are represented by keys in AE2. The `AEKey` class is the base for all keys, whether they represent
