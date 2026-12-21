@@ -54,7 +54,7 @@ public final class MeteoritePlacer {
     private final int x;
     private final int y;
     private final int z;
-    private final double meteoriteSize;
+    private final double craterBase;
     private final double squaredMeteoriteSize;
     private final double crater;
     private final boolean placeCrater;
@@ -72,14 +72,14 @@ public final class MeteoritePlacer {
         this.x = settings.pos().getX();
         this.y = settings.pos().getY();
         this.z = settings.pos().getZ();
-        this.meteoriteSize = settings.meteoriteRadius();
+        double meteoriteSize = settings.meteoriteRadius();
         this.placeCrater = settings.shouldPlaceCrater();
         this.craterType = settings.craterType();
         this.pureCrater = settings.pureCrater();
         this.craterLake = settings.craterLake();
-        this.squaredMeteoriteSize = this.meteoriteSize * this.meteoriteSize;
+        this.squaredMeteoriteSize = meteoriteSize * meteoriteSize;
 
-        double realCrater = this.meteoriteSize * 2 + 5;
+        double realCrater = meteoriteSize * 2 + 5;
         this.crater = realCrater * realCrater;
 
         this.quartzBlocks = getQuartzBudList();
@@ -93,6 +93,7 @@ public final class MeteoritePlacer {
             (boundingBox.minX + boundingBox.maxX) / 2,
             this.y,
             (boundingBox.minZ + boundingBox.maxZ) / 2), settings.fallout());
+        this.craterBase = y - meteoriteSize + 1 + type.adjustCrater();
     }
 
     public static void place(World world, PlacedMeteoriteSettings settings, StructureBoundingBox boundingBox,
@@ -164,30 +165,35 @@ public final class MeteoritePlacer {
         return x;
     }
 
+    private double craterFloor(int columnX, int columnZ) {
+        double dx = columnX - x;
+        double dz = columnZ - z;
+        return craterBase + (dx * dx + dz * dz) * 0.02;
+    }
+
     private void placeCrater() {
         int maxY = ChunkSections.maxBlockY(level.getChunk(boundingBox.minX >> 4, boundingBox.minZ >> 4), y + 30);
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
         IBlockState filler = craterType.getFiller().getDefaultState();
+        IBlockState air = Blocks.AIR.getDefaultState();
 
+        // The nearest column has the lowest floor. Reject whole layers and rows without reordering writes.
+        int nearestZ = minZ(z);
+        double lowestFloor = craterFloor(minX(x), nearestZ);
         for (int j = y - 5; j <= maxY; j++) {
+            if (j <= lowestFloor) {
+                continue;
+            }
             for (int i = boundingBox.minX; i <= boundingBox.maxX; i++) {
+                if (j <= craterFloor(i, nearestZ)) {
+                    continue;
+                }
                 for (int k = boundingBox.minZ; k <= boundingBox.maxZ; k++) {
-                    blockPos.setPos(i, j, k);
-                    final double dx = i - x;
-                    final double dz = k - z;
-                    final double h = y - this.meteoriteSize + 1 + this.type.adjustCrater();
-
-                    final double distanceFrom = dx * dx + dz * dz;
-
-                    if (j > h + distanceFrom * 0.02) {
+                    if (j > craterFloor(i, k)) {
+                        blockPos.setPos(i, j, k);
                         IBlockState currentBlock = level.getBlockState(blockPos);
-
-                        if (craterType != CraterType.NORMAL && j < y && currentBlock.isFullBlock()) {
-                            this.putter.put(level, blockPos, filler);
-                        } else {
-                            this.putter.put(level, blockPos, Blocks.AIR.getDefaultState());
-                        }
-
+                        boolean fill = craterType != CraterType.NORMAL && j < y && currentBlock.isFullBlock();
+                        this.putter.put(level, blockPos, currentBlock, fill ? filler : air);
                     }
                 }
             }
@@ -266,7 +272,7 @@ public final class MeteoritePlacer {
                     blockPosUp.setPos(i, j + 1, k);
                     blockPosDown.setPos(i, j - 1, k);
                     IBlockState state = level.getBlockState(blockPos);
-                    Block blk = level.getBlockState(blockPos).getBlock();
+                    Block blk = state.getBlock();
 
                     if (this.pureCrater && blk == craterType.getFiller()) {
                         continue;
@@ -316,36 +322,31 @@ public final class MeteoritePlacer {
 
         for (int currentX = boundingBox.minX; currentX <= boundingBox.maxX; currentX++) {
             for (int currentZ = boundingBox.minZ; currentZ <= boundingBox.maxZ; currentZ++) {
+                double floor = craterFloor(currentX, currentZ);
                 for (int currentY = y - 5; currentY <= maxY; currentY++) {
-                    blockPos.setPos(currentX, currentY, currentZ);
-
-                    final double dx = currentX - x;
-                    final double dz = currentZ - z;
-                    final double h = y - this.meteoriteSize + 1 + this.type.adjustCrater();
-
-                    final double distanceFrom = dx * dx + dz * dz;
-
-                    if (currentY > h + distanceFrom * 0.02) {
+                    if (currentY > floor) {
+                        blockPos.setPos(currentX, currentY, currentZ);
                         IBlockState currentBlock = level.getBlockState(blockPos);
                         if (currentBlock.getBlock() == Blocks.AIR) {
-                            this.putter.put(level, blockPos, Blocks.WATER.getDefaultState());
+                            this.putter.put(level, blockPos, currentBlock, Blocks.WATER.getDefaultState());
 
                             if (currentY == maxY) {
                                 level.scheduleUpdate(blockPos, Blocks.WATER, 0);
                             }
                         }
-                    } else if (maxY + (maxY - currentY) * 2 + 2 > h + distanceFrom * 0.02) {
+                    } else if (maxY + (maxY - currentY) * 2 + 2 > floor) {
+                        blockPos.setPos(currentX, currentY, currentZ);
                         pillarDownSlopeBlocks(blockPos);
+                    } else {
+                        // The slope limit only decreases, and the floor is already above the waterline.
+                        break;
                     }
                 }
             }
         }
     }
 
-    private void pillarDownSlopeBlocks(BlockPos.MutableBlockPos blockPos) {
-        BlockPos.MutableBlockPos enclosingBlockPos = new BlockPos.MutableBlockPos(blockPos.getX(), blockPos.getY(),
-            blockPos.getZ());
-
+    private void pillarDownSlopeBlocks(BlockPos.MutableBlockPos enclosingBlockPos) {
         for (int i = 0; i < 20; i++) {
             if (placeEnclosingBlock(enclosingBlockPos)) {
                 break;

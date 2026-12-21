@@ -1,18 +1,21 @@
 package ae2.worldgen.meteorite;
 
 import ae2.core.AELog;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.util.Constants.NBT;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -26,46 +29,43 @@ final class LegacySpawnDataMigration {
     private LegacySpawnDataMigration() {
     }
 
-    static String getCurrentSignature(WorldServer world) {
-        File spawnDir = MeteoritesWorldData.getLegacySpawnDataDirectory(world);
+    static @Nullable Scan scan(File spawnDir, int dimension) {
         File[] files = spawnDir.listFiles();
         if (files == null) {
-            return getSignature(world.provider.getDimension(), new File[0]);
+            if (!Files.notExists(spawnDir.toPath())) {
+                return null;
+            }
+            files = new File[0];
         }
 
-        int dimension = world.provider.getDimension();
-        File[] matchingFiles = getSpawnDataFilesForDimension(files, dimension);
-        Arrays.sort(matchingFiles, Comparator.comparing(File::getName));
-        return getSignature(dimension, matchingFiles);
-    }
-
-    static Result migrate(WorldServer world, MeteoritesWorldData target) {
-        File spawnDir = MeteoritesWorldData.getLegacySpawnDataDirectory(world);
-        File[] files = spawnDir.listFiles();
-        if (files == null) {
-            return new Result(false, target.retainFailedLegacySpawnDataFiles(Set.of()), true);
-        }
-
-        int dimension = world.provider.getDimension();
-        boolean changed = false;
-        boolean stateChanged = false;
+        var matchingFiles = new ObjectArrayList<File>();
         boolean complete = true;
-        Set<String> retainedFailedFiles = new ObjectOpenHashSet<>();
         for (File file : files) {
             Matcher fileName = SPAWN_DATA_FILE.matcher(file.getName());
-            if (!file.isFile() || !fileName.matches()) {
+            if (!fileName.matches() || !file.isFile()) {
                 continue;
             }
 
             OptionalInt fileDimension = parseInt(fileName.group(1), "legacy spawn data dimension", file);
             if (fileDimension.isEmpty()) {
                 complete = false;
-                continue;
+            } else if (fileDimension.getAsInt() == dimension) {
+                matchingFiles.add(file);
             }
-            if (fileDimension.getAsInt() != dimension) {
-                continue;
-            }
+        }
 
+        // The v1 signature is sorted, but migration order affects the order of compass targets in a region.
+        File[] sortedFiles = matchingFiles.toArray(new File[0]);
+        Arrays.sort(sortedFiles, Comparator.comparing(File::getName));
+        return new Scan(matchingFiles, getSignature(dimension, sortedFiles), complete);
+    }
+
+    static Result migrate(Scan scan, MeteoritesWorldData target) {
+        boolean changed = false;
+        boolean stateChanged = false;
+        boolean complete = scan.complete();
+        Set<String> retainedFailedFiles = new ObjectOpenHashSet<>();
+        for (File file : scan.files()) {
             retainedFailedFiles.add(file.getName());
             if (target.isUnchangedFailedLegacySpawnDataFile(file)) {
                 complete = false;
@@ -136,41 +136,6 @@ final class LegacySpawnDataMigration {
         }
     }
 
-    private static boolean isSpawnDataFileForDimension(File file, int dimension) {
-        if (!file.isFile()) {
-            return false;
-        }
-
-        Matcher fileName = SPAWN_DATA_FILE.matcher(file.getName());
-        if (!fileName.matches()) {
-            return false;
-        }
-
-        try {
-            return Integer.parseInt(fileName.group(1)) == dimension;
-        } catch (NumberFormatException e) {
-            return false;
-        }
-    }
-
-    private static File[] getSpawnDataFilesForDimension(File[] files, int dimension) {
-        int matchingCount = 0;
-        for (File file : files) {
-            if (isSpawnDataFileForDimension(file, dimension)) {
-                matchingCount++;
-            }
-        }
-
-        File[] matchingFiles = new File[matchingCount];
-        int index = 0;
-        for (File file : files) {
-            if (isSpawnDataFileForDimension(file, dimension)) {
-                matchingFiles[index++] = file;
-            }
-        }
-        return matchingFiles;
-    }
-
     private static String getSignature(int dimension, File[] files) {
         StringBuilder signature = new StringBuilder("v1:")
             .append(dimension);
@@ -192,6 +157,9 @@ final class LegacySpawnDataMigration {
             AELog.warn("Skipping invalid %s Value %s in legacy meteorite spawn data file %s", description, value, file);
             return OptionalInt.empty();
         }
+    }
+
+    record Scan(List<File> files, String signature, boolean complete) {
     }
 
     record Result(boolean changed, boolean stateChanged, boolean complete) {

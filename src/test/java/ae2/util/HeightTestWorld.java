@@ -38,6 +38,7 @@ import java.util.Random;
 /** In-memory server world with real section storage and configurable inclusive vertical bounds. */
 public final class HeightTestWorld extends WorldServer {
     public int minY, maxY, groundY;
+    public int worldDirectoryLookups;
     public Map<BlockPos, IBlockState> changes;
     private Map<ChunkPos, HeightChunk> chunks;
     private MapStorage storage;
@@ -77,7 +78,10 @@ public final class HeightTestWorld extends WorldServer {
         world.storage = new MapStorage(null);
         world.saves = (ISaveHandler) Proxy.newProxyInstance(ISaveHandler.class.getClassLoader(),
             new Class<?>[]{ISaveHandler.class}, (_, method, _) -> {
-                if (method.getName().equals("getWorldDirectory")) return directory.toFile();
+                if (method.getName().equals("getWorldDirectory")) {
+                    world.worldDirectoryLookups++;
+                    return directory.toFile();
+                }
                 return null;
             });
         world.chunkProvider = allocate(HeightChunkProvider.class);

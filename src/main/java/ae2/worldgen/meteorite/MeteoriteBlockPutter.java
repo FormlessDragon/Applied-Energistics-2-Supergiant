@@ -40,7 +40,12 @@ public class MeteoriteBlockPutter {
     }
 
     public boolean put(final World world, final BlockPos pos, final IBlockState state) {
-        if (world.getBlockState(pos).getBlock() == Blocks.BEDROCK) {
+        return put(world, pos, world.getBlockState(pos), state);
+    }
+
+    // Only reuse a state read at this position immediately before placement.
+    boolean put(World world, BlockPos pos, IBlockState current, IBlockState state) {
+        if (current.getBlock() == Blocks.BEDROCK) {
             return false;
         }
 

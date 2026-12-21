@@ -3,33 +3,45 @@ package ae2.server.services.compass;
 import ae2.core.definitions.AEBlocks;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.clientbound.ClearCompassCachePacket;
-import ae2.util.MeteoriteCompassSearch;
 import ae2.util.ChunkSections;
+import ae2.util.MeteoriteCompassSearch;
 import ae2.worldgen.meteorite.MeteoritesWorldData;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
-import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.block.Block;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.init.Blocks;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
+import net.minecraft.world.chunk.BlockStateContainer;
+import net.minecraft.world.chunk.BlockStatePaletteHashMap;
+import net.minecraft.world.chunk.BlockStatePaletteLinear;
 import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.IBlockStatePalette;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Collections;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 public final class ServerCompassService {
     private static final int LOADED_CHUNK_INDEX_RADIUS = 8;
+    @Nullable
+    private static final VarHandle SECTION_PALETTE =
+        findContainerField(IBlockStatePalette.class, "palette", "field_186022_c");
+    @Nullable
+    private static final VarHandle SECTION_BITS = findContainerField(int.class, "bits", "field_186024_e");
     @SuppressWarnings("deprecation")
     private static final Cache<ChunkIndexQuery, Boolean> CHUNK_INDEX_ATTEMPT_CACHE = CacheBuilder.newBuilder()
                                                                                                  .maximumSize(4096)
@@ -146,7 +158,7 @@ public final class ServerCompassService {
                     continue;
                 }
 
-                changed |= updateAreaWithoutNotifying(level, chunk);
+                changed |= updateAreaWithoutNotifying(level, chunk, compassRegion, meteorites);
             }
         }
         if (changed) {
@@ -155,21 +167,22 @@ public final class ServerCompassService {
     }
 
     public static void updateArea(WorldServer level, Chunk chunk) {
-        boolean changed = updateAreaWithoutNotifying(level, chunk);
+        boolean changed = updateAreaWithoutNotifying(level, chunk, CompassRegion.get(level, chunk.getPos()), null);
         if (changed) {
             clearCacheAndNotifyClients(level);
         }
     }
 
-    private static boolean updateAreaWithoutNotifying(WorldServer level, Chunk chunk) {
+    private static boolean updateAreaWithoutNotifying(WorldServer level, Chunk chunk, CompassRegion compassRegion,
+                                                       @Nullable MeteoritesWorldData meteorites) {
         boolean changed = false;
-        var compassRegion = CompassRegion.get(level, chunk.getPos());
         ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
         var scanned = new IntOpenHashSet();
         for (var section : sections) {
             if (section == null) continue;
+            if (meteorites == null) meteorites = MeteoritesWorldData.get(level);
             int index = section.getYLocation() >> 4;
-            changed |= updateArea(level, compassRegion, chunk, index, section);
+            changed |= updateSection(meteorites, compassRegion, chunk, index, section);
             scanned.add(index);
         }
         // Targets learned from block changes can belong to sections omitted by a chunk's array view.
@@ -177,7 +190,9 @@ public final class ServerCompassService {
         int[] indices = known.elements();
         for (int i = 0, size = known.size(); i < size; i++) {
             int index = indices[i];
-            if (!scanned.contains(index)) changed |= updateArea(level, compassRegion, chunk, index, null);
+            if (scanned.contains(index)) continue;
+            if (meteorites == null) meteorites = MeteoritesWorldData.get(level);
+            changed |= updateSection(meteorites, compassRegion, chunk, index, null);
         }
         changed |= compassRegion.markChunkChecked(chunk.x, chunk.z);
         return changed;
@@ -191,43 +206,79 @@ public final class ServerCompassService {
 
         var compassRegion = CompassRegion.get(level, chunk.getPos());
         int sectionIndex = pos.getY() >> 4;
-        boolean changed = updateArea(level, compassRegion, chunk, sectionIndex, ChunkSections.find(chunk, sectionIndex));
+        boolean changed = updateSection(MeteoritesWorldData.get(level), compassRegion, chunk, sectionIndex,
+            ChunkSections.find(chunk, sectionIndex));
         changed |= compassRegion.markChunkChecked(chunk.x, chunk.z);
         if (changed) {
             clearCacheAndNotifyClients(level);
         }
     }
 
-    private static boolean updateArea(WorldServer level, CompassRegion compassRegion, Chunk chunk, int sectionIndex,
-                                      @Nullable ExtendedBlockStorage section) {
+    private static boolean updateSection(MeteoritesWorldData meteorites, CompassRegion compassRegion, Chunk chunk,
+                                         int sectionIndex, @Nullable ExtendedBlockStorage section) {
         int cx = chunk.x;
         int cz = chunk.z;
-        if (section != null && section.isEmpty()) {
-            boolean changed = compassRegion.setHasCompassTarget(cx, cz, sectionIndex, false);
-            changed |= MeteoritesWorldData.get(level)
-                                          .syncCompassTargetsInSection(cx, cz, sectionIndex, Collections.emptyList());
-            return changed;
-        }
-
-        var targets = findTargets(chunk, sectionIndex, section, AEBlocks.MYSTERIOUS_CUBE.block());
+        List<BlockPos> targets = section != null && section.isEmpty() ? List.of()
+            : findTargets(chunk, sectionIndex, section, AEBlocks.MYSTERIOUS_CUBE.block());
         boolean changed = compassRegion.setHasCompassTarget(cx, cz, sectionIndex, !targets.isEmpty());
-        changed |= MeteoritesWorldData.get(level).syncCompassTargetsInSection(cx, cz, sectionIndex, targets);
+        changed |= meteorites.syncCompassTargetsInSection(cx, cz, sectionIndex, targets);
         return changed;
+    }
+
+    @Nullable
+    private static VarHandle findContainerField(Class<?> type, String... names) {
+        for (String name : names) {
+            try {
+                var lookup = MethodHandles.privateLookupIn(BlockStateContainer.class, MethodHandles.lookup());
+                return lookup.findVarHandle(BlockStateContainer.class, name, type);
+            } catch (ReflectiveOperationException | SecurityException ignored) {
+                // Try the other mapping. Without access the regular storage scan is always valid.
+            }
+        }
+        return null;
+    }
+
+    // Only a miss is conclusive. Local palettes can retain states after the last block was removed.
+    private static boolean paletteExcludes(ExtendedBlockStorage section, Block desiredBlock) {
+        if (SECTION_PALETTE == null || SECTION_BITS == null || section.getClass() != ExtendedBlockStorage.class
+            || desiredBlock == Blocks.AIR) return false;
+        try {
+            var data = section.getData();
+            if (data == null || data.getClass() != BlockStateContainer.class) return false;
+            var palette = (IBlockStatePalette) SECTION_PALETTE.get(data);
+            int bits = (int) SECTION_BITS.get(data);
+            if (bits < 4 || bits > 8 || palette == null
+                || palette.getClass() != (bits == 4 ? BlockStatePaletteLinear.class : BlockStatePaletteHashMap.class)) {
+                return false;
+            }
+            // Check every addressable ID, including any entries following a hole. idFor would mutate the palette.
+            for (int id = 0, limit = 1 << bits; id < limit; id++) {
+                var state = palette.getBlockState(id);
+                if (state != null && state.getBlock() == desiredBlock) return false;
+            }
+            return true;
+        } catch (RuntimeException ignored) {
+            // A transformed palette may not permit direct access to every ID.
+            return false;
+        }
     }
 
     static ObjectArrayList<BlockPos> findTargets(Chunk chunk, int sectionIndex,
                                                  @Nullable ExtendedBlockStorage section, Block desiredBlock) {
         var targets = new ObjectArrayList<BlockPos>();
-        var pos = new BlockPos.MutableBlockPos();
+        if (section != null && paletteExcludes(section, desiredBlock)) return targets;
+        var pos = section == null ? new BlockPos.MutableBlockPos() : null;
         int baseX = chunk.x << 4;
         int baseZ = chunk.z << 4;
         int baseY = sectionIndex << 4;
         for (int localX = 0; localX < 16; localX++) {
             for (int localY = 0; localY < 16; localY++) {
                 for (int localZ = 0; localZ < 16; localZ++) {
-                    pos.setPos(baseX + localX, baseY + localY, baseZ + localZ);
-                    var state = section != null ? section.get(localX, localY, localZ) : chunk.getBlockState(pos);
-                    if (state.getBlock() == desiredBlock) targets.add(pos.toImmutable());
+                    var state = section != null ? section.get(localX, localY, localZ)
+                        : chunk.getBlockState(pos.setPos(baseX + localX, baseY + localY, baseZ + localZ));
+                    if (state.getBlock() == desiredBlock) {
+                        targets.add(new BlockPos(baseX + localX, baseY + localY, baseZ + localZ));
+                    }
                 }
             }
         }

@@ -91,20 +91,22 @@ public class MeteoriteStructure {
         return false;
     }
 
-    private static boolean locateWaterAroundTheCrater(World world, BlockPos pos, float radius) {
+    static boolean locateWaterAroundTheCrater(World world, BlockPos pos, float radius) {
         int seaLevel = world.getSeaLevel();
         int maxY = seaLevel - 1;
-        for (int x = pos.getX() - 32; x <= pos.getX() + 32; x++) {
-            for (int z = pos.getZ() - 32; z <= pos.getZ() + 32; z++) {
-                double dx = x - pos.getX();
-                double dz = z - pos.getZ();
-                double h = pos.getY() - radius + 1;
-                double distanceFrom = dx * dx + dz * dz;
-                if (maxY > h + distanceFrom * 0.0175 && maxY < h + distanceFrom * 0.02) {
-                    int height = findOceanFloor(world, x, z);
-                    if (height < seaLevel) {
-                        return true;
-                    }
+        double h = pos.getY() - radius + 1;
+        var oceanFloor = new OceanFloorScan(world);
+        for (int dx = -32; dx <= 32; dx++) {
+            int dxSquared = dx * dx;
+            // Reject rows outside the ring using the closest and farthest possible z, without rounding radii.
+            if (maxY <= h + dxSquared * 0.0175 || maxY >= h + (dxSquared + 32 * 32) * 0.02) {
+                continue;
+            }
+            for (int dz = -32; dz <= 32; dz++) {
+                int distanceFrom = dxSquared + dz * dz;
+                if (maxY > h + distanceFrom * 0.0175 && maxY < h + distanceFrom * 0.02
+                    && oceanFloor.find(pos.getX() + dx, pos.getZ() + dz, seaLevel) < seaLevel) {
+                    return true;
                 }
             }
         }
@@ -170,15 +172,17 @@ public class MeteoriteStructure {
         return CraterType.NORMAL;
     }
 
-    private static int getMeteoriteCenterY(World world, int centerX, int centerZ, float radius, int yOffset,
-                                           Biome spawnBiome) {
+    static int getMeteoriteCenterY(World world, int centerX, int centerZ, float radius, int yOffset,
+                                   Biome spawnBiome) {
         boolean ocean = BiomeDictionary.hasType(spawnBiome, Type.OCEAN);
         StatsAccumulator stats = new StatsAccumulator();
         int scanRadius = Math.max(1, (int) (radius * 2.0f));
+        var oceanFloor = ocean ? new OceanFloorScan(world) : null;
+        var surfacePos = new BlockPos.MutableBlockPos();
         for (int x = -scanRadius; x <= scanRadius; x++) {
             for (int z = -scanRadius; z <= scanRadius; z++) {
-                int height = ocean ? findOceanFloor(world, centerX + x, centerZ + z)
-                    : findWorldSurface(world, centerX + x, centerZ + z);
+                int height = ocean ? oceanFloor.find(centerX + x, centerZ + z, Integer.MIN_VALUE)
+                    : world.getTopSolidOrLiquidBlock(surfacePos.setPos(centerX + x, 0, centerZ + z)).getY();
                 stats.add(height);
             }
         }
@@ -192,20 +196,35 @@ public class MeteoriteStructure {
         return Math.max(floorY + yOffset, centerY - yOffset);
     }
 
-    private static int findWorldSurface(World world, int x, int z) {
-        return world.getTopSolidOrLiquidBlock(new BlockPos(x, 0, z)).getY();
-    }
+    private static final class OceanFloorScan {
+        private final World world;
+        private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        private int chunkX = Integer.MIN_VALUE;
+        private int chunkZ;
+        private int lowestSectionY;
 
-    private static int findOceanFloor(World world, int x, int z) {
-        BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos(x, world.getSeaLevel(), z);
-        int minY = Math.min(world.getSeaLevel(), ChunkSections.minBlockY(world.getChunk(x >> 4, z >> 4), world.getSeaLevel()));
-        while (mutablePos.getY() > minY) {
-            if (world.getBlockState(mutablePos).getMaterial().blocksMovement()) {
-                return mutablePos.getY();
-            }
-            mutablePos.setPos(mutablePos.getX(), mutablePos.getY() - 1, mutablePos.getZ());
+        private OceanFloorScan(World world) {
+            this.world = world;
         }
-        return minY;
+
+        private int find(int x, int z, int stopBelow) {
+            int seaLevel = world.getSeaLevel();
+            // Loading a different chunk can populate the previous one. Only reuse the section bound for
+            // consecutive columns in this chunk, and never share it between the center and rim scans.
+            if (chunkX != (x >> 4) || chunkZ != (z >> 4)) {
+                chunkX = x >> 4;
+                chunkZ = z >> 4;
+                lowestSectionY = ChunkSections.minBlockY(world.getChunk(chunkX, chunkZ), Integer.MAX_VALUE);
+            }
+            int minY = Math.min(seaLevel, lowestSectionY == Integer.MAX_VALUE ? world.getSeaLevel() : lowestSectionY);
+            for (int y = seaLevel; y > minY; y--) {
+                // The rim only needs to know whether the floor is below the original sea level.
+                if (y < stopBelow || world.getBlockState(cursor.setPos(x, y, z)).getMaterial().blocksMovement()) {
+                    return y;
+                }
+            }
+            return minY;
+        }
     }
 
     private static int[] getMeteoriteDimensionWhitelist() {

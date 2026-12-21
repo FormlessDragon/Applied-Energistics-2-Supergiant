@@ -11,6 +11,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.util.math.BlockPos;
@@ -25,9 +26,9 @@ import org.jetbrains.annotations.NotNull;
 import java.io.File;
 import java.util.BitSet;
 import java.util.Collection;
-import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
 public class MeteoritesWorldData extends WorldSavedData {
@@ -46,6 +47,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     private static final String TAG_FAILED_FILE_NAME = "name";
     private static final String TAG_FAILED_FILE_LENGTH = "length";
     private static final String TAG_FAILED_FILE_LAST_MODIFIED = "lastModified";
+    private static final long LEGACY_SCAN_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(30);
 
     private final Long2ObjectLinkedOpenHashMap<PlacedMeteoriteSettings> meteorites = new Long2ObjectLinkedOpenHashMap<>();
     private final Long2ObjectOpenHashMap<ObjectList<PlacedMeteoriteSettings>> meteoritesByCompassRegion =
@@ -64,6 +66,9 @@ public class MeteoritesWorldData extends WorldSavedData {
     private boolean loadFailed;
     private boolean legacySpawnDataChecked;
     private String legacySpawnDataSignature;
+    // Per loaded world data instance only. Even a persisted, completed migration needs a first check on load.
+    private boolean legacyScanAttempted;
+    private long lastLegacyScanNanos;
 
     public MeteoritesWorldData() {
         this(ID);
@@ -84,26 +89,45 @@ public class MeteoritesWorldData extends WorldSavedData {
             result = new MeteoritesWorldData();
             storage.setData(ID, result);
         }
-        String currentLegacySpawnDataSignature = LegacySpawnDataMigration.getCurrentSignature(worldServer);
-        if (result.legacySpawnDataChecked && result.legacySpawnDataSignature == null) {
-            result.legacySpawnDataSignature = currentLegacySpawnDataSignature;
-            result.markDirty();
-        } else if (!result.legacySpawnDataChecked
-            || !Objects.equals(result.legacySpawnDataSignature, currentLegacySpawnDataSignature)) {
-            LegacySpawnDataMigration.Result migrationResult = LegacySpawnDataMigration.migrate(worldServer, result);
-            result.legacySpawnDataChecked = migrationResult.complete();
-            if (migrationResult.complete()) {
-                result.legacySpawnDataSignature = currentLegacySpawnDataSignature;
+        result.checkLegacySpawnData(worldServer, System.nanoTime());
+        return result;
+    }
+
+    void checkLegacySpawnData(WorldServer world, long nowNanos) {
+        if (legacyScanAttempted && nowNanos - lastLegacyScanNanos < LEGACY_SCAN_INTERVAL_NANOS) {
+            return;
+        }
+        legacyScanAttempted = true;
+        lastLegacyScanNanos = nowNanos;
+
+        var scan = LegacySpawnDataMigration.scan(getLegacySpawnDataDirectory(world), world.provider.getDimension());
+        if (scan == null) {
+            return; // Directory temporarily unreadable. Keep the saved signature and failed files for the next check.
+        }
+        if (legacySpawnDataChecked) {
+            if (legacySpawnDataSignature == null) {
+                // Older saves recorded completion without a signature. Do not replay already imported targets.
+                legacySpawnDataSignature = scan.signature();
+                markDirty();
+                return;
             }
-            if (migrationResult.changed() || migrationResult.stateChanged() || migrationResult.complete()
-                || !Objects.equals(result.legacySpawnDataSignature, currentLegacySpawnDataSignature)) {
-                result.markDirty();
-            }
-            if (migrationResult.changed()) {
-                ServerCompassService.clearCacheAndNotifyClients(worldServer);
+            if (legacySpawnDataSignature.equals(scan.signature())) {
+                return;
             }
         }
-        return result;
+
+        var migration = LegacySpawnDataMigration.migrate(scan, this);
+        boolean statusChanged = legacySpawnDataChecked != migration.complete();
+        legacySpawnDataChecked = migration.complete();
+        if (migration.complete()) {
+            legacySpawnDataSignature = scan.signature();
+        }
+        if (migration.changed() || migration.stateChanged() || statusChanged || migration.complete()) {
+            markDirty();
+        }
+        if (migration.changed()) {
+            ServerCompassService.clearCacheAndNotifyClients(world);
+        }
     }
 
     static File getLegacySpawnDataDirectory(WorldServer world) {
@@ -392,15 +416,24 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     public Iterable<PlacedMeteoriteSettings> getNearByMeteorites(int chunkX, int chunkZ) {
-        ObjectList<PlacedMeteoriteSettings> result = new ObjectArrayList<>();
         int regionX = Math.floorDiv(chunkX, COMPLETION_REGION_SIZE_CHUNKS);
         int regionZ = Math.floorDiv(chunkZ, COMPLETION_REGION_SIZE_CHUNKS);
-        for (int candidateRegionX = regionX - 1; candidateRegionX <= regionX + 1; candidateRegionX++) {
-            for (int candidateRegionZ = regionZ - 1; candidateRegionZ <= regionZ + 1; candidateRegionZ++) {
+        return snapshotMeteorites(regionX - 1, regionX + 1, regionZ - 1, regionZ + 1);
+    }
+
+    private ObjectList<PlacedMeteoriteSettings> snapshotMeteorites(int minRegionX, int maxRegionX,
+                                                                 int minRegionZ, int maxRegionZ) {
+        ObjectList<PlacedMeteoriteSettings> result = ObjectLists.emptyList();
+        for (int candidateRegionX = minRegionX; candidateRegionX <= maxRegionX; candidateRegionX++) {
+            for (int candidateRegionZ = minRegionZ; candidateRegionZ <= maxRegionZ; candidateRegionZ++) {
                 ObjectList<PlacedMeteoriteSettings> bucket =
                     meteoritesByCompletionRegion.get(packCompletionRegion(candidateRegionX, candidateRegionZ));
                 if (bucket != null) {
-                    result.addAll(bucket);
+                    if (result.isEmpty()) {
+                        result = new ObjectArrayList<>(bucket);
+                    } else {
+                        result.addAll(bucket);
+                    }
                 }
             }
         }
@@ -436,10 +469,23 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     public void completeChunk(World world, int chunkX, int chunkZ, Random random) {
-        StructureBoundingBox chunkBounds = new StructureBoundingBox(chunkX << 4, Integer.MIN_VALUE, chunkZ << 4,
-            (chunkX << 4) + 15, Integer.MAX_VALUE, (chunkZ << 4) + 15);
-        for (PlacedMeteoriteSettings settings : getNearByMeteorites(chunkX, chunkZ)) {
-            completeChunk(world, settings, chunkX, chunkZ, random, chunkBounds);
+        // Placement can re-enter generation. Snapshot in region order, but claim each piece only just before use.
+        var candidates = snapshotMeteorites(
+            Math.floorDiv(chunkX - CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS),
+            Math.floorDiv(chunkX + CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS),
+            Math.floorDiv(chunkZ - CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS),
+            Math.floorDiv(chunkZ + CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS));
+        StructureBoundingBox chunkBounds = null;
+        for (var settings : candidates) {
+            // The completion bitmap covers exactly the piece's horizontal bounds.
+            if (!markChunkCompleted(settings, chunkX, chunkZ)) {
+                continue;
+            }
+            if (chunkBounds == null) {
+                chunkBounds = new StructureBoundingBox(chunkX << 4, Integer.MIN_VALUE, chunkZ << 4,
+                    (chunkX << 4) + 15, Integer.MAX_VALUE, (chunkZ << 4) + 15);
+            }
+            new MeteoriteStructurePiece(settings).postProcess(world, random, chunkBounds);
         }
         markGenerated(chunkX, chunkZ);
     }
@@ -447,6 +493,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     @Override
     public void readFromNBT(NBTTagCompound nbt) {
         loadFailed = true;
+        legacyScanAttempted = false;
         if (nbt.hasKey("completed") && !(nbt.getTag("completed") instanceof NBTTagList)) {
             throw new IllegalArgumentException("Meteorite completion data is not a list");
         }
@@ -588,12 +635,12 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     public boolean markChunkCompleted(PlacedMeteoriteSettings settings, int chunkX, int chunkZ) {
-        long meteoriteKey = settings.pos().toLong();
         int completionIndex = getCompletedChunkIndex(settings, chunkX, chunkZ);
         if (completionIndex < 0) {
             return false;
         }
 
+        long meteoriteKey = settings.pos().toLong();
         BitSet completedChunks = completedMeteoriteChunks.get(meteoriteKey);
         if (completedChunks == null) {
             completedChunks = new BitSet(COMPLETED_BITMAP_LENGTH);
@@ -607,14 +654,6 @@ public class MeteoritesWorldData extends WorldSavedData {
         completedChunks.set(completionIndex);
         markDirty();
         return true;
-    }
-
-    private void completeChunk(World world, PlacedMeteoriteSettings settings, int chunkX, int chunkZ, Random random,
-                               StructureBoundingBox chunkBounds) {
-        MeteoriteStructurePiece piece = new MeteoriteStructurePiece(settings);
-        if (piece.intersectsChunk(chunkX, chunkZ) && markChunkCompleted(settings, chunkX, chunkZ)) {
-            piece.postProcess(world, random, chunkBounds);
-        }
     }
 
     private record SectionKey(int chunkX, int chunkZ, int sectionIndex) {
