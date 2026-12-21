@@ -6,6 +6,7 @@ public enum WirelessTerminalMagnetMode {
     PICKUP_ME(true, true),
     PICKUP_ME_NO_MAGNET(false, true);
 
+    private static final WirelessTerminalMagnetMode[] BY_ID = values();
     private final boolean magnet;
     private final boolean pickupToME;
 
@@ -28,8 +29,7 @@ public enum WirelessTerminalMagnetMode {
     }
 
     public static WirelessTerminalMagnetMode fromId(byte id) {
-        WirelessTerminalMagnetMode[] values = values();
-        return id >= 0 && id < values.length ? values[id] : OFF;
+        return id >= 0 && id < BY_ID.length ? BY_ID[id] : OFF;
     }
 
     public byte id() {

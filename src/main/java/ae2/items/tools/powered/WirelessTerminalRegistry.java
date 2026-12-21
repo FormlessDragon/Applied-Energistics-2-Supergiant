@@ -90,10 +90,11 @@ public final class WirelessTerminalRegistry {
         if (stack.isEmpty()) {
             return null;
         }
-        if (stack.getItem() instanceof WirelessUniversalTerminalItem universalTerminal) {
+        var item = stack.getItem();
+        if (item instanceof WirelessUniversalTerminalItem universalTerminal) {
             return universalTerminal.getCurrentTerminal(stack);
         }
-        if (stack.getItem() instanceof WirelessTerminalItem terminal) {
+        if (item instanceof WirelessTerminalItem terminal) {
             return ofItem(terminal) == null ? null : terminal;
         }
         return null;

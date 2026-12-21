@@ -275,7 +275,7 @@ public class PatternEncodingRecipeTransferHandler<C extends ContainerPatternEnco
             return new RecipeTransferSlots(missingSlots, craftableSlots);
         }
         var inputs = GenericIngredientHelper.orderedSlots(recipeLayout.getItemStacks().getGuiIngredients(), true);
-        var reservedAmounts = new Object2IntOpenHashMap<Object>(inputs.size());
+        var reservedAmounts = new Object2IntOpenHashMap<>(inputs.size());
         Object[] elements = inputs.elements();
         for (int i = 0, size = inputs.size(); i < size; i++) {
             @SuppressWarnings("unchecked")

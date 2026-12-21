@@ -59,9 +59,10 @@ public final class InventoryItemLocator implements ItemGuiHostLocator {
 
     @Override
     public ItemStack locateItem(EntityPlayer player) {
-        if (!valid) {
-            return ItemStack.EMPTY;
-        }
+        return valid ? getStackInSlot(player, itemIndex) : ItemStack.EMPTY;
+    }
+
+    public static ItemStack getStackInSlot(EntityPlayer player, int itemIndex) {
         if (itemIndex < 0 || itemIndex >= player.inventory.getSizeInventory()) {
             return ItemStack.EMPTY;
         }

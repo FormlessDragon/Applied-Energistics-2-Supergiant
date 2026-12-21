@@ -5,7 +5,6 @@ import ae2.api.networking.energy.IEnergySource;
 import ae2.api.networking.security.IActionHost;
 import ae2.api.upgrades.IUpgradeInventory;
 import ae2.core.definitions.AEItems;
-import ae2.core.gui.locator.BaublesItemLocator;
 import ae2.core.gui.locator.GuiHostLocators;
 import ae2.core.gui.locator.InventoryItemLocator;
 import ae2.core.gui.locator.ItemGuiHostLocator;
@@ -30,7 +29,7 @@ import java.util.function.Supplier;
 
 @SuppressWarnings("unused")
 public final class WirelessTerminalApi {
-    private static final Object2ObjectMap<UUID, Object2ObjectMap<Object, WirelessTerminalGuiHost<?>>> HOST_CACHE =
+    private static final Object2ObjectMap<UUID, Object2ObjectMap<TerminalSlotKey, WirelessTerminalGuiHost<?>>> HOST_CACHE =
         new Object2ObjectOpenHashMap<>();
 
     private WirelessTerminalApi() {
@@ -48,7 +47,6 @@ public final class WirelessTerminalApi {
         return !stack.isEmpty() && isUniversalTerminal(stack.getItem());
     }
 
-    @Nullable
     public static Item getUniversalTerminal() {
         return AEItems.WIRELESS_UNIVERSAL_TERMINAL.item();
     }
@@ -138,10 +136,7 @@ public final class WirelessTerminalApi {
     @Nullable
     public static TerminalContext findUsableWirelessTermOfPlayer(EntityPlayerMP player, Predicate<TerminalContext> predicate,
                                                                  int slot, boolean isBaubleSlot) {
-        ItemGuiHostLocator locator = isBaubleSlot
-            ? GuiHostLocators.forBaubleSlot(slot)
-            : GuiHostLocators.forInventorySlot(slot);
-        TerminalContext context = getTerminal(player, locator);
+        TerminalContext context = getTerminal(player, slot, isBaubleSlot);
         return context != null && predicate.test(context) ? context : null;
     }
 
@@ -165,19 +160,21 @@ public final class WirelessTerminalApi {
     }
 
     @Nullable
-    private static TerminalContext getTerminal(EntityPlayerMP player, ItemGuiHostLocator locator) {
-        ItemStack stack = locator.locateItem(player);
+    private static TerminalContext getTerminal(EntityPlayerMP player, int slot, boolean isBaubleSlot) {
+        // Use the same live slot reads as the locators. Only a terminal needs a locator or a cache key.
+        ItemStack stack = isBaubleSlot
+            ? BaublesIntegration.getStackInSlot(player, slot)
+            : InventoryItemLocator.getStackInSlot(player, slot);
         WirelessTerminalItem terminal = WirelessTerminalRegistry.ofStack(stack);
         if (terminal == null) {
             return null;
         }
 
-        Object cacheKey = locator instanceof InventoryItemLocator inventoryLocator
-            ? new TerminalSlotKey(false, inventoryLocator.getItemIndex())
-            : locator instanceof BaublesItemLocator baublesLocator
-            ? new TerminalSlotKey(true, baublesLocator.getBaubleSlot())
-            : locator;
-        Object2ObjectMap<Object, WirelessTerminalGuiHost<?>> playerHosts = HOST_CACHE.get(player.getUniqueID());
+        ItemGuiHostLocator locator = isBaubleSlot
+            ? GuiHostLocators.forBaubleSlot(slot)
+            : GuiHostLocators.forInventorySlot(slot);
+        var cacheKey = new TerminalSlotKey(isBaubleSlot, slot);
+        var playerHosts = HOST_CACHE.get(player.getUniqueID());
         if (playerHosts == null) {
             playerHosts = new Object2ObjectOpenHashMap<>();
             HOST_CACHE.put(player.getUniqueID(), playerHosts);

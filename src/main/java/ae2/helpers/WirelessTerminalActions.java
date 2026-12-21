@@ -23,10 +23,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import static ae2.api.implementations.items.WirelessTerminalApi.TerminalContext;
 
 public final class WirelessTerminalActions {
+    private static final Predicate<TerminalContext> REMOTE_MAGNET = terminal -> hasMagnetCard(terminal)
+        && WirelessTerminals.getMagnetMode(terminal.stack(), terminal.terminal()).magnet();
+    private static final Predicate<TerminalContext> LOCAL_PICKUP_TO_ME = terminal -> hasMagnetCard(terminal)
+        && WirelessTerminals.getMagnetMode(terminal.stack(), terminal.terminal()).pickupToME();
     private static final ExecutorService RESTOCK_CHECK_POOL;
     private static final ConcurrentMap<RestockPlanKey, PendingRestockPlan> PENDING_RESTOCKS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap.KeySetView<RestockPlanKey, Boolean> RESTOCKS_IN_FLIGHT =
@@ -253,13 +258,8 @@ public final class WirelessTerminalActions {
             return false;
         }
 
-        TerminalContext context = WirelessTerminalApi.findUsableWirelessTermOfPlayer(player, terminal -> {
-            if (!hasMagnetCard(terminal)) {
-                return false;
-            }
-            WirelessTerminalMagnetMode mode = WirelessTerminals.getMagnetMode(terminal.stack(), terminal.terminal());
-            return allowRemoteMagnet ? mode.magnet() : mode.pickupToME();
-        });
+        TerminalContext context = WirelessTerminalApi.findUsableWirelessTermOfPlayer(player,
+            allowRemoteMagnet ? REMOTE_MAGNET : LOCAL_PICKUP_TO_ME);
         if (context == null) {
             return false;
         }
