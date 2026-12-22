@@ -1,9 +1,12 @@
 package ae2.client.gui.me.common;
 
+import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.core.AEConfig;
 import ae2.util.CollectionLoops;
+import ae2.util.HeightTestWorld;
+import net.minecraft.client.Minecraft;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
@@ -72,6 +75,65 @@ class PlayerPinRecoveryTest {
         slot.setString("kind", kind);
         slot.setTag("key", key);
         return slot;
+    }
+
+    static AutoCloseable useTemporaryPinStorage(Path folder) throws Exception {
+        var client = HeightTestWorld.allocate(Minecraft.class);
+        var dir = Minecraft.class.getDeclaredField("gameDir");
+        dir.setAccessible(true);
+        dir.set(client, folder.toFile());
+        var instance = Minecraft.class.getDeclaredField("instance");
+        instance.setAccessible(true);
+        var previousClient = instance.get(null);
+        instance.set(null, client);
+        PinnedKeys.clearPinnedKeys();
+        return () -> {
+            PinnedKeys.clearPinnedKeys();
+            instance.set(null, previousClient);
+        };
+    }
+
+    @Test
+    void ingredientShortcutGrowsOnlyAsNeededAndPreservesSavedSlots() throws Exception {
+        try (var ignored = useTemporaryPinStorage(folder)) {
+            assertEquals(0, PinnedKeys.getPlayerPinRows());
+            var apple = AEItemKey.of(Items.APPLE);
+            assertTrue(PinnedKeys.pinIngredient(apple, 9));
+            assertEquals(1, PinnedKeys.getPlayerPinRows());
+            assertTrue(PinnedKeys.pinIngredient(apple, 9));
+            assertEquals(1, PinnedKeys.getPlayerPins().size());
+
+            var stick = AEItemKey.of(Items.STICK);
+            assertTrue(PinnedKeys.manualPin(stick, 8));
+            for (int i = 1; i < 8; ++i) {
+                assertTrue(PinnedKeys.pinIngredient(AEItemKey.of(new ItemStack(Items.DYE, 1, i)), 9));
+            }
+            assertEquals(1, PinnedKeys.getPlayerPinRows());
+            assertTrue(PinnedKeys.pinIngredient(AEItemKey.of(Items.BOOK), 9));
+            assertEquals(2, PinnedKeys.getPlayerPinRows());
+            assertTrue(PinnedKeys.removePlayerPinSlot(2));
+            var arrow = AEItemKey.of(Items.ARROW);
+            assertTrue(PinnedKeys.pinIngredient(arrow, 9));
+            assertEquals(2, PinnedKeys.getPlayerPinSlotIndex(arrow));
+
+            PinnedKeys.clearPinnedKeys();
+            assertEquals(2, PinnedKeys.getPlayerPinRows());
+            assertEquals(9, PinnedKeys.getPlayerPinSlotIndex(AEItemKey.of(Items.BOOK)));
+            assertEquals(2, PinnedKeys.getPlayerPinSlotIndex(arrow));
+            assertEquals(new PinnedKeys.PlayerPin(8, stick, PinnedKeys.PinKind.MANUAL), PinnedKeys.getPlayerPinSlot(8));
+
+            for (int index = 10; index < 72; index++) {
+                var stack = new ItemStack(Items.PAPER);
+                stack.setStackDisplayName("pin " + index);
+                assertTrue(PinnedKeys.pinIngredient(AEItemKey.of(stack), 9));
+            }
+            assertEquals(8, PinnedKeys.getPlayerPinRows());
+            assertFalse(PinnedKeys.hasRoomForPin(72));
+            assertFalse(PinnedKeys.pinIngredient(AEItemKey.of(Items.DIAMOND), 9));
+            assertEquals(72, PinnedKeys.getPlayerPins().size());
+            assertEquals(0, PinnedKeys.getPlayerPinSlotIndex(apple));
+            assertEquals(8, PinnedKeys.getPlayerPinSlotIndex(stick));
+        }
     }
 
     @Test

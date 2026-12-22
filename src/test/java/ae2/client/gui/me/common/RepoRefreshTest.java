@@ -1,5 +1,6 @@
 package ae2.client.gui.me.common;
 
+import ae2.api.config.PinDisplayMode;
 import ae2.api.config.SortDir;
 import ae2.api.config.SortOrder;
 import ae2.api.config.ViewItems;
@@ -7,14 +8,20 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.client.gui.me.search.RepoSearch;
 import ae2.client.gui.widgets.ISortSource;
+import ae2.container.me.common.ContainerMEStorage;
 import ae2.container.me.common.GridInventoryEntry;
+import ae2.util.HeightTestWorld;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.Ingredient;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
@@ -110,9 +117,50 @@ class RepoRefreshTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(PinDisplayMode.class)
+    void frozenPinMovesLiveStackWithoutResortingOtherEntries(PinDisplayMode mode, @TempDir Path folder) throws Exception {
+        try (var ignored = PlayerPinRecoveryTest.useTemporaryPinStorage(folder)) {
+            var source = new SortSource();
+            source.pinDisplayMode = mode;
+            var repo = new Repo(() -> 0, source);
+            repo.setTerminalRows(6);
+            var interaction = new TerminalGridInteraction(HeightTestWorld.allocate(ContainerMEStorage.class),
+                repo, () -> true, () -> false, repo::updateView);
+            var apple = AEItemKey.of(Items.APPLE);
+            var brick = AEItemKey.of(Items.BRICK);
+            var book = AEItemKey.of(Items.BOOK);
+            repo.handleUpdate(true, List.of(new GridInventoryEntry(1, apple, 1, 0, false),
+                new GridInventoryEntry(2, brick, 12, 0, true), new GridInventoryEntry(3, book, 30, 0, false)));
+            repo.setPaused(true);
+            repo.handleUpdate(false, List.of(new GridInventoryEntry(1, null, 50, 0, false)));
+            interaction.acceptAutoPin(brick);
+            assertEquals(11, repo.size());
+            assertEquals(new GridInventoryEntry(2, brick, 12, 0, true), repo.get(0));
+            assertEquals(apple, repo.get(9).what());
+            assertEquals(book, repo.get(10).what());
+
+            repo.handleUpdate(false, List.of(new GridInventoryEntry(2, null, 19, 0, true)));
+            assertEquals(19, repo.get(0).storedAmount());
+            interaction.toggleAutoPin(brick);
+            assertTrue(repo.isPaused());
+            assertEquals(12, repo.size());
+            assertTrue(repo.isEmptyUserPinSlot(0));
+            assertEquals(apple, repo.get(9).what());
+            assertEquals(book, repo.get(10).what());
+            assertEquals(new GridInventoryEntry(2, brick, 19, 0, true), repo.get(11));
+        }
+    }
+
     private static final class SortSource implements ISortSource {
         int reads;
         Set<AEKeyType> types = Set.of(AEKeyType.items());
+        PinDisplayMode pinDisplayMode = PinDisplayMode.SORT_TOP;
+
+        @Override
+        public PinDisplayMode getPinDisplayMode() {
+            return pinDisplayMode;
+        }
 
         @Override
         public SortOrder getSortBy() {

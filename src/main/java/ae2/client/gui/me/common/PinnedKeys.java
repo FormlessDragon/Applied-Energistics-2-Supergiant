@@ -170,6 +170,21 @@ public final class PinnedKeys {
     }
 
     public static boolean autoPin(AEKey what, int capacity) {
+        return autoPin(what, capacity, MAX_PINNED);
+    }
+
+    // Ctrl + middle-click can add rows. Ctrl + left-click only uses the configured rows.
+    static boolean pinIngredient(AEKey what, int rowSize) {
+        return autoPin(what, MAX_PLAYER_PIN_ROWS * rowSize, rowSize);
+    }
+
+    static boolean hasRoomForPin(int capacity) {
+        ensurePlayerPinsLoaded();
+        int limit = Math.min(capacity, MAX_PLAYER_PIN_ROWS * MAX_PINNED);
+        return playerPinsBySlot.size() < limit || findFirstEmptySlot(limit) >= 0;
+    }
+
+    private static boolean autoPin(AEKey what, int capacity, int rowSize) {
         ensurePlayerPinsLoaded();
         if (playerPinsByKey.containsKey(what)) {
             return true;
@@ -179,7 +194,7 @@ public final class PinnedKeys {
             return false;
         }
         addPlayerPin(new PlayerPin(slotIndex, what, PinKind.AUTO));
-        playerPinRows = Math.max(playerPinRows, getRequiredRows());
+        playerPinRows = Math.max(playerPinRows, slotIndex / rowSize + 1);
         savePlayerPins();
         return true;
     }
@@ -191,7 +206,7 @@ public final class PinnedKeys {
             return false;
         }
         addPlayerPin(new PlayerPin(slotIndex, what, PinKind.MANUAL));
-        playerPinRows = Math.max(playerPinRows, getRequiredRows());
+        playerPinRows = Math.max(playerPinRows, slotIndex / MAX_PINNED + 1);
         savePlayerPins();
         return true;
     }
@@ -321,14 +336,6 @@ public final class PinnedKeys {
         playerPins.remove(pin);
         playerPinsByKey.remove(pin.key());
         playerPinsBySlot.remove(pin.slotIndex());
-    }
-
-    private static int getRequiredRows() {
-        int rows = 0;
-        for (var pin : playerPins) {
-            rows = Math.max(rows, pin.slotIndex() / MAX_PINNED + 1);
-        }
-        return Math.min(rows, MAX_PLAYER_PIN_ROWS);
     }
 
     private static int getHighestOccupiedSlotIndex() {

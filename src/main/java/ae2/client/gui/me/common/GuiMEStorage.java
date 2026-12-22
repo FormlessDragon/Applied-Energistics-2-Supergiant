@@ -632,8 +632,9 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
 
         if (mouseButton == 2 && canInteractWithRepo()) {
             RepoSlot repoSlot = getRepoSlotAt(mouseX, mouseY);
-            if (repoSlot != null && repoSlot.isCraftable()) {
-                gridInteraction.handleGridInventoryEntryMouseClick(repoSlot.getEntry(), mouseButton, ClickType.CLONE);
+            var entry = repoSlot == null ? null : repoSlot.getEntry();
+            if (entry != null && (entry.craftable() || isCtrlKeyDown())) {
+                gridInteraction.handleGridInventoryEntryMouseClick(entry, mouseButton, ClickType.CLONE);
                 return;
             }
         }
@@ -701,6 +702,19 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
 
     public void acceptAutoPin(AEKey key) {
         gridInteraction.acceptAutoPin(key);
+    }
+
+    @Nullable
+    public String getIngredientPinHint(AEKey key) {
+        if (!canInteractWithRepo() || PinnedKeys.isPlayerPinned(key)) return null;
+        if (!hasRoomForIngredientPin()) {
+            return ButtonToolTips.PlayerPinFull.getLocal();
+        }
+        return ButtonToolTips.HeiAutoPin.getLocal(ActionKey.HEI_RETRIEVE_INGREDIENT.getDisplayName());
+    }
+
+    private boolean hasRoomForIngredientPin() {
+        return PinnedKeys.hasRoomForPin(PinnedKeys.MAX_PLAYER_PIN_ROWS * repo.getRowSize());
     }
 
     private boolean shouldTreatAsZeroAmountCraftable(GridInventoryEntry entry) {
@@ -875,11 +889,14 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
             tooltip.add(muted(ButtonToolTips.Serial.text(entry.serial())));
         }
 
-        if (canInteractWithRepo() && PinnedKeys.getPlayerPinRows() > 0) {
+        if (canInteractWithRepo()) {
             if (inUserPinBar || PinnedKeys.isPlayerPinned(what)) {
                 tooltip.add(muted(ButtonToolTips.PlayerPinUnpinShortcut.text()));
-            } else if (gridInteraction.canAutoPinToCurrentPlayerCapacity(what)) {
+            } else if (PinnedKeys.hasRoomForPin(repo.getPlayerPinCapacity())) {
                 tooltip.add(muted(ButtonToolTips.PlayerPinPinShortcut.text()));
+            } else {
+                tooltip.add(muted(hasRoomForIngredientPin()
+                    ? ButtonToolTips.PlayerPinMiddleShortcut.text() : ButtonToolTips.PlayerPinFull.text()));
             }
         }
 

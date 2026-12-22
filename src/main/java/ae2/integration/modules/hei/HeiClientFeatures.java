@@ -8,7 +8,6 @@ import ae2.client.gui.PreviousExternalGui;
 import ae2.client.gui.me.common.GuiMEStorage;
 import ae2.container.me.common.MEIngredientAction;
 import ae2.core.AEConfig;
-import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.GuiText;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.serverbound.HeiIngredientActionPacket;
@@ -79,8 +78,9 @@ public final class HeiClientFeatures {
             return;
         }
 
-        if (Minecraft.getMinecraft().currentScreen instanceof GuiMEStorage<?>) {
-            addTooltipLine(event, ButtonToolTips.HeiAutoPin.getLocal(ActionKey.HEI_RETRIEVE_INGREDIENT.getDisplayName()));
+        if (Minecraft.getMinecraft().currentScreen instanceof GuiMEStorage<?> terminalGui) {
+            String hint = terminalGui.getIngredientPinHint(itemKey);
+            if (hint != null) addTooltipLine(event, hint);
         } else {
             addTooltipLine(event,
                 GuiText.HeiRetrieveIngredientTooltip.getLocal(ActionKey.HEI_RETRIEVE_INGREDIENT.getDisplayName()));

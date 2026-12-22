@@ -265,6 +265,16 @@ public class Repo implements IClientRepo {
         });
     }
 
+    // Let the next frozen refresh place just this key again, keeping all other entries in order.
+    void invalidateFrozenPin(AEKey key) {
+        if (!paused) return;
+        var previousSlots = PinnedKeys.isPlayerPinned(key) ? view : playerPinnedEntries;
+        Object[] elements = previousSlots.elements();
+        for (int i = previousSlots.size() - 1; i >= 0; i--) {
+            if (key.equals(((GridInventoryEntry) elements[i]).what())) previousSlots.remove(i);
+        }
+    }
+
     public final void updateView() {
         if (sortSrc == null) return;
         // GuiMEStorage materializes its selected key types. Share one snapshot across this refresh only.
@@ -660,7 +670,6 @@ public class Repo implements IClientRepo {
         this.enabled = enabled;
     }
 
-    @SuppressWarnings("unused")
     public final int getRowSize() {
         return this.rowSize;
     }

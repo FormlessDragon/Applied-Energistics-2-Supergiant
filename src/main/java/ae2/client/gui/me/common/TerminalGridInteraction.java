@@ -7,6 +7,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.container.me.common.ContainerMEStorage;
 import ae2.container.me.common.GridInventoryEntry;
+import ae2.core.localization.ButtonToolTips;
 import ae2.helpers.InventoryAction;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
@@ -91,6 +92,12 @@ public final class TerminalGridInteraction {
     public void handleGridInventoryEntryMouseClick(@Nullable GridInventoryEntry entry, int mouseButton,
                                                    ClickType clickType) {
         if (!canInteract.getAsBoolean()) {
+            return;
+        }
+
+        if (mouseButton == 2 && clickType == ClickType.CLONE && entry != null && entry.what() != null
+            && GuiScreen.isCtrlKeyDown()) {
+            acceptAutoPin(entry.what());
             return;
         }
 
@@ -205,8 +212,11 @@ public final class TerminalGridInteraction {
     }
 
     public void acceptAutoPin(AEKey key) {
-        if (canInteract.getAsBoolean()) {
-            autoPin(key);
+        if (!canInteract.getAsBoolean()) return;
+        if (PinnedKeys.pinIngredient(key, repo.getRowSize())) {
+            refreshPin(key);
+        } else {
+            playerInventory.player.sendStatusMessage(ButtonToolTips.PlayerPinFull.text(), true);
         }
     }
 
@@ -215,7 +225,7 @@ public final class TerminalGridInteraction {
             return false;
         }
         if (PinnedKeys.manualPin(key, slotIndex)) {
-            refreshView.run();
+            refreshPin(key);
             return true;
         }
         return false;
@@ -223,33 +233,23 @@ public final class TerminalGridInteraction {
 
     public void toggleAutoPin(AEKey key) {
         if (PinnedKeys.togglePlayerPin(key, getCurrentPlayerPinCapacity())) {
-            refreshView.run();
+            refreshPin(key);
         }
     }
 
     public void autoPin(AEKey key) {
         if (PinnedKeys.autoPin(key, getCurrentPlayerPinCapacity())) {
-            refreshView.run();
+            refreshPin(key);
         }
     }
 
+    private void refreshPin(AEKey key) {
+        repo.invalidateFrozenPin(key);
+        refreshView.run();
+    }
+
     public boolean canAutoPinToCurrentPlayerCapacity(AEKey key) {
-        if (PinnedKeys.isPlayerPinned(key)) {
-            return true;
-        }
-
-        int capacity = getCurrentPlayerPinCapacity();
-        if (capacity <= 0) {
-            return false;
-        }
-
-        int maxSlots = Math.min(capacity, PinnedKeys.MAX_PLAYER_PIN_ROWS * PinnedKeys.MAX_PINNED);
-        for (int slotIndex = 0; slotIndex < maxSlots; slotIndex++) {
-            if (PinnedKeys.getPlayerPinSlot(slotIndex) == null) {
-                return true;
-            }
-        }
-        return false;
+        return PinnedKeys.isPlayerPinned(key) || PinnedKeys.hasRoomForPin(repo.getPlayerPinCapacity());
     }
 
     private int getCurrentPlayerPinCapacity() {

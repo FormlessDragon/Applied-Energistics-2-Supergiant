@@ -21,10 +21,10 @@ Need Java25.
 
 ## Terminals
 
-- **Pins**: Ctrl + click an item to pin it above the terminal. The pin bar can have up to 8 rows of 9 slots. Pinned items either stay at the top of the list and scroll with it, or stay fixed at the top of the grid.
+- **Pins**: Ctrl + middle-click an ingredient in the terminal grid, JEI list or bookmarks to pin it. This fills the first empty slot and adds a row if needed, up to 8 rows of 9 slots. Ctrl + left-click toggles a pin within the existing rows. Pins can scroll with the list or stay fixed at the top of the grid.
 - **Freeze Display**: while enabled, items keep their position in the list instead of re-sorting when the network changes, and their amounts keep updating. In a large network or while crafting, the list no longer moves under the mouse.
 - **Flow tracking**: the terminal records recent input and output rates for every item and shows them on hover. The flow view lists only items that moved. A key binding, unbound by default, highlights in the world the places where the item recently moved.
-- **JEI integration**: hovering an item or fluid adds its amount in the network to the tooltip. Ctrl + middle-click pulls the item from the network, Alt + middle-click requests crafting. Recipes can be transferred into a crafting terminal. A storage cell opens its Storage Cell Contents in JEI, with stored types, bytes and bytes per type, and missing ingredients from a crafting plan can be added to the bookmark list in one click.
+- **JEI integration**: hovering an item or fluid adds its amount in the network to the tooltip. Outside a storage terminal, Ctrl + middle-click pulls the item from the network. Alt + middle-click requests crafting. Recipes can be transferred into a crafting terminal. A storage cell opens its Storage Cell Contents in JEI, with stored types, bytes and bytes per type, and missing ingredients from a crafting plan can be added to the bookmark list in one click.
 - **View pattern contents**: press P while hovering an encoded pattern to open its crafting grid or processing recipe, without placing it in a machine.
 - **Pattern Encoding Access Terminal**: combines the pattern encoding terminal and the pattern access terminal in one screen. After writing a pattern, the providers in the network are shown and you can upload to the one you pick.
 - **Storage Management Terminal**: view and edit the contents, partitions and priority of all cells and storage buses from one screen, including batch partitioning, a temporary cell staging area and a subnet overview.
