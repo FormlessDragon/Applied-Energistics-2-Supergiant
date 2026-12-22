@@ -5,6 +5,7 @@ import ae2.core.AEConfig;
 import ae2.core.Tags;
 import com.google.common.collect.MapMaker;
 import net.minecraft.world.WorldServer;
+import net.minecraftforge.event.world.ChunkEvent;
 import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -23,6 +24,16 @@ public final class MeteoritePlacementEvents {
 
     static void activate(WorldServer world, MeteoritesWorldData data) {
         ACTIVE.put(world, data);
+    }
+
+    @SubscribeEvent
+    public static void onChunkLoad(ChunkEvent.Load event) {
+        if (!(event.getWorld() instanceof WorldServer world)) return;
+        var data = ACTIVE.get(world);
+        if (data == null) return;
+        var server = world.getMinecraftServer();
+        if (server != null && !server.isCallingFromMinecraftThread()) return;
+        data.wakePlacements(event.getChunk().x, event.getChunk().z);
     }
 
     @SubscribeEvent

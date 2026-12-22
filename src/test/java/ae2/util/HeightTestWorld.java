@@ -41,6 +41,8 @@ import java.util.function.Consumer;
 /** In-memory server world with real section storage and configurable inclusive vertical bounds. */
 public final class HeightTestWorld extends WorldServer {
     public int minY, maxY, groundY;
+    public long seed;
+    public Biome biome;
     public int worldDirectoryLookups;
     public Map<BlockPos, IBlockState> changes;
     private MapStorage storage;
@@ -76,6 +78,8 @@ public final class HeightTestWorld extends WorldServer {
         world.minY = minY;
         world.maxY = maxY;
         world.groundY = groundY;
+        world.seed = 17;
+        world.biome = Biomes.PLAINS;
         world.changes = new Object2ObjectOpenHashMap<>();
         world.storage = new MapStorage(null);
         world.saves = (ISaveHandler) Proxy.newProxyInstance(ISaveHandler.class.getClassLoader(),
@@ -116,12 +120,12 @@ public final class HeightTestWorld extends WorldServer {
 
     @Override
     public long getSeed() {
-        return 17;
+        return seed;
     }
 
     @Override
     public Biome getBiome(BlockPos pos) {
-        return Biomes.PLAINS;
+        return biome;
     }
 
     @Override

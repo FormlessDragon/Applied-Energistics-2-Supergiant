@@ -11,6 +11,7 @@ import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
+import net.minecraftforge.event.world.ChunkEvent;
 import net.minecraftforge.event.world.WorldEvent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -242,7 +243,7 @@ class MeteoritePlacementQueueTest {
     }
 
     @Test
-    void queueLimitPreservesExistingWorkAndFallsBackForNewPieces() throws Exception {
+    void longFlightsCannotForceSynchronousOverflowOrLoseDormantPieces() throws Exception {
         var world = HeightTestWorld.create(0, 127, 64, directory);
         var data = MeteoritesWorldData.get(world);
         for (int i = 0; i <= 2048; i++) {
@@ -250,19 +251,29 @@ class MeteoritePlacementQueueTest {
             data.addMeteorite(world, piece(x, 25));
             data.completeChunk(world, x, 0, new MeteoriteRandom(7));
         }
-        assertEquals(2048, data.pendingPlacementCount());
-        assertEquals(1, data.placementDiagnostics().synchronousFallbacks());
+        assertEquals(2049, data.pendingPlacementCount());
+        assertEquals(0, data.placementDiagnostics().synchronousFallbacks());
         data.tickPlacements(world, 64);
         assertEquals(1, data.placementDiagnostics().dormantTicks());
         assertEquals(0, data.placementDiagnostics().lastSteps());
         assertTrue(data.hasPendingPlacement(0, 0));
         assertFalse(data.hasGenerated(0, 0));
-        assertTrue(data.hasGenerated(20480, 0));
-        assertEquals(AEBlocks.MYSTERIOUS_CUBE.block(), world.getBlockState(piece(20480, 25).pos()).getBlock());
+        assertFalse(data.hasGenerated(20480, 0));
+        assertTrue(world.changes.isEmpty());
+        assertTrue(world.getChunkProvider().loadedChunks.isEmpty());
         var snapshot = save(data);
         data.readFromNBT(snapshot);
-        assertEquals(2048, data.pendingPlacementCount());
+        assertEquals(2049, data.pendingPlacementCount());
         assertEquals(snapshot, save(data));
+        MeteoritePlacementEvents.onChunkLoad(new ChunkEvent.Load(world.getChunk(20480, 0)));
+        assertTrue(world.changes.isEmpty());
+        data.tickPlacements(world, 1);
+        assertEquals(1, data.placementDiagnostics().lastSteps());
+        for (int i = 0; i < 100 && !data.hasGenerated(20480, 0); i++) data.tickPlacements(world, 4096);
+        assertTrue(data.hasGenerated(20480, 0));
+        assertEquals(AEBlocks.MYSTERIOUS_CUBE.block(), world.getBlockState(piece(20480, 25).pos()).getBlock());
+        assertEquals(2048, data.pendingPlacementCount());
+        assertTrue(data.hasPendingPlacement(0, 0));
         MeteoritePlacementEvents.onUnload(new WorldEvent.Unload(world));
     }
 

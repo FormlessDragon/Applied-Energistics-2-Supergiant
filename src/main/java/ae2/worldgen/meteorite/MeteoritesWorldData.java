@@ -3,6 +3,7 @@ package ae2.worldgen.meteorite;
 import ae2.core.AEConfig;
 import ae2.server.services.compass.ServerCompassService;
 import ae2.util.MeteoriteCompassSearch;
+import ae2.worldgen.MeteoriteWorldGen;
 import it.unimi.dsi.fastutil.longs.Long2BooleanLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
@@ -37,7 +38,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     // Used for completion bookkeeping; compass search regions follow MeteoriteCompassSearch.REGION_SIZE_CHUNKS.
     private static final int COMPLETION_REGION_SIZE_CHUNKS = 16;
     private static final int CHUNK_RADIUS = 4;
-    private static final int CHUNK_DIAMETER = CHUNK_RADIUS * 2 + 1;
+    static final int CHUNK_DIAMETER = CHUNK_RADIUS * 2 + 1;
     private static final int COMPLETED_BITMAP_LENGTH = CHUNK_DIAMETER * CHUNK_DIAMETER;
     private static final int MAX_COMPLETED_BITMAP_BYTES = (COMPLETED_BITMAP_LENGTH + Byte.SIZE - 1) / Byte.SIZE;
     private static final String TAG_COMPASS_TARGETS = "compassTargets";
@@ -239,6 +240,7 @@ public class MeteoritesWorldData extends WorldSavedData {
 
     public boolean markGenerated(int chunkX, int chunkZ) {
         requireValid();
+        if (placements.surveying(chunkX, chunkZ)) return false;
         long key = packChunk(chunkX, chunkZ);
         if (!generatedChunks.containsKey(key)) {
             generatedChunks.put(key, true);
@@ -249,6 +251,10 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     public void addMeteorite(WorldServer world, PlacedMeteoriteSettings settings) {
+        if (registerMeteorite(settings)) ServerCompassService.clearCacheAndNotifyClients(world);
+    }
+
+    private boolean registerMeteorite(PlacedMeteoriteSettings settings) {
         long key = settings.pos().toLong();
         boolean changed = removeCompassTarget(settings.pos());
         if (!meteorites.containsKey(key)) {
@@ -257,10 +263,8 @@ public class MeteoritesWorldData extends WorldSavedData {
             addToCompletionRegionBucket(settings);
             changed = true;
         }
-        if (changed) {
-            markDirty();
-            ServerCompassService.clearCacheAndNotifyClients(world);
-        }
+        if (changed) markDirty();
+        return changed;
     }
 
     private void addToCompassRegionBucket(PlacedMeteoriteSettings settings) {
@@ -476,6 +480,35 @@ public class MeteoritesWorldData extends WorldSavedData {
         return AEConfig.WORLD_GEN.meteoritePlacementStepsPerTick > 0 ? new MeteoriteRandom(seed) : new Random(seed);
     }
 
+    /** Natural generator only. Caller-owned random sequences keep the immediate path. */
+    public boolean deferCandidate(WorldServer world, int x, int z, Random random) {
+        requireValid();
+        if (!(random instanceof MeteoriteRandom owned)) return false;
+        if (hasGenerated(x, z) || hasPendingPlacement(x, z)) return true;
+        long seed = world.getSeed();
+        if (owned.state() != new MeteoriteRandom(MeteoriteWorldGen.placementSeed(seed, x, z)).state()) return false;
+        if (owned.nextBoolean()) {
+            if (MeteoriteWorldGen.plan(seed, x, z) == null) {
+                throw new IllegalArgumentException("Expected a natural meteorite candidate");
+            }
+            placements.survey(world, this, x, z, new MeteoriteSurvey(seed, x, z, owned));
+        } else {
+            // The failed spawn roll also belongs to this chunk's placement sequence.
+            completeChunk(world, x, z, owned);
+        }
+        return true;
+    }
+
+    void finishSurvey(WorldServer world, PlacedMeteoriteSettings settings) {
+        int x = settings.pos().getX() >> 4, z = settings.pos().getZ() >> 4;
+        boolean changed = registerMeteorite(settings);
+        // Publish the center and the backfill cursor together, before any compass callback can reenter.
+        completeChunk(world, x, z, new MeteoriteRandom(MeteoriteStructure.centerSeed(world, x, z)));
+        placements.backfill(settings);
+        markDirty();
+        if (changed) ServerCompassService.clearCacheAndNotifyClients(world);
+    }
+
     public boolean hasPendingPlacement(int chunkX, int chunkZ) {
         requireValid();
         return placements.hasChunk(chunkX, chunkZ);
@@ -496,6 +529,16 @@ public class MeteoritesWorldData extends WorldSavedData {
         return placements.diagnostics();
     }
 
+    public record GenerationDiagnostics(int pendingSurveys, int pendingBackfills, int pendingPieces,
+                                        long confirmed, long surveySteps, long neighborChecks, long blockedSurveys) {
+    }
+
+    /** Server-thread counts since load. Each backfill job scans the original 9 by 9 footprint in strips. */
+    public GenerationDiagnostics generationDiagnostics() {
+        requireValid();
+        return placements.generationDiagnostics();
+    }
+
     void tickPlacements(WorldServer world, int maxSteps) {
         requireValid();
         placements.tick(world, this, maxSteps);
@@ -503,6 +546,10 @@ public class MeteoritesWorldData extends WorldSavedData {
 
     void setPlacementWorldOpen(boolean open) {
         placements.setOpen(open);
+    }
+
+    void wakePlacements(int x, int z) {
+        placements.wake(x, z);
     }
 
     boolean isCompleted(PlacedMeteoriteSettings settings, int chunkX, int chunkZ) {
@@ -513,6 +560,7 @@ public class MeteoritesWorldData extends WorldSavedData {
 
     public void completeChunk(World world, int chunkX, int chunkZ, Random random) {
         requireValid();
+        if (placements.surveying(chunkX, chunkZ)) return;
         // Placement can re-enter generation. Snapshot in region order, but claim each piece only just before use.
         var candidates = snapshotMeteorites(
             Math.floorDiv(chunkX - CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS),
@@ -621,7 +669,7 @@ public class MeteoritesWorldData extends WorldSavedData {
                 legacySpawnDataFailedFiles.put(signature.name(), signature);
             }
         }
-        placements.read(nbt, meteorites, this);
+        placements.read(nbt, meteorites, generatedChunks, this);
         loadFailed = false;
     }
 

@@ -27,8 +27,10 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.biome.Biome;
+import net.minecraft.world.chunk.Chunk;
 import net.minecraftforge.common.BiomeDictionary;
 import net.minecraftforge.common.BiomeDictionary.Type;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Random;
 
@@ -74,13 +76,13 @@ public class MeteoriteStructure {
         PlacedMeteoriteSettings settings = new PlacedMeteoriteSettings(pos, radius, craterType, fallout, pureCrater,
             craterLake);
         worldData.addMeteorite(worldServer, settings);
-        worldData.completeChunk(world, chunkX, chunkZ, createChunkRandom(world, chunkX, chunkZ));
+        var placement = MeteoritesWorldData.placementRandom(centerSeed(world, chunkX, chunkZ));
+        worldData.completeChunk(world, chunkX, chunkZ, placement);
         return true;
     }
 
-    private static Random createChunkRandom(World world, int chunkX, int chunkZ) {
-        long seed = world.getSeed() ^ ((long) chunkX * 341873128712L) ^ ((long) chunkZ * 132897987541L);
-        return MeteoritesWorldData.placementRandom(seed);
+    static long centerSeed(World world, int chunkX, int chunkZ) {
+        return world.getSeed() ^ ((long) chunkX * 341873128712L) ^ ((long) chunkZ * 132897987541L);
     }
 
     public static boolean isDimensionAllowed(World world) {
@@ -107,7 +109,7 @@ public class MeteoriteStructure {
         return plan.visitRim(centerY, seaLevel, (x, z) -> oceanFloor.find(x, z, seaLevel) < seaLevel);
     }
 
-    private static CraterType determineCraterType(Biome biome, Random random) {
+    static CraterType determineCraterType(Biome biome, Random random) {
         float temp = biome.getDefaultTemperature();
         if (BiomeDictionary.hasType(biome, Type.OCEAN)) {
             return CraterType.NONE;
@@ -187,37 +189,48 @@ public class MeteoriteStructure {
             }
         }
 
+        return centerY(stats, world.getChunk(centerX >> 4, centerZ >> 4), yOffset);
+    }
+
+    static int centerY(StatsAccumulator stats, Chunk centerChunk, int yOffset) {
         int centerY = (int) stats.mean();
         if (stats.populationVariance() > 5.0d) {
             centerY -= (int) Math.round((stats.mean() - stats.min()) * 0.75d);
         }
 
-        int floorY = ChunkSections.minBlockY(world.getChunk(centerX >> 4, centerZ >> 4), centerY);
+        int floorY = ChunkSections.minBlockY(centerChunk, centerY);
         return Math.max(floorY + yOffset, centerY - yOffset);
     }
 
-    private static final class OceanFloorScan {
+    static final class OceanFloorScan {
         private final World world;
         private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         private int chunkX = Integer.MIN_VALUE;
         private int chunkZ;
         private int lowestSectionY;
 
-        private OceanFloorScan(World world) {
+        OceanFloorScan(World world) {
             this.world = world;
         }
 
-        private int find(int x, int z, int stopBelow) {
+        int find(int x, int z, int stopBelow) {
+            return find(x, z, stopBelow, null);
+        }
+
+        int find(int x, int z, int stopBelow, @Nullable Chunk loaded) {
             int seaLevel = world.getSeaLevel();
             // Loading a different chunk can populate the previous one. Only reuse the section bound for
             // consecutive columns in this chunk, and never share it between the center and rim scans.
             if (chunkX != (x >> 4) || chunkZ != (z >> 4)) {
                 chunkX = x >> 4;
                 chunkZ = z >> 4;
-                lowestSectionY = ChunkSections.minBlockY(world.getChunk(chunkX, chunkZ), Integer.MAX_VALUE);
+                var chunk = loaded != null ? loaded : world.getChunk(chunkX, chunkZ);
+                lowestSectionY = ChunkSections.minBlockY(chunk, Integer.MAX_VALUE);
             }
             int minY = Math.min(seaLevel, lowestSectionY == Integer.MAX_VALUE ? world.getSeaLevel() : lowestSectionY);
             for (int y = seaLevel; y > minY; y--) {
+                // A custom block query can unload its own chunk. The survey discards this column on return.
+                if (loaded != null && !MeteoritePlacementQueue.ready(loaded)) break;
                 // The rim only needs to know whether the floor is below the original sea level.
                 if (y < stopBelow || world.getBlockState(cursor.setPos(x, y, z)).getMaterial().blocksMovement()) {
                     return y;

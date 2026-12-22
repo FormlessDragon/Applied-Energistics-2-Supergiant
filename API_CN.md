@@ -51,13 +51,15 @@ void offer(WorldServer world, MeteoriteWarmup.Phase phase,
 
 纯值方法 `ae2.worldgen.MeteoriteWorldGen.plan(long seed, int chunkX, int chunkZ)` 在候选或概率判定失败时返回 `null`。计划提供 `centerX()`、`centerZ()`、`radius()` 和 `scanRadius()`。中心采样覆盖正负半径的闭区间，先 x 后 z。`visitRim(int centerY, int seaLevel, ColumnVisitor visitor)` 按原序传入候选列的方块 x、z，访问器返回 true 即停止。纯值计划不检查维度、完成记录或现场地形。
 
-服务端配置 `worldGen.meteoritePlacementStepsPerTick` 独立控制分步放置，默认 0 立即完成，可设 4096 试用。每个世界在 tick 末最多推进一个已加载的陨石区块，每 64 步检查一次 2 毫秒软时限。单次方块回调与末尾指南针扫描仍可能超时。队列上限为 2048 个分片，无法入队的新批次同步执行。服务端可用 `MeteoritesWorldData.get(world).pendingPlacementCount()` 和 `hasPendingPlacement(x, z)` 查询积压。
+服务端配置 `worldGen.meteoritePlacementStepsPerTick` 默认 0，即时生成。设为正值（可先试 4096）即开启独立的自然生成分步模式，无需额外调度器。生成器登记通过概率判定的候选及水平位置。每世界在服务端 tick 末轮流推进一项工作，最多采样 128 步地形、检查 9 个邻区位置或放置一个区块的部分结构，同时遵守配置的步数上限。地形每 8 步、放置每 16 步检查一次 2 毫秒软时限。单列采样、方块回调和末尾指南针扫描仍可能超时。
+
+候选按原序读取真实群系、地表或海床，在湖缘第一个匹配位置停止。缺块时停在当前列，等待自然加载。中心保留原来的异或放置种子，已生成邻区按先 x 后 z 的顺序检查 9×9 范围，晚到的邻区由正常填充入口接续。区块加载回调只调整优先级。每处陨石在每个相交区块最多保留一份待放置记录，待办随未完成区域增长，超过 2048 片时也不会强制同步供块。
 
 分片在可能写入方块前只查已加载区块表，不请求区块或取消卸载。本块及从写入位置沿水平方向最多走两格可达的区块必须就绪，角点包括相应的斜角块。考虑到原版光照和树干移除还会读取更远的位置，周围八块中已在表内但尚未加载完成或已排队卸载的区块也会让本次写入暂停。其他模组的回调仍可能读取更远的区块。暂停期间保留待办和当前步骤，所需区域自然就绪后继续。队列每 tick 最多探测 16 个区块，跳过暂时无法推进的区块，同一区块内的放置顺序保持不变。
 
-调用 `MeteoritesWorldData.get(world).placementDiagnostics()` 可查看本次加载后的待办、切片数、已完成分片、容量回退、无可用区块的 tick 数、上次步数和最高切片耗时（纳秒）。分步模式只清理坑面写入时新产生的无归属物品，保护切片之间留下的掉落物。
+服务端可用 `MeteoritesWorldData.get(world).pendingPlacementCount()` 查询总待办，`hasPendingPlacement(x, z)` 查询已入队的候选或分片。`placementDiagnostics()` 提供总待办、切片数、已完成分片、休眠 tick 数、上次步数和最高切片耗时（纳秒），保留的 `synchronousFallbacks()` 返回零。`generationDiagnostics()` 分列 `pendingSurveys()`、`pendingBackfills()`、`pendingPieces()`，并记录本次加载以来的 `confirmed()`、`surveySteps()`、`neighborChecks()` 和 `blockedSurveys()`。坑面清理只处理当前写入产生且未被其他处理器改变的无归属方块掉落物。
 
-存档仅在有待办时写入 `pendingMeteoritePlacements`，保存批次、下一步和区块随机数状态。关闭开关后仍按每 tick 4096 步恢复旧任务，降级前应等待待办清零。开启后其他生成器、玩家、流体和世界共享随机数可能在部分结构已放置时介入。正常保存重载按切片边界恢复，世界数据文件和区块文件之间没有崩溃原子性保证。
+存档仅在有待办时写入 `pendingMeteoriteSurveys`、`pendingMeteoriteBackfills` 和原有的 `pendingMeteoritePlacements`，分别保存地形采样进度、邻区检查位置和放置批次、游标及区块随机数。关闭开关后仍按每 tick 4096 步恢复旧任务，降级前应等待待办清零。开启后其他生成器、玩家、流体和世界共享随机数可能在部分结构已放置时介入。正常保存重载按切片边界恢复，世界数据文件和区块文件之间没有崩溃原子性保证。
 
 ## 物品与流体键
 

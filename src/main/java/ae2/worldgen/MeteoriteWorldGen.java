@@ -6,6 +6,7 @@ import ae2.worldgen.meteorite.MeteoriteStructure;
 import ae2.worldgen.meteorite.MeteoritesWorldData;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.IChunkProvider;
 import net.minecraft.world.gen.IChunkGenerator;
 import net.minecraftforge.fml.common.IWorldGenerator;
@@ -31,9 +32,14 @@ public final class MeteoriteWorldGen implements IWorldGenerator {
             return;
         }
 
-        Random random = MeteoritesWorldData.placementRandom(getLargeFeatureSeed(world.getSeed(), chunkX, chunkZ, 0L));
-        if (!isCandidateChunk(world.getSeed(), chunkX, chunkZ)) {
+        long seed = world.getSeed();
+        Random random = MeteoritesWorldData.placementRandom(placementSeed(seed, chunkX, chunkZ));
+        if (!isCandidateChunk(seed, chunkX, chunkZ)) {
             worldData.completeChunk(world, chunkX, chunkZ, random);
+            return;
+        }
+
+        if (world instanceof WorldServer server && worldData.deferCandidate(server, chunkX, chunkZ, random)) {
             return;
         }
 
@@ -52,11 +58,14 @@ public final class MeteoriteWorldGen implements IWorldGenerator {
      */
     public static @Nullable MeteoriteWarmup.Plan plan(long worldSeed, int chunkX, int chunkZ) {
         if (!isCandidateChunk(worldSeed, chunkX, chunkZ)) return null;
-        var random = new Random(getLargeFeatureSeed(worldSeed, chunkX, chunkZ, 0L));
+        var random = new Random(placementSeed(worldSeed, chunkX, chunkZ));
         return random.nextBoolean() ? MeteoriteWarmup.Plan.draw(chunkX, chunkZ, random) : null;
     }
 
     private static boolean isCandidateChunk(long worldSeed, int chunkX, int chunkZ) {
+        int spread = GENERATION_SPACING - GENERATION_SEPARATION;
+        if (Math.floorMod(chunkX, GENERATION_SPACING) >= spread
+            || Math.floorMod(chunkZ, GENERATION_SPACING) >= spread) return false;
         ChunkPos candidate = getRegionCandidate(worldSeed, chunkX, chunkZ);
         return candidate.x == chunkX && candidate.z == chunkZ;
     }
@@ -82,11 +91,15 @@ public final class MeteoriteWorldGen implements IWorldGenerator {
                 if (worldData.hasGenerated(nearbyChunkX, nearbyChunkZ)
                     || worldData.hasPendingPlacement(nearbyChunkX, nearbyChunkZ)) {
                     worldData.completeChunk(world, nearbyChunkX, nearbyChunkZ,
-                        MeteoritesWorldData.placementRandom(getLargeFeatureSeed(world.getSeed(),
-                            nearbyChunkX, nearbyChunkZ, 0L)));
+                        MeteoritesWorldData.placementRandom(placementSeed(world.getSeed(), nearbyChunkX, nearbyChunkZ)));
                 }
             }
         }
+    }
+
+    /** Natural feature and neighbor placement seed. The center piece uses its separate historical XOR seed. */
+    public static long placementSeed(long worldSeed, int chunkX, int chunkZ) {
+        return getLargeFeatureSeed(worldSeed, chunkX, chunkZ, 0L);
     }
 
     private static Random createPlacementRandom(long worldSeed, int regionX, int regionZ) {

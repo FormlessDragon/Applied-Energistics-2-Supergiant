@@ -77,10 +77,20 @@ a meteorite. Without a handler it returns zero. The normal generator owns confir
 x then z. The rim visitor receives block x and z in sampling order and returns true to stop. Predictions do not
 check dimension rules, saved completion or live terrain.
 
-The independent server option `worldGen.meteoritePlacementStepsPerTick` defaults to 0 for immediate placement.
-Try 4096 to opt in. Each world advances one loaded piece at tick end, with a 2 ms soft limit checked every
-64 steps. Individual block callbacks and the final compass scan can run longer. At 2048 pending pieces, new work
-that cannot fit runs synchronously.
+The independent server option `worldGen.meteoritePlacementStepsPerTick` defaults to 0 for immediate generation.
+Try 4096 to enable staged natural generation, including on a server with no terrain scheduler. The generator
+records a successful seed roll and horizontal plan. On the owning server thread at world tick end, AE2 advances
+one of three kinds of work. It samples up to 128 terrain steps in the original order, checks up to nine
+positions in the 9 by 9 neighbor footprint, or advances one placement piece. Each slice also respects the
+configured step count. The 2 ms soft limit is checked every eight survey steps or 16 placement steps.
+An individual column, a block callback or the final compass scan can run longer.
+
+The survey reads the actual biome, surface or ocean floor and tests the lake rim up to the first match.
+It waits at missing columns and never assumes that unobserved terrain is empty. The center retains its
+original XOR placement seed. Earlier neighbors are revisited in x then z order and later neighbors join
+through normal population. A chunk load can raise the priority of pending work without doing any placement.
+The journal stores at most one unfinished piece per meteorite and intersecting chunk. It grows with outstanding
+work instead of forcing synchronous loads after 2048 pieces.
 
 Before a potential write, the slice checks the loaded chunk table without requesting chunks or canceling unloads.
 It requires the destination and chunks within two horizontal block steps of the cell, including the diagonal at
@@ -88,11 +98,14 @@ a corner. It also waits for any of the eight neighboring chunks already in the t
 since vanilla lighting and log removal may read them. Other mods can still trigger more distant reads in callbacks.
 A blocked piece stays pending at the same operation until the area is naturally ready. The queue probes up to
 16 chunks per tick, passing over blocked work while preserving the order within each chunk. Inspect
-`MeteoritesWorldData.get(world).placementDiagnostics()` on the server thread for queue depth, slices, completed pieces,
-capacity fallbacks, dormant ticks, last step count and peak slice time in nanoseconds since load.
+`MeteoritesWorldData.get(world).placementDiagnostics()` on the server thread for total queued jobs, slices,
+completed pieces, dormant ticks, last step count and peak slice time in nanoseconds since load. The retained
+`synchronousFallbacks()` field is zero. `generationDiagnostics()` separates `pendingSurveys()`, `pendingBackfills()`
+and `pendingPieces()` and reports `confirmed()`, `surveySteps()`, `neighborChecks()` and `blockedSurveys()`.
 Use `hasPendingPlacement(x, z)` for a specific chunk. In sliced mode only unowned items spawned during crater
 writes are cleaned up, protecting items left between ticks.
-The optional `pendingMeteoritePlacements` save tag holds ordered batches, the next operation and the chunk RNG.
+The optional `pendingMeteoriteSurveys` and `pendingMeteoriteBackfills` tags save terrain progress and the next
+neighbor. The existing `pendingMeteoritePlacements` tag holds ordered batches, the next operation and the chunk RNG.
 Turning the option off drains saved work at 4096 steps per tick. Finish pending work before downgrading.
 Other generators, players, fluid ticks and the shared world RNG can interleave with partial structures in this mode.
 Normal save/reload resumes at slice boundaries. World data and chunk files do not form an atomic crash journal.
