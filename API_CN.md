@@ -49,7 +49,9 @@ void offer(WorldServer world, MeteoriteWarmup.Phase phase,
 
 纯值方法 `ae2.worldgen.MeteoriteWorldGen.plan(long seed, int chunkX, int chunkZ)` 在候选或概率判定失败时返回 `null`。计划提供 `centerX()`、`centerZ()`、`radius()` 和 `scanRadius()`。中心采样覆盖正负半径的闭区间，先 x 后 z。`visitRim(int centerY, int seaLevel, ColumnVisitor visitor)` 按原序传入候选列的方块 x、z，访问器返回 true 即停止。纯值计划不检查维度、完成记录或现场地形。
 
-服务端配置 `worldGen.meteoritePlacementStepsPerTick` 独立控制分步放置，默认 0 立即完成，可设 4096 试用。每个世界在 tick 末最多推进一个已加载的陨石区块，每 64 步检查一次 2 毫秒软时限。单次方块回调与末尾指南针扫描仍可能超时。缺失或待卸载的区块等待自然加载。队列上限为 2048 个分片，无法入队的新批次同步执行。服务端可用 `MeteoritesWorldData.get(world).pendingPlacementCount()` 和 `hasPendingPlacement(x, z)` 查询积压。
+服务端配置 `worldGen.meteoritePlacementStepsPerTick` 独立控制分步放置，默认 0 立即完成，可设 4096 试用。每个世界在 tick 末最多推进一个已加载的陨石区块，每 64 步检查一次 2 毫秒软时限。单次方块回调与末尾指南针扫描仍可能超时。队列上限为 2048 个分片，无法入队的新批次同步执行。服务端可用 `MeteoritesWorldData.get(world).pendingPlacementCount()` 和 `hasPendingPlacement(x, z)` 查询积压。
+
+分片在可能写入方块前只查已加载区块表，不请求区块或取消卸载。本块及从写入位置沿水平方向最多走两格可达的区块必须就绪，角点包括相应的斜角块。考虑到原版光照和树干移除还会读取更远的位置，周围八块中已在表内但尚未加载完成或已排队卸载的区块也会让本次写入暂停。其他模组的回调仍可能读取更远的区块。暂停期间保留待办和当前步骤，所需区域自然就绪后继续。队列每 tick 最多探测 16 个区块，跳过暂时无法推进的区块，同一区块内的放置顺序保持不变。
 
 调用 `MeteoritesWorldData.get(world).placementDiagnostics()` 可查看本次加载后的待办、切片数、已完成分片、容量回退、无可用区块的 tick 数、上次步数和最高切片耗时（纳秒）。分步模式只清理坑面写入时新产生的无归属物品，保护切片之间留下的掉落物。
 

@@ -72,8 +72,15 @@ check dimension rules, saved completion or live terrain.
 
 The independent server option `worldGen.meteoritePlacementStepsPerTick` defaults to 0 for immediate placement.
 Try 4096 to opt in. Each world advances one loaded piece at tick end, with a 2 ms soft limit checked every
-64 steps. Individual block callbacks and the final compass scan can run longer. Missing and unloading chunks wait
-for natural loading. At 2048 pending pieces, new work that cannot fit runs synchronously. Inspect
+64 steps. Individual block callbacks and the final compass scan can run longer. At 2048 pending pieces, new work
+that cannot fit runs synchronously.
+
+Before a potential write, the slice checks the loaded chunk table without requesting chunks or canceling unloads.
+It requires the destination and chunks within two horizontal block steps of the cell, including the diagonal at
+a corner. It also waits for any of the eight neighboring chunks already in the table to finish loading or unloading,
+since vanilla lighting and log removal may read them. Other mods can still trigger more distant reads in callbacks.
+A blocked piece stays pending at the same operation until the area is naturally ready. The queue probes up to
+16 chunks per tick, passing over blocked work while preserving the order within each chunk. Inspect
 `MeteoritesWorldData.get(world).placementDiagnostics()` on the server thread for queue depth, slices, completed pieces,
 capacity fallbacks, dormant ticks, last step count and peak slice time in nanoseconds since load.
 Use `hasPendingPlacement(x, z)` for a specific chunk. In sliced mode only unowned items spawned during crater

@@ -9,6 +9,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.event.world.WorldEvent;
 import org.junit.jupiter.api.AfterAll;
@@ -82,6 +83,96 @@ class MeteoritePlacementQueueTest {
         assertEquals(plain.changes, world.changes);
         assertEquals(save(reference), save(data));
         assertTrue(data.hasGenerated(0, 0));
+        MeteoritePlacementEvents.onUnload(new WorldEvent.Unload(world));
+    }
+
+    @Test
+    void sleepingEdgeYieldsToReadyWorkAndResumesWithoutRepeatingOrSkippingStone() throws Exception {
+        var world = HeightTestWorld.create(0, 127, 64, directory);
+        var reference = HeightTestWorld.create(0, 127, 64, directory);
+        var data = MeteoritesWorldData.get(world);
+        var expected = MeteoritesWorldData.get(reference);
+        var edge = new PlacedMeteoriteSettings(new BlockPos(-16, 25, 8), 4, CraterType.NONE,
+            FalloutMode.DEFAULT, false, false);
+        var other = piece(10, 25);
+        for (var settings : new PlacedMeteoriteSettings[]{edge, other}) {
+            data.addMeteorite(world, settings);
+            expected.addMeteorite(reference, settings);
+        }
+        expected.completeChunk(reference, 10, 0, new Random(31));
+        expected.completeChunk(reference, -1, 0, new Random(89));
+        world.getChunk(-1, 0);
+        data.completeChunk(world, -1, 0, new MeteoriteRandom(89));
+        for (int i = 0; i < 100 && data.placementDiagnostics().dormantTicks() == 0; i++) {
+            data.tickPlacements(world, 4096);
+        }
+        assertEquals(1, data.placementDiagnostics().dormantTicks());
+        assertFalse(data.hasGenerated(-1, 0));
+        assertFalse(data.isCompleted(edge, -1, 0));
+        var asleep = save(data);
+        data.setDirty(false);
+        for (int i = 0; i < 100; i++) data.tickPlacements(world, 4096);
+        assertEquals(101, data.placementDiagnostics().dormantTicks());
+        assertEquals(0, data.placementDiagnostics().lastSteps());
+        assertFalse(data.isDirty());
+        assertTrue(world.changes.isEmpty());
+        assertEquals(asleep, save(data));
+
+        // A reload loses the transient wait hint. The first blocked attempt must still yield this very tick.
+        data.readFromNBT(asleep);
+        data.completeChunk(world, -1, 0, new MeteoriteRandom(9));
+        assertEquals(asleep, save(data));
+        world.getChunk(10, 0);
+        data.completeChunk(world, 10, 0, new MeteoriteRandom(31));
+        data.tickPlacements(world, 1);
+        assertEquals(1, data.placementDiagnostics().lastSteps());
+        for (int i = 0; i < 100 && data.hasPendingPlacement(10, 0); i++) data.tickPlacements(world, 4096);
+        assertTrue(data.hasGenerated(10, 0));
+        assertTrue(data.hasPendingPlacement(-1, 0));
+        assertFalse(world.getChunkProvider().loadedChunks.containsKey(ChunkPos.asLong(-2, 0)));
+        assertEquals(asleep.getTag("pendingMeteoritePlacements"), save(data).getTag("pendingMeteoritePlacements"));
+        world.getChunk(-2, 0);
+        for (int i = 0; i < 100 && data.pendingPlacementCount() > 0; i++) data.tickPlacements(world, 4096);
+        assertTrue(data.isCompleted(edge, -1, 0));
+        assertEquals(0, data.pendingPlacementCount());
+        assertEquals(reference.changes, world.changes);
+        assertEquals(save(expected), save(data));
+        MeteoritePlacementEvents.onUnload(new WorldEvent.Unload(world));
+    }
+
+    @Test
+    void missingLakeNeighborPreservesPillarDepthAndBothRandomSequences() throws Exception {
+        var world = HeightTestWorld.create(0, 127, 0, directory);
+        var reference = HeightTestWorld.create(0, 127, 0, directory);
+        var settings = new PlacedMeteoriteSettings(new BlockPos(-9, 57, -40), 6, CraterType.LAVA,
+            FalloutMode.DEFAULT, false, true);
+        var data = MeteoritesWorldData.get(world);
+        data.addMeteorite(world, settings);
+        data.completeChunk(world, -3, -3, new MeteoriteRandom(89));
+        var pending = save(data);
+        var cursor = new MeteoritePlacementCursor();
+        cursor.begin(MeteoritePlacementCursor.Phase.LAKE, -48, 52, -40, 62);
+        cursor.depth = 6;
+        pending.getTagList("pendingMeteoritePlacements", 10).getCompoundTagAt(0).setTag("progress", cursor.write());
+        data.readFromNBT(pending);
+        var expected = MeteoritesWorldData.get(reference);
+        expected.readFromNBT(pending);
+        world.getChunk(-3, -3);
+        data.tickPlacements(world, 1);
+        assertEquals(pending, save(data));
+        assertTrue(world.changes.isEmpty());
+
+        data.readFromNBT(save(data));
+        world.getChunk(-4, -3);
+        reference.getChunk(-3, -3);
+        reference.getChunk(-4, -3);
+        data.tickPlacements(world, 1);
+        expected.tickPlacements(reference, 1);
+        assertEquals(7, save(data).getTagList("pendingMeteoritePlacements", 10).getCompoundTagAt(0)
+            .getCompoundTag("progress").getInteger("depth"));
+        assertEquals(save(expected), save(data));
+        assertEquals(reference.changes, world.changes);
+        assertEquals(reference.rand.nextLong(), world.rand.nextLong());
         MeteoritePlacementEvents.onUnload(new WorldEvent.Unload(world));
     }
 

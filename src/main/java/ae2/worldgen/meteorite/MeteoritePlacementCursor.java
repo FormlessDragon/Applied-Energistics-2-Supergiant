@@ -12,6 +12,11 @@ import java.util.function.BooleanSupplier;
 final class MeteoritePlacementCursor {
     enum Phase { CRATER, STONE, CHEST, DECAY, LAKE_LEVEL, LAKE, DONE }
 
+    @FunctionalInterface
+    interface ColumnReady {
+        boolean test(int x, int z);
+    }
+
     final boolean flawlessOnly;
     final boolean presses;
     Phase phase;
@@ -21,6 +26,7 @@ final class MeteoritePlacementCursor {
     int remaining;
     boolean running;
     @Nullable BooleanSupplier canContinue;
+    @Nullable ColumnReady columnReady;
 
     MeteoritePlacementCursor() {
         this(AEConfig.instance().isSpawnFlawlessOnlyEnabled(), AEConfig.instance().isSpawnPressesInMeteoritesEnabled());
@@ -42,13 +48,20 @@ final class MeteoritePlacementCursor {
     }
 
     boolean take() {
+        return take(0, 0, false);
+    }
+
+    // Check before consuming the operation or drawing any random values. CHEST uses its actual position,
+    // but the saved traversal coordinates must remain those of the preceding stone pass.
+    boolean take(int x, int z, boolean mayWrite) {
         if (remaining <= 0 || (canContinue != null && !canContinue.getAsBoolean())) return false;
+        if (mayWrite && columnReady != null && !columnReady.test(x, z)) return false;
         remaining--;
         return true;
     }
 
-    boolean take(int x, int y, int z) {
-        if (take()) return true;
+    boolean take(int x, int y, int z, boolean mayWrite) {
+        if (take(x, z, mayWrite)) return true;
         this.x = x;
         this.y = y;
         this.z = z;

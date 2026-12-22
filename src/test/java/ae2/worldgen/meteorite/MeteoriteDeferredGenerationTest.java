@@ -100,14 +100,15 @@ class MeteoriteDeferredGenerationTest {
         assertEquals(checkpoint, save(data));
         assertTrue(closest(world, center).isEmpty());
 
-        world.getChunk(X, Z - 1);
+        loadArea(world, X, Z);
+        loadArea(world, X, Z - 1);
         finish(world, data);
         assertTrue(data.hasGenerated(X, Z));
         assertEquals(center, closest(world, center).orElseThrow());
         assertFalse(data.hasGenerated(X - 1, Z));
         generate(world, X - 1, Z);
         assertTrue(data.hasPendingPlacement(X - 1, Z));
-        world.getChunk(X - 1, Z);
+        loadArea(world, X - 1, Z);
         finish(world, data);
         assertEquals(reference.changes, world.changes);
         assertEquals(reference.rand.nextLong(), world.rand.nextLong());
@@ -129,7 +130,8 @@ class MeteoriteDeferredGenerationTest {
         AEConfig.WORLD_GEN.meteoritePlacementStepsPerTick = 4096;
         var world = HeightTestWorld.create(0, 127, 86, directory);
         var data = MeteoritesWorldData.get(world);
-        data.markGenerated(X, Z - 1);
+        // A directly adjacent piece may itself have to wait for the unloading chunk.
+        data.markGenerated(X, Z - 2);
         generate(world, X, Z);
         var chunk = world.getChunk(X, Z);
         chunk.unloadQueued = true;
@@ -137,20 +139,20 @@ class MeteoriteDeferredGenerationTest {
         data.setDirty(false);
         data.tickPlacements(world, 4096);
         assertTrue(chunk.unloadQueued);
-        assertFalse(world.getChunkProvider().loadedChunks.containsKey(ChunkPos.asLong(X, Z - 1)));
+        assertFalse(world.getChunkProvider().loadedChunks.containsKey(ChunkPos.asLong(X, Z - 2)));
         assertFalse(data.isDirty());
         assertEquals(before, save(data));
         assertTrue(world.changes.isEmpty());
 
-        world.getChunk(X, Z - 1);
-        for (int tick = 0; tick < 1000 && data.hasPendingPlacement(X, Z - 1); tick++) {
+        loadArea(world, X, Z - 2);
+        for (int tick = 0; tick < 1000 && data.hasPendingPlacement(X, Z - 2); tick++) {
             data.tickPlacements(world, 4096);
         }
-        assertFalse(data.hasPendingPlacement(X, Z - 1));
+        assertFalse(data.hasPendingPlacement(X, Z - 2));
         assertTrue(chunk.unloadQueued);
         assertTrue(data.hasPendingPlacement(X, Z));
         assertFalse(data.hasGenerated(X, Z));
-        world.getChunk(X, Z);
+        loadArea(world, X, Z);
         finish(world, data);
         assertEquals(AEBlocks.MYSTERIOUS_CUBE.block(), world.getBlockState(center(data)).getBlock());
     }
@@ -162,7 +164,7 @@ class MeteoriteDeferredGenerationTest {
         var data = MeteoritesWorldData.get(world);
         generate(world, X, Z);
         var center = center(data);
-        world.getChunk(X, Z);
+        loadArea(world, X, Z);
         for (int tick = 0; tick < 1000 && world.getBlockState(center).getBlock() != AEBlocks.MYSTERIOUS_CUBE.block(); tick++) {
             data.tickPlacements(world, 127);
         }
@@ -188,6 +190,12 @@ class MeteoriteDeferredGenerationTest {
         assertEquals(0, data.pendingPlacementCount());
         assertNotEquals(AEBlocks.MYSTERIOUS_CUBE.block(), world.getBlockState(center).getBlock());
         assertTrue(closest(world, center).isEmpty());
+    }
+
+    private static void loadArea(HeightTestWorld world, int x, int z) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) world.getChunk(x + dx, z + dz);
+        }
     }
 
     private static void generate(HeightTestWorld world, int x, int z) {

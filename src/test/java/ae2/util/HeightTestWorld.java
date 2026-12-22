@@ -9,6 +9,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Biomes;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
@@ -24,6 +25,7 @@ import net.minecraft.world.gen.ChunkProviderServer;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
 import net.minecraft.world.storage.ISaveHandler;
 import net.minecraft.world.storage.MapStorage;
+import net.minecraft.world.storage.WorldInfo;
 import net.minecraftforge.fml.common.FMLCommonHandler;
 import net.minecraftforge.fml.common.IFMLSidedHandler;
 import net.minecraftforge.fml.relauncher.Side;
@@ -34,6 +36,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.Consumer;
 
 /** In-memory server world with real section storage and configurable inclusive vertical bounds. */
 public final class HeightTestWorld extends WorldServer {
@@ -43,6 +46,7 @@ public final class HeightTestWorld extends WorldServer {
     private MapStorage storage;
     private ISaveHandler saves;
     private ChunkProviderServer chunkProvider;
+    private Consumer<BlockPos> blockReads;
 
     private HeightTestWorld() {
         super(null, null, null, 0, null);
@@ -129,8 +133,22 @@ public final class HeightTestWorld extends WorldServer {
         return new BlockPos(pos.getX(), minY, pos.getZ());
     }
 
+    /** Run vanilla neighbor and observer notifications, including their chunk-providing world reads. */
+    public void enableBlockNotifications(Consumer<BlockPos> onRead) throws Exception {
+        set(World.class, this, "worldInfo", new WorldInfo(new NBTTagCompound()));
+        blockReads = onRead;
+    }
+
     @Override
     public IBlockState getBlockState(BlockPos pos) {
+        if (blockReads != null) {
+            blockReads.accept(pos);
+            return super.getBlockState(pos);
+        }
+        return storedState(pos);
+    }
+
+    private IBlockState storedState(BlockPos pos) {
         if (pos.getY() < minY || pos.getY() > maxY) return Blocks.AIR.getDefaultState();
         var chunk = chunkProvider.loadedChunks.get(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
         if (chunk != null) return chunk.getBlockStorageArray()[(pos.getY() - minY) >> 4]
@@ -146,9 +164,15 @@ public final class HeightTestWorld extends WorldServer {
     @Override
     public boolean setBlockState(BlockPos pos, IBlockState state, int flags) {
         if (pos.getY() < minY || pos.getY() > maxY) return false;
+        var previous = blockReads == null ? null : storedState(pos);
         changes.put(pos.toImmutable(), state);
-        var section = getChunk(pos.getX() >> 4, pos.getZ() >> 4).getBlockStorageArray()[(pos.getY() - minY) >> 4];
+        var chunk = getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        var section = chunk.getBlockStorageArray()[(pos.getY() - minY) >> 4];
         section.set(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, state);
+        if (previous != null && previous != state) {
+            if (previous.getBlock() != state.getBlock()) previous.getBlock().breakBlock(this, pos, previous);
+            markAndNotifyBlock(pos, chunk, previous, state, flags);
+        }
         return true;
     }
 
@@ -225,7 +249,7 @@ public final class HeightTestWorld extends WorldServer {
 
         @Override
         public IBlockState getBlockState(BlockPos pos) {
-            return level.getBlockState(pos);
+            return level.storedState(pos);
         }
 
         @Override

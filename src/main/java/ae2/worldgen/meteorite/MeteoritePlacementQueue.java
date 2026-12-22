@@ -9,6 +9,7 @@ import net.minecraft.nbt.NBTTagList;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.gen.ChunkProviderServer;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
 import net.minecraftforge.common.util.Constants.NBT;
 import org.jetbrains.annotations.Nullable;
@@ -38,9 +39,20 @@ final class MeteoritePlacementQueue {
         final ArrayDeque<PlacedMeteoriteSettings> pieces = new ArrayDeque<>();
         @Nullable NBTTagCompound progress;
         boolean placed;
+        // Only a probe shortcut. The cursor is authoritative and rechecks the same cell after a reload.
+        boolean waiting;
+        int waitingX, waitingZ;
 
         Batch(MeteoriteRandom random) {
             randomState = random.state();
+        }
+
+        boolean checkColumn(ChunkProviderServer provider, int x, int z) {
+            if (neighborsReady(provider, x, z)) return true;
+            waiting = true;
+            waitingX = x;
+            waitingZ = z;
+            return false;
         }
     }
 
@@ -111,18 +123,16 @@ final class MeteoritePlacementQueue {
             long start = System.nanoTime();
             lastSteps = 0;
             int probes = Math.min(chunks.size(), MAX_PROBES);
-            for (int i = 0; i < probes; i++) {
+            for (int i = 0; i < probes && open; i++) {
                 long key = chunks.firstLongKey();
                 // getLoadedChunk cancels scheduled unloads in 1.12.2. Never pin or supply a chunk to do a slice.
                 Chunk chunk = world.getChunkProvider().loadedChunks.get(key);
-                if (chunk == null || !chunk.isLoaded() || chunk.unloadQueued) {
-                    chunks.getAndMoveToLast(key);
-                    continue;
+                if (ready(chunk) && advance(world, data, chunk, key, Math.min(65536, maxSteps), start)) {
+                    slices++;
+                    maxSliceNanos = Math.max(maxSliceNanos, System.nanoTime() - start);
+                    return; // At most one piece and one final compass scan per world tick.
                 }
-                advance(world, data, chunk, key, Math.min(65536, maxSteps), start);
-                slices++;
-                maxSliceNanos = Math.max(maxSliceNanos, System.nanoTime() - start);
-                return; // At most one piece and one final compass scan per world tick.
+                if (open) chunks.getAndMoveToLast(key);
             }
             dormantTicks++;
         } finally {
@@ -130,33 +140,62 @@ final class MeteoritePlacementQueue {
         }
     }
 
-    private void advance(WorldServer world, MeteoritesWorldData data, Chunk chunk, long key, int steps, long start) {
+    private static boolean ready(@Nullable Chunk chunk) {
+        return chunk != null && !chunk.unloadQueued && chunk.isLoaded();
+    }
+
+    // Direct notifications, comparators and a liquid switching to its flowing variant can read up to
+    // two horizontal steps away, including diagonally at a corner. Farther absent chunks are fine, but
+    // vanilla area-loaded checks (e.g. log removal and lighting) also accept chunks queued for unload.
+    private static boolean neighborsReady(ChunkProviderServer provider, int x, int z) {
+        int localX = x & 15, localZ = z & 15;
+        int cx = x >> 4, cz = z >> 4;
+        for (int dx = -1; dx <= 1; dx++) {
+            int distanceX = dx == 0 ? 0 : dx < 0 ? localX + 1 : 16 - localX;
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                Chunk neighbor = provider.loadedChunks.get(ChunkPos.asLong(cx + dx, cz + dz));
+                if (neighbor == null) {
+                    int distanceZ = dz == 0 ? 0 : dz < 0 ? localZ + 1 : 16 - localZ;
+                    if (distanceX + distanceZ <= 2) return false;
+                } else if (!ready(neighbor)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private boolean advance(WorldServer world, MeteoritesWorldData data, Chunk chunk, long key, int steps, long start) {
         var batches = chunks.get(key);
         var batch = batches.getFirst();
         var settings = batch.pieces.getFirst();
         int x = chunk.x, z = chunk.z;
-        BooleanSupplier available = () -> open && chunk.isLoaded() && !chunk.unloadQueued;
+        var provider = world.getChunkProvider();
+        if (batch.waiting && !neighborsReady(provider, batch.waitingX, batch.waitingZ)) return false;
+        BooleanSupplier available = () -> open && ready(chunk) && provider.loadedChunks.get(key) == chunk;
         if (!batch.placed) {
-            if (batch.progress == null) MeteoriteWarmup.beforePlacement(world, x, z);
-            if (!available.getAsBoolean()) return;
+            if (batch.progress == null && !batch.waiting) MeteoriteWarmup.beforePlacement(world, x, z);
+            if (!available.getAsBoolean()) return false;
+            batch.waiting = false;
+            MeteoritePlacementCursor.ColumnReady columnReady = (bx, bz) -> batch.checkColumn(provider, bx, bz);
             // Keep the published cursor and its RNG at the same boundary, including during block callbacks.
             var random = MeteoriteRandom.restore(batch.randomState);
             var placer = MeteoritePlacer.resume(world, settings, bounds(x, z), random, batch.progress);
             do {
                 int n = Math.min(steps, QUANTUM);
-                batch.placed = placer.advance(n, available);
+                batch.placed = placer.advance(n, available, columnReady);
                 lastSteps += n - placer.remainingSteps();
                 steps -= n;
                 if (batch.placed || placer.remainingSteps() != 0) break;
             } while (steps > 0 && System.nanoTime() - start < TIME_LIMIT);
+            if (lastSteps == 0 && !batch.placed) return false;
             batch.progress = batch.placed ? null : placer.saveProgress();
             batch.randomState = random.state();
             data.markDirty();
         }
         // A callback may have unloaded the chunk during the last cell. Retry just the index, never the loot.
-        if (!batch.placed || !available.getAsBoolean() || world.getChunkProvider().loadedChunks.get(key) != chunk) {
-            return;
-        }
+        if (!batch.placed || !available.getAsBoolean()) return true;
         ServerCompassService.updateArea(world, chunk);
         batch.pieces.removeFirst();
         batch.placed = false;
@@ -172,6 +211,7 @@ final class MeteoritePlacementQueue {
             // Block callbacks can have indexed the cube while the pending center was still hidden.
             ServerCompassService.clearCacheAndNotifyClients(world);
         }
+        return true;
     }
 
     private static StructureBoundingBox bounds(int x, int z) {

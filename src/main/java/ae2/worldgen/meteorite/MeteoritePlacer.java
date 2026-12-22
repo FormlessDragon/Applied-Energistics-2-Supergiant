@@ -145,16 +145,23 @@ public final class MeteoritePlacer {
     }
 
     boolean advance(int maxSteps, @Nullable BooleanSupplier canContinue) {
+        return advance(maxSteps, canContinue, null);
+    }
+
+    boolean advance(int maxSteps, @Nullable BooleanSupplier canContinue,
+                    MeteoritePlacementCursor.@Nullable ColumnReady columnReady) {
         if (cursor == null) throw new IllegalStateException("Synchronous placement has no cursor");
         if (cursor.running) return false;
         cursor.running = true;
         var previous = MeteoriteCraterDrops.suspend();
         cursor.remaining = Math.max(0, maxSteps);
         cursor.canContinue = canContinue;
+        cursor.columnReady = columnReady;
         try {
             return runSlice(cursor);
         } finally {
             cursor.canContinue = null;
+            cursor.columnReady = null;
             cursor.running = false;
             MeteoriteCraterDrops.restore(previous);
         }
@@ -179,8 +186,9 @@ public final class MeteoritePlacer {
                     cursor.phase = Phase.CHEST;
                 }
                 case CHEST -> {
-                    if (!cursor.take()) return false;
-                    if (boundingBox.isVecInside(pos)) placeChest();
+                    boolean inside = boundingBox.isVecInside(pos);
+                    if (!cursor.take(x, z, inside && cursor.presses)) return false;
+                    if (inside) placeChest();
                     if (placeCrater) {
                         cursor.begin(Phase.DECAY, minX(x - 30), y - 9, minZ(z - 30), y + 29);
                     } else {
@@ -312,17 +320,18 @@ public final class MeteoritePlacer {
         int k = progress == null ? boundingBox.minZ : progress.z;
         for (int j = progress == null ? y - 5 : progress.y; j <= maxY; j++) {
             if (j <= lowestFloor) {
-                if (progress != null && !progress.take(i, j, k)) return false;
+                if (progress != null && !progress.take(i, j, k, false)) return false;
                 continue;
             }
             for (; i <= boundingBox.maxX; i++) {
                 if (j <= craterFloor(i, nearestZ)) {
-                    if (progress != null && !progress.take(i, j, k)) return false;
+                    if (progress != null && !progress.take(i, j, k, false)) return false;
                     continue;
                 }
                 for (; k <= boundingBox.maxZ; k++) {
-                    if (progress != null && !progress.take(i, j, k)) return false;
-                    if (j > craterFloor(i, k)) {
+                    boolean carve = j > craterFloor(i, k);
+                    if (progress != null && !progress.take(i, j, k, carve)) return false;
+                    if (carve) {
                         blockPos.setPos(i, j, k);
                         IBlockState currentBlock = level.getBlockState(blockPos);
                         boolean fill = craterType != CraterType.NORMAL && j < y && currentBlock.isFullBlock();
@@ -368,13 +377,13 @@ public final class MeteoritePlacer {
         for (int i = progress == null ? meteorXLength : progress.x; i <= meteorXHeight; i++) {
             for (; j < y + 8; j++) {
                 for (; k <= meteorZHeight; k++) {
-                    if (progress != null && !progress.take(i, j, k)) return false;
-                    pos.setPos(i, j, k);
                     int dx = i - x;
                     int dy = j - y;
                     int dz = k - z;
-
-                    if (dx * dx * 0.7 + dy * dy * (j > y ? 1.4 : 0.8) + dz * dz * 0.7 < this.squaredMeteoriteSize) {
+                    boolean stone = dx * dx * 0.7 + dy * dy * (j > y ? 1.4 : 0.8) + dz * dz * 0.7 < squaredMeteoriteSize;
+                    if (progress != null && !progress.take(i, j, k, stone)) return false;
+                    if (stone) {
+                        pos.setPos(i, j, k);
                         if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && Math.abs(dz) <= 1) {
                             if (dy == -1) {
                                 int certusIndex = random.nextInt(quartzBlocks.size());
@@ -413,7 +422,7 @@ public final class MeteoritePlacer {
         for (int i = progress == null ? meteorXLength : progress.x; i <= meteorXHeight; i++) {
             for (; k <= meteorZHeight; k++) {
                 for (; j < y + 30; j++) {
-                    if (progress != null && !progress.take(i, j, k)) {
+                    if (progress != null && !progress.take(i, j, k, true)) {
                         progress.fallen = fallen;
                         return false;
                     }
@@ -478,8 +487,10 @@ public final class MeteoritePlacer {
             for (; currentZ <= boundingBox.maxZ; currentZ++) {
                 double floor = craterFloor(currentX, currentZ);
                 for (; currentY <= maxY; currentY++) {
-                    if (progress != null && !progress.take(currentX, currentY, currentZ)) return false;
-                    if (currentY > floor) {
+                    boolean water = currentY > floor;
+                    boolean enclose = !water && maxY + (maxY - currentY) * 2 + 2 > floor;
+                    if (progress != null && !progress.take(currentX, currentY, currentZ, water || enclose)) return false;
+                    if (water) {
                         blockPos.setPos(currentX, currentY, currentZ);
                         IBlockState currentBlock = level.getBlockState(blockPos);
                         if (currentBlock.getBlock() == Blocks.AIR) {
@@ -489,11 +500,11 @@ public final class MeteoritePlacer {
                                 level.scheduleUpdate(blockPos, Blocks.WATER, 0);
                             }
                         }
-                    } else if (maxY + (maxY - currentY) * 2 + 2 > floor) {
+                    } else if (enclose) {
                         int depth = progress == null ? 0 : progress.depth;
                         blockPos.setPos(currentX, currentY - depth, currentZ);
                         while (!placeEnclosingBlock(blockPos) && ++depth < 20) {
-                            if (progress != null && !progress.take(currentX, currentY, currentZ)) {
+                            if (progress != null && !progress.take(currentX, currentY, currentZ, true)) {
                                 progress.depth = depth;
                                 return false;
                             }
