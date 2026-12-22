@@ -25,14 +25,31 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 public class MeteoriteBlockPutter {
+    private final boolean delayed;
+
+    public MeteoriteBlockPutter() {
+        this(false);
+    }
+
+    MeteoriteBlockPutter(boolean delayed) {
+        this.delayed = delayed;
+    }
+
+    // A container or machine may have appeared since population. Inspect the existing state without
+    // requesting a tile (which can create one). Never copy a tile's block without its inventory either.
+    boolean protectedTile(IBlockState state) {
+        return delayed && state.getBlock().hasTileEntity(state);
+    }
+
     public boolean put(final World world, final BlockPos pos, final BlockStateWrapper wrapper) {
         return this.put(world, pos, wrapper.state);
     }
 
     public void put(final World world, final BlockPos pos, final Block block) {
-        final Block original = world.getBlockState(pos).getBlock();
+        final IBlockState current = world.getBlockState(pos);
+        final Block original = current.getBlock();
 
-        if (original == Blocks.BEDROCK || original == block) {
+        if (original == Blocks.BEDROCK || original == block || protectedTile(current)) {
             return;
         }
 
@@ -45,7 +62,7 @@ public class MeteoriteBlockPutter {
 
     // Only reuse a state read at this position immediately before placement.
     boolean put(World world, BlockPos pos, IBlockState current, IBlockState state) {
-        if (current.getBlock() == Blocks.BEDROCK) {
+        if (current.getBlock() == Blocks.BEDROCK || protectedTile(current)) {
             return false;
         }
 

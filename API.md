@@ -104,6 +104,9 @@ completed pieces, dormant ticks, last step count and peak slice time in nanoseco
 and `pendingPieces()` and reports `confirmed()`, `surveySteps()`, `neighborChecks()` and `blockedSurveys()`.
 Use `hasPendingPlacement(x, z)` for a specific chunk. In sliced mode only unowned items spawned during crater
 writes are cleaned up, protecting items left between ticks.
+Delayed writes preserve existing tile-entity blocks such as chests and machines. Decay never copies a tile
+without its contents. If another container occupies the intended cube position, it remains in place and the
+compass uses the actual final block. Ordinary blocks can still change while a piece is pending.
 The optional `pendingMeteoriteSurveys` and `pendingMeteoriteBackfills` tags save terrain progress and the next
 neighbor. The existing `pendingMeteoritePlacements` tag holds ordered batches, the next operation and the chunk RNG.
 Turning the option off drains saved work at 4096 steps per tick. Finish pending work before downgrading.

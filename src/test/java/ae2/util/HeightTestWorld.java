@@ -45,6 +45,7 @@ public final class HeightTestWorld extends WorldServer {
     public Biome biome;
     public int worldDirectoryLookups;
     public Map<BlockPos, IBlockState> changes;
+    public Map<BlockPos, TileEntity> tiles;
     private MapStorage storage;
     private ISaveHandler saves;
     private ChunkProviderServer chunkProvider;
@@ -81,6 +82,7 @@ public final class HeightTestWorld extends WorldServer {
         world.seed = 17;
         world.biome = Biomes.PLAINS;
         world.changes = new Object2ObjectOpenHashMap<>();
+        world.tiles = new Object2ObjectOpenHashMap<>();
         world.storage = new MapStorage(null);
         world.saves = (ISaveHandler) Proxy.newProxyInstance(ISaveHandler.class.getClassLoader(),
             new Class<?>[]{ISaveHandler.class}, (_, method, _) -> {
@@ -169,6 +171,7 @@ public final class HeightTestWorld extends WorldServer {
     public boolean setBlockState(BlockPos pos, IBlockState state, int flags) {
         if (pos.getY() < minY || pos.getY() > maxY) return false;
         var previous = blockReads == null ? null : storedState(pos);
+        if (!tiles.isEmpty() && storedState(pos).getBlock() != state.getBlock()) tiles.remove(pos);
         changes.put(pos.toImmutable(), state);
         var chunk = getChunk(pos.getX() >> 4, pos.getZ() >> 4);
         var section = chunk.getBlockStorageArray()[(pos.getY() - minY) >> 4];
@@ -207,7 +210,7 @@ public final class HeightTestWorld extends WorldServer {
 
     @Override
     public TileEntity getTileEntity(BlockPos pos) {
-        return null;
+        return tiles.get(pos);
     }
 
     @Override

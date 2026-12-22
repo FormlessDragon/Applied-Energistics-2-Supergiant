@@ -59,6 +59,8 @@ void offer(WorldServer world, MeteoriteWarmup.Phase phase,
 
 服务端可用 `MeteoritesWorldData.get(world).pendingPlacementCount()` 查询总待办，`hasPendingPlacement(x, z)` 查询已入队的候选或分片。`placementDiagnostics()` 提供总待办、切片数、已完成分片、休眠 tick 数、上次步数和最高切片耗时（纳秒），保留的 `synchronousFallbacks()` 返回零。`generationDiagnostics()` 分列 `pendingSurveys()`、`pendingBackfills()`、`pendingPieces()`，并记录本次加载以来的 `confirmed()`、`surveySteps()`、`neighborChecks()` 和 `blockedSurveys()`。坑面清理只处理当前写入产生且未被其他处理器改变的无归属方块掉落物。
 
+分片写入保留箱子、机器等已有方块实体，衰变也不会把它们复制成空容器。神秘方块的位置如果已有其他容器，保留该容器，由指南针按最终实际方块建索引。普通方块在待办期间仍可能改变。
+
 存档仅在有待办时写入 `pendingMeteoriteSurveys`、`pendingMeteoriteBackfills` 和原有的 `pendingMeteoritePlacements`，分别保存地形采样进度、邻区检查位置和放置批次、游标及区块随机数。关闭开关后仍按每 tick 4096 步恢复旧任务，降级前应等待待办清零。开启后其他生成器、玩家、流体和世界共享随机数可能在部分结构已放置时介入。正常保存重载按切片边界恢复，世界数据文件和区块文件之间没有崩溃原子性保证。
 
 ## 物品与流体键

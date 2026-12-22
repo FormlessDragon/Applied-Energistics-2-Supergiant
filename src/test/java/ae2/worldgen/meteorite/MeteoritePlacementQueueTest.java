@@ -5,9 +5,13 @@ import ae2.core.definitions.AEBlocks;
 import ae2.server.services.compass.ServerCompassService;
 import ae2.util.HeightTestWorld;
 import ae2.worldgen.meteorite.fallout.FalloutMode;
+import net.minecraft.init.Blocks;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dedicated.DedicatedServer;
+import net.minecraft.tileentity.TileEntityChest;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
@@ -24,6 +28,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -239,6 +244,44 @@ class MeteoritePlacementQueueTest {
             invalid.readFromNBT(valid);
             assertEquals(valid, save(invalid));
         }
+        MeteoritePlacementEvents.onUnload(new WorldEvent.Unload(world));
+    }
+
+    @Test
+    void delayedWritesDoNotDestroyInventoryOrDuplicateATileDuringDecay() throws Exception {
+        var world = HeightTestWorld.create(0, 95, 55, directory);
+        var data = MeteoritesWorldData.get(world);
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) world.getChunk(x, z);
+        }
+        var center = new BlockPos(8, 50, 8);
+        var settings = new PlacedMeteoriteSettings(center, 4, CraterType.NORMAL, FalloutMode.DEFAULT, false, true);
+        data.addMeteorite(world, settings);
+        data.completeChunk(world, 0, 0, new MeteoriteRandom(7));
+        data.tickPlacements(world, 1);
+        var positions = new BlockPos[]{center, center.down(), center.east(3), center.up(6)};
+        var inventories = new TileEntityChest[positions.length];
+        for (int i = 0; i < positions.length; i++) {
+            var chest = new TileEntityChest();
+            chest.setInventorySlotContents(0, new ItemStack(Items.DIAMOND, 12 + i));
+            world.setBlockState(positions[i], Blocks.CHEST.getDefaultState(), 0);
+            world.tiles.put(positions[i], chest);
+            inventories[i] = chest;
+        }
+        world.changes.clear();
+        data.readFromNBT(save(data));
+        for (int t = 0; t < 1000 && data.pendingPlacementCount() > 0; t++) data.tickPlacements(world, 127);
+        assertTrue(data.isCompleted(settings, 0, 0));
+        for (int i = 0; i < positions.length; i++) {
+            assertFalse(world.changes.containsKey(positions[i]));
+            assertSame(inventories[i], world.getTileEntity(positions[i]));
+            var stack = inventories[i].getStackInSlot(0);
+            assertSame(Items.DIAMOND, stack.getItem());
+            assertEquals(12 + i, stack.getCount());
+        }
+        for (var state : world.changes.values()) assertFalse(state.getBlock() == Blocks.CHEST);
+        assertTrue(ServerCompassService.getClosestMeteorite(world, 0, 0, center, false).isEmpty());
+        assertEquals(0, data.pendingPlacementCount());
         MeteoritePlacementEvents.onUnload(new WorldEvent.Unload(world));
     }
 

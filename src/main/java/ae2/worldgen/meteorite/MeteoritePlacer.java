@@ -48,7 +48,7 @@ public final class MeteoritePlacer {
     private final IBlockState skyStone;
     private final List<IBlockState> quartzBlocks;
     private final List<IBlockState> quartzBuds;
-    private final MeteoriteBlockPutter putter = new MeteoriteBlockPutter();
+    private final MeteoriteBlockPutter putter;
     private final World level;
     private final Random random;
     private final Fallout type;
@@ -69,6 +69,7 @@ public final class MeteoritePlacer {
     private MeteoritePlacer(World level, PlacedMeteoriteSettings settings, StructureBoundingBox boundingBox,
                             Random random, @Nullable MeteoritePlacementCursor cursor) {
         this.cursor = cursor;
+        this.putter = new MeteoriteBlockPutter(cursor != null);
         this.boundingBox = boundingBox;
         this.level = level;
         this.random = random;
@@ -377,11 +378,12 @@ public final class MeteoritePlacer {
                         if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && Math.abs(dz) <= 1) {
                             if (dy == -1) {
                                 int certusIndex = random.nextInt(quartzBlocks.size());
-                                this.putter.put(level, pos, quartzBlocks.get(certusIndex));
+                                var base = level.getBlockState(pos);
+                                this.putter.put(level, pos, base, quartzBlocks.get(certusIndex));
                                 if (certusIndex != 0 && (dx != 0 || dz != 0) && random.nextFloat() <= 0.7F) {
                                     IBlockState bud = quartzBuds.get(random.nextInt(quartzBuds.size()))
                                                                 .withProperty(BlockDirectional.FACING, EnumFacing.UP);
-                                    this.putter.put(level, pos.up(), bud);
+                                    if (!putter.protectedTile(base)) this.putter.put(level, pos.up(), bud);
                                 }
                             }
                         } else {
@@ -429,7 +431,9 @@ public final class MeteoritePlacer {
                     if (state.getMaterial().isReplaceable()) {
                         if (!level.isAirBlock(blockPosUp)) {
                             final IBlockState stateUp = level.getBlockState(blockPosUp);
-                            level.setBlockState(blockPos, stateUp, 3);
+                            if (!putter.protectedTile(state) && !putter.protectedTile(stateUp)) {
+                                level.setBlockState(blockPos, stateUp, 3);
+                            }
                         } else if (fallen < 100 * this.crater) {
                             final double dx = i - x;
                             final double dy = j - y;
