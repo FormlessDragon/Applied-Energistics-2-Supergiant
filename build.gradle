@@ -201,7 +201,12 @@ if (useMixins) {
     }
 }
 
+// javac loads compiler plugins from the processor path, outside the mod's runtime classpath.
+def guiSyncCheck = sourceSets.create('guiSyncCheck')
 dependencies {
+    annotationProcessor guiSyncCheck.output
+    testAnnotationProcessor guiSyncCheck.output
+
     if (useMixins) {
         annotationProcessor 'com.cleanroommc:mixinextras-common:0.5.5'
         annotationProcessor "com.cleanroommc:cleanmix:${propertyString('cleanmix_version')}"
@@ -369,6 +374,7 @@ tasks.matching { it.name.startsWith('preRun') }.configureEach {
 
 compileJava {
     dependsOn(generateTagsSource)
+    options.compilerArgs.add('-Xplugin:GuiSyncCheck')
     sourceCompatibility = targetCompatibility = JavaVersion.VERSION_25
 }
 
@@ -433,6 +439,7 @@ tasks.named(reobfTaskName).configure {
 compileTestJava {
     dependsOn(syncDevResourcesToClasses)
     dependsOn(syncDevClassesToResources)
+    options.compilerArgs.add('-Xplugin:GuiSyncCheck')
     sourceCompatibility = targetCompatibility = JavaVersion.VERSION_25
 }
 

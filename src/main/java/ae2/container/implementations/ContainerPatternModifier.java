@@ -68,7 +68,8 @@ public class ContainerPatternModifier extends AEBaseContainer {
     @Nullable
     private final PatternProviderLogicHost patternProvider;
     @GuiSync(33)
-    private final boolean providerInventoryAvailable;
+    @SuppressWarnings("FieldMayBeFinal")
+    private boolean providerInventoryAvailable;
     @GuiSync(31)
     private int page;
     @GuiSync(32)

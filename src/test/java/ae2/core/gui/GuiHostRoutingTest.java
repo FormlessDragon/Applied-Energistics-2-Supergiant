@@ -13,8 +13,10 @@ import ae2.container.implementations.ContainerCellRestriction;
 import ae2.container.implementations.ContainerCellWorkbench;
 import ae2.container.implementations.ContainerInterface;
 import ae2.container.implementations.ContainerMolecularAssembler;
+import ae2.container.implementations.ContainerPatternModifier;
 import ae2.container.implementations.ContainerPatternProvider;
 import ae2.container.implementations.ContainerPriority;
+import ae2.container.implementations.ContainerRenamer;
 import ae2.container.implementations.ContainerRequesterTerm;
 import ae2.container.me.common.ContainerMEStorage;
 import ae2.container.me.items.ContainerCraftingTerm;
@@ -52,7 +54,9 @@ import net.minecraft.init.Items;
 import net.minecraft.inventory.Container;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.EnumActionResult;
 import net.minecraft.util.EnumFacing;
+import net.minecraft.util.EnumHand;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -68,6 +72,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -121,6 +126,53 @@ class GuiHostRoutingTest {
             GuiIds.GuiKey.INTERFACE, ContainerInterface.class);
         checkPart(part(new PatternProviderPart(AEParts.PATTERN_PROVIDER.item()), PatternProviderLogicHost.class),
             GuiIds.GuiKey.PATTERN_PROVIDER, ContainerPatternProvider.class);
+    }
+
+    @Test
+    void quartzKnifeOpensTheRenamerForProvidersAndUpdatesTheSelectedHost() {
+        var provider = new TilePatternProvider() {
+            @Override
+            public void onCustomNameChanged() {}
+        };
+        provider.setCustomName("Furnaces");
+        world.tile = provider;
+        provider.setWorld(world);
+        provider.setPos(POS);
+        player.inventory.setInventorySlotContents(0, AEItems.CERTUS_QUARTZ_KNIFE.stack());
+        assertEquals(EnumActionResult.SUCCESS, AEItems.CERTUS_QUARTZ_KNIFE.item().onItemUseFirst(
+            player, world, POS, EnumFacing.UP, 0.5f, 1, 0.5f, EnumHand.MAIN_HAND));
+        var renamer = assertInstanceOf(ContainerRenamer.class, player.openContainer);
+        assertTrue(renamer.isInitialNameReady());
+        assertEquals("Furnaces", renamer.getInitialName());
+        renamer.setName("Smelters");
+        assertEquals("Smelters", provider.getCustomName());
+
+        var part = new PatternProviderPart(AEParts.PATTERN_PROVIDER.item());
+        var partRenamer = assertInstanceOf(ContainerRenamer.class, openPart(part, GuiIds.GuiKey.RENAMER));
+        partRenamer.setName("Press");
+        assertEquals("Press", part.getCustomName());
+        assertEquals("Smelters", provider.getCustomName());
+    }
+
+    @Test
+    void patternModifierOpensStandaloneAndAgainstTheSelectedProvider() {
+        var modifier = AEItems.PATTERN_MODIFIER.item();
+        player.inventory.setInventorySlotContents(0, AEItems.PATTERN_MODIFIER.stack());
+        modifier.onItemRightClick(world, player, EnumHand.MAIN_HAND);
+        var standalone = assertInstanceOf(ContainerPatternModifier.class, player.openContainer);
+        assertFalse(standalone.isProviderInventoryAvailable());
+        assertFalse(standalone.isProviderInventoryMode());
+
+        var provider = new TilePatternProvider();
+        world.tile = provider;
+        provider.setWorld(world);
+        provider.setPos(POS);
+        assertEquals(EnumActionResult.SUCCESS, modifier.onItemUseFirst(
+            player, world, POS, EnumFacing.UP, 0.5f, 1, 0.5f, EnumHand.MAIN_HAND));
+        var connected = assertInstanceOf(ContainerPatternModifier.class, player.openContainer);
+        assertTrue(connected.isProviderInventoryAvailable());
+        assertTrue(connected.isProviderInventoryMode());
+        assertEquals(provider.getLogic().getActivePatternSlots(), connected.getActivePatternSlots());
     }
 
     @Test
@@ -392,6 +444,11 @@ class GuiHostRoutingTest {
     private static final class TestPlayer extends EntityPlayerMP {
         private TestPlayer() {
             super(null, null, null, null);
+        }
+
+        @Override
+        public boolean isSneaking() {
+            return false;
         }
 
         @Override

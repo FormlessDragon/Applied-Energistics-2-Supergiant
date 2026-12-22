@@ -15,7 +15,8 @@ public class ContainerRenamer extends AEBaseContainer {
     @GuiSync(1)
     private String initialName;
     @GuiSync(2)
-    private final boolean initialNameReady;
+    @SuppressWarnings("FieldMayBeFinal")
+    private boolean initialNameReady;
     private String pendingName;
 
     public ContainerRenamer(InventoryPlayer playerInventory, ICustomName host) {
