@@ -24,10 +24,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -238,6 +243,51 @@ class MeteoritePlacementCursorTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void replayArchivedLitterSupportColumnsAcrossPieceAndSaveBoundaries(boolean sliced) throws Exception {
+        // Seed 3527129814. The three end-of-flight saves agree on all 182 positions and stack counts.
+        // Recreate support loss, not an assumption about the exact old terrain or modded block callbacks.
+        var center = new BlockPos(7758, 47, 71);
+        var settings = new PlacedMeteoriteSettings(center, 7.1276407f, CraterType.WATER, FalloutMode.DEFAULT,
+            false, true);
+        var world = createWorld(center);
+        var pieces = new HashSet<BlockPos>();
+        world.litter = new HashMap<>();
+        world.emitted = new ArrayList<>();
+        try (var input = new BufferedReader(new InputStreamReader(
+            getClass().getResourceAsStream("litter-common.csv"), StandardCharsets.UTF_8))) {
+            assertEquals("x,y,z,entities", input.readLine());
+            String line;
+            while ((line = input.readLine()) != null) {
+                var cell = line.split(",");
+                var support = new BlockPos(Integer.parseInt(cell[0]), Integer.parseInt(cell[1]) - 1,
+                    Integer.parseInt(cell[2]));
+                world.litter.put(support, Integer.parseInt(cell[3]));
+                world.terrain.setBlockState(support, Blocks.STONE.getDefaultState(), 0);
+                pieces.add(new BlockPos(support.getX() & ~15, 0, support.getZ() & ~15));
+            }
+        }
+        assertEquals(182, world.litter.size());
+        for (var origin : pieces) {
+            var bounds = new StructureBoundingBox(origin.getX(), -64, origin.getZ(), origin.getX() + 15,
+                319, origin.getZ() + 15);
+            var rng = new Random(73);
+            if (sliced) {
+                var placer = MeteoritePlacer.resume(world, settings, bounds, rng, null);
+                while (!placer.advance(257)) {
+                    placer = MeteoritePlacer.resume(world, settings, bounds, rng, placer.saveProgress().copy());
+                }
+            } else {
+                MeteoritePlacer.place(world, settings, bounds, rng);
+            }
+        }
+        assertTrue(world.litter.isEmpty());
+        assertEquals(440, world.emitted.size());
+        for (var entity : world.emitted) assertTrue(entity.isDead);
+        assertEquals(0, world.cleanups);
+    }
+
     @Test
     void throwingBlockCallbacksReleaseTheCaptureScope() throws Exception {
         var center = new BlockPos(-8, 57, -6);
@@ -256,7 +306,7 @@ class MeteoritePlacementCursorTest {
         assertTrue(MeteoriteCraterDrops.suspend() == null);
     }
 
-    private static EntityItem item(World world, BlockPos pos) throws Exception {
+    private static EntityItem item(World world, BlockPos pos) {
         return new EntityItem(world, pos.getX() + 0.4, pos.getY() + 0.5, pos.getZ() + 0.5,
             new ItemStack(Blocks.DIRT));
     }
@@ -320,6 +370,8 @@ class MeteoritePlacementCursorTest {
     private static final class RecordingWorld extends WorldServer {
         private HeightTestWorld terrain;
         private List<Object> events;
+        private Map<BlockPos, Integer> litter;
+        private List<EntityItem> emitted;
         private Runnable onWrite;
         private BlockPos onSource;
         private int cubes, buds, ticks, cleanups, highestRead;
@@ -351,6 +403,16 @@ class MeteoritePlacementCursorTest {
 
         @Override
         public boolean setBlockState(BlockPos pos, IBlockState state, int flags) {
+            if (litter != null && state.getBlock() == Blocks.AIR) {
+                var count = litter.remove(pos);
+                if (count != null) {
+                    for (int i = 0; i < count; i++) {
+                        var drop = item(this, pos.up());
+                        emitted.add(drop);
+                        join(drop);
+                    }
+                }
+            }
             if (onWrite != null && (onSource == null || onSource.equals(pos))) {
                 var callback = onWrite;
                 onWrite = null;

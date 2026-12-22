@@ -41,8 +41,8 @@ public final class MeteoriteCraterDrops implements AutoCloseable {
     /** Called just before Block.spawnAsEntity submits a fresh drop to the world. */
     public static void recordBlockDrop(Entity entity) {
         var active = ACTIVE.get();
-        if (active == null || !active.writing || entity.getClass() != EntityItem.class) return;
-        var item = (EntityItem) entity;
+        if (active == null || !active.writing || !(entity instanceof EntityItem item)
+            || item.getClass() != EntityItem.class) return;
         if (item.addedToChunk || item.isAddedToWorld() || !active.eligible(item)) return;
         if (active.drops == null) active.drops = new ArrayList<>();
         var stack = item.getItem();
