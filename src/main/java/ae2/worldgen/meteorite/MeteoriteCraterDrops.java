@@ -1,31 +1,24 @@
 package ae2.worldgen.meteorite;
 
-import ae2.core.Tags;
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
-import net.minecraft.util.math.AxisAlignedBB;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
-import net.minecraftforge.event.entity.EntityJoinWorldEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.common.eventhandler.EventPriority;
-import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 
-/** A delayed crater must not sweep up items left in the area by players between ticks. */
-@Mod.EventBusSubscriber(modid = Tags.MOD_ID)
+/** Track the block-drop producer only. Player tosses, loaded items and unrelated joins never participate. */
 public final class MeteoriteCraterDrops implements AutoCloseable {
     private static final ThreadLocal<MeteoriteCraterDrops> ACTIVE = new ThreadLocal<>();
     private final World world;
-    private final AxisAlignedBB bounds;
-    private @Nullable ArrayList<EntityItem> drops;
+    private @Nullable ArrayList<Drop> drops;
     private boolean writing;
 
-    MeteoriteCraterDrops(World world, AxisAlignedBB bounds) {
+    MeteoriteCraterDrops(World world) {
         this.world = world;
-        this.bounds = bounds;
         ACTIVE.set(this);
     }
 
@@ -45,20 +38,26 @@ public final class MeteoriteCraterDrops implements AutoCloseable {
         ACTIVE.remove();
     }
 
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onJoin(EntityJoinWorldEvent event) {
-        if (!(event.getEntity() instanceof EntityItem item)) return;
+    /** Called just before Block.spawnAsEntity submits a fresh drop to the world. */
+    public static void recordBlockDrop(Entity entity) {
         var active = ACTIVE.get();
-        // Chunk loading posts the same event, but its saved entities already belong to a chunk.
-        if (active == null || !active.writing || event.getWorld() != active.world
-            || item.addedToChunk || item.isAddedToWorld() || !active.eligible(item)) return;
+        if (active == null || !active.writing || entity.getClass() != EntityItem.class) return;
+        var item = (EntityItem) entity;
+        if (item.addedToChunk || item.isAddedToWorld() || !active.eligible(item)) return;
         if (active.drops == null) active.drops = new ArrayList<>();
-        active.drops.add(item);
+        var stack = item.getItem();
+        active.drops.add(new Drop(item, stack, stack.getCount(), item.posX, item.posY, item.posZ));
     }
 
     private boolean eligible(EntityItem item) {
-        return item.world == world && !item.isDead && item.getOwner() == null && item.getThrower() == null
-            && bounds.intersects(item.getEntityBoundingBox());
+        return item.world == world && !item.isDead && item.getOwner() == null && item.getThrower() == null;
+    }
+
+    private record Drop(EntityItem item, ItemStack stack, int count, double x, double y, double z) {
+        boolean unchanged() {
+            return item.isAddedToWorld() && item.posX == x && item.posY == y && item.posZ == z
+                && item.getItem() == stack && stack.getCount() == count;
+        }
     }
 
     void put(MeteoriteBlockPutter putter, BlockPos pos, IBlockState current, IBlockState state) {
@@ -69,9 +68,9 @@ public final class MeteoriteCraterDrops implements AutoCloseable {
             writing = false;
             if (drops != null && !drops.isEmpty()) {
                 try {
-                    for (var item : drops) {
+                    for (var drop : drops) {
                         // Other handlers can cancel the spawn, move the item, or assign ownership.
-                        if (item.isAddedToWorld() && eligible(item)) item.setDead();
+                        if (drop.unchanged() && eligible(drop.item)) drop.item.setDead();
                     }
                 } finally {
                     drops.clear();

@@ -9,6 +9,7 @@
     "ContainerStackInteractionMixin",
     "EnchantmentHelperMixin",
     "ItemEntityTransformMixin",
+    "MeteoriteBlockDropMixin",
     "TextComponentSerializerMixin"
   ],
   "client": [

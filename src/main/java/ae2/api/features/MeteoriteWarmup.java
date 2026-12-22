@@ -116,6 +116,34 @@ public final class MeteoriteWarmup {
         return center(world, budget, plan, limit);
     }
 
+    /**
+     * Optional second pass after the foreground center previews. The true height is unknown until terrain
+     * is read. Offer at most the nearest row/column just beyond the center scan, in rim traversal order.
+     * The exact beforeRim pass still runs with the actual Y. Both passes share the normal tick budget.
+     */
+    public static int previewRim(WorldServer world, int chunkX, int chunkZ, int limit) {
+        if (limit <= 0) return 0;
+        var budget = budget(world);
+        if (budget == null) return 0;
+        var plan = MeteoriteWorldGen.plan(world.getSeed(), chunkX, chunkZ);
+        if (plan == null || !MeteoriteStructure.isDimensionAllowed(world)) return 0;
+        int r = plan.scanRadius();
+        int minX = (plan.centerX() - r) >> 4;
+        int maxX = (plan.centerX() + r) >> 4;
+        int minZ = (plan.centerZ() - r) >> 4;
+        int maxZ = (plan.centerZ() + r) >> 4;
+        int count = 0;
+        for (int x = minX - 1; x <= maxX + 1; x++) {
+            for (int z = minZ - 1; z <= maxZ + 1; z++) {
+                // A corner outside both axes is less likely than a direct extension of a sampled column.
+                if ((x < minX || x > maxX) == (z < minZ || z > maxZ)) continue;
+                if (budget.offer(world, Phase.RIM, chunkX, chunkZ, x, z)) count++;
+                if (count >= limit || budget.full()) return count;
+            }
+        }
+        return count;
+    }
+
     /** Called just before the generator asks for the biome and samples the center. */
     public static void beforeCenter(WorldServer world, Plan plan) {
         var budget = budget(world);

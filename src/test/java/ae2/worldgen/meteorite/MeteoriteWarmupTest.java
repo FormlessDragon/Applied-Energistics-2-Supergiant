@@ -113,6 +113,40 @@ class MeteoriteWarmupTest {
     }
 
     @Test
+    void rimPreviewFollowsCenterPriorityAndNeverReadsTerrainOrSaveData() throws Exception {
+        var world = world();
+        var plan = MeteoriteWorldGen.plan(17, -15, -33);
+        assertNotNull(plan);
+        var center = new LinkedHashSet<ChunkPos>();
+        var rim = new LinkedHashSet<ChunkPos>();
+        MeteoriteWarmup.setHandler((level, phase, ox, oz, x, z) -> {
+            assertSame(world, level);
+            assertEquals(-15, ox);
+            assertEquals(-33, oz);
+            assertTrue((phase == Phase.CENTER ? center : rim).add(new ChunkPos(x, z)));
+        });
+        assertEquals(0, MeteoriteWarmup.previewRim(world, -15, -33, 0));
+        assertEquals(0, MeteoriteWarmup.previewRim(world, -8, -33, 3));
+        assertTrue(MeteoriteWarmup.preview(world, -15, -33, 9) > 0);
+        assertEquals(3, MeteoriteWarmup.previewRim(world, -15, -33, 3));
+        assertEquals(3, rim.size());
+        for (var candidate : rim) {
+            assertFalse(center.contains(candidate));
+            assertTrue(center.contains(new ChunkPos(candidate.x + 1, candidate.z))
+                || center.contains(new ChunkPos(candidate.x - 1, candidate.z))
+                || center.contains(new ChunkPos(candidate.x, candidate.z + 1))
+                || center.contains(new ChunkPos(candidate.x, candidate.z - 1)));
+        }
+        assertTrue(MeteoriteWarmup.previewRim(world, -15, -33, 64) > 0);
+        assertEquals(0, MeteoriteWarmup.previewRim(world, -15, -33, 64));
+        assertEquals(new MeteoriteWarmup.Diagnostics(center.size(), rim.size(), 0, 0),
+            MeteoriteWarmup.diagnostics(world));
+        assertTrue(world.getChunkProvider().loadedChunks.isEmpty());
+        assertEquals(0, world.worldDirectoryLookups);
+        assertEquals(new Random(17).nextLong(), world.rand.nextLong());
+    }
+
+    @Test
     void realGenerationEmitsCenterAndRimHintsBeforeWritingAndMatchesNoHandler() throws Exception {
         var plain = world();
         var hinted = world();

@@ -30,11 +30,9 @@ import ae2.worldgen.meteorite.fallout.FalloutSnow;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockDirectional;
 import net.minecraft.block.state.IBlockState;
-import net.minecraft.entity.item.EntityItem;
 import net.minecraft.init.Blocks;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
-import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
@@ -176,7 +174,7 @@ public final class MeteoritePlacer {
         while (cursor.remaining > 0) {
             switch (cursor.phase) {
                 case CRATER -> {
-                    try (var drops = new MeteoriteCraterDrops(level, dropBounds())) {
+                    try (var drops = new MeteoriteCraterDrops(level)) {
                         if (!placeCrater(cursor, drops)) return false;
                     }
                     beginStone(cursor);
@@ -244,8 +242,9 @@ public final class MeteoritePlacer {
 
     public void place() {
         if (placeCrater) {
-            this.placeCrater(null, null);
-            removeDrops();
+            try (var drops = new MeteoriteCraterDrops(level)) {
+                placeCrater(null, drops);
+            }
         }
 
         placeMeteoriteSkyStone(null);
@@ -307,7 +306,7 @@ public final class MeteoritePlacer {
         return ChunkSections.maxBlockY(level.getChunk(boundingBox.minX >> 4, boundingBox.minZ >> 4), y + 30);
     }
 
-    private boolean placeCrater(@Nullable MeteoritePlacementCursor progress, @Nullable MeteoriteCraterDrops drops) {
+    private boolean placeCrater(@Nullable MeteoritePlacementCursor progress, MeteoriteCraterDrops drops) {
         int maxY = progress == null ? craterTop() : progress.maxY;
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
         IBlockState filler = craterType.getFiller().getDefaultState();
@@ -334,12 +333,13 @@ public final class MeteoritePlacer {
                     if (carve) {
                         blockPos.setPos(i, j, k);
                         IBlockState currentBlock = level.getBlockState(blockPos);
-                        boolean fill = craterType != CraterType.NORMAL && j < y && currentBlock.isFullBlock();
-                        if (drops == null) {
-                            this.putter.put(level, blockPos, currentBlock, fill ? filler : air);
-                        } else {
-                            drops.put(putter, blockPos, currentBlock, fill ? filler : air);
+                        // Most of a high, clipped rim may already be vanilla air. The cursor has still
+                        // consumed the cell. Keep snapshot callbacks and do not infer air from material.
+                        if (currentBlock == air && !level.captureBlockSnapshots && !level.restoringBlockSnapshots) {
+                            continue;
                         }
+                        boolean fill = craterType != CraterType.NORMAL && j < y && currentBlock.isFullBlock();
+                        drops.put(putter, blockPos, currentBlock, fill ? filler : air);
                     }
                 }
                 k = boundingBox.minZ;
@@ -347,16 +347,6 @@ public final class MeteoritePlacer {
             i = boundingBox.minX;
         }
         return true;
-    }
-
-    private AxisAlignedBB dropBounds() {
-        return new AxisAlignedBB(minX(x - 30), y - 5, minZ(z - 30), maxX(x + 30), y + 30, maxZ(z + 30));
-    }
-
-    private void removeDrops() {
-        for (EntityItem e : level.getEntitiesWithinAABB(EntityItem.class, dropBounds())) {
-            e.setDead();
-        }
     }
 
     private void placeChest() {

@@ -533,7 +533,7 @@ public class MeteoritesWorldData extends WorldSavedData {
                 chunkBounds = new StructureBoundingBox(chunkX << 4, Integer.MIN_VALUE, chunkZ << 4,
                     (chunkX << 4) + 15, Integer.MAX_VALUE, (chunkZ << 4) + 15);
             }
-            new MeteoriteStructurePiece(settings).postProcess(world, random, chunkBounds);
+            MeteoriteStructurePiece.postProcess(world, settings, random, chunkBounds);
         }
         if (!placements.hasChunk(chunkX, chunkZ)) markGenerated(chunkX, chunkZ);
     }

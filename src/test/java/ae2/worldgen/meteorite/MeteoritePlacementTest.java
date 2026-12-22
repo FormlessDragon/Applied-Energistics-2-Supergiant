@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MeteoritePlacementTest {
     private static AutoCloseable environment;
@@ -49,6 +50,7 @@ class MeteoritePlacementTest {
     @Test
     void craterPreservesLayerOrderAndBedrockAndReadsEachCellOncePerPass() throws Exception {
         var world = createWorld(-64);
+        world.captureBlockSnapshots = true;
         var center = new BlockPos(-40, -15, -20);
         var settings = new PlacedMeteoriteSettings(center, 4, CraterType.NORMAL, FalloutMode.DEFAULT, true, false);
         var bounds = new StructureBoundingBox(-30, -64, -24, -15, 319, -15);
@@ -75,6 +77,33 @@ class MeteoritePlacementTest {
         assertEquals(expected, world.events);
         assertEquals(reads, world.reads);
         assertEquals(new Random(17).nextLong(), random.nextLong());
+    }
+
+    @Test
+    void emptyRimOmitsOnlyRedundantAirWritesAndHonorsForgeSnapshots() throws Exception {
+        var world = createWorld(-64);
+        var snapshots = createWorld(-64);
+        snapshots.captureBlockSnapshots = true;
+        var center = new BlockPos(7758, 47, 71);
+        var settings = new PlacedMeteoriteSettings(center, 7.1276407f, CraterType.NORMAL,
+            FalloutMode.DEFAULT, true, false);
+        var piece = new StructureBoundingBox(7792, -64, 80, 7807, 319, 95);
+        var source = new BlockPos(7794, 71, 84);
+        var reference = new Random(17);
+        var actual = new Random(17);
+        for (var level : List.of(world, snapshots)) {
+            level.terrain.setBlockState(source, Blocks.STONE.getDefaultState(), 0);
+        }
+        MeteoritePlacer.place(world, settings, piece, actual);
+        MeteoritePlacer.place(snapshots, settings, piece, reference);
+        assertEquals(List.of(new Write(source, Blocks.AIR, 3)), world.events);
+        assertTrue(snapshots.events.size() > 100);
+        assertEquals(snapshots.reads, world.reads);
+        assertEquals(reference.nextLong(), actual.nextLong());
+        for (var event : snapshots.events) {
+            var pos = ((Write) event).pos;
+            assertEquals(snapshots.terrain.getBlockState(pos), world.terrain.getBlockState(pos));
+        }
     }
 
     @Test
@@ -127,11 +156,8 @@ class MeteoritePlacementTest {
 
         MeteoritePlacer.place(world, settings, bounds, random);
 
-        // Floor 82.42 cuts five air blocks. Only the lowest lake layer reaches this far out.
+        // Floor 82.42 crosses five already-air cells. Only the lowest lake layer reaches this far out.
         var expected = new ArrayList<Write>();
-        for (int y = 83; y <= 87; y++) {
-            expected.add(new Write(new BlockPos(-47, y, -6), Blocks.AIR, 3));
-        }
         var worldRandom = new Random(17);
         var chunkRandom = new Random(73);
         for (int y = 52; y > 32; y--) {

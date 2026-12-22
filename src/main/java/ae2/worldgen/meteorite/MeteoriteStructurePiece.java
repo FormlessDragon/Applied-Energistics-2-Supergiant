@@ -87,6 +87,11 @@ public class MeteoriteStructurePiece {
     }
 
     public void postProcess(World world, Random rand, StructureBoundingBox chunkBounds) {
+        postProcess(world, settings, rand, chunkBounds);
+    }
+
+    // completeChunk has already checked the exact piece footprint using its completion bitmap.
+    static void postProcess(World world, PlacedMeteoriteSettings settings, Random rand, StructureBoundingBox chunkBounds) {
         if (world instanceof WorldServer server) {
             MeteoriteWarmup.beforePlacement(server, chunkBounds.minX >> 4, chunkBounds.minZ >> 4);
         }
@@ -94,7 +99,7 @@ public class MeteoriteStructurePiece {
         updateCompass(world, chunkBounds);
     }
 
-    private void updateCompass(World world, StructureBoundingBox chunkBounds) {
+    private static void updateCompass(World world, StructureBoundingBox chunkBounds) {
         if (!(world instanceof WorldServer worldServer)) {
             return;
         }

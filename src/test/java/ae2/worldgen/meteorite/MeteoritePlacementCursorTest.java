@@ -8,6 +8,7 @@ import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.init.Blocks;
+import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
@@ -16,11 +17,12 @@ import net.minecraft.world.WorldServer;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
-import net.minecraftforge.event.entity.EntityJoinWorldEvent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -59,8 +61,10 @@ class MeteoritePlacementCursorTest {
         assertEquals(0, world.cleanups);
         assertEquals(9, world.ticks);
         assertEquals(Blocks.BEDROCK, world.getBlockState(center.up(10)).getBlock());
-        // The only occupied cell in the top section was already carved at Y=304.
-        assertTrue(world.terrain.changes.containsKey(new BlockPos(-9, 319, -7)));
+        // Resume retains the original ceiling even after the last solid block in this section disappears.
+        assertEquals(Blocks.AIR, world.getBlockState(new BlockPos(-9, 304, -7)).getBlock());
+        assertEquals(319, world.highestRead);
+        assertFalse(world.terrain.changes.containsKey(new BlockPos(-9, 319, -7)));
     }
 
     @Test
@@ -136,7 +140,7 @@ class MeteoritePlacementCursorTest {
             placer = MeteoritePlacer.resume(actual, settings, bounds, random, placer.saveProgress());
         }
         assertTrue(phases.containsAll(List.of("CRATER", "STONE", "CHEST", "DECAY", "LAKE_LEVEL", "LAKE")));
-        assertEquals(1, expected.cleanups);
+        assertEquals(0, expected.cleanups);
         assertEquals(0, actual.cleanups);
         assertEquals(expected.events, actual.events);
         assertEquals(reference.nextLong(), random.nextLong());
@@ -148,6 +152,7 @@ class MeteoritePlacementCursorTest {
         var bounds = new StructureBoundingBox(-16, -64, -16, -1, 319, -1);
         var settings = new PlacedMeteoriteSettings(center, 4, CraterType.NORMAL, FalloutMode.DEFAULT, false, false);
         var world = createWorld(center);
+        world.terrain.setBlockState(center.west(7).down(2), Blocks.STONE.getDefaultState(), 0);
         var random = new Random(73);
         var original = MeteoritePlacer.resume(world, settings, bounds, random, null);
         var existing = item(world, center);
@@ -160,7 +165,9 @@ class MeteoritePlacementCursorTest {
         var afterNested = item(world, center);
         var nested = item(world, center);
         var otherWorld = item(createWorld(center), center);
-        var outside = item(world, center.up(40));
+        var unrelated = item(world, center);
+        var moved = item(world, center);
+        var replaced = item(world, center);
         var restored = item(world, center);
         restored.addedToChunk = true;
         var owned = item(world, center);
@@ -171,9 +178,12 @@ class MeteoritePlacementCursorTest {
         var cancelled = item(world, center);
         world.onWrite = () -> {
             assertFalse(placer.advance(100));
-            for (var item : List.of(fresh, otherWorld, outside, restored, owned, thrown, claimed)) join(item);
+            for (var item : List.of(fresh, otherWorld, moved, replaced, restored, owned, thrown, claimed)) join(item);
+            unrelated.onAddedToWorld();
+            moved.posY += 0.125;
+            replaced.setItem(new ItemStack(Blocks.GRASS));
             claimed.setOwner("later");
-            MeteoriteCraterDrops.onJoin(new EntityJoinWorldEvent(cancelled, world));
+            MeteoriteCraterDrops.recordBlockDrop(cancelled);
             assertFalse(fresh.isDead);
             world.onWrite = () -> join(nested);
             var other = new PlacedMeteoriteSettings(center, 4, CraterType.NONE, FalloutMode.DEFAULT, false, false);
@@ -183,11 +193,49 @@ class MeteoritePlacementCursorTest {
         assertFalse(placer.advance(100));
         assertTrue(fresh.isDead);
         assertTrue(afterNested.isDead);
-        for (var item : List.of(existing, betweenTicks, nested, otherWorld, outside, restored, owned, thrown,
+        for (var item : List.of(existing, betweenTicks, nested, otherWorld, unrelated, moved, replaced, restored, owned, thrown,
             claimed, cancelled)) assertFalse(item.isDead);
         assertTrue(placer.advance(100_000));
         assertEquals(0, world.cleanups);
         assertFalse(betweenTicks.isDead);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void craterCapturesDropsBeyondThirtyAndAcrossTheLastBlockOfAPiece(boolean sliced) throws Exception {
+        var center = new BlockPos(7758, 47, 71);
+        var settings = new PlacedMeteoriteSettings(center, 7.1276407f, CraterType.WATER, FalloutMode.DEFAULT,
+            false, false);
+        var world = createWorld(center);
+        // The archived crater's tall east rim, the last column of a piece, and a high section above cy + 30.
+        for (var source : List.of(new BlockPos(7794, 72, 84), new BlockPos(7759, 71, 99),
+            new BlockPos(7759, 305, 99))) {
+            var support = source.down();
+            world.terrain.setBlockState(support, Blocks.STONE.getDefaultState(), 0);
+            var piece = new StructureBoundingBox(support.getX(), -64, support.getZ(), support.getX(), 319, support.getZ());
+            var old = item(world, source);
+            old.onAddedToWorld();
+            var fresh = item(world, source);
+            var recursive = item(world, source.east().up(2));
+            world.onSource = support;
+            world.onWrite = () -> {
+                join(fresh);
+                join(recursive);
+            };
+            var rng = new Random(73);
+            if (sliced) {
+                var placer = MeteoritePlacer.resume(world, settings, piece, rng, null);
+                assertFalse(placer.advance(1));
+                placer = MeteoritePlacer.resume(world, settings, piece, rng, placer.saveProgress());
+                assertTrue(placer.advance(100_000));
+            } else {
+                MeteoritePlacer.place(world, settings, piece, rng);
+            }
+            assertTrue(fresh.isDead);
+            assertTrue(recursive.isDead);
+            assertFalse(old.isDead);
+            assertEquals(0, world.cleanups);
+        }
     }
 
     @Test
@@ -196,6 +244,7 @@ class MeteoritePlacementCursorTest {
         var bounds = new StructureBoundingBox(-16, -64, -16, -1, 319, -1);
         var settings = new PlacedMeteoriteSettings(center, 4, CraterType.NORMAL, FalloutMode.DEFAULT, false, false);
         var world = createWorld(center);
+        world.terrain.setBlockState(center.west(7).down(2), Blocks.STONE.getDefaultState(), 0);
         var placer = MeteoritePlacer.resume(world, settings, bounds, new Random(73), null);
         var drop = item(world, center);
         world.onWrite = () -> {
@@ -208,14 +257,12 @@ class MeteoritePlacementCursorTest {
     }
 
     private static EntityItem item(World world, BlockPos pos) throws Exception {
-        var item = HeightTestWorld.allocate(EntityItem.class);
-        item.world = world;
-        item.setEntityBoundingBox(new AxisAlignedBB(pos));
-        return item;
+        return new EntityItem(world, pos.getX() + 0.4, pos.getY() + 0.5, pos.getZ() + 0.5,
+            new ItemStack(Blocks.DIRT));
     }
 
     private static void join(EntityItem item) {
-        MeteoriteCraterDrops.onJoin(new EntityJoinWorldEvent(item, item.world));
+        MeteoriteCraterDrops.recordBlockDrop(item);
         item.onAddedToWorld();
     }
 
@@ -240,7 +287,7 @@ class MeteoritePlacementCursorTest {
             }
             progress = placer.saveProgress().copy();
         }
-        assertEquals(settings.shouldPlaceCrater() ? 1 : 0, expected.cleanups);
+        assertEquals(0, expected.cleanups);
         assertEquals(0, actual.cleanups);
         assertEquals(expected.events, actual.events);
         assertEquals(expected.terrain.changes, actual.terrain.changes);
@@ -253,6 +300,9 @@ class MeteoritePlacementCursorTest {
         var world = HeightTestWorld.allocate(RecordingWorld.class);
         world.terrain = HeightTestWorld.create(-64, 319, center.getY() < 0 ? -7 : -64, directory);
         world.events = new ArrayList<>();
+        var provider = World.class.getDeclaredField("provider");
+        provider.setAccessible(true);
+        provider.set(world, world.terrain.provider);
         var field = World.class.getDeclaredField("rand");
         field.setAccessible(true);
         field.set(world, new Random(17));
@@ -271,7 +321,8 @@ class MeteoritePlacementCursorTest {
         private HeightTestWorld terrain;
         private List<Object> events;
         private Runnable onWrite;
-        private int cubes, buds, ticks, cleanups;
+        private BlockPos onSource;
+        private int cubes, buds, ticks, cleanups, highestRead;
 
         private RecordingWorld() {
             super(null, null, null, 0, null);
@@ -294,12 +345,13 @@ class MeteoritePlacementCursorTest {
 
         @Override
         public IBlockState getBlockState(BlockPos pos) {
+            highestRead = Math.max(highestRead, pos.getY());
             return terrain.getBlockState(pos);
         }
 
         @Override
         public boolean setBlockState(BlockPos pos, IBlockState state, int flags) {
-            if (onWrite != null) {
+            if (onWrite != null && (onSource == null || onSource.equals(pos))) {
                 var callback = onWrite;
                 onWrite = null;
                 callback.run();
