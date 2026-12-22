@@ -55,6 +55,7 @@ import ae2.crafting.inv.ChildCraftingSimulationState;
 import ae2.crafting.inv.CraftingSimulationDiff;
 import ae2.crafting.inv.CraftingSimulationState;
 import ae2.crafting.inv.NetworkCraftingSimulationState;
+import ae2.crafting.pattern.AECraftingPattern;
 import ae2.debug.TileCraftingTreeTest;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.hooks.ticking.TickHandler;
@@ -195,6 +196,7 @@ public class CraftingCalculation {
     private int incTime = Integer.MAX_VALUE;
     private long workerPausedNanos;
     private long workerPauses;
+    private long mainThreadHandoffs;
     private int maxRequestDepth = 0;
     private long intermediateFinalOutputAmount = 0;
     private int recursiveMissingSeedSuppression = 0;
@@ -617,8 +619,17 @@ public class CraftingCalculation {
     }
 
     public boolean hasFixedAssemblerResult(IPatternDetails pattern) {
-        return !(pattern instanceof IAssemblerPattern assembler)
-            || assemblerSimulation(assembler).hasFixedResultWithoutRemainders();
+        if (!(pattern instanceof IAssemblerPattern assembler)) return true;
+        var simulation = assemblerSimulation(assembler);
+        if (assembler.canSubstitute() || assembler.canSubstituteFluids()) {
+            // Only our own decoder resolves a fluid-only slot to a single, fixed template. A single item
+            // template can still discover other metadata/NBT variants in storage or from a producer.
+            if (pattern.getClass() != AECraftingPattern.class) return false;
+            if (assembler.canSubstitute() && simulation.hasAlternative(this, networkInv)) return false;
+        }
+        if (pattern.getClass() != AECraftingPattern.class) return simulation.hasFixedResultWithoutRemainders();
+        var returned = simulation.defaultRemainders();
+        return returned != null && returned.isEmpty();
     }
 
     public boolean hasFixedFlow(IPatternDetails pattern) {
@@ -1074,7 +1085,7 @@ public class CraftingCalculation {
         var service = graphCacheService();
         long graphRevision = service == null ? Long.MIN_VALUE : service.getGraphCacheRevision();
         var graph = service == null ? null : service.takeCachedGraph(this.output);
-        if (graph == null || !graph.fixedAssemblersStillValid(this)) {
+        if (graph == null || !graph.assemblerChoicesStillValid(this)) {
             var graphBuilder = new GraphBuilder(this);
             graph = timed("buildGraph", () -> graphBuilder.buildGraph(this.output, productionAmount));
             if (service != null) {
@@ -1482,6 +1493,7 @@ public class CraftingCalculation {
                 planningNanos = System.nanoTime() - calculationStart;
                 recordPerformanceStage("worker-paused", this.workerPausedNanos);
                 recordPerformanceCount("workerPauses", this.workerPauses);
+                recordPerformanceCount("mainThreadHandoffs", this.mainThreadHandoffs);
                 long loggingStart = System.nanoTime();
                 finishPerformanceListener(planningNanos);
                 performanceLoggingNanos = System.nanoTime() - loggingStart;
@@ -2074,6 +2086,7 @@ public class CraftingCalculation {
         boolean interrupted = false;
         synchronized (this.monitor) {
             if (this.cancelled) throw new CancellationException("Crafting calculation cancelled");
+            this.mainThreadHandoffs++;
             this.mainThreadTask = task;
             this.monitor.notifyAll();
             try {

@@ -134,6 +134,13 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         return false;
     }
 
+    /** Like anyMatch, restricted to the template's primary-key group without creating a fuzzy view. */
+    @ApiStatus.Internal
+    public boolean anyVariant(AEKey template, EntryPredicate test) {
+        var group = getSubIndexOrNull(template);
+        return group != null && group.anyMatch(test);
+    }
+
     /**
      * Same keys, amounts and order as findFuzzy, without constructing an iterable pipeline.
      */

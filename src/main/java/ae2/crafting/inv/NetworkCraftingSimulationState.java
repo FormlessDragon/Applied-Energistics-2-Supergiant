@@ -97,6 +97,10 @@ public class NetworkCraftingSimulationState extends CraftingSimulationState {
         return list.get(what);
     }
 
+    public boolean anyVariant(AEKey template, KeyCounter.EntryPredicate test) {
+        return list.anyVariant(template, test);
+    }
+
     @Override
     protected long simulateExtractParent(AEKey what) {
         return getSnapshotAmount(what);

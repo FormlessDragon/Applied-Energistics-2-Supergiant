@@ -5,6 +5,7 @@ import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.crafting.CraftingCalculation;
+import ae2.crafting.pattern.AECraftingPattern;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -42,7 +43,7 @@ public class CraftingGraph {
     private boolean requiresLegacyFallback;
     private boolean hasAlternatives;
     private int patternNodeCount;
-    private @Nullable ObjectArrayList<IAssemblerPattern> fixedAssemblers;
+    private @Nullable ObjectArrayList<CraftingGraphNode> assemblerNodes;
     private boolean multiplePaths;
     private Object verifiedDefinitionsOwner;
     private long verifiedDefinitionsRevision;
@@ -60,9 +61,10 @@ public class CraftingGraph {
         nodeByWhat.putIfAbsent(node.getWhat(), node);
         nodesInCreationOrder.add(node);
         if (node.getPattern() != null) patternNodeCount++;
-        if (!node.isLocalUnit() && node.getPattern() instanceof IAssemblerPattern assembler) {
-            if (fixedAssemblers == null) fixedAssemblers = new ObjectArrayList<>();
-            fixedAssemblers.add(assembler);
+        if (node.getPattern() instanceof IAssemblerPattern assembler && (!node.isLocalUnit()
+            || assembler.getClass() == AECraftingPattern.class && node.getPatternCandidates().size() == 1)) {
+            if (assemblerNodes == null) assemblerNodes = new ObjectArrayList<>();
+            assemblerNodes.add(node);
         }
         if (node.getPatternCandidates().size() > 1) multiplePaths = true;
         topology = null;
@@ -83,13 +85,14 @@ public class CraftingGraph {
         return patternNodeCount;
     }
 
-    /** A recipe callback can change without a provider revision, invalidating a native node's fixed flow. */
-    public boolean fixedAssemblersStillValid(CraftingCalculation calculation) throws InterruptedException {
-        if (fixedAssemblers == null) return true;
-        Object[] patterns = fixedAssemblers.elements();
-        for (int i = 0, size = fixedAssemblers.size(); i < size; i++) {
+    /** Stock and recipe callbacks can change without a provider revision, in either direction. */
+    public boolean assemblerChoicesStillValid(CraftingCalculation calculation) throws InterruptedException {
+        if (assemblerNodes == null) return true;
+        Object[] nodes = assemblerNodes.elements();
+        for (int i = 0, size = assemblerNodes.size(); i < size; i++) {
             calculation.handlePausing();
-            if (!calculation.hasFixedAssemblerResult((IAssemblerPattern) patterns[i])) return false;
+            var node = (CraftingGraphNode) nodes[i];
+            if (calculation.hasFixedAssemblerResult(node.getPattern()) == node.isLocalUnit()) return false;
         }
         return true;
     }

@@ -9,13 +9,16 @@ import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
+import ae2.api.storage.AEKeyFilter;
 import ae2.container.ContainerConstants;
 import ae2.core.localization.PlayerMessages;
 import ae2.crafting.execution.CraftingCpuHelper;
 import ae2.crafting.inv.ICraftingInventory;
+import ae2.crafting.inv.NetworkCraftingSimulationState;
 import ae2.crafting.pattern.AECraftingPattern;
 import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -40,10 +43,14 @@ public final class CraftingAssemblerSimulation {
     private final Map<List<List<GenericStack>>, Evaluation> results = boundedCache();
     private final Map<Validity, Boolean> valid = boundedCache();
     private final Map<Selection, SelectionOutcome> selections = boundedCache();
+    private final AEKey2LongMap gridCapacity = new AEKey2LongMap.SaturatingOpenHashMap();
     private @Nullable SelectionFailure lastFailure;
     private @Nullable Grid scratch;
     private boolean defaultEvaluated;
     private @Nullable Evaluation defaultEvaluation;
+    private List<List<GenericStack>> defaultInputs;
+    private @Nullable Result defaultResult;
+    private @Nullable Boolean hasAlternative;
     private @Nullable AECraftingPattern.AssemblyFailure assemblyFailure;
     private final Consumer<AECraftingPattern.AssemblyFailure> assemblyDiagnostics = failure -> assemblyFailure = failure;
 
@@ -115,17 +122,13 @@ public final class CraftingAssemblerSimulation {
 
     @Nullable Result select(ICraftingInventory inventory, boolean allowMissing,
                             @Nullable List<GenericStack> craftableInputs) {
-        if (CraftingCalculation.isCalculationThread()) {
+        boolean worker = CraftingCalculation.isCalculationThread();
+        if (worker && pattern.getClass() != AECraftingPattern.class) {
             return CraftingCalculation.runOnMainThread(() -> select(inventory, allowMissing, craftableInputs));
         }
         lastFailure = null;
         var inputs = pattern.getInputs();
-        long capacity = 0;
-        for (var input : inputs) {
-            long largest = 0;
-            for (var possible : input.possibleInputs()) largest = Math.max(largest, possible.amount());
-            capacity = LongMath.saturatedAdd(capacity, LongMath.saturatedMultiply(largest, input.getMultiplier()));
-        }
+        gridCapacity.clear();
         var available = new AEKey2LongMap.OpenHashMap();
         var choices = new ObjectArrayList<List<GenericStack>>(inputs.length);
         long combinations = 1;
@@ -141,17 +144,22 @@ public final class CraftingAssemblerSimulation {
                 for (var key : inventory.findFuzzyTemplates(possible.what())) {
                     templatesSeen++;
                     if (!available.containsKey(key)) {
-                        available.put(key, inventory.extract(key, capacity, Actionable.SIMULATE));
+                        available.put(key, inventory.extract(key, Long.MAX_VALUE, Actionable.SIMULATE));
                     }
                     if (available.getLong(key) < possible.amount()) {
                         understockedTemplates++;
                         continue;
                     }
                     var option = new GenericStack(key, possible.amount());
-                    if (seen.add(option)) {
-                        if (accepts(input, key)) options.add(option);
-                        else invalidTemplates++;
+                    if (!seen.add(option)) continue;
+                    // Batch all cold ingredient callbacks and the grid search in a single handoff. The
+                    // tick thread rebuilds the choices once; a hit or an empty slot stays on the worker.
+                    Boolean accepted = cachedAcceptance(input, key);
+                    if (accepted == null && worker) {
+                        return CraftingCalculation.runOnMainThread(() -> select(inventory, allowMissing, craftableInputs));
                     }
+                    if (accepted != null ? accepted : checkCandidate(input, key)) options.add(option);
+                    else invalidTemplates++;
                 }
             }
             if (options.size() > 1) {
@@ -163,12 +171,12 @@ public final class CraftingAssemblerSimulation {
                 var replacement = craftableInputs == null ? null : craftableInputs.get(slot);
                 if (replacement != null) {
                     if (!available.containsKey(replacement.what())) {
-                        available.put(replacement.what(), inventory.extract(replacement.what(), capacity, Actionable.SIMULATE));
+                        available.put(replacement.what(), inventory.extract(replacement.what(), Long.MAX_VALUE, Actionable.SIMULATE));
                     }
                     if (!options.contains(replacement)) options.add(replacement);
                 }
                 if (!available.containsKey(first.what())) {
-                    available.put(first.what(), inventory.extract(first.what(), capacity, Actionable.SIMULATE));
+                    available.put(first.what(), inventory.extract(first.what(), Long.MAX_VALUE, Actionable.SIMULATE));
                 }
                 if (!options.contains(first)) options.add(first);
             }
@@ -178,10 +186,23 @@ public final class CraftingAssemblerSimulation {
                 return null;
             }
             choices.add(options);
+            Object[] variants = options.elements();
+            for (int i = 0, size = options.size(); i < size; i++) {
+                var option = (GenericStack) variants[i];
+                var key = option.what();
+                long amount = LongMath.saturatedMultiply(option.amount(), input.getMultiplier());
+                gridCapacity.addTo(key, amount);
+            }
             if (combinations <= MAX_GRID_CHOICES) combinations *= options.size();
         }
         // Only simultaneous input capacity matters to a grid choice. Larger stock counts may change between
         // crafts without changing this search. New variants, depleted inputs and missing-item mode remain in the key.
+        for (var it = Object2LongMaps.fastIterator(available); it.hasNext(); ) {
+            var entry = it.next();
+            long capacity = gridCapacity.getLong(entry.getKey());
+            if (capacity == 0) it.remove();
+            else if (entry.getLongValue() > capacity) entry.setValue(capacity);
+        }
         var selection = new Selection(choices, available, allowMissing, craftableInputs);
         var cachedSelection = selections.get(selection);
         if (cachedSelection instanceof Result result) return result;
@@ -189,11 +210,25 @@ public final class CraftingAssemblerSimulation {
             lastFailure = failure;
             return null;
         }
+        // Stock checks and cache hits use calculation-local data. Keep the whole uncached grid search in
+        // one tick-thread callback, including custom recipes, crafting events and remainder validation.
+        boolean wide = combinations > MAX_GRID_CHOICES && pattern instanceof AECraftingPattern;
+        if (worker) {
+            return CraftingCalculation.runOnMainThread(() -> search(selection, wide));
+        }
+        return search(selection, wide);
+    }
+
+    private @Nullable Result search(Selection selection, boolean wide) {
+        var inputs = pattern.getInputs();
+        var choices = selection.choices();
+        var available = selection.available();
+        boolean allowMissing = selection.allowMissing();
         var order = new Integer[inputs.length];
         for (int i = 0; i < order.length; i++) order[i] = i;
         Arrays.sort(order, Comparator.comparingInt(i -> choices.get(i).size()));
-        var search = new Search(available, inputs, choices, order, allowMissing, craftableInputs);
-        if (combinations > MAX_GRID_CHOICES && pattern instanceof AECraftingPattern) {
+        var search = new Search(available, inputs, choices, order, allowMissing, selection.craftableInputs());
+        if (wide) {
             search.visitDeclaredFirst();
         } else {
             search.visit(0, 0);
@@ -214,10 +249,50 @@ public final class CraftingAssemblerSimulation {
         return result;
     }
 
+    boolean hasAlternative(CraftingCalculation calculation, NetworkCraftingSimulationState stock) {
+        if (hasAlternative != null) return hasAlternative;
+        // A single item can have hundreds of unrelated metadata variants. Batch ingredient callbacks
+        // for the whole grid and validate the encoded result on the same tick when no variant qualifies.
+        if (CraftingCalculation.isCalculationThread()) {
+            return CraftingCalculation.runOnMainThread(() -> hasAlternative(calculation, stock));
+        }
+        for (var input : pattern.getInputs()) {
+            var choices = input.possibleInputs();
+            var first = choices[0];
+            for (var choice : choices) {
+                AEKeyFilter other = key -> (choice.amount() != first.amount() || !key.equals(first.what()))
+                    && accepts(input, key);
+                if (stock.anyVariant(choice.what(), (key, amount) -> other.matches(key))
+                    || calculation.getFuzzyCraftable(choice.what(), other) != null) return hasAlternative = true;
+            }
+        }
+        defaultRemainders();
+        return hasAlternative = false;
+    }
+
+    private @Nullable Boolean cachedAcceptance(IPatternDetails.IInput input, AEKey key) {
+        if (pattern.getClass() == AECraftingPattern.class) {
+            if (key.matches(input.possibleInputs()[0])) return true;
+            if (!pattern.canSubstitute()) return false;
+        }
+        return valid.get(new Validity(input, key));
+    }
+
+    // Unknown variants are possible for scheduling purposes. Only a complete selection can consume them.
+    boolean mayAccept(IPatternDetails.IInput input, AEKey key) {
+        return cachedAcceptance(input, key) != Boolean.FALSE;
+    }
+
     private boolean accepts(IPatternDetails.IInput input, AEKey key) {
-        var probe = new Validity(input, key);
-        var cached = valid.get(probe);
+        var cached = cachedAcceptance(input, key);
         if (cached != null) return cached;
+        if (CraftingCalculation.isCalculationThread()) {
+            return CraftingCalculation.runOnMainThread(() -> checkCandidate(input, key));
+        }
+        return checkCandidate(input, key);
+    }
+
+    private boolean checkCandidate(IPatternDetails.IInput input, AEKey key) {
         boolean accepted;
         try {
             accepted = pattern instanceof AECraftingPattern nativePattern
@@ -226,7 +301,7 @@ public final class CraftingAssemblerSimulation {
             throw new IllegalStateException("Assembler callback failed: stage=validateInput, candidate=" + key.toTag()
                 + ", " + describePattern(), failure);
         }
-        valid.put(probe, accepted);
+        valid.put(new Validity(input, key), accepted);
         return accepted;
     }
 
@@ -264,9 +339,17 @@ public final class CraftingAssemblerSimulation {
                 KeyAmounts.multiply(possible[0].what(), possible[0].amount(), input.getMultiplier())));
             selected.add(bag);
         }
+        defaultInputs = selected;
         defaultEvaluation = evaluate(selected);
         defaultEvaluated = true;
         return defaultEvaluation.returned;
+    }
+
+    @Nullable Result defaultResult() {
+        if (defaultResult == null && defaultRemainders() != null) {
+            defaultResult = result(defaultInputs, defaultEvaluation);
+        }
+        return defaultResult;
     }
 
     boolean hasFixedResultWithoutRemainders() {
@@ -414,16 +497,16 @@ public final class CraftingAssemblerSimulation {
      * Required stock before this same complete grid can execute a sequential batch.
      */
     long required(Result result, AEKey key, long crafts) {
-        if (CraftingCalculation.isCalculationThread()) {
-            return CraftingCalculation.runOnMainThread(() -> required(result, key, crafts));
-        }
         long in = result.consumed.get(key);
-        for (var input : pattern.getInputs()) {
-            if (CollectionLoops.noneMatch(input.possibleInputs(), p -> p.what().getPrimaryKey() == key.getPrimaryKey()))
-                continue;
-            for (var returned : result.returned) {
-                if (!returned.getKey().equals(key) && (accepts(input, returned.getKey())
-                    || returned.getKey().getPrimaryKey() == key.getPrimaryKey())) return in;
+        if (!result.returned.isEmpty()) {
+            if (CraftingCalculation.isCalculationThread()) {
+                return CraftingCalculation.runOnMainThread(() -> required(result, key, crafts));
+            }
+            for (var input : pattern.getInputs()) {
+                if (CollectionLoops.noneMatch(input.possibleInputs(), p -> p.what().getPrimaryKey() == key.getPrimaryKey()))
+                    continue;
+                if (result.returned.anyMatch((returned, amount) -> !returned.equals(key)
+                    && (returned.getPrimaryKey() == key.getPrimaryKey() || accepts(input, returned)))) return in;
             }
         }
         return KeyAmounts.add(key, in, KeyAmounts.multiply(key, Math.max(0, in - result.output.get(key)), crafts - 1));

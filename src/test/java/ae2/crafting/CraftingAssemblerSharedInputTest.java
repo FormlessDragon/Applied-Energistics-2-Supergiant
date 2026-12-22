@@ -2,26 +2,119 @@ package ae2.crafting;
 
 import ae2.api.networking.crafting.CalculationStrategy;
 import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.GenericStack;
 import ae2.crafting.pattern.AECraftingPattern;
+import ae2.crafting.pattern.AEProcessingPattern;
+import ae2.me.service.CraftingService;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.crafting.Ingredient;
+import net.minecraft.item.crafting.ShapelessRecipes;
+import net.minecraft.util.NonNullList;
+import net.minecraftforge.fml.common.registry.ForgeRegistries;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static ae2.crafting.CraftingRemainderFixtures.Fixture;
 import static ae2.crafting.CraftingRemainderFixtures.Slot;
 import static ae2.crafting.CraftingRemainderFixtures.at;
+import static ae2.crafting.CraftingRemainderFixtures.charge;
 import static ae2.crafting.CraftingRemainderFixtures.exact;
 import static ae2.crafting.CraftingRemainderFixtures.item;
+import static ae2.crafting.CraftingRemainderFixtures.variant;
 import static ae2.crafting.CraftingTestNetwork.crafts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingAssemblerSharedInputTest extends CraftingRecipeTestSupport {
+    @Test
+    @Timeout(30)
+    void unrelatedMetadataDoesNotHandOffOncePerStoredVariant() throws Exception {
+        var f = new Fixture();
+        var target = item(Items.CLOCK);
+        var red = new ItemStack(Items.DYE, 1, 1);
+        var recipe = new ShapelessRecipes("", target.toStack(), NonNullList.from(Ingredient.EMPTY, Ingredient.fromStacks(red)));
+        recipe.setRegistryName("ae2_planning_test", "unrelated_dye_variants");
+        ForgeRegistries.RECIPES.register(recipe);
+        var encoded = new ItemStack(Items.PAPER);
+        var slots = new ItemStack[9];
+        slots[0] = red;
+        AECraftingPattern.encode(encoded, recipe, slots, target.toStack(), true, false);
+        f.net.addPattern(new AECraftingPattern(AEItemKey.of(encoded), CraftingTestNetwork.world()), 0);
+        for (int i = 0; i < 512; i++) {
+            var other = new ItemStack(Items.DYE, 1, 2);
+            other.setStackDisplayName("unrelated" + i);
+            f.stock(AEItemKey.of(other), 1);
+        }
+        f.stock(AEItemKey.of(red), 5);
+        var plan = planWithBoundedHandoffs(f, target, 5);
+        materials(plan.usedItems(), AEItemKey.of(red), 5);
+        assertEquals(0, plan.attemptMetrics().localPatternPlans());
+    }
+
+    @Test
+    @Timeout(30)
+    void coldVariantsAreValidatedInBatchesOnTheTickThread() throws Exception {
+        var f = new Fixture();
+        var target = item(Items.CARROT);
+        var paper = variant(item(Items.PAPER), key -> key.is(Items.PAPER), Items.PAPER);
+        var rule = f.rule("many_variants", target, true, new Slot[]{paper}, CraftingRemainderFixtures::remaining);
+        for (int i = 1; i <= 512; i++) f.stock(charge(i), 1);
+        var plan = planWithBoundedHandoffs(f, target, 1);
+        assertEquals(1, crafts(plan, rule.pattern));
+        assertEquals(1, plan.usedItems().size());
+        f.assertExecutable(plan);
+    }
+
+    @Test
+    @Timeout(30)
+    void waitingForThreeComponentsDoesNotScheduleARecipeCallbackEveryPass() throws Exception {
+        var f = new Fixture();
+        var raw = item(Items.STICK);
+        var component = item(Items.BOOK);
+        var target = item(Items.CARROT);
+        var replacement = item(Items.GOLDEN_APPLE);
+        var choice = variant(item(Items.APPLE), key -> key.is(Items.APPLE) || key.is(Items.GOLDEN_APPLE),
+            Items.APPLE, Items.GOLDEN_APPLE);
+        var part = exact(component);
+        f.rule("make_component", component, false, new Slot[]{exact(raw)}, CraftingRemainderFixtures::remaining);
+        f.rule("assemble_three", target, true, new Slot[]{choice, part, part, part}, CraftingRemainderFixtures::remaining);
+        f.stock(raw, 768);
+        f.stock(replacement, 256);
+        var plan = planWithBoundedHandoffs(f, target, 256);
+        materials(plan.usedItems(), raw, 768, replacement, 256);
+    }
+
+    private static CraftingPlan planWithBoundedHandoffs(Fixture f, AEItemKey target, int amount) throws Exception {
+        var listener = new CraftingPerformanceListener() {
+            long handoffs;
+
+            public boolean isEnabled() {
+                return true;
+            }
+
+            public void count(String name, long amount) {
+                if (name.equals("mainThreadHandoffs")) handoffs += amount;
+            }
+        };
+        var job = f.net.calculation(target, amount, listener);
+        var task = new FutureTask<>(job::run);
+        Thread.ofPlatform().daemon().start(task);
+        while (!task.isDone()) job.simulateFor(Integer.MAX_VALUE);
+        var plan = (CraftingPlan) task.get();
+        complete(f.net, plan, target, amount);
+        assertTrue(listener.handoffs > 0 && listener.handoffs < 64, "tick-thread handoffs: " + listener.handoffs);
+        return plan;
+    }
+
     @ParameterizedTest
     @CsvSource({"1,7", "1,6", "3,21", "3,17", "10000,70000"})
     void nineSlotFluidSubstitutingPatternSharesDustWithItsComponent(int count, int stock) {
@@ -53,6 +146,123 @@ class CraftingAssemblerSharedInputTest extends CraftingRecipeTestSupport {
         assertEquals(7L * count, crafts(plan, maker.pattern));
         assertEquals(3L * count, crafts(plan, part.pattern));
         assertEquals(count, crafts(plan, root));
+        assertEquals(0, ((CraftingPlan) plan).attemptMetrics().localPatternPlans(),
+            "Enabling fluid substitution on a grid with no fluid slots must not force local planning");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 3, 500})
+    void repeatedIngredientDeclarationsDoNotMultiplyDemandAlongAChain(int stock) {
+        var f = new Fixture();
+        var chain = new AEItemKey[]{item(Items.CLOCK), item(Items.COMPASS), item(Items.BOOK), item(Items.BRICK),
+            item(Items.FIRE_CHARGE), item(Items.SLIME_BALL), item(Items.EMERALD), item(Items.IRON_INGOT)};
+        for (int i = 0; i < chain.length - 1; i++) {
+            f.rule("chain_" + i, chain[i], true, new Slot[]{exact(chain[i + 1])}, CraftingRemainderFixtures::remaining);
+        }
+        var raw = chain[chain.length - 1];
+        f.stock(raw, stock);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var plan = (CraftingPlan) f.net.plan(chain[0], 5);
+            materials(plan.usedItems(), raw, Math.min(stock, 5));
+            materials(plan.missingItems(), raw, Math.max(0, 5 - stock));
+            for (int i = 0, size = f.rules.size(); i < size; i++) assertEquals(5, crafts(plan, f.rules.get(i).pattern));
+            assertEquals(0, plan.attemptMetrics().localPatternPlans());
+        }
+    }
+
+    @Test
+    void alternativeReturnedByASiblingDoesNotRequireTheUnrelatedShortageToDisappear() throws Exception {
+        var f = new Fixture();
+        var raw = item(Items.IRON_INGOT);
+        var part = item(Items.COMPASS);
+        var other = item(Items.REDSTONE);
+        var substitute = item(Items.BRICK);
+        var target = item(Items.CLOCK);
+        var input = variant(item(Items.BOOK), key -> key.is(Items.BOOK) || key.is(Items.BRICK), Items.BOOK, Items.BRICK);
+        f.rule("returns_variant", part, false, new Slot[]{exact(raw)}, grid -> at(grid, 0, substitute));
+        var consumer = f.rule("returned_variant", target, true, new Slot[]{input, exact(part), exact(other)},
+            CraftingRemainderFixtures::remaining);
+        f.stock(raw, 3);
+        var returned = (CraftingPlan) f.net.plan(target, 3);
+        materials(returned.missingItems(), other, 3);
+        materials(returned.usedItems(), raw, 3);
+        materials(returned.inputAllocations().get(consumer.pattern), substitute, 3, part, 3, other, 3);
+        f.assertTree(returned);
+
+        var net = new CraftingTestNetwork();
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, List.of(new GenericStack(raw, 1)),
+            List.of(new GenericStack(part, 1), new GenericStack(substitute, 1)));
+        net.addPattern(new AEProcessingPattern(AEItemKey.of(encoded)), 0);
+        net.addPattern(consumer.pattern, 0);
+        net.store(raw, 3);
+        var byproduct = (CraftingPlan) net.plan(target, 3);
+        materials(byproduct.missingItems(), other, 3);
+        materials(byproduct.usedItems(), raw, 3);
+        materials(byproduct.inputAllocations().get(consumer.pattern), substitute, 3, part, 3, other, 3);
+    }
+
+    @Test
+    void absentAlternativesStayInTheSnapshotButNotInTheMaterialDemand() throws Exception {
+        var f = new Fixture();
+        var target = item(Items.CARROT);
+        var first = item(Items.APPLE);
+        var second = item(Items.GOLDEN_APPLE);
+        var oneOf = variant(first, key -> key.equals(first) || key.equals(second), Items.APPLE, Items.GOLDEN_APPLE);
+        f.rule("apple_variants", target, true, new Slot[]{oneOf, oneOf}, CraftingRemainderFixtures::remaining);
+        for (int i = 0; i < 520; i++) f.net.store("filler_" + i, 1);
+        f.stock(first, 1);
+        var initial = (CraftingPlan) f.net.plan(target, 1);
+        materials(initial.missingItems(), first, 1);
+        assertEquals(0, initial.attemptMetrics().localPatternPlans());
+
+        f.stock(second, 1);
+        var service = (CraftingService) f.net.grid().getCraftingService();
+        var closure = service.peekSimulationClosure(target);
+        assertTrue(closure.keys().contains(second));
+        var check = closure.check(1, f.net.stock);
+        assertTrue(check.subset().contains(second));
+        assertFalse(check.guaranteedMissing());
+        var mixed = f.net.plan(target, 1);
+        complete(f.net, mixed, target, 1);
+        materials(mixed.usedItems(), first, 1, second, 1);
+        f.assertTree(mixed);
+
+        f.stock(second, 0);
+        var depleted = (CraftingPlan) f.net.plan(target, 1);
+        materials(depleted.missingItems(), first, 1);
+        assertEquals(0, depleted.attemptMetrics().localPatternPlans());
+    }
+
+    @Test
+    void cachedSingleCandidateGridStillFindsNewStockAndCraftableVariants() throws Exception {
+        var f = new Fixture();
+        var target = item(Items.CARROT);
+        var encoded = item(Items.PAPER);
+        var alternative = charge(7);
+        var slot = variant(encoded, key -> key.getItem() == Items.PAPER, Items.PAPER);
+        f.rule("paper_variant", target, true, new Slot[]{slot, slot}, CraftingRemainderFixtures::remaining);
+        // Force subsequent requests to snapshot only materials in the cached graph.
+        for (int i = 0; i < 520; i++) f.net.store("unrelated_" + i, 1);
+        f.stock(encoded, 1);
+        var initial = (CraftingPlan) f.net.plan(target, 1);
+        materials(initial.missingItems(), encoded, 1);
+        assertEquals(0, initial.attemptMetrics().localPatternPlans());
+        f.stock(alternative, 1);
+        var mixed = f.net.plan(target, 1);
+        complete(f.net, mixed, target, 1);
+        materials(mixed.usedItems(), encoded, 1, alternative, 1);
+        f.assertTree(mixed);
+
+        f.stock(alternative, 0);
+        var raw = item(Items.STICK);
+        var provider = f.rule("paper_producer", alternative, false, new Slot[]{exact(raw)}, CraftingRemainderFixtures::remaining);
+        f.stock(raw, 1);
+        var crafted = f.net.plan(target, 1);
+        complete(f.net, crafted, target, 1);
+        materials(crafted.usedItems(), encoded, 1, raw, 1);
+        assertEquals(1, crafts(crafted, provider.pattern));
+        f.assertTree(crafted);
     }
 
     @Test

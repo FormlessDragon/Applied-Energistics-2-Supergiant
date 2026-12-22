@@ -17,6 +17,7 @@ import ae2.crafting.CraftingCalculation;
 import ae2.crafting.CraftingEventSimulation;
 import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.client.util.ITooltipFlag;
 import net.minecraft.init.Items;
 import net.minecraft.inventory.InventoryCrafting;
@@ -370,13 +371,26 @@ public class AECraftingPattern implements IAssemblerPattern {
         if (key.matches(input.possibleInputs()[0])) return true;
         if (!canSubstitute || !(key instanceof AEItemKey item)) return false;
 
-        // Fuzzy storage groups every metadata and NBT variant of an item together. Standard recipes
-        // require each stack to match at least one ingredient, even when mirrored or shapeless.
         // Custom recipes (including subclasses) can implement coupled substitutions in matches().
         var type = recipe.getClass();
         if (type != ShapedRecipes.class && type != ShapelessRecipes.class
             && type != ShapedOreRecipe.class && type != ShapelessOreRecipe.class) return true;
         var ingredients = recipe.getIngredients();
+        if (input instanceof Input candidate && recipe instanceof IShapedRecipe shaped) {
+            // Only ingredients that can cover this slot, including every offset and horizontal mirror.
+            // A metadata variant accepted elsewhere in a 3x3 recipe need not be tried in all nine slots.
+            int width = shaped.getRecipeWidth(), height = shaped.getRecipeHeight();
+            int x = candidate.slot % CRAFTING_GRID_DIMENSION, y = candidate.slot / CRAFTING_GRID_DIMENSION;
+            int lastRow = Math.min(y, height - 1), lastColumn = Math.min(x, width - 1);
+            for (int row = Math.max(0, y + height - CRAFTING_GRID_DIMENSION); row <= lastRow; row++) {
+                for (int column = Math.max(0, x + width - CRAFTING_GRID_DIMENSION); column <= lastColumn; column++) {
+                    int mirror = width - 1 - column;
+                    if (item.matches(ingredients.get(row * width + column))
+                        || mirror != column && item.matches(ingredients.get(row * width + mirror))) return true;
+                }
+            }
+            return false;
+        }
         for (int i = 0, size = ingredients.size(); i < size; i++) {
             var ingredient = ingredients.get(i);
             if (ingredient != Ingredient.EMPTY && item.matches(ingredient)) return true;
@@ -659,13 +673,24 @@ public class AECraftingPattern implements IAssemblerPattern {
             if (!canSubstitute) {
                 this.possibleInputs = new GenericStack[]{itemOrFluidInput};
             } else {
-                ItemStack[] matchingStacks = getRecipeIngredient(slot).getMatchingStacks();
-                this.possibleInputs = new GenericStack[matchingStacks.length + 1];
-                this.possibleInputs[0] = itemOrFluidInput;
-                for (int i = 0; i < matchingStacks.length; ++i) {
-                    this.possibleInputs[i + 1] = GenericStack.fromItemStack(matchingStacks[i]);
-                }
+                this.possibleInputs = alternatives(itemOrFluidInput, getRecipeIngredient(slot).getMatchingStacks());
             }
+        }
+
+        // Alternatives within a slot are not additional demand. Keep the encoded stack first, including its
+        // amount: a fluid template and the physical bucket from the ingredient are distinct choices.
+        private static GenericStack[] alternatives(GenericStack first, ItemStack[] matching) {
+            ObjectLinkedOpenHashSet<GenericStack> choices = null;
+            for (var stack : matching) {
+                var candidate = GenericStack.fromItemStack(stack);
+                if (candidate == null || candidate.equals(first)) continue;
+                if (choices == null) {
+                    choices = new ObjectLinkedOpenHashSet<>(matching.length + 1);
+                    choices.add(first);
+                }
+                choices.add(candidate);
+            }
+            return choices == null ? new GenericStack[]{first} : choices.toArray(new GenericStack[0]);
         }
 
         @Override

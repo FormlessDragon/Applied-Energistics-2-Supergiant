@@ -12,6 +12,7 @@ import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.localization.PlayerMessages;
 import ae2.crafting.inv.ICraftingInventory;
+import ae2.crafting.pattern.AECraftingPattern;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.util.CollectionLoops;
 
@@ -52,6 +53,7 @@ final class CraftingCpuReplay {
 
     private final World level;
     private final CraftingCalculation calculation;
+    private final KeyCounter extra;
     private final AEKey2LongMap inventory = new AEKey2LongMap.CheckedOpenHashMap();
     // Capture the CPU map's final order once. Repeated passes only need the remaining tasks in that order.
     private final ObjectArrayList<Task> tasks;
@@ -67,6 +69,7 @@ final class CraftingCpuReplay {
     private final Map<IPatternDetails, KeyCounter> remainderAllocations = new Object2ObjectOpenHashMap<>();
     // Every key the replay can hold, by fuzzy group, and the candidates of each input among them
     private final Object2ObjectOpenHashMap<Object, ObjectArrayList<AEKey>> keysByGroup = new Object2ObjectOpenHashMap<>();
+    private int indexedKeys;
     private final KeyCounter required = KeyCounter.checked();
     private final KeyCounter passRequired = KeyCounter.checked();
     private final List<CraftingDispatchOrder.Batch> dispatchOrder = new ObjectArrayList<>();
@@ -101,6 +104,7 @@ final class CraftingCpuReplay {
 
     private CraftingCpuReplay(CraftingCalculation calculation, ICraftingPlan plan, KeyCounter extra) {
         this.calculation = calculation;
+        this.extra = extra;
         this.level = calculation.getLevel();
         ObjLongConsumer<AEKey> addToInventory = this.inventory::addTo;
         plan.usedItems().forEach(addToInventory);
@@ -122,23 +126,14 @@ final class CraftingCpuReplay {
         this.windowTaskGroups = new WindowGroup[this.indexedTasks.length];
         this.countScratch = new WindowCounts.Builder(this.indexedTasks.length);
         this.seeds = new CraftingSeedReservations(taskMap.keySet(), pattern -> taskMap.get(pattern).remaining);
-        for (var key : this.inventory.keySet()) {
-            index(key);
-        }
+        // Only supplied keys and task outputs can enter a remainder-free replay. Merely declaring an
+        // alternative does not supply it. Actual containers join this index in applyContainer.
+        this.inventory.forEachEntry((key, amount) -> index(key));
         for (int i = 0, iLimit = this.tasks.size(); i < iLimit; i++) {
             var task = ((Task) this.taskElements[i]);
             for (int outputIndex = 0, outputIndexLimit = task.outputCount; outputIndex < outputIndexLimit; outputIndex++) {
                 var output = ((GenericStack) task.outputs[outputIndex]);
                 index(output.what());
-            }
-            for (var input : task.inputs) {
-                for (var possible : input.possibleInputs()) {
-                    index(possible.what());
-                    var container = input.getRemainingKey(possible.what());
-                    if (container != null) {
-                        index(container);
-                    }
-                }
             }
         }
         this.recordDispatchOrder = needsDispatchOrder(plan.finalOutput().what());
@@ -159,7 +154,7 @@ final class CraftingCpuReplay {
         if (replay.orderFree()) {
             return replay.balances(plan);
         }
-        replay = execute(plan, calculation, KeyCounter.checked(), false);
+        replay = replay.execute(plan, false);
         boolean runs = replay.completed && replay.coversOutput(plan);
         if (runs) {
             replay.recordAllocations(plan);
@@ -176,7 +171,7 @@ final class CraftingCpuReplay {
         calculation.handlePausing();
         var order = CraftingDispatchOrder.forPlan(plan);
         if (!order.isEmpty()) return CraftingOrderReplay.requiredStock(plan, order, calculation);
-        var replay = execute(plan, calculation, KeyCounter.checked(), true);
+        var replay = new CraftingCpuReplay(calculation, plan, KeyCounter.checked()).execute(plan, true);
         if (!replay.completed || !replay.coversOutput(plan)) return null;
         replay.recordAllocations(plan);
         return replay.required;
@@ -189,11 +184,9 @@ final class CraftingCpuReplay {
         for (var pattern : plan.patternTimes().keySet()) {
             // A secondary output can close a resource cycle absent from the primary-output graph.
             if (pattern.getOutputs().size() != 1) return false;
-            if (pattern instanceof IAssemblerPattern assembler) {
+            if (pattern instanceof IAssemblerPattern) {
                 calculation.handlePausing();
-                if (!calculation.assemblerSimulation(assembler).hasFixedResultWithoutRemainders()) {
-                    return false;
-                }
+                if (!calculation.hasFixedAssemblerResult(pattern)) return false;
             }
         }
         return true;
@@ -209,7 +202,7 @@ final class CraftingCpuReplay {
         if (deficits != null) extra.addAll(deficits);
         for (int attempt = 0; attempt < MAX_SHORTAGE_ATTEMPTS; attempt++) {
             calculation.handlePausing();
-            var replay = execute(plan, calculation, extra, false);
+            var replay = new CraftingCpuReplay(calculation, plan, extra).execute(plan, false);
             if (replay.completed) {
                 var output = plan.finalOutput();
                 long shortOfOutput = output.amount() - replay.inventory.getLong(output.what());
@@ -339,20 +332,19 @@ final class CraftingCpuReplay {
      * for, so it is repeated at once that often: a catalyst or container passed between crafts costs a few passes, not
      * one per craft.
      */
-    private static CraftingCpuReplay execute(ICraftingPlan plan, CraftingCalculation calculation,
-                                             KeyCounter extra, boolean required) throws InterruptedException {
+    private CraftingCpuReplay execute(ICraftingPlan plan, boolean required) throws InterruptedException {
+        var replay = this;
         if (!required && plan instanceof CraftingPlan concrete && staticProcessingPlan(plan)) {
-            var candidate = new CraftingCpuReplay(calculation, plan, extra);
             try {
-                if (candidate.runComponents(concrete)) {
-                    candidate.completed = true;
-                    return candidate;
+                if (runComponents(concrete)) {
+                    this.completed = true;
+                    return this;
                 }
             } catch (ArithmeticException unsuitableComponentOrder) {
                 // Retry using the general replay when the component shortcut overflows.
             }
+            replay = new CraftingCpuReplay(calculation, plan, extra);
         }
-        var replay = new CraftingCpuReplay(calculation, plan, extra);
         replay.recordDispatchOrder = CollectionLoops.noneMatch(plan.patternTimes().keySet(), pattern -> pattern instanceof IAssemblerPattern || PseudoPatternDetails.isPseudo(pattern));
         replay.completed = replay.run(required);
         if (!replay.exactCertificate && replay.recordDispatchOrder) {
@@ -692,6 +684,7 @@ final class CraftingCpuReplay {
         var group = this.keysByGroup.computeIfAbsent(key.getPrimaryKey(), g -> new ObjectArrayList<>(1));
         if (!group.contains(key)) {
             group.add(key);
+            indexedKeys++;
             this.candidates.clear();
         }
     }
@@ -731,6 +724,10 @@ final class CraftingCpuReplay {
         for (int i = 0, iLimit = this.tasks.size(); i < iLimit; i++) {
             var task = ((Task) this.taskElements[i]);
             var pattern = task.pattern;
+            if (pattern.getClass() == AECraftingPattern.class) {
+                if (!usesEncodedGrid(task, (AECraftingPattern) pattern)) return false;
+                continue;
+            }
             if (pattern instanceof IAssemblerPattern assembler
                 && (assembler.canSubstitute() || assembler.canSubstituteFluids())) return false;
             for (var input : task.inputs) {
@@ -743,10 +740,73 @@ final class CraftingCpuReplay {
         // remainders. Only run the callbacks once the structural checks allow the totals-only path.
         for (int i = 0, iLimit = this.tasks.size(); i < iLimit; i++) {
             var task = ((Task) this.taskElements[i]);
-            if (task.pattern instanceof IAssemblerPattern assembler
-                && !this.calculation.assemblerSimulation(assembler).hasFixedResultWithoutRemainders()) return false;
+            if (task.pattern instanceof IAssemblerPattern assembler) {
+                var returned = this.calculation.assemblerSimulation(assembler).defaultRemainders();
+                if (returned == null || !returned.isEmpty()) return false;
+            }
         }
         return true;
+    }
+
+    // Amounts change on every push. The set of possible choices only changes when a new key enters
+    // the replay (e.g. the first damaged tool). Never apply this proof to a third-party grid adapter.
+    private boolean usesEncodedGrid(Task task, AECraftingPattern pattern) {
+        if (!pattern.canSubstitute()) return true;
+        if (task.checkedKeys == indexedKeys) return task.gridStock == null;
+        task.checkedKeys = indexedKeys;
+        if (task.assemblerSimulation == null) task.assemblerSimulation = calculation.assemblerSimulation(pattern);
+        var limits = new AEKey2LongMap.SaturatingOpenHashMap(task.inputs.length);
+        boolean fixed = true;
+        for (var input : task.inputs) {
+            var choices = input.possibleInputs();
+            var first = choices[0];
+            for (var choice : choices) {
+                var group = this.keysByGroup.get(choice.what().getPrimaryKey());
+                if (group == null) continue;
+                Object[] keys = group.elements();
+                for (int i = 0, size = group.size(); i < size; i++) {
+                    var key = (AEKey) keys[i];
+                    if (!task.assemblerSimulation.mayAccept(input, key)) continue;
+                    fixed &= choice.amount() == first.amount() && key.equals(first.what());
+                    limits.addTo(key, LongMath.saturatedMultiply(choice.amount(), input.getMultiplier()));
+                }
+            }
+        }
+        task.gridStock = fixed ? null : new GridStock(limits);
+        return fixed;
+    }
+
+    /** A replay's candidate order is stable until index() sees a new key. Reuse both successful and
+     * unsuccessful selections while the stock usable by one grid, after seed reservations, is unchanged. */
+    private static final class GridStock {
+        private final AEKey[] keys;
+        private final long[] limits;
+        private final long[] held;
+        private @Nullable CraftingAssemblerSimulation.Result choice;
+
+        GridStock(AEKey2LongMap capacity) {
+            int size = capacity.size();
+            keys = new AEKey[size];
+            limits = new long[size];
+            held = new long[size];
+            int i = 0;
+            for (var it = Object2LongMaps.fastIterator(capacity); it.hasNext(); i++) {
+                var entry = it.next();
+                keys[i] = entry.getKey();
+                limits[i] = entry.getLongValue();
+            }
+        }
+
+        @Nullable CraftingAssemblerSimulation.Result select(CraftingAssemblerSimulation simulation, ICraftingInventory view) {
+            boolean changed = false;
+            for (int i = 0; i < keys.length; i++) {
+                long amount = view.extract(keys[i], limits[i], Actionable.SIMULATE);
+                changed |= amount != held[i];
+                held[i] = amount;
+            }
+            if (changed) choice = simulation.select(view, false);
+            return choice;
+        }
     }
 
     /**
@@ -942,7 +1002,7 @@ final class CraftingCpuReplay {
                     if (task.idlePrefix == null) task.idlePrefix = new AEKey2LongMap.CheckedOpenHashMap();
                     task.idlePrefix.clear();
                     for (var input : task.inputs) {
-                        var options = candidates(input);
+                        var options = candidates(input, task.assemblerSimulation);
                         Object[] optionElements = options.elements();
                         for (int optionIndex = 0, optionCount = options.size(); optionIndex < optionCount; optionIndex++) {
                             var option = (GenericStack) optionElements[optionIndex];
@@ -1111,7 +1171,7 @@ final class CraftingCpuReplay {
                 long held = 0;
                 long gained = 0;
                 boolean fractionalGain = false;
-                var options = candidates(input);
+                var options = candidates(input, task.assemblerSimulation);
                 Object[] optionElements = options.elements();
                 for (int candidateIndex = 0, candidateIndexLimit = options.size(); candidateIndex < candidateIndexLimit; candidateIndex++) {
                     var candidate = (GenericStack) optionElements[candidateIndex];
@@ -1228,9 +1288,6 @@ final class CraftingCpuReplay {
     // What one craft takes from the current inventory, or null when it cannot run
     private @Nullable Taken takeOnce(Task task) {
         var pattern = task.pattern;
-        if (pattern instanceof IAssemblerPattern && CraftingCalculation.isCalculationThread()) {
-            return CraftingCalculation.runOnMainThread(() -> takeOnce(task));
-        }
         var keys = this.takenKeys;
         var containers = this.takenContainers;
         keys.clear();
@@ -1238,7 +1295,18 @@ final class CraftingCpuReplay {
         if (pattern instanceof IAssemblerPattern assembler) {
             if (task.assemblerSimulation == null)
                 task.assemblerSimulation = this.calculation.assemblerSimulation(assembler);
-            var result = task.assemblerSimulation.select(view(task), false);
+            if (pattern.getClass() == AECraftingPattern.class && usesEncodedGrid(task, (AECraftingPattern) pattern)) {
+                var fixed = task.assemblerSimulation.defaultResult();
+                if (fixed == null || fixed.consumed().anyMatch((key, amount) ->
+                    this.inventory.getLong(key) - reserved(task, key) < amount)) return null;
+                task.lastAssemblerResult = fixed;
+                fixed.consumed().forEach(keys::addTo);
+                fixed.returned().forEach(containers::addTo);
+                this.taken.exact = true;
+                return this.taken;
+            }
+            var result = task.gridStock == null ? task.assemblerSimulation.select(view(task), false)
+                : task.gridStock.select(task.assemblerSimulation, view(task));
             if (result == null) return null;
             task.lastAssemblerResult = result;
             result.consumed().forEach(keys::addTo);
@@ -1350,6 +1418,11 @@ final class CraftingCpuReplay {
 
     // The possible stacks of an input in order, each followed by the other keys of its fuzzy group it accepts
     private ObjectArrayList<GenericStack> candidates(IPatternDetails.IInput input) {
+        return candidates(input, null);
+    }
+
+    private ObjectArrayList<GenericStack> candidates(IPatternDetails.IInput input,
+                                                     @Nullable CraftingAssemblerSimulation assembler) {
         var result = this.candidates.get(input);
         if (result == null) {
             var list = new ObjectArrayList<GenericStack>(input.possibleInputs().length);
@@ -1360,7 +1433,10 @@ final class CraftingCpuReplay {
                 Object[] groupElements = group.elements();
                 for (int keyIndex = 0, keyIndexLimit = group.size(); keyIndex < keyIndexLimit; keyIndex++) {
                     var key = (AEKey) groupElements[keyIndex];
-                    if (!key.equals(possible.what()) && input.isValid(key, this.level)) {
+                    // Idle-grid wakeups need an upper bound, not a craft. A joint substitution can work
+                    // even if replacing only this slot in the encoded grid would fail.
+                    if (!key.equals(possible.what()) && (assembler != null
+                        ? assembler.mayAccept(input, key) : input.isValid(key, this.level))) {
                         list.add(new GenericStack(key, possible.amount()));
                     }
                 }
@@ -1519,6 +1595,8 @@ final class CraftingCpuReplay {
         KeyCounter consumed;
         KeyCounter lastReturns;
         CraftingAssemblerSimulation assemblerSimulation;
+        int checkedKeys = -1;
+        GridStock gridStock;
         CraftingAssemblerSimulation.Result lastAssemblerResult;
         CraftingAssemblerSimulation.Result previousAssemblerResult;
         ICraftingInventory view;

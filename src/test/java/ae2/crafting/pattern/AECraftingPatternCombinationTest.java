@@ -157,6 +157,23 @@ class AECraftingPatternCombinationTest {
     }
 
     @Test
+    void translatedShapedGridAllowsMirrorButRejectsUnrelatedSlots() {
+        var ingredients = NonNullList.from(Ingredient.EMPTY, Ingredient.fromItems(Items.APPLE),
+            Ingredient.fromItems(Items.POTATO), Ingredient.fromItems(Items.BOOK));
+        var shaped = new ShapedRecipes("", 3, 1, ingredients, new ItemStack(Items.CARROT));
+        shaped.setRegistryName("ae2_audit", "translated_mirror");
+        ForgeRegistries.RECIPES.register(shaped);
+        var template = inventory();
+        template.setInventorySlotContents(6, new ItemStack(Items.APPLE));
+        template.setInventorySlotContents(7, new ItemStack(Items.POTATO));
+        template.setInventorySlotContents(8, new ItemStack(Items.BOOK));
+        var pattern = pattern(shaped, template, false);
+        var left = pattern.getInputs()[0];
+        assertTrue(pattern.isInputCandidate(left, AEItemKey.of(Items.BOOK)));
+        assertFalse(pattern.isInputCandidate(left, AEItemKey.of(Items.POTATO)));
+    }
+
+    @Test
     void shapedMirrorsAndShapelessReorderingFollowTheRecipeIncludingEmptySlots() {
         var ingredients = NonNullList.from(Ingredient.EMPTY,
             Ingredient.fromItems(Items.APPLE), Ingredient.fromItems(Items.POTATO));

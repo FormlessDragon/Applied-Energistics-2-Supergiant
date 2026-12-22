@@ -177,14 +177,35 @@ final class CraftingPlanCompactor {
 
     private static CraftingPlan removeReturnedShortages(CraftingPlan plan, CraftingCalculation calculation)
         throws InterruptedException {
-        if (plan.missingItems().isEmpty() || plan.remainderAllocations().isEmpty()) return plan;
+        if (plan.missingItems().isEmpty()) return plan;
         var returnedGroups = new ObjectOpenHashSet<>();
         for (var returns : plan.remainderAllocations().values()) {
-            for (var key : returns.keySet()) returnedGroups.add(key.getPrimaryKey());
+            returns.forEach((key, amount) -> returnedGroups.add(key.getPrimaryKey()));
         }
         var candidates = new ObjectOpenHashSet<AEKey>();
-        for (var key : plan.missingItems().keySet()) {
+        plan.missingItems().forEach((key, amount) -> {
             if (returnedGroups.contains(key.getPrimaryKey())) candidates.add(key);
+        });
+        // A sibling can also supply a declared alternative as a byproduct. Keep unrelated shortages
+        // in place while replay proves how much of the encoded input is actually needed.
+        for (var it = Object2LongMaps.fastIterator(plan.patternTimes()); it.hasNext(); ) {
+            var outputs = it.next().getKey().getOutputs();
+            for (int i = 1, size = outputs.size(); i < size; i++) returnedGroups.add(outputs.get(i).what().getPrimaryKey());
+        }
+        if (!returnedGroups.isEmpty()) {
+            for (var it = Object2LongMaps.fastIterator(plan.patternTimes()); it.hasNext(); ) {
+                if (!(it.next().getKey() instanceof IAssemblerPattern assembler) || !assembler.canSubstitute()) continue;
+                for (var input : assembler.getInputs()) {
+                    var options = input.possibleInputs();
+                    if (options.length == 0 || plan.missingItems().get(options[0].what()) <= 0) continue;
+                    for (var option : options) {
+                        if (returnedGroups.contains(option.what().getPrimaryKey())) {
+                            candidates.add(options[0].what());
+                            break;
+                        }
+                    }
+                }
+            }
         }
         if (candidates.isEmpty()) return plan;
         var missing = KeyCounter.checked();
@@ -706,7 +727,8 @@ final class CraftingPlanCompactor {
             if (candidates.rem(avoided)) candidates.add(avoided);
             for (int i = 0, iLimit = candidates.size(); i < iLimit; i++) {
                 final int variant = candidates.getInt(i);
-                if (variant < inventory.length && inventory[variant] >= slot.amount + batch.inputOf(variant)) {
+                if (variant < inventory.length && inventory[variant] >= slot.amount + batch.inputOf(variant)
+                    && (!slot.dynamic || valid(slot, variant))) {
                     chosen = variant;
                     break;
                 }
@@ -960,15 +982,12 @@ final class CraftingPlanCompactor {
             candidates.sort((a, b) -> Long.compare(this.balance[b], this.balance[a]));
             for (int i = 0, iLimit = candidates.size(); i < iLimit && rest > 0; i++) {
                 final int variant = candidates.getInt(i);
-                final int remaining = remaining(slot, variant);
                 final long available = this.balance[variant];
-                final long taken = remaining == variant ? available >= slot.amount ? rest : 0
-                    : Math.min(rest, Math.max(0, available) / slot.amount);
-                if (taken > 0) {
-                    take(slot, variant, taken, touched);
-                    rest -= taken;
-                    progress = true;
-                }
+                if (available < slot.amount || slot.dynamic && !valid(slot, variant)) continue;
+                final long taken = remaining(slot, variant) == variant ? rest : Math.min(rest, available / slot.amount);
+                take(slot, variant, taken, touched);
+                rest -= taken;
+                progress = true;
             }
             if (!progress) {
                 if (freshTaken) break;
@@ -1029,7 +1048,8 @@ final class CraftingPlanCompactor {
     }
 
     private IntArrayList candidates(Slot slot) {
-        // Both callers consume this list before requesting candidates for the next slot.
+        // Validate on consumption: checking absent variants can run recipe callbacks, and a previous
+        // choice can supply a new remainder before this round reaches its slot.
         final IntArrayList result = this.candidateBuffer;
         result.clear();
         if (!slot.dynamic) {
@@ -1039,7 +1059,7 @@ final class CraftingPlanCompactor {
         this.candidateKeys.clear();
         for (int variant : slot.fixed) {
             this.candidateKeys.set(variant);
-            if (valid(slot, variant)) result.add(variant);
+            result.add(variant);
         }
         for (Object group : slot.groupKeys) {
             final IntArrayList members = this.groups.get(group);
@@ -1048,7 +1068,7 @@ final class CraftingPlanCompactor {
                 final int variant = variants[i];
                 if (this.candidateKeys.get(variant)) continue;
                 this.candidateKeys.set(variant);
-                if (valid(slot, variant)) result.add(variant);
+                result.add(variant);
             }
         }
         return result;

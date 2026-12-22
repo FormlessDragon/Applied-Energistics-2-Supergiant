@@ -90,7 +90,14 @@ public final class MaterialClosure {
      */
     public ObjectSet<AEKey> keys() {
         if (this.keys == null) {
-            this.keys = ObjectSets.unmodifiable(this.nodes.keySet());
+            // A fixed grid can omit unavailable alternatives from its producer graph. A requester's
+            // first snapshot must still see those groups if they have since arrived in storage.
+            ObjectSet<AEKey> all = this.nodes.keySet();
+            if (!all.containsAll(this.fuzzyKeys)) {
+                all = new ObjectOpenHashSet<>(all);
+                all.addAll(this.fuzzyKeys);
+            }
+            this.keys = ObjectSets.unmodifiable(all);
         }
         return this.keys;
     }

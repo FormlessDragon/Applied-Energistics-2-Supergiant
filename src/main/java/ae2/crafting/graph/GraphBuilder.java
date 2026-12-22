@@ -8,6 +8,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.CraftingPlan;
+import ae2.crafting.pattern.AECraftingPattern;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.util.CollectionLoops;
 
@@ -48,7 +49,7 @@ public class GraphBuilder {
         this.choices = choices;
     }
 
-    private static List<MaterialClosure.Input> copyInputs(AEKey2LongMap.LinkdOpenHashMap inputs) {
+    private static List<MaterialClosure.Input> copyInputs(AEKey2LongMap inputs) {
         var result = new ObjectArrayList<MaterialClosure.Input>(inputs.size());
         for (var entryIterator = Object2LongMaps.fastIterator(inputs); entryIterator.hasNext(); ) {
             var entry = entryIterator.next();
@@ -88,8 +89,47 @@ public class GraphBuilder {
     }
 
     private static void addExactClosure(CraftingGraphNode node, CraftingGraph graph, List<MaterialClosure.Input> inputs) {
+        var demand = inputs;
+        if (node.getPattern() instanceof AECraftingPattern pattern && pattern.canSubstitute()) {
+            // Only the encoded keys are consumed now. Keep the other groups in the next inventory
+            // snapshot so that previously absent alternatives can invalidate this projection.
+            ObjectArrayList<MaterialClosure.Input> union = null;
+            for (var input : pattern.getInputs()) {
+                var options = input.possibleInputs();
+                graph.addFuzzyKey(options[0].what());
+                for (int i = 1; i < options.length; i++) {
+                    var other = options[i];
+                    graph.addFuzzyKey(other.what());
+                    graph.addExtraSnapshotKey(other.what());
+                    if (union == null) union = new ObjectArrayList<>(inputs);
+                    union.add(new MaterialClosure.Input(other.what(),
+                        KeyAmounts.multiply(other.what(), other.amount(), input.getMultiplier())));
+                }
+            }
+            if (union != null) {
+                inputs = union;
+                demand = mandatoryInputs(pattern);
+            }
+        }
         graph.addClosureNode(node.getWhat(), new MaterialClosure.Node(false, null, inputs,
-            List.of(new MaterialClosure.Candidate(node.getOutputPerCraft(), inputs))));
+            List.of(new MaterialClosure.Candidate(node.getOutputPerCraft(), demand))));
+    }
+
+    // A snapshot precheck can prove a shortage only for obligations shared by every choice of grid.
+    private static List<MaterialClosure.Input> mandatoryInputs(IPatternDetails pattern) {
+        var required = new AEKey2LongMap.CheckedOpenHashMap();
+        for (var input : pattern.getInputs()) {
+            var options = input.possibleInputs();
+            if (options.length != 1) continue;
+            var only = options[0];
+            required.addTo(only.what(), KeyAmounts.multiply(only.what(), only.amount(), input.getMultiplier()));
+        }
+        return copyInputs(required);
+    }
+
+    private static List<MaterialClosure.Input> candidateInputs(IPatternDetails pattern, AEKey2LongMap inputs) {
+        return pattern instanceof AECraftingPattern assembler && assembler.canSubstitute()
+            ? mandatoryInputs(pattern) : copyInputs(inputs);
     }
 
     private static InvalidPatternException invalidPattern(String reason) {
@@ -207,9 +247,10 @@ public class GraphBuilder {
 
     private boolean isNativePattern(IPatternDetails pattern) {
         if (PseudoPatternDetails.isPseudo(pattern)) return true;
-        if (pattern instanceof IAssemblerPattern assembler
-            && (assembler.canSubstitute() || assembler.canSubstituteFluids())) return false;
         if (!calc.hasFixedAssemblerResult(pattern)) return false;
+        // The built-in decoder guarantees positive occupied slots. Its complete grid, including all
+        // remainders, was just validated against the material choices of this request.
+        if (pattern.getClass() == AECraftingPattern.class) return true;
         for (var input : pattern.getInputs()) {
             var possible = input.possibleInputs();
             if (possible.length != 1 || possible[0].amount() <= 0 || input.getMultiplier() <= 0
@@ -322,7 +363,7 @@ public class GraphBuilder {
             }
             long candidateOutput = candidateOutputAmount(what, pattern);
             if (candidateOutput > 0) {
-                candidates.add(new MaterialClosure.Candidate(candidateOutput, copyInputs(patternInputs)));
+                candidates.add(new MaterialClosure.Candidate(candidateOutput, candidateInputs(pattern, patternInputs)));
             }
         }
         boolean emittable = calc.canEmitFor(what);
@@ -452,8 +493,7 @@ public class GraphBuilder {
 
         calc.handlePausing();
 
-        // Native validation already proved exact, positive, remainder-free slots and a fixed assembler result.
-        // Their sole candidate, material closure and graph have identical input amounts and ordering.
+        // Native validation proved the encoded grid is the only reachable grid for this snapshot.
         if (solePrimary && !localUnit && !PseudoPatternDetails.isPseudo(primaryPattern)) {
             buildExactInputs(node, graph);
             return node;
@@ -499,7 +539,7 @@ public class GraphBuilder {
             }
             long candidateOutput = pattern == primaryPattern ? outputAmount : candidateOutputAmount(what, pattern);
             if (candidateOutput > 0) {
-                candidates.add(new MaterialClosure.Candidate(candidateOutput, copyInputs(patternInputs)));
+                candidates.add(new MaterialClosure.Candidate(candidateOutput, candidateInputs(pattern, patternInputs)));
             }
         }
         graph.addClosureNode(what, new MaterialClosure.Node(false, null, copyInputs(closureInputs), candidates));
