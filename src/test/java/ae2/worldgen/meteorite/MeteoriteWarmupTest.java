@@ -147,6 +147,42 @@ class MeteoriteWarmupTest {
     }
 
     @Test
+    void terrainDeliveryPreviewsAllFourPossibleOriginsWithOneSharedBudget() throws Exception {
+        var plain = world();
+        var expected = new ArrayList<String>();
+        MeteoriteWarmup.setHandler((_, phase, ox, oz, x, z) -> expected.add(phase + " " + ox + " " + oz + " " + x + " " + z));
+        int center = MeteoriteWarmup.preview(plain, -15, -33, 64);
+        int rim = MeteoriteWarmup.previewRim(plain, -15, -33, 64);
+        assertTrue(center > 0 && rim > 0);
+        for (int i = 0; i < 4; i++) {
+            var world = world();
+            int cx = -15 + (i & 1), cz = -33 + (i >> 1);
+            var actual = new ArrayList<String>();
+            MeteoriteWarmup.setHandler((level, phase, ox, oz, x, z) -> {
+                assertEquals(0, MeteoriteWarmup.terrainReady(level, cx, cz, 64));
+                actual.add(phase + " " + ox + " " + oz + " " + x + " " + z);
+            });
+            assertEquals(0, MeteoriteWarmup.terrainReady(world, cx, cz, 0));
+            assertEquals(0, CompletableFuture.supplyAsync(() -> MeteoriteWarmup.terrainReady(world, cx, cz, 8)).get());
+            assertEquals(center + 1, MeteoriteWarmup.terrainReady(world, cx, cz, center + 1));
+            assertEquals(rim - 1, MeteoriteWarmup.terrainReady(world, cx, cz, 64));
+            assertEquals(0, MeteoriteWarmup.terrainReady(world, cx, cz, 64));
+            assertEquals(expected, actual);
+            assertTrue(world.getChunkProvider().loadedChunks.isEmpty());
+            assertEquals(0, world.worldDirectoryLookups);
+            assertEquals(new Random(17).nextLong(), world.rand.nextLong());
+        }
+    }
+
+    @Test
+    void terrainDeliveryStopsWhenTheFirstOfferUnloadsTheWorld() throws Exception {
+        var world = world();
+        MeteoriteWarmup.setHandler((level, _, _, _, _, _) -> MeteoriteWarmup.clear(level));
+        assertEquals(1, MeteoriteWarmup.terrainReady(world, -14, -32, 64));
+        assertEquals(new MeteoriteWarmup.Diagnostics(0, 0, 0, 0), MeteoriteWarmup.diagnostics(world));
+    }
+
+    @Test
     void realGenerationEmitsCenterAndRimHintsBeforeWritingAndMatchesNoHandler() throws Exception {
         var plain = world();
         var hinted = world();

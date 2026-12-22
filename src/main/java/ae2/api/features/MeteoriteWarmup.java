@@ -117,6 +117,30 @@ public final class MeteoriteWarmup {
     }
 
     /**
+     * Optional server-thread hook when terrain is ready for delivery, before population or decoration.
+     * A delivered chunk can unlock itself, west, north or northwest. At most one of those origins can
+     * contain a candidate (the region separation is eight chunks). Offer its center before speculative
+     * rim columns, sharing the regular tick budget. This never approves terrain or starts generation.
+     *
+     * @return the number of unique offers attempted, up to limit
+     */
+    public static int terrainReady(WorldServer world, int chunkX, int chunkZ, int limit) {
+        if (limit <= 0) return 0;
+        var budget = budget(world);
+        if (budget == null || !MeteoriteStructure.isDimensionAllowed(world)) return 0;
+        long seed = world.getSeed();
+        for (int i = 0; i < 4; i++) {
+            int x = chunkX - (i & 1), z = chunkZ - (i >> 1);
+            var plan = MeteoriteWorldGen.plan(seed, x, z);
+            if (plan == null) continue;
+            int offered = center(world, budget, plan, limit);
+            if (offered >= limit || budget.full()) return offered;
+            return offered + previewRim(world, budget, plan, limit - offered);
+        }
+        return 0;
+    }
+
+    /**
      * Optional second pass after the foreground center previews. The true height is unknown until terrain
      * is read. Offer at most the nearest row/column just beyond the center scan, in rim traversal order.
      * The exact beforeRim pass still runs with the actual Y. Both passes share the normal tick budget.
@@ -127,6 +151,11 @@ public final class MeteoriteWarmup {
         if (budget == null) return 0;
         var plan = MeteoriteWorldGen.plan(world.getSeed(), chunkX, chunkZ);
         if (plan == null || !MeteoriteStructure.isDimensionAllowed(world)) return 0;
+        return previewRim(world, budget, plan, limit);
+    }
+
+    private static int previewRim(WorldServer world, Budget budget, Plan plan, int limit) {
+        int chunkX = plan.centerX() >> 4, chunkZ = plan.centerZ() >> 4;
         int r = plan.scanRadius();
         int minX = (plan.centerX() - r) >> 4;
         int maxX = (plan.centerX() + r) >> 4;

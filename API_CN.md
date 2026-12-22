@@ -47,6 +47,8 @@ void offer(WorldServer world, MeteoriteWarmup.Phase phase,
 
 服务端可以对预计要填充的原点提前调用 `int MeteoriteWarmup.preview(WorldServer world, int chunkX, int chunkZ, int limit)`。一次交付可能解锁本块、西、北、西北四个填充原点。预览只预测中心采样，不读取区块和存档，可能覆盖已生成区域。返回值是本次尝试发出的提示数。所有阶段共享每世界每服务器 tick 64 个去重目标。可在服务端线程读取 `MeteoriteWarmup.diagnostics(world)` 的 `center()`、`rim()`、`placement()` 和 `failures()`，并与调度器的接收、命中和等待数据对照。
 
+如果地形提供方知道刚就绪的区块坐标，可以在服务端主线程、进入填充或装饰前调用 `int MeteoriteWarmup.terrainReady(WorldServer world, int chunkX, int chunkZ, int limit)`。它检查上述四个可能的填充原点，先提示中心，再用剩余预算提示 `previewRim(world, originX, originZ, limit)` 所覆盖的外围条带。返回值是尝试发出的提示数，未注册处理器时返回零。这个可选入口不会发布私有地形或登记陨石，真实地形确认和放置由生成器负责。
+
 纯值方法 `ae2.worldgen.MeteoriteWorldGen.plan(long seed, int chunkX, int chunkZ)` 在候选或概率判定失败时返回 `null`。计划提供 `centerX()`、`centerZ()`、`radius()` 和 `scanRadius()`。中心采样覆盖正负半径的闭区间，先 x 后 z。`visitRim(int centerY, int seaLevel, ColumnVisitor visitor)` 按原序传入候选列的方块 x、z，访问器返回 true 即停止。纯值计划不检查维度、完成记录或现场地形。
 
 服务端配置 `worldGen.meteoritePlacementStepsPerTick` 独立控制分步放置，默认 0 立即完成，可设 4096 试用。每个世界在 tick 末最多推进一个已加载的陨石区块，每 64 步检查一次 2 毫秒软时限。单次方块回调与末尾指南针扫描仍可能超时。队列上限为 2048 个分片，无法入队的新批次同步执行。服务端可用 `MeteoritesWorldData.get(world).pendingPlacementCount()` 和 `hasPendingPlacement(x, z)` 查询积压。

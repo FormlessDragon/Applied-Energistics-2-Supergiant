@@ -64,6 +64,13 @@ the number of attempted offers, including speculative ones for previously genera
 64 distinct targets per world and server tick. Compare `MeteoriteWarmup.diagnostics(world)` counts for
 `center()`, `rim()`, `placement()` and `failures()` with the scheduler's own acceptance, hit and wait metrics.
 
+When a terrain provider knows the delivered chunk instead of the population origin, it can call
+`int MeteoriteWarmup.terrainReady(WorldServer world, int chunkX, int chunkZ, int limit)` on the server thread
+before population or decoration. This checks all four possible origins and offers center targets first, then
+the adjacent rim strips that `previewRim(world, originX, originZ, limit)` would offer. Both use the same budget.
+The return value counts attempted offers. Calling this hook neither publishes private terrain nor registers
+a meteorite. Without a handler it returns zero. The normal generator owns confirmation and placement.
+
 `ae2.worldgen.MeteoriteWorldGen.plan(long seed, int chunkX, int chunkZ)` is a pure prediction. It returns
 `null` on a failed candidate or spawn roll. The immutable plan exposes `centerX()`, `centerZ()`, `radius()`,
 `scanRadius()` and `visitRim(int centerY, int seaLevel, ColumnVisitor visitor)`. The center square is inclusive,
