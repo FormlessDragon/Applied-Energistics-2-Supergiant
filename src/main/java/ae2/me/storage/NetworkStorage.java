@@ -41,6 +41,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 public class NetworkStorage implements MEStorageMonitor {
@@ -59,6 +60,7 @@ public class NetworkStorage implements MEStorageMonitor {
     private final Runnable invalidationCallback;
     private final FlowRecorder flowRecorder;
     private boolean mountsInUse;
+    private int lastSnapshotTypes;
     @Nullable
     private MEStorageMonitor enumeratingInventory;
     @Nullable
@@ -258,11 +260,28 @@ public class NetworkStorage implements MEStorageMonitor {
     }
 
     @Override
+    public int getEstimatedStackCount() {
+        // Never walk mounts or force a cache refresh to estimate the size of a possibly cyclic subnet.
+        return lastSnapshotTypes;
+    }
+
+    @Override
     public void getAvailableStacks(KeyCounter out) {
-        if (this.mountsInUse) {
-            return;
+        getAvailableStacks(out, null);
+    }
+
+    /** Filter directly into the caller's counter without copying the entire subnet first. */
+    void getAvailableStacks(KeyCounter out, @Nullable Predicate<AEKey> filter) {
+        if (mountsInUse) return;
+        var snapshot = this.cachedContents.get();
+        lastSnapshotTypes = snapshot.getPrimaryKeyCount();
+        if (filter == null) {
+            out.addAll(snapshot);
+        } else {
+            snapshot.forEach((key, amount) -> {
+                if (filter.test(key)) out.add(key, amount);
+            });
         }
-        out.addAll(this.cachedContents.get());
     }
 
     /**
@@ -291,6 +310,7 @@ public class NetworkStorage implements MEStorageMonitor {
                     this.enumeratingInventory = null;
                 }
             }
+            lastSnapshotTypes = out.getPrimaryKeyCount();
         } finally {
             this.enumeratingInventory = null;
             this.mountsInUse = false;

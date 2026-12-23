@@ -192,6 +192,10 @@ public class MatterCannonItem extends AEBasePoweredItem implements IBasicCellIte
         return true;
     }
 
+    static float trailLength(Vec3d start, RayTraceResult hit) {
+        return hit == null || hit.typeOfHit == Type.MISS ? 32.0F : (float) start.distanceTo(hit.hitVec) + 1.0F;
+    }
+
     private void shootPaintBalls(AEColor color, boolean lit, World level, EntityPlayer player, EnumHand hand, Vec3d from, Vec3d to,
                                  Vec3d direction, double x, double y, double z) {
         final AxisAlignedBB bb = new AxisAlignedBB(Math.min(from.x, to.x), Math.min(from.y, to.y), Math.min(from.z, to.z),
@@ -230,7 +234,7 @@ public class MatterCannonItem extends AEBasePoweredItem implements IBasicCellIte
 
         AppEng.instance().sendToAllNearExcept(null, x, y, z, 256, level,
             new MatterCannonPacket(x, y, z, direction.x, direction.y, direction.z,
-                (byte) (pos == null || pos.typeOfHit == Type.MISS ? 32 : pos.hitVec.squareDistanceTo(start) + 1)));
+                trailLength(start, pos)));
 
         if (pos == null || pos.typeOfHit == Type.MISS) {
             return;
@@ -310,7 +314,7 @@ public class MatterCannonItem extends AEBasePoweredItem implements IBasicCellIte
 
             AppEng.instance().sendToAllNearExcept(null, x, y, z, 256, level,
                 new MatterCannonPacket(x, y, z, direction.x, direction.y, direction.z,
-                    (byte) (pos == null || pos.typeOfHit == Type.MISS ? 32 : pos.hitVec.squareDistanceTo(start) + 1)));
+                    trailLength(start, pos)));
 
             if (pos == null || pos.typeOfHit == Type.MISS) {
                 continue;

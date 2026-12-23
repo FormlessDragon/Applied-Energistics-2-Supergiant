@@ -195,6 +195,11 @@ public class CompositeStorage implements MEStorageMonitor, ITickingMonitor {
     }
 
     @Override
+    public int getEstimatedStackCount() {
+        return cache.getPrimaryKeyCount();
+    }
+
+    @Override
     public void getAvailableStacks(KeyCounter out) {
         if (this.listeners.isEmpty()) {
             refreshStandalone();

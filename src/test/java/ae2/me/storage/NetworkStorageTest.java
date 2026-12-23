@@ -1,6 +1,7 @@
 package ae2.me.storage;
 
 import ae2.api.config.Actionable;
+import ae2.api.config.IncludeExclude;
 import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
@@ -10,6 +11,7 @@ import ae2.api.storage.MEStorageChangeListener;
 import ae2.api.storage.MEStorageMonitor;
 import ae2.me.service.StorageService;
 import ae2.test.EmptyGrid;
+import ae2.util.prioritylist.PrecisePriorityList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.nbt.NBTBase;
@@ -368,6 +370,53 @@ class NetworkStorageTest {
         storage.extract(KEY, 1, Actionable.MODULATE, SOURCE);
 
         assertEquals(List.of("replacement"), calls);
+    }
+
+    @Test
+    void filteredSnapshotAddsOnlyVisibleKeysWithoutSharingOrEditingTheSubnet() {
+        var excluded = new TestKey();
+        var cached = KeyCounter.saturating();
+        cached.add(KEY, 10);
+        cached.add(excluded, 30);
+        var handler = new MEInventoryHandler(new NetworkStorage(() -> cached, () -> {}));
+        var blacklist = new KeyCounter();
+        blacklist.add(excluded, 1);
+        handler.setPartitionList(new PrecisePriorityList(blacklist));
+        handler.setWhitelist(IncludeExclude.BLACKLIST);
+        handler.setExtractFiltering(true, true);
+        var out = KeyCounter.saturating();
+        out.set(KEY, Long.MAX_VALUE - 5);
+        out.set(excluded, 8);
+        handler.getAvailableStacks(out);
+        assertEquals(Long.MAX_VALUE, out.get(KEY));
+        assertEquals(8, out.get(excluded));
+        var copy = handler.getAvailableStacks();
+        assertEquals(1, copy.size());
+        copy.remove(KEY);
+        assertEquals(10, cached.get(KEY));
+        assertEquals(30, cached.get(excluded));
+        handler.setAllowExtraction(false);
+        Assertions.assertTrue(handler.getAvailableStacks().isEmpty());
+    }
+
+    @Test
+    void capacityHintsNeverRefreshTheNetworkOrRestrictItsContents() {
+        var reads = new AtomicInteger();
+        var cached = KeyCounter.saturating();
+        var network = new NetworkStorage(() -> {
+            reads.incrementAndGet();
+            return cached;
+        }, () -> {});
+        var handler = new MEInventoryHandler(network);
+        cached.add(KEY, 42);
+        assertEquals(0, handler.getEstimatedStackCount());
+        assertEquals(0, reads.get());
+        assertEquals(42, handler.getAvailableStacks().get(KEY));
+        assertEquals(1, handler.getEstimatedStackCount());
+        assertEquals(1, reads.get());
+        cached.remove(KEY);
+        Assertions.assertTrue(handler.getAvailableStacks().isEmpty());
+        assertEquals(2, reads.get());
     }
 
     @Test

@@ -69,6 +69,13 @@ The upstream repository remains the original AE2 project and the primary referen
 * [API.md](API.md): API notes for this branch
 * [Upstream repository](https://github.com/AppliedEnergistics/Applied-Energistics-2)
 
+## Storage benchmarks
+
+Run `./gradlew jmh` with Java 25 to benchmark storage snapshots, fuzzy lookups, and cache rebuilds with and without
+listeners. Results are written to `build/reports/jmh/inventory.json`. To compare allocation rates across revisions,
+run `./gradlew jmh --args="InventoryBenchmark -f 2 -prof gc -foe true -rf json -rff inventory.json"` on each revision.
+The benchmarks run separately from the normal test suite and are excluded from the mod jar.
+
 ## Maven
 
 ```groovy

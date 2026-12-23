@@ -425,6 +425,10 @@ Storage in grids is organized as mounted `MEStorageMonitor` inventories. The sto
 inventory as an `MEStorageMonitor` through `getInventory()`, provides its shared aggregate `KeyCounter` through
 `getCachedInventory()`, and manages `IStorageProvider` mounts from nodes and global providers.
 
+`MEStorage.getEstimatedStackCount()` is an optional capacity hint for `getAvailableStacks()`. Return a cheap
+estimate of the distinct primary keys, or zero when unknown. Do not refresh the inventory to compute it.
+The hint only sizes the new `KeyCounter`; enumeration must still return all visible stacks.
+
 The aggregate cache is built by enumerating all mounts on its first access. Later content changes update it
 synchronously through signed `MEStorageChangeListener.onStackChange(...)` deltas. A full enumeration is only performed
 again after the mount structure changes or a monitor calls `onListUpdate()`. The returned `KeyCounter` is shared and

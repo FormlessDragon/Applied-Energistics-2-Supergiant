@@ -59,6 +59,7 @@ import ae2.util.inv.AppEngInternalInventory;
 import ae2.util.inv.CombinedInternalInventory;
 import ae2.util.inv.FilteredInternalInventory;
 import ae2.util.inv.filter.AEItemFilters;
+import ae2.util.inv.filter.IAEItemFilter;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import net.minecraft.entity.player.EntityPlayer;
@@ -66,6 +67,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.items.IItemHandler;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -73,14 +75,25 @@ import java.util.List;
 public class TileIOPort extends AENetworkedInvTile implements IUpgradeableObject, IConfigurableObject, IGridTickable {
     private static final int NUMBER_OF_CELL_SLOTS = 6;
     private static final int NUMBER_OF_UPGRADE_SLOTS = 3;
+    private static final IAEItemFilter CELL_INPUT = new IAEItemFilter() {
+        @Override
+        public boolean allowInsert(InternalInventory inv, int slot, ItemStack stack) {
+            return StorageCells.isCellHandled(stack);
+        }
+
+        @Override
+        public boolean allowExtract(InternalInventory inv, int slot, int amount) {
+            return false;
+        }
+    };
     private final AppEngInternalInventory inputCells = new AppEngInternalInventory(this, NUMBER_OF_CELL_SLOTS);
     private final ConfigManager manager = new ConfigManager(this::onStateChanged);
     private final AppEngInternalInventory outputCells = new AppEngInternalInventory(this, NUMBER_OF_CELL_SLOTS);
     private final InternalInventory combinedInventory = new CombinedInternalInventory(this.inputCells, this.outputCells);
-    private final InternalInventory inputCellsExt = new FilteredInternalInventory(this.inputCells,
-        AEItemFilters.INSERT_ONLY);
+    private final InternalInventory inputCellsExt = new FilteredInternalInventory(this.inputCells, CELL_INPUT);
     private final InternalInventory outputCellsExt = new FilteredInternalInventory(this.outputCells,
         AEItemFilters.EXTRACT_ONLY);
+    private final InternalInventory combinedExternal = new CombinedInternalInventory(inputCellsExt, outputCellsExt);
     private final IUpgradeInventory upgrades = UpgradeInventories.forMachine(AEBlocks.IO_PORT.item(),
         NUMBER_OF_UPGRADE_SLOTS, this::onStateChanged);
     private final MachineSource mySrc = new MachineSource(this);
@@ -200,6 +213,11 @@ public class TileIOPort extends AENetworkedInvTile implements IUpgradeableObject
     @Override
     public InternalInventory getInternalInventory() {
         return this.combinedInventory;
+    }
+
+    @Override
+    public IItemHandler getExposedItemHandler(@Nullable EnumFacing side) {
+        return (side == null ? combinedExternal : getExposedInventoryForSide(side)).toItemHandler();
     }
 
     @Override

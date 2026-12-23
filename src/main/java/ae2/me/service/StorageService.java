@@ -121,6 +121,7 @@ public class StorageService implements IStorageService, IGridServiceProvider {
 
         if (!this.cacheInitialized) {
             this.cacheInitialized = true;
+            if (interestManager.isEmpty()) return;
             replacement.forEach((entryKey, entryAmount) -> {
                 var amount = sanitizeAmount(entryAmount);
                 if (amount > 0) {
@@ -130,6 +131,8 @@ public class StorageService implements IStorageService, IGridServiceProvider {
             return;
         }
 
+        // The snapshot is authoritative already. Only observers need an old/new diff.
+        if (interestManager.isEmpty() && !storage.hasListeners()) return;
         replacement.forEach((entryKey, entryAmount) -> {
             var newAmount = sanitizeAmount(entryAmount);
             var oldAmount = sanitizeAmount(previous.get(entryKey));

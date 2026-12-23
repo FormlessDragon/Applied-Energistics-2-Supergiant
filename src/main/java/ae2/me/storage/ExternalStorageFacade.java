@@ -72,6 +72,11 @@ public abstract class ExternalStorageFacade implements MEStorage {
 
     public abstract int getSlots();
 
+    @Override
+    public int getEstimatedStackCount() {
+        return getSlots();
+    }
+
     @Nullable
     public abstract GenericStack getStackInSlot(int slot);
 
@@ -154,14 +159,12 @@ public abstract class ExternalStorageFacade implements MEStorage {
                     // size > maxSize, even if we request more. So even if it returns a valid stack, it might have more
                     // stuff.
                     int totalExtracted = 0;
-                    while (true) {
+                    do {
                         int extracted = wrapHandlerExtract(handler, slot, maxExtract - totalExtracted, false);
-                        if (extracted > 0) {
-                            totalExtracted += extracted;
-                        } else {
-                            break;
-                        }
-                    }
+                        if (extracted == 0) break;
+                        totalExtracted += extracted;
+                        // A drawer or conveyor may refill the same slot with a different item between batches.
+                    } while (totalExtracted < maxExtract && itemKey.matches(handler.getStackInSlot(slot)));
                     yield totalExtracted;
                 }
             };
@@ -247,14 +250,9 @@ public abstract class ExternalStorageFacade implements MEStorage {
 
             int totalExtracted = 0;
 
-            for (int i = 0; i < handler.getSlots(); i++) {
+            for (int i = 0, slots = handler.getSlots(); i < slots && totalExtracted < amount; i++) {
                 int extracted = extractFromHandler(handler, i, itemKey, amount - totalExtracted, mode);
                 totalExtracted += extracted;
-
-                // Done?
-                if (amount == totalExtracted) {
-                    break;
-                }
             }
 
             return totalExtracted;
@@ -262,7 +260,7 @@ public abstract class ExternalStorageFacade implements MEStorage {
 
         private int extractPackagedResource(AEKey what, int amount, Actionable mode) {
             int totalExtracted = 0;
-            for (int i = 0; i < handler.getSlots() && totalExtracted < amount; i++) {
+            for (int i = 0, slots = handler.getSlots(); i < slots && totalExtracted < amount; i++) {
                 ItemStack stack = handler.getStackInSlot(i);
                 GenericStack packaged = GenericResourcePackageItem.unwrap(stack);
                 if (packaged == null || !packaged.what().equals(what)) {
@@ -294,7 +292,7 @@ public abstract class ExternalStorageFacade implements MEStorage {
                     long leftover = removedPackaged.amount() - removedAmount;
                     if (leftover > 0) {
                         ItemStack leftoverPackage = GenericResourcePackageItem.wrap(what, leftover);
-                        for (int slot = 0; slot < handler.getSlots() && !leftoverPackage.isEmpty(); slot++) {
+                        for (int slot = 0; slot < slots && !leftoverPackage.isEmpty(); slot++) {
                             leftoverPackage = handler.insertItem(slot, leftoverPackage, false);
                         }
                         if (!leftoverPackage.isEmpty()) {
@@ -333,7 +331,7 @@ public abstract class ExternalStorageFacade implements MEStorage {
             if (remainder.isEmpty()) {
                 return true;
             }
-            for (int slot = 0; slot < handler.getSlots() && !remainder.isEmpty(); slot++) {
+            for (int slot = 0, slots = handler.getSlots(); slot < slots && !remainder.isEmpty(); slot++) {
                 if (slot != originalSlot) {
                     remainder = handler.insertItem(slot, remainder, false);
                 }
@@ -343,7 +341,7 @@ public abstract class ExternalStorageFacade implements MEStorage {
 
         private boolean canReturnLeftoverPackage(AEKey what, long amount) {
             ItemStack leftoverPackage = GenericResourcePackageItem.wrap(what, amount);
-            for (int slot = 0; slot < handler.getSlots() && !leftoverPackage.isEmpty(); slot++) {
+            for (int slot = 0, slots = handler.getSlots(); slot < slots && !leftoverPackage.isEmpty(); slot++) {
                 leftoverPackage = handler.insertItem(slot, leftoverPackage, true);
             }
             return leftoverPackage.isEmpty();
@@ -351,9 +349,10 @@ public abstract class ExternalStorageFacade implements MEStorage {
 
         @Override
         public boolean containsAnyFuzzy(Set<AEKey> keys) {
-            for (int i = 0; i < handler.getSlots(); i++) {
-                GenericStack packaged = GenericResourcePackageItem.unwrap(handler.getStackInSlot(i));
-                var what = packaged != null ? packaged.what() : AEItemKey.of(handler.getStackInSlot(i));
+            for (int i = 0, slots = handler.getSlots(); i < slots; i++) {
+                var stack = handler.getStackInSlot(i);
+                GenericStack packaged = GenericResourcePackageItem.unwrap(stack);
+                var what = packaged != null ? packaged.what() : AEItemKey.of(stack);
                 if (what != null) {
                     if (keys.contains(what.dropSecondary())) {
                         return true;
@@ -365,7 +364,7 @@ public abstract class ExternalStorageFacade implements MEStorage {
 
         @Override
         public void getAvailableStacks(KeyCounter out) {
-            for (int i = 0; i < handler.getSlots(); i++) {
+            for (int i = 0, slots = handler.getSlots(); i < slots; i++) {
                 // Skip resources that cannot be extracted if that filter was enabled
                 var stack = handler.getStackInSlot(i);
                 if (stack.isEmpty()) {
@@ -464,8 +463,20 @@ public abstract class ExternalStorageFacade implements MEStorage {
         }
 
         @Override
+        public KeyCounter getAvailableStacks() {
+            var tanks = handler.getTankProperties();
+            var out = new KeyCounter(tanks.length);
+            collectTanks(out, tanks);
+            return out;
+        }
+
+        @Override
         public void getAvailableStacks(KeyCounter out) {
-            for (IFluidTankProperties tank : handler.getTankProperties()) {
+            collectTanks(out, handler.getTankProperties());
+        }
+
+        private void collectTanks(KeyCounter out, IFluidTankProperties[] tanks) {
+            for (IFluidTankProperties tank : tanks) {
                 // Skip resources that cannot be extracted if that filter was enabled
                 var stack = tank.getContents();
                 if (stack == null || stack.amount <= 0) {

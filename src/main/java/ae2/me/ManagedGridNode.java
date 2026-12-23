@@ -124,6 +124,9 @@ public class ManagedGridNode implements IManagedGridNode {
     public void saveToNBT(NBTTagCompound tag) {
         if (this.node != null) {
             this.node.saveToNBT(this.tagName, tag);
+        } else if (initData != null && initData.data != null && initData.data.hasKey(tagName, 10)) {
+            // A host can be saved again before its first onReady creates the node.
+            tag.setTag(tagName, initData.data.getCompoundTag(tagName).copy());
         }
     }
 

@@ -290,6 +290,8 @@ AE2 为接入网络的机器提供了先进的刻调度系统，具备以下特�
 
 网络中的存储以挂载的 `MEStorageMonitor` 物品栏形式组织。存储服务通过 `getInventory()` 把统一的网络物品栏暴露为 `MEStorageMonitor`，通过 `getCachedInventory()` 提供其共享的聚合 `KeyCounter`，并管理来自节点与全局提供方的 `IStorageProvider` 挂载。
 
+`MEStorage.getEstimatedStackCount()` 可为 `getAvailableStacks()` 提供容量估计。优先返回能直接取得的主键种类数，未知时返回 0，不要为此刷新库存。估计值仅用于预分配新的 `KeyCounter`，枚举仍须返回全部可见条目。
+
 聚合缓存在首次访问时通过枚举全部挂载构建。之后的内容变化通过 `MEStorageChangeListener.onStackChange(...)` 的带符号增量同步更新。只有在挂载结构变化或某个监视器调用 `onListUpdate()` 之后，才会重新进行一次完整枚举。返回的 `KeyCounter` 是共享的，调用方不得修改。
 
 `getInventory()` 的使用方可以注册自己的 `MEStorageChangeListener`，先完整枚举一次，然后应用收到的同步带符号增量。正增量表示某个键的数量增加，负增量表示减少。`onListUpdate()` 表示无法用精确增量描述的结构性变化，会请求一次新的完整枚举；对普通内容变化而言，它不能替代 `onStackChange(...)`。

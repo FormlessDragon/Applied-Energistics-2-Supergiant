@@ -1,0 +1,34 @@
+// Benchmarks have their own processor and runtime; neither JMH nor its fixtures belong in the mod.
+sourceSets {
+    jmh {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath + verificationModApis
+    }
+}
+
+dependencies {
+    jmhImplementation 'org.openjdk.jmh:jmh-core:1.37'
+    jmhAnnotationProcessor 'org.openjdk.jmh:jmh-generator-annprocess:1.37'
+    if (propertyBool('enable_lwjglx')) {
+        jmhRuntimeOnly 'com.cleanroommc:lwjglx:1.0.0'
+    }
+}
+
+configurations.jmhRuntimeClasspath.shouldResolveConsistentlyWith(configurations.compileClasspath)
+
+tasks.named('compileJmhJava') {
+    dependsOn 'syncDevResourcesToClasses', 'syncDevClassesToResources'
+}
+
+// Example: gradlew jmh --args="InventoryBenchmark -prof gc -rf json -rff inventory.json"
+tasks.register('jmh', JavaExec) {
+    group = 'verification'
+    description = 'Runs the storage JMH benchmarks. Results and fork logs go to build/reports/jmh.'
+    dependsOn tasks.named('jmhClasses'), tasks.named('verifyNoJavaStreams')
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) })
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    workingDir = layout.buildDirectory.dir('reports/jmh').get().asFile
+    doFirst { workingDir.mkdirs() }
+    args '-rf', 'json', '-rff', 'inventory.json', '-foe', 'true'
+}

@@ -12,6 +12,7 @@ import ae2.text.TextComponents;
 import ae2.util.ListIteration;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
@@ -24,8 +25,10 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.Style;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextComponentTranslation;
+import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.IWorldNameable;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
@@ -54,6 +57,32 @@ public record PatternContainerGroup(
 
     public static PatternContainerGroup nothing() {
         return NOTHING;
+    }
+
+    /** Merge distinct machine names while preserving a common icon, including the machine subtype on 1.12. */
+    public static PatternContainerGroup merge(Set<PatternContainerGroup> groups, AEItemKey fallback) {
+        int size = groups.size();
+        if (size == 0) return new PatternContainerGroup(fallback, null, List.of());
+        var iterator = groups.iterator();
+        var group = iterator.next();
+        if (size == 1) return group;
+
+        AEItemKey common = group.icon;
+        var lines = new ObjectArrayList<ITextComponent>(size + 1);
+        lines.add(GuiText.AdjacentToDifferentMachines.text()
+            .setStyle(new Style().setBold(true).setColor(TextFormatting.WHITE)));
+        while (true) {
+            lines.add(group.name.createCopy());
+            ListIteration.forEach(group.tooltip,
+                line -> lines.add(new TextComponentString("  ").appendSibling(line.createCopy())));
+            if (!iterator.hasNext()) break;
+            group = iterator.next();
+            if (common != null && (group.icon == null
+                || !ItemStack.areItemsEqual(common.getReadOnlyStack(), group.icon.getReadOnlyStack()))) {
+                common = null;
+            }
+        }
+        return new PatternContainerGroup(common != null ? common : fallback, null, ObjectLists.unmodifiable(lines));
     }
 
     public static PatternContainerGroup readFromPacket(PacketBuffer buffer) {

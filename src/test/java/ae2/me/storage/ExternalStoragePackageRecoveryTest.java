@@ -45,6 +45,26 @@ class ExternalStoragePackageRecoveryTest {
     }
 
     @Test
+    void splitExtractionStopsAtRefilledVariantAndContinuesInOtherSlots() {
+        var replacement = new ItemStack(Items.APPLE, 64).setStackDisplayName("Reserved");
+        var handler = new ItemStackHandler(2) {
+            @Override
+            public ItemStack extractItem(int slot, int amount, boolean simulate) {
+                var result = super.extractItem(slot, Math.min(16, amount), simulate);
+                if (!simulate && slot == 0 && getStackInSlot(0).isEmpty()) setStackInSlot(0, replacement);
+                return result;
+            }
+        };
+        handler.setStackInSlot(0, new ItemStack(Items.APPLE, 32));
+        handler.setStackInSlot(1, new ItemStack(Items.APPLE, 8));
+        var storage = ExternalStorageFacade.of(handler);
+        assertEquals(40, storage.extract(AEItemKey.of(Items.APPLE), 100, Actionable.MODULATE, IActionSource.empty()));
+        assertEquals(64, handler.getStackInSlot(0).getCount());
+        assertEquals("Reserved", handler.getStackInSlot(0).getDisplayName());
+        assertEquals(0, handler.getStackInSlot(1).getCount());
+    }
+
+    @Test
     void failedLeftoverReturnRestoresTheOriginalPackage() {
         var key = AEItemKey.of(Items.APPLE);
         var handler = new RaceHandler(GenericResourcePackageItem.wrap(key, 10));

@@ -118,9 +118,17 @@ public interface MEStorage {
      * @return a new list of this inventories content
      */
     default KeyCounter getAvailableStacks() {
-        var result = new KeyCounter();
+        var result = new KeyCounter(getEstimatedStackCount());
         getAvailableStacks(result);
         return result;
+    }
+
+    /**
+     * Cheap capacity hint for a new inventory snapshot, preferably the number of distinct primary keys.
+     * Zero means unknown or empty. Implementations must not enumerate storage just to provide this hint.
+     */
+    default int getEstimatedStackCount() {
+        return 0;
     }
 
 }

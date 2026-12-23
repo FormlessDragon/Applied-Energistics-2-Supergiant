@@ -63,7 +63,6 @@ import ae2.api.util.IConfigManager;
 import ae2.core.AEConfig;
 import ae2.core.AELog;
 import ae2.core.definitions.AEItems;
-import ae2.core.localization.GuiText;
 import ae2.core.localization.PlayerMessages;
 import ae2.core.settings.TickRates;
 import ae2.helpers.InterfaceLogicHost;
@@ -86,7 +85,6 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectList;
-import it.unimi.dsi.fastutil.objects.ObjectLists;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import it.unimi.dsi.fastutil.objects.Reference2IntArrayMap;
@@ -103,10 +101,7 @@ import net.minecraft.nbt.NBTTagList;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.text.ITextComponent;
-import net.minecraft.util.text.Style;
 import net.minecraft.util.text.TextComponentString;
-import net.minecraft.util.text.TextFormatting;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.util.Constants;
@@ -1391,26 +1386,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
             }
         }
 
-        if (groups.size() == 1) {
-            return groups.iterator().next();
-        }
-
-        ObjectList<ITextComponent> tooltip = ObjectLists.emptyList();
-        if (groups.size() > 1) {
-            tooltip = new ObjectArrayList<>();
-            tooltip.add(GuiText.AdjacentToDifferentMachines.text()
-                                                           .setStyle(new Style().setBold(true).setColor(TextFormatting.WHITE)));
-            for (PatternContainerGroup group : groups) {
-                tooltip.add(group.name().createCopy());
-                var lines = group.tooltip();
-                for (int i = 0, size = lines.size(); i < size; i++) {
-                    tooltip.add(new TextComponentString("  ").appendSibling(lines.get(i).createCopy()));
-                }
-            }
-        }
-
-        AEItemKey hostIcon = this.host.getTerminalIcon();
-        return new PatternContainerGroup(hostIcon, hostIcon.getDisplayName(), tooltip);
+        return groups.size() == 1 ? groups.iterator().next() : PatternContainerGroup.merge(groups, host.getTerminalIcon());
     }
 
     public long getSortValue() {

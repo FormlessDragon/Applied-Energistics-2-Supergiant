@@ -47,6 +47,11 @@ public final class SupplierStorage implements MEStorage {
     }
 
     @Override
+    public int getEstimatedStackCount() {
+        return getDelegate().getEstimatedStackCount();
+    }
+
+    @Override
     public void getAvailableStacks(KeyCounter out) {
         getDelegate().getAvailableStacks(out);
     }

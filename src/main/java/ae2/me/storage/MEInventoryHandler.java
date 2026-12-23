@@ -115,17 +115,15 @@ public class MEInventoryHandler extends DelegatingMEInventory {
         try {
             if (!shouldFilterVisibleContents()) {
                 super.getAvailableStacks(out);
-            } else {
-                if (!this.allowExtraction) {
-// This is handled by the NetworkInventoryHandler when the initial query is coming from the network.
-                    return;
+            } else if (allowExtraction) {
+                var delegate = getDelegate();
+                if (delegate instanceof NetworkStorage network) {
+                    network.getAvailableStacks(out, this::canExtract);
+                } else {
+                    delegate.getAvailableStacks().forEach((key, amount) -> {
+                        if (canExtract(key)) out.add(key, amount);
+                    });
                 }
-
-                getDelegate().getAvailableStacks().forEach((entryKey, entryAmount) -> {
-                    if (canExtract(entryKey)) {
-                        out.add(entryKey, entryAmount);
-                    }
-                });
             }
         } finally {
             this.gettingAvailableContent = false;
@@ -133,8 +131,19 @@ public class MEInventoryHandler extends DelegatingMEInventory {
     }
 
     @Override
+    public int getEstimatedStackCount() {
+        if (gettingAvailableContent || (!allowExtraction && shouldFilterVisibleContents())) return 0;
+        gettingAvailableContent = true;
+        try {
+            return super.getEstimatedStackCount();
+        } finally {
+            gettingAvailableContent = false;
+        }
+    }
+
+    @Override
     public KeyCounter getAvailableStacks() {
-        var result = new KeyCounter();
+        var result = new KeyCounter(getEstimatedStackCount());
         getAvailableStacks(result);
         return result;
     }

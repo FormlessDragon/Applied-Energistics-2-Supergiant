@@ -648,6 +648,11 @@ public class StorageBusPart extends UpgradeablePart
         }
 
         @Override
+        public int getEstimatedStackCount() {
+            return targetCache.getPrimaryKeyCount();
+        }
+
+        @Override
         public void getAvailableStacks(KeyCounter out) {
             ensureCache();
             this.targetCache.forEach((entryKey, entryAmount) -> {

@@ -58,6 +58,11 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         this(OverflowPolicy.WRAP);
     }
 
+    /** Capacity hint for distinct primary keys. An unknown or empty inventory stays allocation-free. */
+    public KeyCounter(int expectedKeys) {
+        this(OverflowPolicy.WRAP, expectedKeys);
+    }
+
     private KeyCounter(OverflowPolicy overflowPolicy) {
         this.overflowPolicy = overflowPolicy;
         this.lists = EMPTY_LISTS;
@@ -65,7 +70,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     private KeyCounter(OverflowPolicy overflowPolicy, int expectedKeys) {
         this.overflowPolicy = overflowPolicy;
-        this.lists = new Reference2ObjectOpenHashMap<>(expectedKeys);
+        this.lists = expectedKeys > 0 ? new Reference2ObjectOpenHashMap<>(expectedKeys) : EMPTY_LISTS;
     }
 
     /**
@@ -309,6 +314,12 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         return tot;
     }
 
+    /** Constant-time capacity hint, including any groups retained for a reset/rebuild. */
+    @ApiStatus.Internal
+    public int getPrimaryKeyCount() {
+        return lists.size();
+    }
+
     @Override
     public @NotNull Iterator<Object2LongMap.Entry<AEKey>> iterator() {
         if (lists.isEmpty()) return Collections.emptyIterator();
@@ -346,8 +357,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         var result = lists.get(primaryKey);
         if (result != null) return result;
         ensureLists(1);
-        result = key.getFuzzySearchMaxValue() > 0 ? new VariantCounter.FuzzyVariantMap(overflowPolicy)
-            : new VariantCounter.UnorderedVariantMap(overflowPolicy);
+        result = new VariantCounter(overflowPolicy);
         lists.put(primaryKey, result);
         return result;
     }

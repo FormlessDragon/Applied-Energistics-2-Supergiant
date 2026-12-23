@@ -23,6 +23,7 @@ import ae2.api.config.IncludeExclude;
 import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
+import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.AEKeyTypes;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
@@ -61,6 +62,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
 
     private final ItemStack itemStack;
     private final IBasicCellItem cellType;
+    private final AEKeyType keyType;
     private final ISaveProvider saveProvider;
     private final AEKey2LongMap cellItems = new AEKey2LongMap.SaturatingOpenHashMap();
     private final long totalBytes;
@@ -87,6 +89,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
     private BasicCellInventory(ItemStack itemStack, IBasicCellItem cellType, @Nullable ISaveProvider saveProvider) {
         this.itemStack = itemStack;
         this.cellType = cellType;
+        this.keyType = cellType.getKeyType();
         this.saveProvider = saveProvider;
         this.partitionInverted = cellType.isPartitionInverted(itemStack);
         this.partitionFuzzy = cellType.isPartitionFuzzy(itemStack);
@@ -95,7 +98,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
         loadCellItems();
         var restriction = cellType.getCellRestrictionOrNull(itemStack);
         this.bytesPerType = cellType.getBytesPerType(itemStack);
-        this.amountPerByte = cellType.getKeyType().getAmountPerByte();
+        this.amountPerByte = keyType.getAmountPerByte();
         if (restriction != null) {
             this.totalBytes = IBasicCellItem.getAllocatedBytesForRestriction(restriction.amount(), restriction.types(),
                 this.amountPerByte, getBytesPerType());
@@ -211,7 +214,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
 
     @Override
     public long extract(AEKey what, long amount, Actionable mode, IActionSource source) {
-        if (what == null || amount <= 0) {
+        if (amount <= 0 || !keyType.contains(what)) {
             return 0;
         }
 
@@ -244,16 +247,16 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
+        if (cellItems.isEmpty()) return;
         for (var it = Object2LongMaps.fastIterator(cellItems); it.hasNext(); ) {
             var entry = it.next();
             out.add(entry.getKey(), entry.getLongValue());
         }
     }
 
-    public KeyCounter getAvailableStacks() {
-        var result = new KeyCounter();
-        getAvailableStacks(result);
-        return result;
+    @Override
+    public int getEstimatedStackCount() {
+        return cellItems.size();
     }
 
     @Override
@@ -361,7 +364,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
     }
 
     private void addLoadedCellItem(AEKey key, long amount) {
-        if (key == null || amount <= 0 || !cellType.getKeyType().contains(key)) {
+        if (amount <= 0 || !keyType.contains(key)) {
             return;
         }
         cellItems.addTo(key, amount);
@@ -369,7 +372,7 @@ public class BasicCellInventory implements StorageCell, StorageCellStatistics {
 
     @Override
     public long insert(AEKey what, long amount, Actionable mode, IActionSource source) {
-        if (what == null || amount <= 0 || !cellType.getKeyType().contains(what)) {
+        if (amount <= 0 || !keyType.contains(what)) {
             return 0;
         }
         if (!isAllowedByCellWorkbench(what)) {

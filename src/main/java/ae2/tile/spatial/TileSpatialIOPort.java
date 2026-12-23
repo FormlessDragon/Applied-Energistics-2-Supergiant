@@ -124,7 +124,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
     }
 
     private void transition() {
-        if (!(this.world instanceof WorldServer serverLevel)) {
+        if (!(this.world instanceof WorldServer)) {
             return;
         }
 
@@ -140,7 +140,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
         ISpatialStorageCell spatialCell = (ISpatialStorageCell) cell.getItem();
         this.getMainNode().ifPresent((grid, node) -> {
             ISpatialService spatial = grid.getSpatialService();
-            if (!spatial.hasRegion() || !spatial.isValidRegion()) {
+            if (!spatial.isValidRegion() || !(spatial.getLevel() instanceof WorldServer regionLevel)) {
                 return;
             }
 
@@ -157,7 +157,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
             }
 
             int playerId = node.getOwningPlayerId();
-            if (spatialCell.doSpatialTransition(cell, serverLevel, spatial.getMin(), spatial.getMax(), playerId)) {
+            if (spatialCell.doSpatialTransition(cell, regionLevel, spatial.getMin(), spatial.getMax(), playerId)) {
                 energy.extractAEPower(requiredPower, Actionable.MODULATE, PowerMultiplier.CONFIG);
                 this.inv.setItemDirect(0, ItemStack.EMPTY);
                 this.inv.setItemDirect(1, cell);

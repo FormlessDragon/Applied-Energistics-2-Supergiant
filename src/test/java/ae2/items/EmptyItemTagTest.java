@@ -2,12 +2,14 @@ package ae2.items;
 
 import ae2.api.config.Actionable;
 import ae2.api.networking.security.IActionSource;
+import ae2.api.stacks.AEFluidKey;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.block.networking.EnergyCellBlock;
 import ae2.block.networking.EnergyCellBlockItem;
 import ae2.container.GuiIds;
 import ae2.core.AEConfig;
+import ae2.core.definitions.AEItems;
 import ae2.items.storage.BasicStorageCell;
 import ae2.items.storage.StorageTier;
 import ae2.items.tools.powered.PortableCellItem;
@@ -18,6 +20,8 @@ import net.minecraft.init.Items;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraftforge.fluids.FluidRegistry;
+import net.minecraftforge.fluids.FluidStack;
 import net.minecraftforge.fml.common.FMLCommonHandler;
 import net.minecraftforge.fml.common.IFMLSidedHandler;
 import net.minecraftforge.fml.relauncher.Side;
@@ -126,6 +130,20 @@ class EmptyItemTagTest {
                 }
             }
         }
+    }
+
+    @Test
+    void unrelatedExtractionProbesLeaveCellContentsAndCapacityHintsIntact() {
+        var cell = requireNonNull(BasicCellInventory.createInventory(AEItems.ITEM_CELL_1K.stack(), null));
+        var apple = requireNonNull(AEItemKey.of(Items.APPLE));
+        var water = requireNonNull(AEFluidKey.of(new FluidStack(FluidRegistry.WATER, 1)));
+        assertEquals(0, cell.getEstimatedStackCount());
+        assertEquals(4, cell.insert(apple, 4, Actionable.MODULATE, IActionSource.empty()));
+        for (var mode : Actionable.values()) {
+            assertEquals(0, cell.extract(water, 4, mode, IActionSource.empty()));
+        }
+        assertEquals(1, cell.getEstimatedStackCount());
+        assertEquals(4, cell.getAvailableStacks().get(apple));
     }
 
     @Test

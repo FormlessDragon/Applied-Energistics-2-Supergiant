@@ -29,7 +29,6 @@ import ae2.api.storage.cells.ISaveProvider;
 import ae2.api.storage.cells.StorageCell;
 import com.google.common.base.Preconditions;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
@@ -42,7 +41,7 @@ import java.util.Objects;
  */
 public final class StorageCells {
 
-    private static final ObjectList<ICellHandler> handlers = new ObjectArrayList<>();
+    private static final ObjectArrayList<ICellHandler> handlers = new ObjectArrayList<>();
 
     private StorageCells() {
     }
@@ -69,16 +68,8 @@ public final class StorageCells {
      * @return true if the provided item can be handled by a handler in AE. AE may choose to skip this and just get the
      * handler instead.
      */
-    public static synchronized boolean isCellHandled(ItemStack is) {
-        if (is.isEmpty()) {
-            return false;
-        }
-        for (ICellHandler ch : handlers) {
-            if (ch.isCell(is)) {
-                return true;
-            }
-        }
-        return false;
+    public static boolean isCellHandled(ItemStack is) {
+        return getHandler(is) != null;
     }
 
     /**
@@ -92,7 +83,9 @@ public final class StorageCells {
         if (is.isEmpty()) {
             return null;
         }
-        for (ICellHandler ch : handlers) {
+        Object[] entries = handlers.elements();
+        for (int i = 0, size = handlers.size(); i < size; i++) {
+            var ch = (ICellHandler) entries[i];
             if (ch.isCell(is)) {
                 return ch;
             }
@@ -112,8 +105,9 @@ public final class StorageCells {
         if (is.isEmpty()) {
             return null;
         }
-        for (var ch : handlers) {
-            var inventory = ch.getCellInventory(is, host);
+        Object[] entries = handlers.elements();
+        for (int i = 0, size = handlers.size(); i < size; i++) {
+            var inventory = ((ICellHandler) entries[i]).getCellInventory(is, host);
             if (inventory != null) {
                 return inventory;
             }

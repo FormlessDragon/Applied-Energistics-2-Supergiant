@@ -216,19 +216,7 @@ public abstract class AEKey {
             return false;
         }
 
-        // If the type doesn't support fuzzy range search, it always behaves like IGNORE_ALL, which just ignores NBT
-        if (!supportsFuzzyRangeSearch()) {
-            return true;
-        } else if (fuzzyMode == FuzzyMode.IGNORE_ALL) {
-            return true;
-        } else if (fuzzyMode == FuzzyMode.PERCENT_99) {
-            return getFuzzySearchValue() > 0 == other.getFuzzySearchValue() > 0;
-        } else {
-            final float percentA = (float) getFuzzySearchValue() / getFuzzySearchMaxValue();
-            final float percentB = (float) other.getFuzzySearchValue() / other.getFuzzySearchMaxValue();
-
-            return percentA > fuzzyMode.breakPoint == percentB > fuzzyMode.breakPoint;
-        }
+        return FuzzySearch.matches(this, other, fuzzyMode);
     }
 
     /**

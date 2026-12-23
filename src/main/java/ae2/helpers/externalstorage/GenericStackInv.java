@@ -392,6 +392,11 @@ public class GenericStackInv implements MEStorage, GenericInternalInventory {
     }
 
     @Override
+    public int getEstimatedStackCount() {
+        return stacks.length;
+    }
+
+    @Override
     public void getAvailableStacks(KeyCounter out) {
         for (var stack : stacks) {
             if (stack != null) {

@@ -25,6 +25,7 @@ public final class AEItemKey extends AEKey {
     private final ItemStack stack;
     private final int hashCode;
     private final int maxStackSize;
+    private final int maxDamage;
 
     private AEItemKey(ItemStack stack) {
         Preconditions.checkArgument(!stack.isEmpty(), "stack is empty");
@@ -35,6 +36,7 @@ public final class AEItemKey extends AEKey {
         this.stack.setCount(1);
         this.hashCode = hashStack(stack);
         this.maxStackSize = stack.getMaxStackSize();
+        this.maxDamage = stack.getMaxDamage();
     }
 
     @Nullable
@@ -186,7 +188,7 @@ public final class AEItemKey extends AEKey {
 
     @Override
     public int getFuzzySearchMaxValue() {
-        return getReadOnlyStack().getMaxDamage();
+        return maxDamage;
     }
 
     @Override
