@@ -22,6 +22,7 @@ import ae2.api.config.Actionable;
 import ae2.api.networking.GridFlags;
 import ae2.api.networking.GridHelper;
 import ae2.api.networking.IGridNodeListener;
+import ae2.api.networking.energy.SpatialEnergyStorage;
 import ae2.api.networking.events.GridControllerChange;
 import ae2.api.networking.events.GridPowerStorageChanged;
 import ae2.api.networking.events.GridPowerStorageChanged.ChangeType;
@@ -39,7 +40,11 @@ import io.netty.buffer.ByteBuf;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTBase;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 
 public class TileController extends AENetworkedPoweredTile {
     private static final int BLOCK_UPDATE_CLIENTS = 2;
@@ -53,6 +58,7 @@ public class TileController extends AENetworkedPoweredTile {
 
     private boolean online;
     private boolean conflicted;
+    private @Nullable NBTBase spatialEnergyMarker;
 
     public TileController() {
         super();
@@ -60,6 +66,35 @@ public class TileController extends AENetworkedPoweredTile {
         this.setInternalPublicPowerStorage(true);
         this.getMainNode().setIdlePowerUsage(3);
         this.getMainNode().setFlags(GridFlags.CANNOT_CARRY, GridFlags.DENSE_CAPACITY);
+    }
+
+    @Override
+    public void saveAdditional(NBTTagCompound data) {
+        super.saveAdditional(data);
+        if (spatialEnergyMarker != null) data.setTag(SpatialEnergyStorage.MARKER_TAG, spatialEnergyMarker.copy());
+    }
+
+    @Override
+    public void loadTag(NBTTagCompound data) {
+        super.loadTag(data);
+        var marker = data.getTag(SpatialEnergyStorage.MARKER_TAG);
+        this.spatialEnergyMarker = marker == null ? null : marker.copy();
+    }
+
+    @ApiStatus.Internal
+    public final @Nullable NBTBase spatialEnergyMarker() {
+        return spatialEnergyMarker == null ? null : spatialEnergyMarker.copy();
+    }
+
+    @ApiStatus.Internal
+    public final void installSpatialEnergy(double amount, NBTTagCompound marker) {
+        installSpatialEnergyAmount(amount);
+        this.spatialEnergyMarker = marker.copy();
+    }
+
+    @ApiStatus.Internal
+    public final void publishSpatialEnergy() {
+        emitPowerStorageChanged(ChangeType.VALUES_CHANGED);
     }
 
     @Override

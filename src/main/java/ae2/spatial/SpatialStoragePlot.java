@@ -25,6 +25,7 @@ import net.minecraftforge.common.util.Constants.NBT;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
+import java.util.UUID;
 
 public class SpatialStoragePlot {
 
@@ -33,12 +34,15 @@ public class SpatialStoragePlot {
     private static final String TAG_SIZE = "size";
     private static final String TAG_OWNER = "owner";
     private static final String TAG_LAST_TRANSITION = "last_transition";
+    private static final String TAG_TRANSACTION = "transaction";
     private static final int REGION_SIZE = 512;
     private final int id;
     private final BlockPos size;
     private final int owner;
     @Nullable
     private TransitionInfo lastTransition;
+    @Nullable
+    private UUID transaction;
 
     public SpatialStoragePlot(int id, BlockPos size, int owner) {
         this.id = id;
@@ -74,6 +78,9 @@ public class SpatialStoragePlot {
 
         if (tag.hasKey(TAG_LAST_TRANSITION, NBT.TAG_COMPOUND)) {
             plot.lastTransition = TransitionInfo.fromTag(tag.getCompoundTag(TAG_LAST_TRANSITION));
+        }
+        if (tag.hasUniqueId(TAG_TRANSACTION)) {
+            plot.transaction = tag.getUniqueId(TAG_TRANSACTION);
         }
         return plot;
     }
@@ -125,6 +132,17 @@ public class SpatialStoragePlot {
 
     void setLastTransition(@Nullable TransitionInfo info) {
         this.lastTransition = info;
+        this.transaction = null;
+    }
+
+    void setTransaction(TransitionInfo info, UUID operationId) {
+        this.lastTransition = info;
+        this.transaction = operationId;
+    }
+
+    @Nullable
+    UUID getTransaction() {
+        return transaction;
     }
 
     public BlockPos getOrigin() {
@@ -167,6 +185,9 @@ public class SpatialStoragePlot {
         tag.setInteger(TAG_OWNER, this.owner);
         if (this.lastTransition != null) {
             tag.setTag(TAG_LAST_TRANSITION, this.lastTransition.toTag());
+        }
+        if (this.transaction != null) {
+            tag.setUniqueId(TAG_TRANSACTION, this.transaction);
         }
         return tag;
     }

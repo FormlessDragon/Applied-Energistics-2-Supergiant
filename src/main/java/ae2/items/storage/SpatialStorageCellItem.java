@@ -19,6 +19,7 @@
 package ae2.items.storage;
 
 import ae2.api.implementations.items.ISpatialStorageCell;
+import ae2.api.networking.spatial.SpatialStorageTransactions;
 import ae2.core.AELog;
 import ae2.core.localization.GuiText;
 import ae2.items.AEBaseItem;
@@ -94,6 +95,9 @@ public class SpatialStorageCellItem extends AEBaseItem implements ISpatialStorag
 
     @Override
     public boolean doSpatialTransition(ItemStack is, WorldServer level, BlockPos min, BlockPos max, int playerId) {
+        if (SpatialStorageTransactions.handler(level) != null || SpatialStoragePlotManager.INSTANCE.isTransactionManaged(level)) {
+            return false;
+        }
         final int targetX = max.getX() - min.getX() - 1;
         final int targetY = max.getY() - min.getY() - 1;
         final int targetZ = max.getZ() - min.getZ() - 1;
@@ -139,11 +143,28 @@ public class SpatialStorageCellItem extends AEBaseItem implements ISpatialStorag
             return true;
         } catch (Exception e) {
             if (createdPlot) {
-                manager.freePlot(plot.getId(), true);
+                manager.rollbackLegacyPlot(plot.getId());
                 clearStoredDimension(is);
             }
             throw e;
         }
+    }
+
+    /** Read the cell's stored ID without opening the storage world. Zero denotes corrupt metadata. */
+    public int getStoredPlotId(ItemStack stack) {
+        var tag = stack.getTagCompound();
+        if (tag == null || !tag.hasKey(SPATIAL_PLOT_INFO)) return -1;
+        var info = getPlotInfo(stack);
+        return info != null && info.id() > 0 ? info.id() : 0;
+    }
+
+    /** Produce an output from detached stack NBT without constructing a live item or running capability callbacks. */
+    public static NBTTagCompound withStoredDimension(NBTTagCompound input, int plotId, BlockPos size) {
+        var output = input.copy();
+        var tag = output.getCompoundTag("tag");
+        tag.setTag(SPATIAL_PLOT_INFO, new SpatialPlotInfo(plotId, size).writeToNBT());
+        output.setTag("tag", tag);
+        return output;
     }
 
     public void setStoredDimension(ItemStack stack, int plotId, BlockPos size) {

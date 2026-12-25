@@ -40,6 +40,66 @@ In general, these registries are synchronized and may be used during mod loading
 starts using the affected systems. Changes after mod initialization can leave already-created grids, storage cells,
 models, upgrade inventories, or charger inventories with stale assumptions.
 
+## Meteorites on unpublished terrain
+
+Use `ae2.api.features.MeteoriteTerrain` when a generator owns the pre-lighting terrain, storage transaction
+and installation of a dimension. AE2 starts no executor. Without a binding, the independent Forge generator
+and the configuration described in the next section remain in effect.
+
+1. On the server thread call `open(world, persistentWorldKey, rulesVersion, minY, maxYExclusive)` once
+   before natural generation. Keep the returned `Scope` for this session. A disabled dimension returns
+   null. An existing standalone work journal must finish before switching producers. The binding disables
+   natural Forge placement, hints and tick processing for that world even with a zero standalone budget.
+   Capture `climate(biome)` while the biome registry is stable. Close with `close(world, scope)` at shutdown.
+2. On any thread, `candidate(scope.seed(), targetX, targetZ)` returns the only possible horizontal plan for
+   the target chunk. Null proves there is no natural source. Derive the source chunk with `centerX() >> 4`
+   and `centerZ() >> 4`. Resolve its center biome at sea level. Share a single `survey(scope, sourceX,
+   sourceZ, climate, columns)` across all targets. Alternatively, `sampleCenter` takes the same arguments
+   and returns a `Center`. Use `center.visitRim(visitor)` to request only the required rim and
+   `finishSurvey(center, columns)` to finish without sampling the center again. Null during either step
+   means missing or stale input. Retry from the same frozen projection or invalidate the entire attempt.
+3. Decide conflicts and event gates once per `Site`. It covers 81 slots, including empty targets.
+   `site.targetX(i)`, `targetZ(i)` and `targetIndex(x,z)` map their stable identities. For each requested
+   target call `prepare(site, targetX, targetZ, terrain)`. A missing input returns null. A valid `Slice`
+   has zero or more final edits ordered by section, Y, Z and X. `before(i)` and `after(i)` belong to
+   the absolute block position `x(i), y(i), z(i)`. A zero-edit slice can still have explicit water ticks.
+   Apply into private sections before lighting. The writer maintains height, fluid, support, tile,
+   optical and block-count metadata, including effects specific to custom hosts.
+4. Choose one durable owner. With a native host ledger, store `site.write()` as the object and
+   `slice.delivery().write()` with the target. Restore with `Site.read(scope, tag)` and
+   `Delivery.read(site, tag)` after validating acceptance, input versions and completion. Otherwise use
+   `decide(site, accepted)` and `decision.apply(slice, writer)`. A null result or exception discards the
+   entire scratch page. Atomically replace the prior decision with `commit.decision()`, the page and
+   `commit.delivery()`. Compare against the actual prior version to prevent lost completion bits.
+   Restore with `Decision.read(scope, tag)` and `Delivery.read(decision, tag)`. Both formats reject
+   incompatible or corrupt records. Keep the original generation inputs for unrequested targets.
+5. Before sealing, call `delivery.retire(ordinal)` or `delivery.retireAt(x,y,z)` for displaced effects, even if a later edit restores
+   the same block. `slice.sourceOrdinal(i)` is unique across all targets. At irrevocable installation,
+   before chunk onLoad, call `install(world, chunk, delivery, sink, currentLease, limit)` on the owner.
+   A false return leaves work pending or the lease invalid. Persist the updated cursor and effect receipts
+   with the same chunk. The host checks instance generation, content version and authority in `currentLease`.
+   The overload without the last two arguments assumes an uninterrupted exclusive lease.
+
+All block coordinates use signed world Y. `Columns.surfaceY` is the result of the top-solid-or-liquid query
+(above the highest movement blocker excluding leaves and foliage). `oceanFloorY` is the blocking cell itself,
+scanning down from sea level to the lowest occupied section base. `minSectionY` uses chunk coordinates.
+`Terrain.topY` is the highest occupied section's inclusive top. Use `EMPTY` for an empty section range and
+`UNKNOWN` for a missing height. The optional `ColumnSource` helpers take the highest movement blocker plus
+one, with EMPTY for no blocker. They handle an overhang above sea level by checking the private column.
+`Terrain.get` and `climate` return null for missing input. Supply immutable worker-safe traits and protect
+custom containers, stored fluids and unsupported copy hosts. Use a stable projection revision throughout
+the survey, and the target's pre-feature revision for both terrain and writer. The host must validate its
+full dependency set, including when using the default revision of zero.
+
+The `CUBE` operation creates or reuses the tracking tile and indexes the supplied chunk. The four presses
+drop on ordinary harvest. The host accepts `FLUID` boundary activation, `WATER_TICK` (delay zero),
+`FALLING` and quartz-bud `SUPPORT` records in order. Persist and deduplicate each operation key before
+acknowledging it. A retry can follow an interruption after acceptance. A later layer exposing previously
+enclosed water owns the new boundary. Execution never needs to supply a neighbor. The original center XOR
+and neighbor placement seeds are retained. The private lava enclosure uses a separate deterministic target
+stream in place of shared game randomness. An explicit rejection is durable. A cancelled attempt grants
+no generation or installation rights.
+
 ## Meteorite terrain hints and placement
 
 Install one optional `ae2.api.features.MeteoriteWarmup.Handler` with `MeteoriteWarmup.setHandler(handler)`.
@@ -689,6 +749,45 @@ The current channel allocation mode is returned by `IPathingService.channelMode(
 
 This service provides information about the currently defined spatial region, including bounds, validity, world, and
 required power.
+
+##### Optional spatial transaction host
+
+Install `ae2.api.networking.spatial.SpatialStorageTransactions.Handler` before loading managed dimensions.
+AE2 keeps its synchronous path in worlds with no handler. A managed port accepts built-in storage cells only.
+It posts `GridSpatialEvent` once before submission and locks both slots while an operation is pending.
+The host resolves an existing plot or reserves a fixed ID and origin before accepting the operation. Region bounds
+include the pylons. The source interior extends from `min + 1` through `max - 1`, inclusive.
+
+1. Journal `Operation.write()` under its UUID and fence the identified port, its input slot, both regions, and the
+   plot. Background preparation takes detached data. Recovery resolves the journal before exposing affected chunks.
+   `SpatialStorageTransactions.loadedPort` can rebind a ready port on the owner thread without loading its chunk.
+2. On the final owner-thread fence, call `Port.prepareCommit(Operation)`. The port checks identity, slot revision
+   and contents, owner, region and supply. A successful result contains complete tile NBT before and after the
+   fixed slot `0` to slot `1` transfer, plus `Commit.power()`, a serializable debit using AE's storage routing order.
+   Keep the same fence through publication and the live receipt. If anything changes, discard the prepared images
+   and revalidate before publishing.
+3. Use `SpatialEnergyStorage.matches` for fresh energy before-images, and `matchesApplied` when replay may have
+   already installed the after-image. `patch` calculates the detached energy after-image. Include it, the two
+   regions, the port and the plot row in the same durable transaction. Pin the source tile instance for old saves
+   where its first transaction marker has not yet been written. After successful durability, install all live
+   energy images with `apply`, then call `publish` to refresh routing. Never debit the grid again during replay.
+4. Publish the exact plot row with `SpatialStoragePlotManager.applyCommittedPlot`, then deliver
+   `Port.finish(operation, COMMITTED)` while on the owner thread. A negative decision certifies that none of the
+   writes were committed. The host retains receipts until the port acknowledges them and keeps retired plot IDs
+   from being reused. Administrative free/reset goes through `Handler.submitFree`.
+
+The managed power adapter supports ordinary and dense energy cells and ME controllers. Creative or debug supply
+produces an empty debit. If normal routing would draw from the grid's shared node buffer, a third-party provider
+without a fixed supported address, or a store inside a swap or frame footprint, the operation cannot be prepared.
+The live installer refreshes balances and routing. Transactional debits do not contribute to the rolling
+extraction-rate statistic.
+
+Use `BlockEntityMoveStrategies.capture(MoveId, TileEntity)` on a complete, pinned tile index and
+`BlockEntityMoveStrategies.relocate(CapturedMove)` on detached NBT. Each move ID includes the operation UUID and both
+directional endpoints. An unregistered or legacy-only mover, including the spatial anchor, blocks the managed swap
+when its tile is present. Transactional movers opt in through `ITransactionalBlockEntityMoveStrategy` and supply
+repeatable, side-effect-free relocation. A host must account for frame writes, scheduled ticks, entities and
+notifications in its transaction or refuse the operation when it cannot account for them.
 
 ## Adding New Upgrades or Making Upgradable Machines
 

@@ -1,5 +1,6 @@
 package ae2.worldgen.meteorite;
 
+import ae2.api.features.MeteoriteTerrain;
 import ae2.api.features.MeteoriteWarmup;
 import ae2.core.AEConfig;
 import ae2.core.Tags;
@@ -51,6 +52,7 @@ public final class MeteoritePlacementEvents {
     @SubscribeEvent
     public static void onUnload(WorldEvent.Unload event) {
         if (!(event.getWorld() instanceof WorldServer world)) return;
+        MeteoriteTerrain.unload(world);
         MeteoriteWarmup.clear(world);
         var data = ACTIVE.remove(world);
         if (data != null) data.setPlacementWorldOpen(false);
@@ -60,7 +62,7 @@ public final class MeteoritePlacementEvents {
     public static void onTick(TickEvent.WorldTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.world instanceof WorldServer world)) return;
         var data = ACTIVE.get(world);
-        if (data == null) return;
+        if (data == null || MeteoriteTerrain.managed(world)) return;
         if (world.getPerWorldStorage().getOrLoadData(MeteoritesWorldData.class, MeteoritesWorldData.ID) != data) {
             ACTIVE.remove(world, data);
             data.setPlacementWorldOpen(false);

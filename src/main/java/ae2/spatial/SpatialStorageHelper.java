@@ -18,6 +18,7 @@
 
 package ae2.spatial;
 
+import ae2.api.networking.spatial.SpatialStorageTransactions;
 import ae2.core.definitions.AEBlocks;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
@@ -72,6 +73,9 @@ public class SpatialStorageHelper {
 
     public void swapRegions(WorldServer srcLevel, int srcX, int srcY, int srcZ,
                             WorldServer dstLevel, int dstX, int dstY, int dstZ, int scaleX, int scaleY, int scaleZ) {
+        if (SpatialStorageTransactions.handler(srcLevel) != null || SpatialStorageTransactions.handler(dstLevel) != null) {
+            throw new IllegalStateException("Managed spatial storage requires a committed transaction.");
+        }
         Block matrixFrameBlock = AEBlocks.MATRIX_FRAME.block();
         this.transverseEdges(dstX - 1, dstY - 1, dstZ - 1, dstX + scaleX + 1, dstY + scaleY + 1, dstZ + scaleZ + 1,
             new WrapInMatrixFrame(matrixFrameBlock.getDefaultState(), dstLevel));

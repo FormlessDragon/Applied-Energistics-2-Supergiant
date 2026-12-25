@@ -34,6 +34,20 @@ AE2 为你的模组提供了多种扩展点。下表列出了在常规 Forge 模
 
 一般来说，这些注册表都是同步（线程安全）的，可以在模组加载期间使用。请在受影响系统开始参与游戏之前完成注册。模组初始化之后的更改，可能使已经创建的网络、存储元件、模型、升级物品栏或充能器物品栏保留过时的假设。
 
+## 在未发布地形中生成陨石
+
+拥有私有地形、持久事务和区块安装权的生成器可接入 `ae2.api.features.MeteoriteTerrain`。AE2 不创建调度线程。未接管的世界继续使用下一节的独立 Forge 生成器及其配置。
+
+1. 在服务端主线程、自然生成开始前调用一次 `open(world, persistentWorldKey, rulesVersion, minY, maxYExclusive)`。持久世界键在重启后保持不变，返回的 `Scope` 仅用于本次会话。禁用维度返回 null。尚有独立模式待办时拒绝切换。接管后即使独立预算为零，也会停用该世界的旧自然生成、预热和分步队列。群系注册稳定时调用 `climate(biome)` 冻结气候。关闭时调用 `close(world, scope)`。
+2. 工作线程用 `candidate(scope.seed(), targetX, targetZ)` 从目标区块反查唯一自然候选，null 代表确定没有来源。用 `centerX() >> 4`、`centerZ() >> 4` 得到来源区块。取中心海平面处的群系，所有目标共享同一次 `survey(scope, sourceX, sourceZ, climate, columns)`。也可用相同参数调用 `sampleCenter`，通过 `center.visitRim(visitor)` 提前请求准确湖缘，再用 `finishSurvey(center, columns)` 继续。勘察阶段返回 null 代表缺少输入或版本已失效，应保留待办。
+3. 每个 `Site` 只裁决一次冲突和事件门。`site.targetX(i)`、`targetZ(i)`、`targetIndex(x,z)` 描述固定的 81 个目标位，包含空片。调用 `prepare(site, targetX, targetZ, terrain)` 只读取该目标的原始生成视图。null 表示待输入。有效 `Slice` 按区段、Y、Z、X 排列最终差量，`x(i), y(i), z(i)` 为绝对坐标，`before(i)` 和 `after(i)` 为原值和结果。零差量片也可能有显式水刻。首次光照前写入独占私有页，同时维护高度、含水、支撑、方块实体、光学、区段计数和特殊宿主效果。
+4. 只选一套完成记录。宿主已有裁决及目标位图时，用 `site.write()` 保存对象，`slice.delivery().write()` 随目标保存。核对接受结果、输入版本和完成证明后用 `Site.read(scope, tag)` 和 `Delivery.read(site, tag)` 恢复。也可使用 `decide(site, accepted)` 和 `decision.apply(slice, writer)`，返回 null 或抛异常时丢弃整个临时页。以原决定版本为前提，将 `commit.decision()`、目标页、`commit.delivery()` 在同一事务中持久化。用 `Decision.read(scope, tag)` 和 `Delivery.read(decision, tag)` 恢复。两种格式均拒绝损坏和不相容记录。未请求的目标保留其生成时输入。
+5. 封口前对被后续层覆盖的效果调用 `delivery.retire(ordinal)` 或 `delivery.retireAt(x,y,z)`，即使该处后来又换回相同方块也应撤销旧效果。需要整个来源唯一的序号时使用 `slice.sourceOrdinal(i)`。获得不可撤销的安装权后，在区块 onLoad 前由主线程调用 `install(world, chunk, delivery, sink, currentLease, limit)`。返回 false 表示仍有待办或安装权失效。宿主用 `currentLease` 核对实例代次、内容版本和权限。省略末两项的重载仅用于不会中断的独占安装。效果回执和游标随区块共同保存。
+
+方块坐标使用有符号世界 Y。`Columns.surfaceY` 是最高挡移动且非树叶、非枝叶方块上方一格。`oceanFloorY` 从海平面含该格向下找挡移动方块本身，最低查到当前区块最低非空区段的底部。`minSectionY` 接受区块坐标。`Terrain.topY` 是目标最高非空段顶格。空区段范围用 `EMPTY`，未知高度用 `UNKNOWN`。可选的 `ColumnSource` 辅助方法接受最高挡移动格上方 Y，无命中传 EMPTY。海面上方若有悬空岩层，会查私有列确认海床。`Terrain.get`、`climate` 缺输入时返回 null。只提供工作线程可安全读取的冻结属性，保护自定义容器、存液和不可复制的宿主。勘察时保持生成投影版本一致，目标视图与写入器使用同一前序版本。宿主仍需校验完整依赖，尤其是版本取默认值零时。
+
+`CUBE` 创建或复用追踪方块实体并更新指南针，四个压印模板由正常采掘掉落。宿主按顺序接收 `FLUID` 流体边界、`WATER_TICK` 零延迟水刻、`FALLING` 重力方块和 `SUPPORT` 石英芽支撑记录。确认接收前应按操作键持久去重，避免接收后中断导致重复。后续地物若打开封闭水体，由该层维护新增边界。原中心异或种子和邻片种子保持不变，私有熔岩围堤使用独立且确定的目标随机序列。明确否决可以落盘，撤销任务不会产生生成或安装权限。
+
 ## 陨石地形预热与分步放置
 
 在初始化时调用 `ae2.api.features.MeteoriteWarmup.setHandler(handler)` 注册单个可选处理器，传入 `null` 即关闭。回调在所属服务端主线程内同步调用。
@@ -444,6 +458,19 @@ public interface ICraftingForceStartRequester extends ICraftingRequester {
 **便捷获取：** `IGrid.getSpatialService()`
 
 该服务提供当前定义的空间区域的信息，包括边界、有效性、世界和所需能量。
+
+##### 可选空间事务宿主
+
+在载入受管维度前注册 `SpatialStorageTransactions.Handler`。未受管的世界保留 AE2 原有同步交换。受管端口仅接受内建空间元件，递交前发送一次可取消的 `GridSpatialEvent`，并在有待处理操作时锁住两个槽位。宿主负责解析存量 plot 或预留固定 ID 和原点。区域坐标包含塔的边界，实际搬运范围为 `min + 1` 到 `max - 1`，包含端点。
+
+1. 以 `Operation.write()` 和操作 UUID 记录事务，保护端口实例、输入槽、两个区域和 plot。后台仅使用脱离世界的数据。重启后先恢复受影响区块的日志，再让世界使用这些区块。`SpatialStorageTransactions.loadedPort` 可在主线程重新找到已就绪的端口。
+2. 在最终提交时调用 `Port.prepareCommit(Operation)`。它复核端口与槽位版本、输入物品、所有者、区域和供电，返回固定从槽 0 转入槽 1 的端口前后像以及 `Commit.power()`。从核对到发布并送达回执期间，宿主必须持续保护这批状态。状态变化时丢弃旧快照并重新核对。
+3. 能源前像使用 `SpatialEnergyStorage.matches` 校验。恢复时也可用 `matchesApplied` 检查已安装的后像。`patch` 生成脱离世界的能源后像，同两个区域、端口和 plot 元数据一并持久提交。旧储能源首次写入事务版本前须保护原方块实体实例。落盘后先逐项 `apply`，整批安装完成再 `publish` 刷新供电路由。恢复时不重新抽能。
+4. 通过 `SpatialStoragePlotManager.applyCommittedPlot` 发布固定 plot 行，再回传 `Port.finish(operation, COMMITTED)`。拒绝回执表示所有差量都未提交。宿主须保留未确认回执、禁止复用已释放的 plot ID，并通过 `Handler.submitFree` 处理受管 free/reset。
+
+受管能源支持普通及致密能源元件和 ME 控制器。创意及调试供电无需扣能。如果正常供电顺序需要使用网格内部缓冲、无法固定寻址的第三方储能源，或交换体积及外框内的储能源，受管提交会拒绝。托管扣能会刷新余额和路由，暂不计入滚动耗能速率统计。
+
+可搬方块实体由 `BlockEntityMoveStrategies.capture(MoveId, TileEntity)` 在完整且受保护的源索引上捕获，由 `relocate(CapturedMove)` 纯转换为目标 NBT。其键包含操作 UUID 和有方向的两个端点。通过 `ITransactionalBlockEntityMoveStrategy` 声明可重复且无副作用的转换。未经声明的旧策略和空间锚会阻止受管交换。宿主必须处理外框写入、计划刻、实体和通知的事务语义，无法处理时应拒绝。
 
 ## 新增升级卡或让机器可升级
 

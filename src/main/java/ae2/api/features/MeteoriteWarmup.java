@@ -214,7 +214,7 @@ public final class MeteoriteWarmup {
     }
 
     private static @Nullable Budget budget(WorldServer world) {
-        if (handler == null) return null;
+        if (handler == null || MeteoriteTerrain.managed(world)) return null;
         var server = world.getMinecraftServer();
         if (server == null || !server.isCallingFromMinecraftThread() || world.isRemote) return null;
         var budget = Budget.WORLDS.computeIfAbsent(world, _ -> new Budget());

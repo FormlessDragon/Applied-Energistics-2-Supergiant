@@ -157,13 +157,16 @@ public class SpatialStorageCommand implements ISubCommand {
 
     @Override
     public void call(MinecraftServer srv, String[] args, ICommandSender sender) throws CommandException {
+        var plots = SpatialStoragePlotManager.INSTANCE;
         try {
-            SpatialStoragePlotManager.INSTANCE.getLevel();
+            if (!plots.isTransactionManaged(srv)) plots.getLevel();
+            runCommand(srv, args, sender);
         } catch (IllegalStateException e) {
             sender.sendMessage(PlayerMessages.SpatialStorageLevelUnavailable.text(e.getMessage()));
-            return;
         }
+    }
 
+    private void runCommand(MinecraftServer srv, String[] args, ICommandSender sender) throws CommandException {
         if (args.length == 1) {
             listPlots(sender);
             return;
@@ -246,6 +249,7 @@ public class SpatialStorageCommand implements ISubCommand {
     private void teleportToPlot(MinecraftServer server, ICommandSender sender, int plotId) throws CommandException {
         EntityPlayerMP player = getPlayer(sender);
         SpatialStoragePlot plot = getPlot(plotId);
+        SpatialStoragePlotManager.INSTANCE.getLevel();
         teleportPlayer(server, player, SpatialStorageDimensionIds.getDimensionId(), plot.getOrigin().add(0, 1, 0));
     }
 

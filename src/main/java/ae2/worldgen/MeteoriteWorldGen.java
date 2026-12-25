@@ -1,5 +1,6 @@
 package ae2.worldgen;
 
+import ae2.api.features.MeteoriteTerrain;
 import ae2.api.features.MeteoriteWarmup;
 import ae2.util.MeteoriteCompassSearch;
 import ae2.worldgen.meteorite.MeteoriteStructure;
@@ -17,13 +18,14 @@ import java.util.Random;
 public final class MeteoriteWorldGen implements IWorldGenerator {
     private static final int GENERATION_SPACING = MeteoriteCompassSearch.REGION_SIZE_CHUNKS;
     private static final int GENERATION_SEPARATION = 8;
-    private static final int COMPLETION_RADIUS = 4;
+    private static final int COMPLETION_RADIUS = MeteoriteTerrain.RADIUS;
     private static final long SALT = 124895654L;
     private static final long LARGE_FEATURE_X_MULTIPLIER = 341873128712L;
     private static final long LARGE_FEATURE_Z_MULTIPLIER = 132897987541L;
 
     private static void generateChunk(World world, int chunkX, int chunkZ) {
-        if (world.isRemote || !MeteoriteStructure.isDimensionAllowed(world)) {
+        if (world.isRemote || (world instanceof WorldServer server && MeteoriteTerrain.managed(server))
+            || !MeteoriteStructure.isDimensionAllowed(world)) {
             return;
         }
 
@@ -58,6 +60,22 @@ public final class MeteoriteWorldGen implements IWorldGenerator {
      */
     public static @Nullable MeteoriteWarmup.Plan plan(long worldSeed, int chunkX, int chunkZ) {
         if (!isCandidateChunk(worldSeed, chunkX, chunkZ)) return null;
+        return roll(worldSeed, chunkX, chunkZ);
+    }
+
+    /** Reverse lookup for a target piece. The last eight columns of each region cannot hold a center.
+     * Thus even a 9-wide interval crossing a boundary can only intersect the later region's candidates. */
+    public static @Nullable MeteoriteWarmup.Plan planForTarget(long worldSeed, int chunkX, int chunkZ) {
+        if (chunkX != (chunkX << 4 >> 4) || chunkZ != (chunkZ << 4 >> 4)) return null;
+        ChunkPos center = getRegionCandidate(worldSeed, chunkX + COMPLETION_RADIUS, chunkZ + COMPLETION_RADIUS);
+        if (Math.abs(center.x - chunkX) > COMPLETION_RADIUS || Math.abs(center.z - chunkZ) > COMPLETION_RADIUS
+            || center.x != (center.x << 4 >> 4) || center.z != (center.z << 4 >> 4)) {
+            return null;
+        }
+        return roll(worldSeed, center.x, center.z);
+    }
+
+    private static @Nullable MeteoriteWarmup.Plan roll(long worldSeed, int chunkX, int chunkZ) {
         var random = new Random(placementSeed(worldSeed, chunkX, chunkZ));
         return random.nextBoolean() ? MeteoriteWarmup.Plan.draw(chunkX, chunkZ, random) : null;
     }

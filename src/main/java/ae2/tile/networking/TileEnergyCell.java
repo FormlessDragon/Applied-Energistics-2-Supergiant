@@ -23,6 +23,7 @@ import ae2.api.config.Actionable;
 import ae2.api.config.PowerMultiplier;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.energy.IAEPowerStorage;
+import ae2.api.networking.energy.SpatialEnergyStorage;
 import ae2.api.networking.events.GridPowerStorageChanged;
 import ae2.api.networking.events.GridPowerStorageChanged.ChangeType;
 import ae2.api.networking.events.GridPowerStorageStateChanged;
@@ -45,6 +46,7 @@ import net.minecraft.nbt.NBTPrimitive;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.MathHelper;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, IGridTickable {
@@ -57,6 +59,7 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
     private byte currentDisplayLevel;
     private boolean neighborChangePending;
     private boolean suppressPowerStateEvent;
+    private @Nullable NBTBase spatialEnergyMarker;
 
     public TileEnergyCell() {
         super();
@@ -209,6 +212,7 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
         data.setDouble(INTERNAL_CURRENT_POWER_TAG, this.stored.getAmount());
         data.setDouble(INTERNAL_MAX_POWER_TAG, this.stored.getMaximum());
         data.setBoolean("neighborChangePending", this.neighborChangePending);
+        if (spatialEnergyMarker != null) data.setTag(SpatialEnergyStorage.MARKER_TAG, spatialEnergyMarker.copy());
     }
 
     @Override
@@ -217,6 +221,32 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
         double storedEnergy = data.getDouble(INTERNAL_CURRENT_POWER_TAG);
         setStoredEnergy(Math.max(readSavedMaxPower(data, this.stored.getMaximum()), storedEnergy), storedEnergy);
         this.neighborChangePending = data.getBoolean("neighborChangePending");
+        var marker = data.getTag(SpatialEnergyStorage.MARKER_TAG);
+        this.spatialEnergyMarker = marker == null ? null : marker.copy();
+    }
+
+    @ApiStatus.Internal
+    public final @Nullable NBTBase spatialEnergyMarker() {
+        return spatialEnergyMarker == null ? null : spatialEnergyMarker.copy();
+    }
+
+    @ApiStatus.Internal
+    public final void installSpatialEnergy(double amount, NBTTagCompound marker) {
+        boolean suppressed = this.suppressPowerStateEvent;
+        this.suppressPowerStateEvent = true;
+        try {
+            this.stored.setStored(amount);
+            this.spatialEnergyMarker = marker.copy();
+            this.neighborChangePending = true;
+        } finally {
+            this.suppressPowerStateEvent = suppressed;
+        }
+    }
+
+    @ApiStatus.Internal
+    public final void publishSpatialEnergy() {
+        emitPowerStorageChanged(ChangeType.VALUES_CHANGED);
+        getMainNode().ifPresent((grid, node) -> grid.getTickManager().alertDevice(node));
     }
 
     @Override

@@ -23,13 +23,20 @@
 
 package ae2.api.movable;
 
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.WorldServer;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  *
@@ -45,8 +52,13 @@ public final class BlockEntityMoveStrategies {
             return true;
         }
     };
+    private static final NativeSpatialBlockEntityMoveStrategy NATIVE_STRATEGY = new NativeSpatialBlockEntityMoveStrategy();
     private static final ObjectList<IBlockEntityMoveStrategy> strategies = new ObjectArrayList<>();
     private static final Reference2ObjectMap<Class<? extends TileEntity>, IBlockEntityMoveStrategy> valid = new Reference2ObjectOpenHashMap<>();
+    private static final Object2ObjectOpenHashMap<ResourceLocation, ITransactionalBlockEntityMoveStrategy>
+        transactional = new Object2ObjectOpenHashMap<>();
+    private static final Reference2ObjectMap<ITransactionalBlockEntityMoveStrategy, ResourceLocation>
+        transactionalIds = new Reference2ObjectOpenHashMap<>();
 
     /**
      * Adds a custom strategy for moving certain tile entities.
@@ -55,6 +67,18 @@ public final class BlockEntityMoveStrategies {
      */
     public synchronized static void add(IBlockEntityMoveStrategy strategy) {
         Objects.requireNonNull(strategy, "handler");
+        if (strategy instanceof ITransactionalBlockEntityMoveStrategy mover) {
+            var id = Objects.requireNonNull(mover.strategyId(), "strategyId");
+            if (id.getPath().isEmpty()) throw new IllegalArgumentException("Empty spatial move strategy ID");
+            var existing = transactional.get(id);
+            if (existing == mover) return;
+            if (existing != null || transactionalIds.containsKey(mover)
+                || NativeSpatialBlockEntityMoveStrategy.ID.equals(id)) {
+                throw new IllegalArgumentException("Duplicate spatial move strategy " + id);
+            }
+            transactional.put(id, mover);
+            transactionalIds.put(mover, id);
+        }
         strategies.add(strategy);
         valid.clear();
     }
@@ -72,21 +96,23 @@ public final class BlockEntityMoveStrategies {
         // Prefer a cached handler if possible
         var result = valid.get(type);
         if (result == null) {
-            // Give custom strategies a chance
-            for (var strategy : strategies) {
-                if (strategy.canHandle(type)) {
-                    result = strategy;
-                    break;
-                }
-            }
-
-            // Fall back to the default handler
-            if (result == null) {
-                result = DEFAULT_STRATEGY;
-            }
+            result = match(type);
             valid.put(type, result);
         }
         return result;
+    }
+
+    private static IBlockEntityMoveStrategy match(Class<? extends TileEntity> type) {
+        for (var strategy : strategies) {
+            if (strategy.canHandle(type)) return strategy;
+        }
+        return DEFAULT_STRATEGY;
+    }
+
+    private static synchronized IBlockEntityMoveStrategy selectForCapture(Class<? extends TileEntity> type) {
+        var cached = valid.get(type);
+        // A preflight does not seed the legacy movement cache.
+        return cached != null ? cached : match(type);
     }
 
     /**
@@ -96,4 +122,196 @@ public final class BlockEntityMoveStrategies {
         return DEFAULT_STRATEGY;
     }
 
+    /**
+     * Identifies one tile move inside an operation. The UUID is scoped to the host's save.
+     * The directional endpoints distinguish multiple moves within a swap, including its reverse side.
+     */
+    public record MoveId(UUID operationId, int sourceDimension, BlockPos sourcePosition,
+                         int targetDimension, BlockPos targetPosition) {
+        public MoveId {
+            Objects.requireNonNull(operationId, "operationId");
+            sourcePosition = Objects.requireNonNull(sourcePosition, "sourcePosition").toImmutable();
+            targetPosition = Objects.requireNonNull(targetPosition, "targetPosition").toImmutable();
+            if (sourceDimension == targetDimension && sourcePosition.equals(targetPosition)) {
+                throw new IllegalArgumentException("Identical spatial move endpoints");
+            }
+        }
+    }
+
+    public enum CaptureStatus {
+        ABSENT,
+        CAPTURED,
+        UNSUPPORTED
+    }
+
+    public static final class CaptureResult {
+        private static final CaptureResult ABSENT = new CaptureResult(CaptureStatus.ABSENT, null);
+        private static final CaptureResult UNSUPPORTED = new CaptureResult(CaptureStatus.UNSUPPORTED, null);
+
+        private final CaptureStatus status;
+        private final @Nullable CapturedMove move;
+
+        private CaptureResult(CaptureStatus status, @Nullable CapturedMove move) {
+            this.status = status;
+            this.move = move;
+        }
+
+        public CaptureStatus status() {
+            return status;
+        }
+
+        @Nullable
+        public CapturedMove move() {
+            return move;
+        }
+    }
+
+    /**
+     * Detached capture for the host's journal. Contains no world, live entity or strategy instance.
+     */
+    public static final class CapturedMove {
+        private static final int FORMAT = 1;
+        private final MoveId id;
+        private final ResourceLocation strategyId;
+        private final ResourceLocation tileType;
+        private final NBTTagCompound source;
+
+        private CapturedMove(MoveId id, ResourceLocation strategyId, ResourceLocation tileType, NBTTagCompound source) {
+            this.id = id;
+            this.strategyId = strategyId;
+            this.tileType = tileType;
+            this.source = source.copy();
+        }
+
+        public MoveId id() {
+            return id;
+        }
+
+        public ResourceLocation strategyId() {
+            return strategyId;
+        }
+
+        public ResourceLocation tileType() {
+            return tileType;
+        }
+
+        public NBTTagCompound source() {
+            return source.copy();
+        }
+
+        public NBTTagCompound write() {
+            var tag = new NBTTagCompound();
+            tag.setInteger("format", FORMAT);
+            tag.setUniqueId("operation", id.operationId());
+            tag.setTag("from", writeEndpoint(id.sourceDimension(), id.sourcePosition()));
+            tag.setTag("to", writeEndpoint(id.targetDimension(), id.targetPosition()));
+            tag.setString("strategy", strategyId.toString());
+            tag.setString("tile", tileType.toString());
+            tag.setTag("source", source.copy());
+            return tag;
+        }
+
+        /**
+         * Decodes the journal independently of registration order or the currently loaded worlds.
+         * Missing strategies are rejected when the host requests relocation.
+         */
+        public static CapturedMove read(NBTTagCompound tag) {
+            Objects.requireNonNull(tag, "tag");
+            if (tag.getInteger("format") != FORMAT || !tag.hasUniqueId("operation")) {
+                throw new IllegalArgumentException("Unsupported spatial tile capture format");
+            }
+            var from = tag.getCompoundTag("from");
+            var to = tag.getCompoundTag("to");
+            var id = new MoveId(tag.getUniqueId("operation"), from.getInteger("dimension"), readPosition(from),
+                to.getInteger("dimension"), readPosition(to));
+            var strategy = new ResourceLocation(tag.getString("strategy"));
+            var tile = new ResourceLocation(tag.getString("tile"));
+            var result = new CapturedMove(id, strategy, tile, tag.getCompoundTag("source"));
+            if (strategy.getPath().isEmpty() || tile.getPath().isEmpty()
+                || !matches(result.source, tile, id.sourcePosition()) || !tag.equals(result.write())) {
+                throw new IllegalArgumentException("Invalid spatial tile capture");
+            }
+            return result;
+        }
+
+        private static NBTTagCompound writeEndpoint(int dimension, BlockPos pos) {
+            var tag = new NBTTagCompound();
+            tag.setInteger("dimension", dimension);
+            tag.setInteger("x", pos.getX());
+            tag.setInteger("y", pos.getY());
+            tag.setInteger("z", pos.getZ());
+            return tag;
+        }
+
+        private static BlockPos readPosition(NBTTagCompound tag) {
+            return new BlockPos(tag.getInteger("x"), tag.getInteger("y"), tag.getInteger("z"));
+        }
+    }
+
+    /**
+     * Describes an already resolved source tile on the server thread. Pass {@code null} only for
+     * a known empty source, for example when scanning a complete, pinned tile entity index.
+     * An unloaded, unknown, or lazily pending tile cannot be reported as absent.
+     *
+     * <p>The host must reject its whole swap if this operation returns {@link CaptureStatus#UNSUPPORTED}
+     * or throws. A matching strategy that implements only the legacy callbacks is unsupported here.
+     * With no registered match, only the audited built-in tile types may use AE2's transactional fallback.
+     */
+    public static CaptureResult capture(MoveId id, @Nullable TileEntity tile) {
+        Objects.requireNonNull(id, "id");
+        if (tile == null) return CaptureResult.ABSENT;
+        if (!(tile.getWorld() instanceof WorldServer world) || world.getMinecraftServer() == null
+            || !world.getMinecraftServer().isCallingFromMinecraftThread()) {
+            throw new IllegalStateException("Spatial tile capture requires the source server thread");
+        }
+        if (tile.isInvalid() || world.provider.getDimension() != id.sourceDimension()
+            || !id.sourcePosition().equals(tile.getPos())) {
+            return CaptureResult.UNSUPPORTED;
+        }
+        var selected = selectForCapture(tile.getClass());
+        ITransactionalBlockEntityMoveStrategy mover;
+        if (selected instanceof ITransactionalBlockEntityMoveStrategy optedIn) {
+            mover = optedIn;
+        } else if (selected == DEFAULT_STRATEGY && NATIVE_STRATEGY.canHandle(tile.getClass())) {
+            mover = NATIVE_STRATEGY;
+        } else {
+            return CaptureResult.UNSUPPORTED;
+        }
+        var type = TileEntity.getKey(tile.getClass());
+        var strategyId = registeredId(mover);
+        if (type == null || strategyId == null) return CaptureResult.UNSUPPORTED;
+        var snapshot = mover.capture(id, tile);
+        if (snapshot == null || !matches(snapshot, type, id.sourcePosition())) return CaptureResult.UNSUPPORTED;
+        return new CaptureResult(CaptureStatus.CAPTURED, new CapturedMove(id, strategyId, type, snapshot));
+    }
+
+    /**
+     * Recomputes the target snapshot without finding or installing any live tile or chunk. An
+     * unavailable strategy or invalid output returns {@code null}. The host must also verify the
+     * destination's world, position and block state before putting the result in its transaction.
+     * No live replay is performed here. The host journals installation under {@link CapturedMove#id()}.
+     */
+    @Nullable
+    public static NBTTagCompound relocate(CapturedMove move) {
+        Objects.requireNonNull(move, "move");
+        var strategy = registeredStrategy(move.strategyId);
+        if (strategy == null) return null;
+        var target = strategy.relocate(move.id, move.source());
+        return target != null && matches(target, move.tileType, move.id.targetPosition()) ? target.copy() : null;
+    }
+
+    private static synchronized @Nullable ResourceLocation registeredId(ITransactionalBlockEntityMoveStrategy mover) {
+        return mover == NATIVE_STRATEGY ? NativeSpatialBlockEntityMoveStrategy.ID : transactionalIds.get(mover);
+    }
+
+    private static synchronized @Nullable ITransactionalBlockEntityMoveStrategy registeredStrategy(ResourceLocation id) {
+        return NativeSpatialBlockEntityMoveStrategy.ID.equals(id) ? NATIVE_STRATEGY : transactional.get(id);
+    }
+
+    private static boolean matches(NBTTagCompound tag, ResourceLocation type, BlockPos position) {
+        return tag.hasKey("id", 8) && type.toString().equals(tag.getString("id"))
+            && tag.hasKey("x", 3) && tag.getInteger("x") == position.getX()
+            && tag.hasKey("y", 3) && tag.getInteger("y") == position.getY()
+            && tag.hasKey("z", 3) && tag.getInteger("z") == position.getZ();
+    }
 }

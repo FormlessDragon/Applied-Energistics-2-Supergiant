@@ -26,13 +26,14 @@ import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraftforge.common.BiomeDictionary;
 import net.minecraftforge.common.BiomeDictionary.Type;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Random;
 
 public class FalloutCopy extends Fallout {
     private static final float SPECIFIED_BLOCK_THRESHOLD = 0.9f;
     private static final float AIR_BLOCK_THRESHOLD = 0.8f;
-    private static final float BLOCK_THRESHOLD_STEP = 0.1f;
+    public static final float BLOCK_THRESHOLD_STEP = 0.1f;
 
     private final IBlockState block;
     private final MeteoriteBlockPutter putter;
@@ -41,28 +42,26 @@ public class FalloutCopy extends Fallout {
                        Random random) {
         super(putter, skyStone, random);
         this.putter = putter;
-        Biome biome = world.getBiome(pos);
+        block = material(world.getBiome(pos));
+    }
+
+    public static IBlockState material(Biome biome) {
         if (BiomeDictionary.hasType(biome, Type.MESA)) {
-            block = Blocks.HARDENED_CLAY.getDefaultState();
+            return Blocks.HARDENED_CLAY.getDefaultState();
         } else if (BiomeDictionary.hasType(biome, Type.SNOWY)) {
-            block = Blocks.SNOW.getDefaultState();
+            return Blocks.SNOW.getDefaultState();
         } else if (BiomeDictionary.hasType(biome, Type.BEACH) || BiomeDictionary.hasType(biome, Type.SANDY)) {
-            block = Blocks.SAND.getDefaultState();
+            return Blocks.SAND.getDefaultState();
         } else if (BiomeDictionary.hasType(biome, Type.PLAINS) || BiomeDictionary.hasType(biome, Type.FOREST)) {
-            block = Blocks.DIRT.getDefaultState();
+            return Blocks.DIRT.getDefaultState();
         } else {
-            block = Blocks.COBBLESTONE.getDefaultState();
+            return Blocks.COBBLESTONE.getDefaultState();
         }
     }
 
     @Override
     public void getRandomFall(World world, BlockPos pos) {
-        float a = random.nextFloat();
-        if (a > SPECIFIED_BLOCK_THRESHOLD) {
-            this.putter.put(world, pos, this.block);
-        } else {
-            this.getOther(world, pos, a);
-        }
+        place(world, pos, false);
     }
 
     public void getOther(World world, BlockPos pos, float a) {
@@ -70,13 +69,18 @@ public class FalloutCopy extends Fallout {
 
     @Override
     public void getRandomInset(World world, BlockPos pos) {
+        place(world, pos, true);
+    }
+
+    private void place(World world, BlockPos pos, boolean inset) {
         float a = random.nextFloat();
-        if (a > SPECIFIED_BLOCK_THRESHOLD) {
-            this.putter.put(world, pos, this.block);
-        } else if (a > AIR_BLOCK_THRESHOLD) {
-            this.putter.put(world, pos, Blocks.AIR.getDefaultState());
-        } else {
-            this.getOther(world, pos, a - BLOCK_THRESHOLD_STEP);
-        }
+        var state = copied(block, a, inset);
+        if (state != null) putter.put(world, pos, state);
+        else getOther(world, pos, inset ? a - BLOCK_THRESHOLD_STEP : a);
+    }
+
+    public static @Nullable IBlockState copied(IBlockState block, float roll, boolean inset) {
+        if (roll > SPECIFIED_BLOCK_THRESHOLD) return block;
+        return inset && roll > AIR_BLOCK_THRESHOLD ? Blocks.AIR.getDefaultState() : null;
     }
 }

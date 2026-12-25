@@ -23,6 +23,8 @@ import ae2.api.config.Actionable;
 import ae2.api.config.PowerMultiplier;
 import ae2.api.networking.energy.IAEPowerStorage;
 import ae2.api.networking.energy.IPassiveEnergyGenerator;
+import ae2.api.networking.energy.SpatialEnergyStorage;
+import ae2.api.networking.energy.SpatialEnergyStorage.Change;
 import ae2.core.AELog;
 import ae2.me.energy.StoredEnergyAmount;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -38,6 +40,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Shared lazy caches for all energy services connected through Quartz Fibers.
@@ -256,6 +259,18 @@ class EnergyOverlayGrid {
             return amount - getEnergyDemand(requestingService, amount);
         }
         return transfer(requestingService, amount, true);
+    }
+
+    synchronized @Nullable ObjectArrayList<Change> prepareSpatialPower(EnergyService service, UUID id, double amount,
+                                                                      double multiplier, long cost) {
+        if (this.accessingStorage || !isAttachedTo(service)) return null;
+        this.accessingStorage = true;
+        try {
+            var cache = getStorageCache(service);
+            return cache == null ? null : cache.prepareSpatialPower(id, amount, multiplier, cost);
+        } finally {
+            finishStorageAccess();
+        }
     }
 
     private double readTotal(EnergyService service, int index) {
@@ -632,6 +647,30 @@ final class EnergyStorageCache {
 
     double extractPower(double amount, Actionable mode) {
         return transfer(amount, mode, false);
+    }
+
+    @Nullable ObjectArrayList<Change> prepareSpatialPower(UUID id, double amount, double multiplier, long cost) {
+        if (!this.valid || this.reading || this.operating || amount < StoredEnergyAmount.MIN_AMOUNT) return null;
+        ensureValues();
+        double target = Math.min(amount, this.extractablePower);
+        if (!this.valid || target < StoredEnergyAmount.MIN_AMOUNT
+            || Math.abs(target / multiplier - cost) >= cost * 0.001) return null;
+        ensureOrder();
+        var changes = new ObjectArrayList<Change>();
+        double transferred = 0;
+        for (int position = this.firstExtractable, size = this.extractionOrder.size(); position < size; position++) {
+            double remaining = target - transferred;
+            if (remaining < StoredEnergyAmount.MIN_AMOUNT) break;
+            int index = this.extractionOrder.getInt(position);
+            double available = this.extractableContributions[index];
+            if (available < StoredEnergyAmount.MIN_AMOUNT) continue;
+            var change = SpatialEnergyStorage.prepare(id, this.storages.get(index), Math.min(available, remaining));
+            if (change == null) return null;
+            changes.add(change);
+            transferred += change.extracted();
+        }
+        return this.valid && !changes.isEmpty() && Math.abs(transferred / multiplier - cost) < cost * 0.001
+            ? changes : null;
     }
 
     double injectPower(double amount, Actionable mode) {

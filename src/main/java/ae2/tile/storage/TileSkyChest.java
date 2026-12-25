@@ -25,6 +25,7 @@ import io.netty.buffer.ByteBuf;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.SoundEvents;
 import net.minecraft.util.SoundCategory;
+import org.jetbrains.annotations.ApiStatus;
 
 public class TileSkyChest extends AEBaseInvTile implements ClientTickingTile {
     private final AppEngInternalInventory inv = new AppEngInternalInventory(this, 9 * 4);
@@ -55,6 +56,12 @@ public class TileSkyChest extends AEBaseInvTile implements ClientTickingTile {
     @Override
     public InternalInventory getInternalInventory() {
         return this.inv;
+    }
+
+    /** A live viewer retains the old inventory instance and must close it before the chest can move. */
+    @ApiStatus.Internal
+    public final boolean isIdleForSpatialMove() {
+        return this.numPlayersUsing == 0;
     }
 
     public void openInventory(EntityPlayer player) {

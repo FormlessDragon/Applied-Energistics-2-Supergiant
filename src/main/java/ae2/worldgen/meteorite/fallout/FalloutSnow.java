@@ -23,6 +23,7 @@ import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Random;
 
@@ -44,10 +45,12 @@ public class FalloutSnow extends FalloutCopy {
 
     @Override
     public void getOther(World world, BlockPos pos, float a) {
-        if (a > SNOW_THRESHOLD) {
-            this.putter.put(world, pos, Blocks.SNOW.getDefaultState());
-        } else if (a > ICE_THRESHOLD) {
-            this.putter.put(world, pos, Blocks.ICE.getDefaultState());
-        }
+        var state = other(a);
+        if (state != null) putter.put(world, pos, state);
+    }
+
+    public static @Nullable IBlockState other(float roll) {
+        if (roll > SNOW_THRESHOLD) return Blocks.SNOW.getDefaultState();
+        return roll > ICE_THRESHOLD ? Blocks.ICE.getDefaultState() : null;
     }
 }

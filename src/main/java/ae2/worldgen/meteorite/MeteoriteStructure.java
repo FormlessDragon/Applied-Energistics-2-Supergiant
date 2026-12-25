@@ -18,6 +18,7 @@
 
 package ae2.worldgen.meteorite;
 
+import ae2.api.features.MeteoriteTerrain;
 import ae2.api.features.MeteoriteWarmup;
 import ae2.core.AEConfig;
 import ae2.util.ChunkSections;
@@ -33,12 +34,13 @@ import net.minecraftforge.common.BiomeDictionary.Type;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Random;
+import java.util.function.BooleanSupplier;
 
 public class MeteoriteStructure {
 
     public static boolean trySpawn(World world, int chunkX, int chunkZ, Random random,
                                    MeteoritesWorldData worldData) {
-        if (!isDimensionAllowed(world)) {
+        if ((world instanceof WorldServer server && MeteoriteTerrain.managed(server)) || !isDimensionAllowed(world)) {
             return false;
         }
 
@@ -82,7 +84,11 @@ public class MeteoriteStructure {
     }
 
     static long centerSeed(World world, int chunkX, int chunkZ) {
-        return world.getSeed() ^ ((long) chunkX * 341873128712L) ^ ((long) chunkZ * 132897987541L);
+        return centerSeed(world.getSeed(), chunkX, chunkZ);
+    }
+
+    static long centerSeed(long seed, int chunkX, int chunkZ) {
+        return seed ^ ((long) chunkX * 341873128712L) ^ ((long) chunkZ * 132897987541L);
     }
 
     public static boolean isDimensionAllowed(World world) {
@@ -110,8 +116,13 @@ public class MeteoriteStructure {
     }
 
     static CraterType determineCraterType(Biome biome, Random random) {
-        float temp = biome.getDefaultTemperature();
-        if (BiomeDictionary.hasType(biome, Type.OCEAN)) {
+        return determineCraterType(biome.getDefaultTemperature(), BiomeDictionary.hasType(biome, Type.OCEAN),
+            biome::getEnableSnow, biome::canRain, random);
+    }
+
+    static CraterType determineCraterType(float temp, boolean ocean, BooleanSupplier snowEnabled,
+                                          BooleanSupplier rain, Random random) {
+        if (ocean) {
             return CraterType.NONE;
         }
 
@@ -120,10 +131,10 @@ public class MeteoriteStructure {
             return CraterType.NORMAL;
         }
 
-        boolean canSnow = biome.getEnableSnow();
+        boolean canSnow = snowEnabled.getAsBoolean();
         if (temp >= 1.0f) {
             boolean lava = random.nextFloat() > 0.5f;
-            if (!biome.canRain()) {
+            if (!rain.getAsBoolean()) {
                 return lava ? CraterType.LAVA : CraterType.NORMAL;
             } else if (!canSnow) {
                 boolean obsidian = random.nextFloat() > 0.75f;
@@ -135,7 +146,7 @@ public class MeteoriteStructure {
         if (temp < 1.0f && temp >= 0.2f) {
             boolean lake = random.nextFloat() > 0.25f;
             boolean lava = random.nextFloat() > 0.8f;
-            if (!biome.canRain()) {
+            if (!rain.getAsBoolean()) {
                 return lava ? CraterType.LAVA : CraterType.NORMAL;
             } else if (!canSnow) {
                 boolean obsidian = random.nextFloat() > 0.75f;
@@ -153,7 +164,7 @@ public class MeteoriteStructure {
             boolean lake = random.nextFloat() > 0.25f;
             boolean lava = random.nextFloat() > 0.95f;
             boolean frozen = random.nextFloat() > 0.25f;
-            if (!biome.canRain()) {
+            if (!rain.getAsBoolean()) {
                 return lava ? CraterType.LAVA : CraterType.NORMAL;
             } else if (!canSnow) {
                 CraterType frozenLake = frozen ? CraterType.ICE : CraterType.WATER;
@@ -193,12 +204,16 @@ public class MeteoriteStructure {
     }
 
     static int centerY(StatsAccumulator stats, Chunk centerChunk, int yOffset) {
+        return centerY(stats, ChunkSections.minBlockY(centerChunk, Integer.MAX_VALUE), yOffset);
+    }
+
+    static int centerY(StatsAccumulator stats, int minSectionY, int yOffset) {
         int centerY = (int) stats.mean();
         if (stats.populationVariance() > 5.0d) {
             centerY -= (int) Math.round((stats.mean() - stats.min()) * 0.75d);
         }
 
-        int floorY = ChunkSections.minBlockY(centerChunk, centerY);
+        int floorY = minSectionY == Integer.MAX_VALUE ? centerY : minSectionY;
         return Math.max(floorY + yOffset, centerY - yOffset);
     }
 

@@ -1,5 +1,6 @@
 package ae2.worldgen.meteorite;
 
+import ae2.api.features.MeteoriteTerrain;
 import ae2.core.AEConfig;
 import ae2.server.services.compass.ServerCompassService;
 import ae2.util.MeteoriteCompassSearch;
@@ -37,7 +38,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     public static final String ID = "ae2_meteorites";
     // Used for completion bookkeeping; compass search regions follow MeteoriteCompassSearch.REGION_SIZE_CHUNKS.
     private static final int COMPLETION_REGION_SIZE_CHUNKS = 16;
-    private static final int CHUNK_RADIUS = 4;
+    private static final int CHUNK_RADIUS = MeteoriteTerrain.RADIUS;
     static final int CHUNK_DIAMETER = CHUNK_RADIUS * 2 + 1;
     private static final int COMPLETED_BITMAP_LENGTH = CHUNK_DIAMETER * CHUNK_DIAMETER;
     private static final int MAX_COMPLETED_BITMAP_BYTES = (COMPLETED_BITMAP_LENGTH + Byte.SIZE - 1) / Byte.SIZE;
@@ -92,7 +93,7 @@ public class MeteoritesWorldData extends WorldSavedData {
             result = new MeteoritesWorldData();
             storage.setData(ID, result);
         }
-        result.checkLegacySpawnData(worldServer, System.nanoTime());
+        if (!MeteoriteTerrain.managed(worldServer)) result.checkLegacySpawnData(worldServer, System.nanoTime());
         return result;
     }
 
@@ -138,7 +139,7 @@ public class MeteoritesWorldData extends WorldSavedData {
         return new File(new File(worldDir, "AE2"), "spawndata");
     }
 
-    static int getCompletedChunkIndex(PlacedMeteoriteSettings settings, int chunkX, int chunkZ) {
+    public static int getCompletedChunkIndex(PlacedMeteoriteSettings settings, int chunkX, int chunkZ) {
         int meteorChunkX = settings.pos().getX() >> 4;
         int meteorChunkZ = settings.pos().getZ() >> 4;
         int relativeX = chunkX - meteorChunkX + CHUNK_RADIUS;
@@ -483,6 +484,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     /** Natural generator only. Caller-owned random sequences keep the immediate path. */
     public boolean deferCandidate(WorldServer world, int x, int z, Random random) {
         requireValid();
+        if (MeteoriteTerrain.managed(world)) return true;
         if (!(random instanceof MeteoriteRandom owned)) return false;
         if (hasGenerated(x, z) || hasPendingPlacement(x, z)) return true;
         long seed = world.getSeed();
@@ -568,6 +570,7 @@ public class MeteoritesWorldData extends WorldSavedData {
             Math.floorDiv(chunkZ - CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS),
             Math.floorDiv(chunkZ + CHUNK_RADIUS, COMPLETION_REGION_SIZE_CHUNKS));
         if (!candidates.isEmpty() && random instanceof MeteoriteRandom owned && world instanceof WorldServer server
+            && !MeteoriteTerrain.managed(server)
             && placements.enqueue(server, this, candidates, chunkX, chunkZ, owned)) {
             return;
         }

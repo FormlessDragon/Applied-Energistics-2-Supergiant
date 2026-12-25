@@ -18,10 +18,12 @@
 package ae2.worldgen.meteorite.fallout;
 
 import ae2.worldgen.meteorite.MeteoriteBlockPutter;
+import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Random;
 
@@ -41,32 +43,27 @@ public class Fallout {
     }
 
     public void getRandomFall(World world, BlockPos pos) {
-        float a = random.nextFloat();
-        if (a > 0.9f) {
-            this.putter.put(world, pos, Blocks.STONE);
-        } else if (a > 0.8f) {
-            this.putter.put(world, pos, Blocks.COBBLESTONE);
-        } else if (a > 0.7f) {
-            this.putter.put(world, pos, Blocks.DIRT);
-        } else {
-            this.putter.put(world, pos, Blocks.GRAVEL);
-        }
+        putter.put(world, pos, fall(random.nextFloat()));
+    }
+
+    public static Block fall(float roll) {
+        if (roll > 0.9f) return Blocks.STONE;
+        if (roll > 0.8f) return Blocks.COBBLESTONE;
+        return roll > 0.7f ? Blocks.DIRT : Blocks.GRAVEL;
     }
 
     public void getRandomInset(World world, BlockPos pos) {
-        float a = random.nextFloat();
-        if (a > 0.9f) {
-            this.putter.put(world, pos, Blocks.COBBLESTONE);
-        } else if (a > 0.8f) {
-            this.putter.put(world, pos, Blocks.STONE);
-        } else if (a > 0.7f) {
-            this.putter.put(world, pos, Blocks.GRASS);
-        } else if (a > 0.6f) {
-            this.putter.put(world, pos, this.skyStone);
-        } else if (a > 0.5f) {
-            this.putter.put(world, pos, Blocks.GRAVEL);
-        } else {
-            this.putter.put(world, pos, Blocks.AIR);
-        }
+        var block = inset(random.nextFloat());
+        if (block == null) putter.put(world, pos, skyStone);
+        else putter.put(world, pos, block);
+    }
+
+    /** Null selects the caller's exact sky stone state. */
+    public static @Nullable Block inset(float roll) {
+        if (roll > 0.9f) return Blocks.COBBLESTONE;
+        if (roll > 0.8f) return Blocks.STONE;
+        if (roll > 0.7f) return Blocks.GRASS;
+        if (roll > 0.6f) return null;
+        return roll > 0.5f ? Blocks.GRAVEL : Blocks.AIR;
     }
 }

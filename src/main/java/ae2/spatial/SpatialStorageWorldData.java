@@ -20,12 +20,15 @@ package ae2.spatial;
 
 import ae2.core.AELog;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.storage.WorldSavedData;
 import net.minecraftforge.common.util.Constants.NBT;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
@@ -50,23 +53,33 @@ public class SpatialStorageWorldData extends WorldSavedData {
 
     public List<SpatialStoragePlot> getPlots() {
         if (plotsSnapshot == null) {
-            plotsSnapshot = List.copyOf(plots.values());
+            plotsSnapshot = ObjectLists.unmodifiable(new ObjectArrayList<>(plots.values()));
         }
         return plotsSnapshot;
     }
 
     public SpatialStoragePlot allocatePlot(BlockPos size, int owner) {
-        int nextId = 1;
-        for (int id : plots.keySet()) {
-            if (id >= nextId) {
-                nextId = id + 1;
-            }
-        }
+        int nextId = suggestPlotId();
         SpatialStoragePlot plot = new SpatialStoragePlot(nextId, size, owner);
-        plots.put(nextId, plot);
+        storePlot(nextId, plot);
+        return plot;
+    }
+
+    int suggestPlotId() {
+        int highest = 0;
+        var ids = plots.keySet().iterator();
+        while (ids.hasNext()) highest = Math.max(highest, ids.nextInt());
+        return Math.addExact(highest, 1);
+    }
+
+    void storePlot(int plotId, @Nullable SpatialStoragePlot plot) {
+        if (plot == null) {
+            plots.remove(plotId);
+        } else {
+            plots.put(plotId, plot);
+        }
         plotsSnapshot = null;
         markDirty();
-        return plot;
     }
 
     public void removePlot(int plotId) {

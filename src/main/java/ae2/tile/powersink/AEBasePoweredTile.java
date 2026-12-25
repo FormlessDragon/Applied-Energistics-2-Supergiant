@@ -193,6 +193,20 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
         }
     }
 
+    /**
+     * Install an already committed amount without dispatching callbacks in the middle of a host's publication.
+     * The concrete transactional provider must publish its routing update afterwards.
+     */
+    protected final void installSpatialEnergyAmount(double amount) {
+        boolean suppressed = this.suppressPowerStateEvent;
+        this.suppressPowerStateEvent = true;
+        try {
+            this.stored.setStored(amount);
+        } finally {
+            this.suppressPowerStateEvent = suppressed;
+        }
+    }
+
     public double getInternalMaxPower() {
         return stored.getMaximum();
     }

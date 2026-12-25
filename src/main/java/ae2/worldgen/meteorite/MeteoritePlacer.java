@@ -20,13 +20,8 @@ package ae2.worldgen.meteorite;
 
 import ae2.core.AEConfig;
 import ae2.core.definitions.AEBlocks;
-import ae2.util.ChunkSections;
 import ae2.worldgen.meteorite.MeteoritePlacementCursor.Phase;
-import ae2.worldgen.meteorite.fallout.Fallout;
-import ae2.worldgen.meteorite.fallout.FalloutCopy;
-import ae2.worldgen.meteorite.fallout.FalloutMode;
-import ae2.worldgen.meteorite.fallout.FalloutSand;
-import ae2.worldgen.meteorite.fallout.FalloutSnow;
+import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockDirectional;
 import net.minecraft.block.state.IBlockState;
@@ -38,20 +33,16 @@ import net.minecraft.world.World;
 import net.minecraft.world.gen.structure.StructureBoundingBox;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
 import java.util.Random;
 import java.util.function.BooleanSupplier;
 
 public final class MeteoritePlacer {
     private final IBlockState skyStone;
-    private final List<IBlockState> quartzBlocks;
-    private final List<IBlockState> quartzBuds;
-    private final MeteoriteBlockPutter putter;
-    private final World level;
+    private final ObjectList<IBlockState> quartzBlocks;
+    private final ObjectList<IBlockState> quartzBuds;
+    private final MeteoriteTarget target;
     private final Random random;
-    private final Fallout type;
+    private final @Nullable Boolean presses;
     private final BlockPos pos;
     private final int x;
     private final int y;
@@ -68,10 +59,23 @@ public final class MeteoritePlacer {
 
     private MeteoritePlacer(World level, PlacedMeteoriteSettings settings, StructureBoundingBox boundingBox,
                             Random random, @Nullable MeteoritePlacementCursor cursor) {
+        this(new MeteoriteTarget.Live(level, cursor != null, sample(settings, boundingBox), settings.fallout(),
+                AEBlocks.SKY_STONE_BLOCK.block().getDefaultState(), random), settings, boundingBox, random, cursor,
+            cursor == null ? AEConfig.instance().isSpawnFlawlessOnlyEnabled() : cursor.flawlessOnly,
+            cursor == null ? null : cursor.presses);
+    }
+
+    static BlockPos sample(PlacedMeteoriteSettings settings, StructureBoundingBox bounds) {
+        return new BlockPos((bounds.minX + bounds.maxX) / 2, settings.pos().getY(), (bounds.minZ + bounds.maxZ) / 2);
+    }
+
+    MeteoritePlacer(MeteoriteTarget target, PlacedMeteoriteSettings settings, StructureBoundingBox boundingBox,
+                    Random random, @Nullable MeteoritePlacementCursor cursor, boolean flawlessOnly,
+                    @Nullable Boolean presses) {
         this.cursor = cursor;
-        this.putter = new MeteoriteBlockPutter(cursor != null);
+        this.target = target;
+        this.presses = presses;
         this.boundingBox = boundingBox;
-        this.level = level;
         this.random = random;
         this.pos = settings.pos();
         this.x = settings.pos().getX();
@@ -87,19 +91,14 @@ public final class MeteoritePlacer {
         double realCrater = meteoriteSize * 2 + 5;
         this.crater = realCrater * realCrater;
 
-        this.quartzBlocks = getQuartzBudList(cursor == null ? AEConfig.instance().isSpawnFlawlessOnlyEnabled()
-            : cursor.flawlessOnly);
-        this.quartzBuds = Arrays.asList(
+        this.quartzBlocks = getQuartzBudList(flawlessOnly);
+        this.quartzBuds = ObjectList.of(
             AEBlocks.SMALL_QUARTZ_BUD.block().getDefaultState(),
             AEBlocks.MEDIUM_QUARTZ_BUD.block().getDefaultState(),
             AEBlocks.LARGE_QUARTZ_BUD.block().getDefaultState());
         this.skyStone = AEBlocks.SKY_STONE_BLOCK.block().getDefaultState();
 
-        this.type = getFallout(level, new BlockPos(
-            (boundingBox.minX + boundingBox.maxX) / 2,
-            this.y,
-            (boundingBox.minZ + boundingBox.maxZ) / 2), settings.fallout());
-        this.craterBase = y - meteoriteSize + 1 + type.adjustCrater();
+        this.craterBase = y - meteoriteSize + 1 + settings.fallout().adjustCrater();
     }
 
     public static void place(World world, PlacedMeteoriteSettings settings, StructureBoundingBox boundingBox,
@@ -175,7 +174,7 @@ public final class MeteoritePlacer {
         while (cursor.remaining > 0) {
             switch (cursor.phase) {
                 case CRATER -> {
-                    try (var drops = new MeteoriteCraterDrops(level)) {
+                    try (var drops = target.drops()) {
                         if (!placeCrater(cursor, drops)) return false;
                     }
                     beginStone(cursor);
@@ -200,7 +199,7 @@ public final class MeteoritePlacer {
                 }
                 case LAKE_LEVEL -> {
                     if (!cursor.take()) return false;
-                    int top = level.getSeaLevel() - 1;
+                    int top = target.seaLevel() - 1;
                     if (top >= y - 5) {
                         cursor.begin(Phase.LAKE, boundingBox.minX, y - 5, boundingBox.minZ, top);
                     } else {
@@ -229,11 +228,11 @@ public final class MeteoritePlacer {
         }
     }
 
-    private List<IBlockState> getQuartzBudList(boolean flawlessOnly) {
+    private ObjectList<IBlockState> getQuartzBudList(boolean flawlessOnly) {
         if (flawlessOnly) {
-            return Collections.singletonList(AEBlocks.FLAWLESS_BUDDING_QUARTZ.block().getDefaultState());
+            return ObjectList.of(AEBlocks.FLAWLESS_BUDDING_QUARTZ.block().getDefaultState());
         }
-        return Arrays.asList(
+        return ObjectList.of(
             AEBlocks.QUARTZ_BLOCK.block().getDefaultState(),
             AEBlocks.DAMAGED_BUDDING_QUARTZ.block().getDefaultState(),
             AEBlocks.CHIPPED_BUDDING_QUARTZ.block().getDefaultState(),
@@ -243,7 +242,7 @@ public final class MeteoritePlacer {
 
     public void place() {
         if (placeCrater) {
-            try (var drops = new MeteoriteCraterDrops(level)) {
+            try (var drops = target.drops()) {
                 placeCrater(null, drops);
             }
         }
@@ -304,10 +303,10 @@ public final class MeteoritePlacer {
     }
 
     private int craterTop() {
-        return ChunkSections.maxBlockY(level.getChunk(boundingBox.minX >> 4, boundingBox.minZ >> 4), y + 30);
+        return target.craterTop(boundingBox.minX >> 4, boundingBox.minZ >> 4, y + 30);
     }
 
-    private boolean placeCrater(@Nullable MeteoritePlacementCursor progress, MeteoriteCraterDrops drops) {
+    private boolean placeCrater(@Nullable MeteoritePlacementCursor progress, @Nullable MeteoriteCraterDrops drops) {
         int maxY = progress == null ? craterTop() : progress.maxY;
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
         IBlockState filler = craterType.getFiller().getDefaultState();
@@ -333,14 +332,14 @@ public final class MeteoritePlacer {
                     if (progress != null && !progress.take(i, j, k, carve)) return false;
                     if (carve) {
                         blockPos.setPos(i, j, k);
-                        IBlockState currentBlock = level.getBlockState(blockPos);
+                        IBlockState currentBlock = target.get(blockPos);
                         // Most of a high, clipped rim may already be vanilla air. The cursor has still
                         // consumed the cell. Keep snapshot callbacks and do not infer air from material.
-                        if (currentBlock == air && !level.captureBlockSnapshots && !level.restoringBlockSnapshots) {
+                        if (currentBlock == air && !target.snapshots()) {
                             continue;
                         }
                         boolean fill = craterType != CraterType.NORMAL && j < y && currentBlock.isFullBlock();
-                        drops.put(putter, blockPos, currentBlock, fill ? filler : air);
+                        target.carve(drops, blockPos, currentBlock, fill ? filler : air);
                     }
                 }
                 k = boundingBox.minZ;
@@ -351,8 +350,8 @@ public final class MeteoritePlacer {
     }
 
     private void placeChest() {
-        if (cursor == null ? AEConfig.instance().isSpawnPressesInMeteoritesEnabled() : cursor.presses) {
-            this.putter.put(level, pos, AEBlocks.MYSTERIOUS_CUBE.block().getDefaultState());
+        if (presses == null ? AEConfig.instance().isSpawnPressesInMeteoritesEnabled() : presses) {
+            target.put(pos, AEBlocks.MYSTERIOUS_CUBE.block().getDefaultState());
         }
     }
 
@@ -378,16 +377,16 @@ public final class MeteoritePlacer {
                         if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && Math.abs(dz) <= 1) {
                             if (dy == -1) {
                                 int certusIndex = random.nextInt(quartzBlocks.size());
-                                var base = level.getBlockState(pos);
-                                this.putter.put(level, pos, base, quartzBlocks.get(certusIndex));
+                                var base = target.get(pos);
+                                target.put(pos, base, quartzBlocks.get(certusIndex));
                                 if (certusIndex != 0 && (dx != 0 || dz != 0) && random.nextFloat() <= 0.7F) {
                                     IBlockState bud = quartzBuds.get(random.nextInt(quartzBuds.size()))
                                                                 .withProperty(BlockDirectional.FACING, EnumFacing.UP);
-                                    if (!putter.protectedTile(base)) this.putter.put(level, pos.up(), bud);
+                                    if (!target.protectedBlock(pos, base)) target.put(pos.up(), bud);
                                 }
                             }
                         } else {
-                            this.putter.put(level, pos, skyStone);
+                            target.put(pos, skyStone);
                         }
                     }
                 }
@@ -421,7 +420,7 @@ public final class MeteoritePlacer {
                     blockPos.setPos(i, j, k);
                     blockPosUp.setPos(i, j + 1, k);
                     blockPosDown.setPos(i, j - 1, k);
-                    IBlockState state = level.getBlockState(blockPos);
+                    IBlockState state = target.get(blockPos);
                     Block blk = state.getBlock();
 
                     if (this.pureCrater && blk == craterType.getFiller()) {
@@ -429,10 +428,10 @@ public final class MeteoritePlacer {
                     }
 
                     if (state.getMaterial().isReplaceable()) {
-                        if (!level.isAirBlock(blockPosUp)) {
-                            final IBlockState stateUp = level.getBlockState(blockPosUp);
-                            if (!putter.protectedTile(state) && !putter.protectedTile(stateUp)) {
-                                level.setBlockState(blockPos, stateUp, 3);
+                        if (!target.isAir(blockPosUp)) {
+                            final IBlockState stateUp = target.get(blockPosUp);
+                            if (!target.protectedBlock(blockPos, state) && !target.protectedBlock(blockPosUp, stateUp)) {
+                                target.copy(blockPos, state, stateUp);
                             }
                         } else if (fallen < 100 * this.crater) {
                             final double dx = i - x;
@@ -440,27 +439,27 @@ public final class MeteoritePlacer {
                             final double dz = k - z;
                             final double dist = dx * dx + dy * dy + dz * dz;
 
-                            final IBlockState xf = level.getBlockState(blockPosDown);
+                            final IBlockState xf = target.get(blockPosDown);
                             if (!xf.getMaterial().isReplaceable()) {
                                 final double extraRange = random.nextDouble() * 0.6;
                                 final double height = this.crater * (extraRange + 0.2)
                                     - Math.abs(dist - this.crater * 1.7);
 
-                                if (!xf.getMaterial().isLiquid() && !xf.getBlock().isAir(xf, level, blockPosDown)
+                                if (!xf.getMaterial().isLiquid() && !target.isAir(blockPosDown, xf)
                                     && height > 0 && random.nextDouble() > 0.6) {
                                     fallen++;
-                                    this.type.getRandomFall(level, blockPos);
+                                    target.fall(blockPos);
                                 }
                             }
                         }
-                    } else if (level.isAirBlock(blockPosUp) && random.nextDouble() > 0.4) {
+                    } else if (target.isAir(blockPosUp) && random.nextDouble() > 0.4) {
                         final double dx = i - x;
                         final double dy = j - y;
                         final double dz = k - z;
                         double dr2 = dx * dx + dy * dy + dz * dz;
 
                         if (!(Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && Math.abs(dz) <= 1) && dr2 < this.crater * 1.6) {
-                            this.type.getRandomInset(level, blockPos);
+                            target.inset(blockPos);
                         }
                     }
                 }
@@ -472,7 +471,7 @@ public final class MeteoritePlacer {
     }
 
     private boolean placeCraterLake(@Nullable MeteoritePlacementCursor progress) {
-        final int maxY = progress == null ? level.getSeaLevel() - 1 : progress.maxY;
+        final int maxY = progress == null ? target.seaLevel() - 1 : progress.maxY;
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
 
         int currentZ = progress == null ? boundingBox.minZ : progress.z;
@@ -486,12 +485,12 @@ public final class MeteoritePlacer {
                     if (progress != null && !progress.take(currentX, currentY, currentZ, water || enclose)) return false;
                     if (water) {
                         blockPos.setPos(currentX, currentY, currentZ);
-                        IBlockState currentBlock = level.getBlockState(blockPos);
+                        IBlockState currentBlock = target.get(blockPos);
                         if (currentBlock.getBlock() == Blocks.AIR) {
-                            this.putter.put(level, blockPos, currentBlock, Blocks.WATER.getDefaultState());
+                            target.put(blockPos, currentBlock, Blocks.WATER.getDefaultState());
 
                             if (currentY == maxY) {
-                                level.scheduleUpdate(blockPos, Blocks.WATER, 0);
+                                target.waterTick(blockPos);
                             }
                         }
                     } else if (enclose) {
@@ -518,29 +517,20 @@ public final class MeteoritePlacer {
     }
 
     private boolean placeEnclosingBlock(BlockPos.MutableBlockPos enclosingBlockPos) {
-        IBlockState currentState = level.getBlockState(enclosingBlockPos);
+        IBlockState currentState = target.get(enclosingBlockPos);
         if (currentState.getBlock() == Blocks.AIR ||
             (!currentState.getMaterial().isLiquid() &&
                 (currentState.getMaterial().isReplaceable()
-                    || currentState.getBlock().isReplaceable(level, enclosingBlockPos)))) {
+                    || target.replaceable(enclosingBlockPos, currentState)))) {
 
-            if (craterType == CraterType.LAVA && level.rand.nextFloat() < 0.075f) {
-                this.putter.put(level, enclosingBlockPos, Blocks.MAGMA.getDefaultState());
+            if (craterType == CraterType.LAVA && target.magma()) {
+                target.put(enclosingBlockPos, Blocks.MAGMA.getDefaultState());
             } else {
-                this.type.getRandomFall(level, enclosingBlockPos);
+                target.fall(enclosingBlockPos);
             }
         } else {
             return true;
         }
         return false;
-    }
-
-    private Fallout getFallout(World level, BlockPos pos, FalloutMode mode) {
-        return switch (mode) {
-            case SAND -> new FalloutSand(level, pos, this.putter, this.skyStone, random);
-            case TERRACOTTA -> new FalloutCopy(level, pos, this.putter, this.skyStone, random);
-            case ICE_SNOW -> new FalloutSnow(level, pos, this.putter, this.skyStone, random);
-            default -> new Fallout(this.putter, this.skyStone, random);
-        };
     }
 }

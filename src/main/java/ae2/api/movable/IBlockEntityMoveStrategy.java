@@ -36,7 +36,9 @@ import org.jetbrains.annotations.Nullable;
 public interface IBlockEntityMoveStrategy {
 
     /**
-     * Tests if this strategy is capable of moving the given tile entity type.
+     * Tests if this strategy handles the given tile entity type. This is a side-effect-free class
+     * predicate shared by the standalone and transactional movers. Do not retain, read or mutate
+     * a live tile or world from this callback.
      */
     boolean canHandle(Class<? extends TileEntity> type);
 

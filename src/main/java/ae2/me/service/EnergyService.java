@@ -34,6 +34,7 @@ import ae2.api.networking.events.GridPowerStatusChange;
 import ae2.api.networking.events.GridPowerStorageChanged;
 import ae2.api.networking.events.GridPowerStorageStateChanged;
 import ae2.api.networking.pathing.IPathingService;
+import ae2.api.networking.spatial.SpatialStorageTransactions.PowerPlan;
 import ae2.core.AEConfig;
 import ae2.core.AELog;
 import ae2.me.Grid;
@@ -47,6 +48,7 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.HashMultiset;
 import com.google.common.collect.Multiset;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -58,6 +60,7 @@ import java.util.Collection;
 import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.UUID;
 
 public class EnergyService implements IEnergyService, IGridServiceProvider {
     private static final String TAG_STORED_ENERGY = "e";
@@ -205,6 +208,20 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
         Preconditions.checkArgument(Double.isFinite(toExtract) && toExtract >= 0,
             "multiplied power must be finite and >= 0");
         return pm.divide(overlay.extractPower(this, toExtract, mode));
+    }
+
+    /**
+     * Snapshot the next extraction using the ordinary routing order. No provider is mutated.
+     * Rejected routes are not rerouted to different providers.
+     */
+    public @Nullable PowerPlan prepareSpatialPower(UUID operationId, long cost) {
+        double multiplier = PowerMultiplier.CONFIG.multiplier;
+        double amount = PowerMultiplier.CONFIG.multiply(cost);
+        if (cost <= 0 || !Double.isFinite(amount) || multiplier <= 0) return null;
+        var overlay = getOverlayGrid();
+        if (isCreativePowerModeActive(overlay)) return new PowerPlan(operationId, cost, multiplier, true, ObjectList.of());
+        var changes = overlay.prepareSpatialPower(this, operationId, amount, multiplier, cost);
+        return changes == null ? null : new PowerPlan(operationId, cost, multiplier, false, changes);
     }
 
     @Override

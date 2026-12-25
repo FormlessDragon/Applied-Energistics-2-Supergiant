@@ -60,7 +60,7 @@ public class SpatialIOPortBlock extends AEBaseTileBlock<TileSpatialIOPort> {
     }
 
     @Override
-    public int getMetaFromState(IBlockState state) {
+    public int getMetaFromState(@NotNull IBlockState state) {
         return super.getMetaFromState(state) | (state.getValue(POWERED) ? 8 : 0);
     }
 
@@ -84,8 +84,8 @@ public class SpatialIOPortBlock extends AEBaseTileBlock<TileSpatialIOPort> {
     }
 
     @Override
-    public boolean onBlockActivated(World world, BlockPos pos, IBlockState state, EntityPlayer player, EnumHand hand,
-                                    EnumFacing facing, float hitX, float hitY, float hitZ) {
+    public boolean onBlockActivated(@NotNull World world, @NotNull BlockPos pos, @NotNull IBlockState state, EntityPlayer player, @NotNull EnumHand hand,
+                                    @NotNull EnumFacing facing, float hitX, float hitY, float hitZ) {
         if (super.onBlockActivated(world, pos, state, player, hand, facing, hitX, hitY, hitZ)) {
             return true;
         }
@@ -98,5 +98,12 @@ public class SpatialIOPortBlock extends AEBaseTileBlock<TileSpatialIOPort> {
             return true;
         }
         return false;
+    }
+
+    @Override
+    public boolean removedByPlayer(@NotNull IBlockState state, @NotNull World world, @NotNull BlockPos pos, @NotNull EntityPlayer player, boolean willHarvest) {
+        var tile = this.getTileEntity(world, pos);
+        if (tile != null && tile.isSpatialTransactionPending()) return false;
+        return super.removedByPlayer(state, world, pos, player, willHarvest);
     }
 }
