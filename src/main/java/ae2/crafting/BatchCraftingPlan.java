@@ -31,6 +31,7 @@ import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.util.Collections;
@@ -56,6 +57,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
     private final List<GenericStack> batchTargets;
     private final List<CraftingDispatchOrder.Batch> dispatchOrder;
     private final CraftingPlanDisplaySource display;
+    Map<IPatternDetails, CraftingGridPlan> gridPlans = Map.of();
 
     private BatchCraftingPlan(GenericStack finalOutput, long bytes, boolean simulation, boolean multiplePaths,
                               KeyCounter usedItems, KeyCounter emittedItems, KeyCounter missingItems,
@@ -111,6 +113,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
             plan.usedItems(), plan.emittedItems(), plan.missingItems(), intermediate, tasks, List.of(provider), targets,
             replaceRoot(plan.dispatchOrder(), root, placeholder),
             () -> plan.requestDisplayTree().thenApply(tree -> displayRoot(tree, root, placeholder)));
+        batch.gridPlans = plan.gridPlans;
         CraftingCalculation.validateAmounts(batch);
         return batch;
     }
@@ -174,6 +177,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
         var emittedItems = KeyCounter.checked();
         var missingItems = KeyCounter.checked();
         var patternTimes = new Object2LongLinkedOpenHashMap<IPatternDetails>();
+        var gridPlans = new Object2ObjectOpenHashMap<IPatternDetails, CraftingGridPlan>();
         long bytes = 0;
         long intermediateFinalOutputAmount = 0;
         boolean multiplePaths = false;
@@ -195,6 +199,14 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
             for (var entryIterator = Object2LongMaps.fastIterator(subPlan.patternTimes()); entryIterator.hasNext(); ) {
                 var entry = entryIterator.next();
                 var pattern = entry.getKey();
+                var grids = CraftingGridPlan.forPattern(subPlan, pattern);
+                var trace = gridPlans.get(pattern);
+                if (grids != null && trace == null) {
+                    trace = new CraftingGridPlan();
+                    trace.append(null, patternTimes.getLong(pattern));
+                    gridPlans.put(pattern, trace);
+                }
+                if (trace != null) trace.append(grids, entry.getLongValue());
                 patternTimes.put(pattern, KeyAmounts.add(pattern.getPrimaryOutput().what(),
                     patternTimes.getLong(pattern), entry.getLongValue()));
             }
@@ -214,6 +226,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
         var combined = new BatchCraftingPlan(finalOutput, bytes, !missingItems.isEmpty(), multiplePaths, usedItems,
             emittedItems, missingItems, intermediateFinalOutputAmount, patternTimes, providers, List.copyOf(targets),
             combinedOrder(plans, providers), () -> combinedTree(finalOutput, missingItems, plans));
+        combined.gridPlans = gridPlans;
         CraftingCalculation.validateAmounts(combined);
         return combined;
     }

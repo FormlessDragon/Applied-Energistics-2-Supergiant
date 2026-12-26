@@ -283,6 +283,19 @@ class CraftingAssemblerAllocationBoundaryTest extends CraftingRecipeTestSupport 
         adapter.fillCraftingGrid(table, grid::setInventorySlotContents);
         assertTrue(rule.recipe.matches(grid, CraftingTestNetwork.world()));
         materials(returns, damage(1), mixed ? 1 : 2, damage(2), mixed ? 1 : 0);
+
+        var budget = new CraftingAssemblerDispatch.Budget();
+        budget.reset();
+        var inventory = new NetworkCraftingSimulationState(f.net.stock);
+        var dispatch = new CraftingAssemblerDispatch(adapter, null);
+        var chosen = dispatch.prepare(inventory, CraftingTestNetwork.world(), 8, 8, 0, budget);
+        assertNotNull(chosen);
+        assertEquals(1, chosen.copies());
+        var returned = new KeyCounter();
+        var selected = chosen.extract(adapter, inventory, 1, new KeyCounter(), returned);
+        assertNotNull(selected);
+        materials(selected[0], damage(1), mixed ? 1 : 2, damage(2), mixed ? 1 : 0);
+        materials(returned, damage(1), mixed ? 1 : 2, damage(2), mixed ? 1 : 0);
     }
 
     @ParameterizedTest

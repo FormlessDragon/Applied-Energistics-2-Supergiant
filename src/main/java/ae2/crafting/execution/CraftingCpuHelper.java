@@ -29,6 +29,7 @@ import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
+import ae2.crafting.CraftingAssemblerDispatch;
 import ae2.crafting.CraftingAssemblerSimulation;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.inv.ListCraftingInventory;
@@ -259,6 +260,9 @@ public class CraftingCpuHelper {
         if (maxMultiplier <= 0) {
             return 0;
         }
+        if (details instanceof IAssemblerPattern assembler) {
+            return CraftingAssemblerDispatch.maximumCopies(assembler, sourceInv, level, maxMultiplier);
+        }
 
         // Native processing patterns already condense each exact key into a single input. A read of
         // the protected inventory per key gives the precise limit, even for partially stocked batches.
@@ -296,9 +300,6 @@ public class CraftingCpuHelper {
     private static boolean canExtractPatternInputs(IPatternDetails details, ICraftingInventory sourceInv,
                                                    World level, int multiplier) {
         var simulatedInv = new SimulatedExtractionInventory(sourceInv);
-        if (details instanceof IAssemblerPattern assembler) {
-            return CraftingAssemblerSimulation.extractInputs(assembler, simulatedInv, level, new KeyCounter(), new KeyCounter(), multiplier) != null;
-        }
         var inputs = details.getInputs();
         for (int i = 0; i < inputs.length; ++i) {
             if (!simulateInput(inputs[i], simulatedInv, level, multiplier, i, null, null)) return false;

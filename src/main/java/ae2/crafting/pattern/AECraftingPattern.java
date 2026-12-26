@@ -432,7 +432,7 @@ public class AECraftingPattern implements IAssemblerPattern {
         if (CraftingCalculation.isCalculationThread()) {
             return CraftingCalculation.runOnMainThread(() -> assemble(input, level));
         }
-        return assembleObserved(input, level, null);
+        return assembleObserved(input, level, null, false);
     }
 
     /** Captures the observed rejection without evaluating a recipe or crafting event a second time. */
@@ -440,19 +440,43 @@ public class AECraftingPattern implements IAssemblerPattern {
         if (CraftingCalculation.isCalculationThread()) {
             return CraftingCalculation.runOnMainThread(() -> assemble(input, level, diagnostics));
         }
-        return assembleObserved(input, level, diagnostics);
+        return assembleObserved(input, level, diagnostics, false);
     }
 
-    private ItemStack assembleObserved(InventoryCrafting input, World level, @Nullable Consumer<AssemblyFailure> diagnostics) {
+    /**
+     * The simulator owns this scratch grid. Fill it from the selected occupied slots instead
+     * of building and immediately draining nine counters. Recipe callbacks may mutate stacks,
+     * so reconstruct the original grid before asking for remainders on a successful match.
+     */
+    public ItemStack assembleSelected(GenericStack[] selected, InventoryCrafting scratch, World level,
+                                      @Nullable Consumer<AssemblyFailure> diagnostics) {
+        fillSelected(selected, scratch);
+        var result = assembleObserved(scratch, level, diagnostics, true);
+        if (!result.isEmpty()) fillSelected(selected, scratch);
+        return result;
+    }
+
+    private void fillSelected(GenericStack[] selected, InventoryCrafting scratch) {
+        for (int i = 0; i < CRAFTING_GRID_SLOTS; i++) {
+            int slot = sparseToCompressed[i];
+            var input = slot < 0 ? null : selected[slot];
+            scratch.setInventorySlotContents(i, input == null ? ItemStack.EMPTY :
+                input.what() instanceof AEItemKey item ? item.toStack()
+                    : GenericStack.wrapInItemStack(input.what(), input.amount()));
+        }
+    }
+
+    private ItemStack assembleObserved(InventoryCrafting input, World level, @Nullable Consumer<AssemblyFailure> diagnostics,
+                                       boolean disposable) {
         if (input.getWidth() != CRAFTING_GRID_DIMENSION || input.getHeight() != CRAFTING_GRID_DIMENSION) {
             return rejectAssembly(diagnostics, PlayerMessages.CraftingGridShapeInvalid, input, ItemStack.EMPTY, null);
         }
 
-        var adjustedInput = copyCraftingInventory(input);
-        normalizeFluidInputs(adjustedInput);
         if (!canSubstitute && !matchesFixedPatternInputs(input)) {
             return rejectAssembly(diagnostics, PlayerMessages.CraftingFixedInputsMismatch, input, ItemStack.EMPTY, null);
         }
+        var adjustedInput = disposable ? input : copyCraftingInventory(input);
+        normalizeFluidInputs(adjustedInput);
         if (!recipe.matches(adjustedInput, level)) {
             return rejectAssembly(diagnostics, PlayerMessages.CraftingRecipeRejectedGrid, adjustedInput, ItemStack.EMPTY, null);
         }

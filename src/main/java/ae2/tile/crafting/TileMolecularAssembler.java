@@ -531,7 +531,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         KeyCounter[] representativeInput = copyInputHolder(inputHolder);
         ItemStack[] sparseInputs = new ItemStack[BASE_INPUT_BUFFER_SLOTS];
         assemblerPattern.fillCraftingGrid(representativeInput, (slot, stack) -> sparseInputs[slot] = stack);
-        var newOutputs = collectOutputs(assemblerPattern, sparseInputs, inputHolder, multiplier);
+        var newOutputs = collectOutputs(assemblerPattern, sparseInputs, multiplier);
         if (newOutputs.isEmpty()) {
             return false;
         }
@@ -1043,17 +1043,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         }
     }
 
-    private long getTemplateAmount(IPatternDetails.IInput input, AEKey key) {
-        for (GenericStack possibleInput : input.possibleInputs()) {
-            if (possibleInput.what().equals(key)) {
-                return possibleInput.amount();
-            }
-        }
-        return 1;
-    }
-
     private ObjectArrayList<GenericStack> collectOutputs(IAssemblerPattern assemblerPattern, ItemStack[] sparseInputs,
-                                                         KeyCounter[] inputHolder, int multiplier) {
+                                                         int multiplier) {
         for (int slot = 0; slot < sparseInputs.length; slot++) {
             this.craftingInv.setInventorySlotContents(slot,
                 sparseInputs[slot] == null ? ItemStack.EMPTY : sparseInputs[slot]);
@@ -1068,22 +1059,14 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
             return result;
         }
         result.add(new GenericStack(outputStack.what(), outputStack.amount() * multiplier));
-        var inputs = assemblerPattern.getInputs();
-        for (int i = 0, size = Math.min(inputs.length, inputHolder.length); i < size; i++) {
-            var input = inputs[i];
-            inputHolder[i].forEach((key, amount) -> {
-                var remainder = input.getRemainingKey(key);
-                if (remainder == null) {
-                    return;
-                }
-                long templateAmount = getTemplateAmount(input, key);
-                if (templateAmount > 0) {
-                    long remainingAmount = amount / templateAmount;
-                    if (remainingAmount > 0) {
-                        result.add(new GenericStack(remainder, remainingAmount));
-                    }
-                }
-            });
+        // The CPU pushes identical grids. A recipe can return multiple items, use an empty
+        // slot or change a tool's NBT depending on another slot; per-input probes lose all three.
+        var remainders = assemblerPattern.getRemainingItems(this.craftingInv);
+        for (int i = 0, size = remainders.size(); i < size; i++) {
+            var stack = GenericStack.fromItemStack(remainders.get(i));
+            if (stack == null) continue;
+            if (stack.amount() <= 0 || stack.amount() > Long.MAX_VALUE / multiplier) return new ObjectArrayList<>();
+            result.add(new GenericStack(stack.what(), stack.amount() * multiplier));
         }
         return result;
     }

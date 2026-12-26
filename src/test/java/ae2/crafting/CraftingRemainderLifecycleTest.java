@@ -84,6 +84,14 @@ class CraftingRemainderLifecycleTest extends CraftingRecipeTestSupport {
             "a repeated state cycle must not execute callbacks per craft: " + rule.callbacks.get());
         var inputs = ((CraftingPlan) plan).inputAllocations().get(rule.pattern);
         assertNotNull(inputs);
+        var choices = CraftingGridPlan.forPattern(plan, rule.pattern);
+        assertNotNull(choices);
+        assertEquals(requested, choices.size());
+        for (int i : new int[]{0, 1, period - 1, period, period + 1, requested / 2, requested - 2, requested - 1}) {
+            var choice = choices.at(i, requested);
+            assertEquals(damage(i % period), choice.slots()[1].what());
+            assertEquals(1, choice.limit(), "never merge adjacent states of a circulating tool");
+        }
         for (int state = 0; state < period; state++) {
             long count = requested / period + (state < requested % period ? 1 : 0);
             assertEquals(count, inputs.get(damage(state)));

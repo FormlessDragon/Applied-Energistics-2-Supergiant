@@ -27,6 +27,7 @@ import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.graph.CompiledCraftingGraph;
 import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
+import ae2.crafting.pattern.AECraftingPattern;
 import ae2.integration.data.LiteCraftTreeNode;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
@@ -57,6 +58,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
     // Written by the calculation's successful CPU replay before publishing the plan, then read only by its display.
     private Map<IPatternDetails, KeyCounter> inputAllocations = Map.of();
     private Map<IPatternDetails, KeyCounter> remainderAllocations = Map.of();
+    Map<IPatternDetails, CraftingGridPlan> gridPlans = Map.of();
     private @Nullable KeyCounter requiredItems;
     private KeyCounter recursiveReserveTargets;
     private List<CraftingDispatchOrder.Batch> dispatchOrder = List.of();
@@ -149,6 +151,19 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         return this.inputAllocations;
     }
 
+    @Nullable CraftingGridPlan gridPlan(IPatternDetails pattern) {
+        var trace = gridPlans.get(pattern);
+        if (trace != null) return trace;
+        // A graph proof or encoded-only replay has no exceptional input allocation. Other
+        // jobs can still put many unrelated variants in the CPU by the time it dispatches.
+        if (calculation != null && pattern instanceof AECraftingPattern nativePattern
+            && nativePattern.canSubstitute() && !inputAllocations.containsKey(pattern)
+            && CraftingAssemblerSimulation.singleSlots(nativePattern)) {
+            return CraftingGridPlan.encoded(nativePattern, patternTimes.getLong(pattern));
+        }
+        return null;
+    }
+
     @Nullable KeyCounter requiredItems() {
         return this.requiredItems;
     }
@@ -187,6 +202,7 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
         if (patternTimes.equals(this.patternTimes)) {
             result.inputAllocations = this.inputAllocations;
             result.remainderAllocations = this.remainderAllocations;
+            result.gridPlans = this.gridPlans;
         }
         return result;
     }

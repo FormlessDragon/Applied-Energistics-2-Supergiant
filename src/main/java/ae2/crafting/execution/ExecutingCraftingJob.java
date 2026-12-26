@@ -19,6 +19,7 @@
 package ae2.crafting.execution;
 
 import ae2.api.config.Actionable;
+import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.networking.crafting.CraftingJobOptions;
@@ -28,6 +29,7 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
+import ae2.crafting.CraftingAssemblerDispatch;
 import ae2.crafting.CraftingDispatchOrder;
 import ae2.crafting.CraftingLink;
 import ae2.crafting.CraftingSeedReservations;
@@ -99,6 +101,7 @@ public class ExecutingCraftingJob {
     boolean subscribed;
     private CraftingSeedReservations seedReservations;
     private CraftingDispatchOrder dispatchOrder;
+    long reservationRevision;
 
     ExecutingCraftingJob(ICraftingPlan plan, CraftingDifferenceListener postCraftingDifference, CraftingLink link,
                          @Nullable Integer playerId, KeyCounter remainingMissingItems, CraftingJobOptions options) {
@@ -215,6 +218,7 @@ public class ExecutingCraftingJob {
 
     void acceptedDispatch(IPatternDetails pattern, int count) {
         if (this.dispatchOrder != null) this.dispatchOrder.accepted(pattern, count);
+        reservationRevision++;
     }
 
     void addMissingItems(KeyCounter remainingMissingItems) {
@@ -349,11 +353,20 @@ public class ExecutingCraftingJob {
 
     private void addTasks(ICraftingPlan plan) {
         seedReservations = null;
+        reservationRevision++;
         for (var it = Object2LongMaps.fastIterator(plan.patternTimes()); it.hasNext(); ) {
             var entry = it.next();
             var pattern = entry.getKey();
             long crafts = entry.getLongValue();
             var progress = tasks.computeIfAbsent(pattern, ignored -> new TaskProgress());
+            if (pattern instanceof IAssemblerPattern assembler) {
+                if (progress.value == 0) {
+                    progress.assembly = new CraftingAssemblerDispatch(assembler, plan);
+                } else {
+                    if (progress.assembly == null) progress.assembly = new CraftingAssemblerDispatch(assembler, null);
+                    progress.assembly.append(plan, progress.value, crafts);
+                }
+            }
             progress.value = LongMath.saturatedAdd(progress.value, crafts);
             // Deliveries and the tracker both use raw key amounts. Unit conversion belongs to the display.
             CollectionLoops.forEach(scheduledOutputs(pattern), output ->
@@ -390,5 +403,6 @@ public class ExecutingCraftingJob {
 
     public static class TaskProgress {
         long value = 0;
+        CraftingAssemblerDispatch assembly;
     }
 }

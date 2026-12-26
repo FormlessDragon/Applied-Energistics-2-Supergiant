@@ -94,6 +94,7 @@ final class CraftingCpuReplay {
     private AEKey2LongMap passReserve;
     private AEKey2LongMap batchDelta;
     private Object2ObjectOpenHashMap<IPatternDetails, KeyCounter> inputAllocations;
+    private Object2ObjectOpenHashMap<IPatternDetails, CraftingGridPlan> gridPlans;
     private boolean independentCycleBatches;
     private AEKey2LongMap initialInventory;
     private boolean passLimitReached;
@@ -680,6 +681,7 @@ final class CraftingCpuReplay {
             concrete.recordDispatchOrder(this.exactCertificate ? this.dispatchOrder : List.of());
             concrete.recordInputAllocations(this.inputAllocations == null ? Map.of() : this.inputAllocations);
             concrete.recordRemainderAllocations(this.remainderAllocations);
+            concrete.gridPlans = gridPlans == null ? Map.of() : gridPlans;
             if (this.initialInventory != null) concrete.recordRequiredItems(this.required);
         }
     }
@@ -1173,7 +1175,9 @@ final class CraftingCpuReplay {
         window.repeat(limit, inventory, initialInventory, required);
         for (int i = 0; i < size; i++) {
             long count = window.crafts[i] * limit;
-            ((Task) taskElements[i]).remaining -= count;
+            var task = (Task) taskElements[i];
+            if (task.gridPlan != null) task.gridPlan.repeat(window.crafts[i], limit);
+            task.remaining -= count;
             window.crafts[i] += count;
         }
     }
@@ -1407,11 +1411,23 @@ final class CraftingCpuReplay {
                 })) return null;
                 fixed.consumed().forEach(keys::addTo);
                 fixed.returned().forEach(containers::addTo);
+                if (task.gridPlan != null) task.gridPlan.add(fixed, 1);
                 this.taken.exact = true;
                 return this.taken;
             }
             var result = task.gridStock.select(task.assemblerSimulation, view(task), gridPass);
             if (result == null) return null;
+            if (CraftingAssemblerSimulation.singleSlots(assembler)) {
+                if (task.gridPlan == null) {
+                    if (gridPlans == null) gridPlans = new Object2ObjectOpenHashMap<>();
+                    task.gridPlan = new CraftingGridPlan();
+                    gridPlans.put(pattern, task.gridPlan);
+                    // A new variant may have appeared after an encoded-only prefix.
+                    long prefix = task.total - task.remaining;
+                    if (prefix > 0) task.gridPlan.add(task.assemblerSimulation.defaultResult(), prefix);
+                }
+                task.gridPlan.add(result, 1);
+            }
             result.consumed().forEach(keys::addTo);
             result.returned().forEach(containers::addTo);
             boolean exact = true;
@@ -1712,6 +1728,7 @@ final class CraftingCpuReplay {
         KeyCounter consumed;
         KeyCounter lastReturns;
         CraftingAssemblerSimulation assemblerSimulation;
+        CraftingGridPlan gridPlan;
         int checkedKeys = -1;
         GridStock gridStock;
         ICraftingInventory view;

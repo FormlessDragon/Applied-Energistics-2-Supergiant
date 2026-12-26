@@ -188,6 +188,7 @@ class TileMolecularAssemblerEscrowTest {
                     yield new ItemStack(Items.CARROT);
                 }
                 case "getInputs" -> new IPatternDetails.IInput[0];
+                case "getRemainingItems" -> net.minecraft.util.NonNullList.create();
                 case "getDefinition" -> AEItemKey.of(Items.PAPER);
                 default -> null;
             });
@@ -583,6 +584,44 @@ class TileMolecularAssemblerEscrowTest {
         var after = new NBTTagCompound();
         assembler.saveAdditional(after);
         assertEquals(before, after);
+    }
+
+    @Test
+    void acceptsStackedRemaindersFromEmptySlotsOfTheActualGrid() throws Exception {
+        var assembler = new ActiveAssembler();
+        var pattern = (IAssemblerPattern) Proxy.newProxyInstance(IAssemblerPattern.class.getClassLoader(),
+            new Class<?>[]{IAssemblerPattern.class}, (proxy, method, args) -> switch (method.getName()) {
+                case "equals" -> proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "getDefinition" -> AEItemKey.of(Items.PAPER);
+                case "fillCraftingGrid" -> {
+                    var grid = (IAssemblerPattern.CraftingGridAccessor) args[1];
+                    grid.set(0, new ItemStack(Items.APPLE));
+                    grid.set(1, new ItemStack(Items.GOLDEN_APPLE));
+                    yield null;
+                }
+                case "assemble" -> new ItemStack(Items.CARROT);
+                case "getRemainingItems" -> {
+                    var grid = (net.minecraft.inventory.InventoryCrafting) args[0];
+                    var returns = net.minecraft.util.NonNullList.withSize(9, ItemStack.EMPTY);
+                    if (grid.getStackInSlot(0).getItem() == Items.APPLE
+                        && grid.getStackInSlot(1).getItem() == Items.GOLDEN_APPLE) {
+                        returns.set(8, new ItemStack(Items.BOWL, 2));
+                    }
+                    yield returns;
+                }
+                default -> throw new AssertionError(method.getName());
+            });
+        patterns(assembler).add(pattern);
+        var input = new KeyCounter[]{new KeyCounter(), new KeyCounter()};
+        input[0].add(AEItemKey.of(Items.APPLE), 1);
+        input[1].add(AEItemKey.of(Items.GOLDEN_APPLE), 1);
+        assertTrue(assembler.pushPattern(pattern, input, 1));
+        var data = new NBTTagCompound();
+        assembler.saveAdditional(data);
+        var outputs = GenericStack.readList(data.getTagList("cachedOutputs", 10));
+        assertEquals(2, outputs.size());
+        assertTrue(outputs.contains(new GenericStack(AEItemKey.of(Items.BOWL), 2)));
     }
 
     @Test
