@@ -45,7 +45,6 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.opengl.GL11;
 
-import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
@@ -56,7 +55,6 @@ import java.util.Set;
 
 public class CraftingTreeWidget implements ICompositeWidget {
     private static final int SCREENSHOT_TILE_SIZE = 2048;
-    private static final long MAX_SCREENSHOT_IMAGE_BYTES = 64L * 1024 * 1024;
 
     private static final int LINE_WIDTH = 1;
     private static final int LINE_HEIGHT = 2;
@@ -154,8 +152,7 @@ public class CraftingTreeWidget implements ICompositeWidget {
         GuiContainer.drawRect(pos.x(), pos.y(), pos.x() + width, pos.y() + height, color);
     }
 
-    private static BufferedImage readFramebuffer(ScreenshotFramebuffer framebuffer, int width, int height) {
-        ByteBuffer pixelBuffer = BufferUtils.createByteBuffer(width * height * 4);
+    private static int[] readFramebuffer(ScreenshotFramebuffer framebuffer, ByteBuffer pixelBuffer, int width, int height) {
         int[] pixels = new int[width * height];
 
         framebuffer.bind(false);
@@ -177,9 +174,7 @@ public class CraftingTreeWidget implements ICompositeWidget {
             }
         }
 
-        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        image.setRGB(0, 0, width, height, pixels, 0, width);
-        return image;
+        return pixels;
     }
 
     private static int getScreenshotTileSize() {
@@ -480,50 +475,30 @@ public class CraftingTreeWidget implements ICompositeWidget {
         long logicalHeight = getTotalHeight();
         long imageWidth = Math.max(1L, logicalWidth) * renderScale;
         long imageHeight = Math.max(1L, logicalHeight) * renderScale;
-        long imageBytes;
-        try {
-            imageBytes = Math.multiplyExact(Math.multiplyExact(imageWidth, imageHeight), Integer.BYTES);
-        } catch (ArithmeticException e) {
-            throw new IllegalArgumentException("Crafting tree screenshot dimensions overflow", e);
-        }
-        if (imageWidth > Integer.MAX_VALUE || imageHeight > Integer.MAX_VALUE
-            || imageBytes > MAX_SCREENSHOT_IMAGE_BYTES) {
-            throw new IllegalArgumentException(String.format(
-                "Crafting tree screenshot is too large: %dx%d pixels (%d bytes, max %d)",
-                imageWidth, imageHeight, imageBytes, MAX_SCREENSHOT_IMAGE_BYTES));
-        }
+        int tileSize = Math.max(1, getScreenshotTileSize() / renderScale);
+        var image = new CraftingTreeScreenshot(imageWidth, imageHeight, tileSize * renderScale);
         int width = (int) Math.max(1L, logicalWidth);
         int height = (int) Math.max(1L, logicalHeight);
-        BufferedImage image = new BufferedImage((int) imageWidth, (int) imageHeight, BufferedImage.TYPE_INT_ARGB);
-        int tileSize = Math.max(1, getScreenshotTileSize() / renderScale);
-        Graphics2D graphics = image.createGraphics();
-        try {
-            for (int tileY = 0; tileY < height; tileY += tileSize) {
-                int tileHeight = Math.min(tileSize, height - tileY);
-                for (int tileX = 0; tileX < width; tileX += tileSize) {
-                    int tileWidth = Math.min(tileSize, width - tileX);
-                    int framebufferWidth = tileWidth * renderScale;
-                    int framebufferHeight = tileHeight * renderScale;
-                    ScreenshotFramebuffer framebuffer = new ScreenshotFramebuffer(framebufferWidth, framebufferHeight);
-                    BufferedImage tile = null;
-                    try {
-                        renderScreenshotTile(framebuffer, tileX, tileY, tileWidth, tileHeight, renderScale);
-                        tile = readFramebuffer(framebuffer, framebufferWidth, framebufferHeight);
-                        graphics.drawImage(tile, tileX * renderScale, tileY * renderScale, null);
-                    } finally {
-                        if (tile != null) {
-                            tile.flush();
-                        }
-                        framebuffer.delete();
-                        restoreMainFramebuffer(minecraft);
-                    }
+        int bufferPixels = Math.min(width, tileSize) * Math.min(height, tileSize) * renderScale * renderScale;
+        ByteBuffer buffer = BufferUtils.createByteBuffer(bufferPixels * Integer.BYTES);
+        for (int tileY = 0; tileY < height; tileY += tileSize) {
+            int tileHeight = Math.min(tileSize, height - tileY);
+            for (int tileX = 0; tileX < width; tileX += tileSize) {
+                int tileWidth = Math.min(tileSize, width - tileX);
+                int framebufferWidth = tileWidth * renderScale;
+                int framebufferHeight = tileHeight * renderScale;
+                ScreenshotFramebuffer framebuffer = new ScreenshotFramebuffer(framebufferWidth, framebufferHeight);
+                try {
+                    renderScreenshotTile(framebuffer, tileX, tileY, tileWidth, tileHeight, renderScale);
+                    int[] pixels = readFramebuffer(framebuffer, buffer, framebufferWidth, framebufferHeight);
+                    image.addTile(tileX * renderScale, tileY * renderScale, pixels);
+                } finally {
+                    framebuffer.delete();
+                    restoreMainFramebuffer(minecraft);
                 }
             }
-        } finally {
-            graphics.dispose();
         }
-
-        return image;
+        return image.image();
     }
 
     private void clearTree() {

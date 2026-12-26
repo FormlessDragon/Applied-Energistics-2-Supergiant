@@ -4,7 +4,6 @@ import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
-import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.inv.ICraftingInventory;
@@ -12,7 +11,6 @@ import ae2.crafting.pattern.AECraftingPattern;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -54,18 +52,16 @@ public final class CraftingAssemblerDispatch {
     /** Shared across providers, tasks and all scheduling passes in one CPU tick. */
     public static final class Budget {
         private static final int GRID_LIMIT = 512;
-        private static final int BRANCH_LIMIT = 16_384;
-        private int grids, branches;
+        private int grids;
         private long tick;
 
         public void reset() {
             grids = GRID_LIMIT;
-            branches = BRANCH_LIMIT;
             tick++;
         }
 
         public boolean exhausted() {
-            return grids <= 0 || branches <= 0;
+            return grids <= 0;
         }
     }
 
@@ -73,7 +69,6 @@ public final class CraftingAssemblerDispatch {
     public static int maximumCopies(IAssemblerPattern pattern, ICraftingInventory inventory, World world, int maximum) {
         var budget = new Budget();
         budget.grids = CraftingAssemblerSimulation.MAX_GRID_CHOICES;
-        budget.branches = Integer.MAX_VALUE;
         var dispatch = new CraftingAssemblerDispatch(pattern, null);
         var prepared = dispatch.prepare(inventory, world, maximum, maximum, 0, budget);
         return prepared == null ? 0 : prepared.copies();
@@ -178,12 +173,12 @@ public final class CraftingAssemblerDispatch {
         if (cursor.finished && prepared == null && cursor.best == null) {
             // Inventory cannot prove that a third-party recipe will stay invalid forever.
             // Recheck expensive complete misses periodically, small dynamic grids every tick.
-            retryAt = cursor.checked == 0 && nativeGrid ? Long.MAX_VALUE : budget.tick + (cursor.checked >= 64 ? 20 : 1);
+            retryAt = cursor.checked == 0 && nativeGrid ? Long.MAX_VALUE : budget.tick + (cursor.checked >= 16 ? 20 : 1);
         }
         return prepared;
     }
 
-    private static int copiesOf(GenericStack[] slots, ICraftingInventory inventory, int limit) {
+    static int copiesOf(GenericStack[] slots, ICraftingInventory inventory, int limit) {
         for (int i = 0; i < slots.length; i++) {
             var key = slots[i].what();
             long amount = slots[i].amount();
@@ -214,143 +209,55 @@ public final class CraftingAssemblerDispatch {
         return choice == null ? null : new Prepared(choice.inputs(), choice.returned(), low);
     }
 
-    /** Iterative joint allocation. The stack is at most nine slots, independent of inventory size. */
-    private static final class Cursor {
+    /** The cursor holds only stock and proposed slot identities. Always revalidate after yielding. */
+    private final class Cursor {
+        private static final int PER_TASK_GRIDS = 32;
         final CraftingAssemblerSimulation.Selection selection;
-        final int maximum;
-        final GenericStack[][] options;
-        final GenericStack[] slots;
-        final int[] order, next, bound, preferred, groups;
-        final AEKey2LongMap used;
-        int depth, checked, copies;
-        boolean finished, declaredOnly, narrowed;
+        final IPatternDetails.IInput[] inputs;
+        final int maximum, size;
+        CraftingGridStock allocation;
+        int checked, copies;
+        boolean finished;
         long reusable;
         GenericStack[] best;
 
         Cursor(IPatternDetails.IInput[] inputs, CraftingAssemblerSimulation.Selection selection, int maximum, int size) {
             this.selection = selection;
             this.maximum = maximum;
-            options = new GenericStack[size][];
-            slots = new GenericStack[size];
-            next = new int[size];
-            bound = new int[size + 1];
-            order = new int[size];
-            groups = new int[size];
-            preferred = new int[size];
-            used = new AEKey2LongMap.OpenHashMap(size);
-            int i = 0;
-            for (int group = 0; group < inputs.length; group++) {
-                var choices = selection.choices().get(group);
-                var variants = choices.toArray(GenericStack[]::new);
-                int count = 0;
-                if (selection.wide()) {
-                    for (var declared : inputs[group].possibleInputs()) {
-                        for (int j = count; j < variants.length; j++) {
-                            if (declared.equals(variants[j])) {
-                                System.arraycopy(variants, count, variants, count + 1, j - count);
-                                variants[count++] = declared;
-                                break;
-                            }
-                        }
-                    }
-                }
-                for (long unit = 0, units = inputs[group].getMultiplier(); unit < units; unit++, i++) {
-                    groups[i] = group;
-                    options[i] = variants;
-                    preferred[i] = count == 0 ? variants.length : count;
-                    narrowed |= preferred[i] < variants.length;
-                    int j = i;
-                    while (j > 0 && options[order[j - 1]].length > variants.length) {
-                        order[j] = order[j - 1];
-                        j--;
-                    }
-                    order[j] = i;
-                }
-            }
+            this.inputs = inputs;
+            this.size = size;
             restart();
         }
 
         void restart() {
-            Arrays.fill(next, 0);
-            used.clear();
-            bound[0] = maximum;
-            declaredOnly = narrowed;
+            allocation = new CraftingGridStock(inputs, selection, size, maximum);
+            checked = copies = 0;
             finished = false;
             best = null;
-            depth = checked = copies = 0;
-            reusable = 0;
-        }
-
-        private void pop() {
-            if (depth == 0) {
-                if (declaredOnly) {
-                    declaredOnly = false;
-                    next[0] = 0;
-                } else finished = true;
-                return;
-            }
-            var stack = slots[order[--depth]];
-            used.addTo(stack.what(), -stack.amount());
-        }
-
-        private boolean alreadyVisited() {
-            if (!narrowed || declaredOnly) return false;
-            for (int i = 0; i < depth; i++) if (next[i] > preferred[order[i]]) return false;
-            return true;
         }
 
         @Nullable Prepared advance(CraftingAssemblerSimulation simulation, Budget budget, int offer) {
-            CraftingAssemblerSimulation.Evaluation winner = null;
-            while (!finished && !budget.exhausted()) {
-                budget.branches--;
-                if (depth == order.length) {
-                    if (!alreadyVisited()) {
-                        budget.grids--;
-                        checked++;
-                        var evaluation = simulation.evaluateSelected(slots, false);
-                        if (evaluation.returned() != null && (bound[depth] > copies || best == null
-                            || bound[depth] == copies && evaluation.reusable() > reusable)) {
-                            best = slots.clone();
-                            winner = evaluation;
-                            copies = bound[depth];
-                            reusable = evaluation.reusable();
-                        }
-                    }
-                    pop();
-                    if (best != null && checked >= CraftingAssemblerSimulation.MAX_GRID_CHOICES) finished = true;
-                    continue;
-                }
-                int slot = order[depth];
-                var variants = options[slot];
-                if (next[depth] >= (declaredOnly ? preferred[slot] : variants.length)) {
-                    pop();
-                    continue;
-                }
-                var stack = variants[next[depth]++];
-                var key = stack.what();
-                long available = selection.available().getLong(key);
-                long taken = used.getLong(key);
-                if (available - taken < stack.amount()) continue;
-                int possible = (int) Math.min(bound[depth], available / (taken + stack.amount()));
-                if (possible < copies) continue;
-                slots[slot] = stack;
-                used.addTo(key, stack.amount());
-                bound[++depth] = possible;
-                // Permutations within one condensed bag are identical. Distinct slots are not.
-                if (depth < next.length) next[depth] = groups[order[depth]] == groups[slot] ? next[depth - 1] - 1 : 0;
-            }
-            if (!finished || best == null) return null;
-            // A winning grid found in an earlier tick is a hint, not a cached callback result.
-            if (winner == null) {
-                if (budget.exhausted()) return null;
-                budget.grids--;
-                winner = simulation.evaluateSelected(best, false);
-                if (winner.returned() == null || winner.reusable() != reusable) {
-                    restart();
+            int stop = budget.tick == 0 ? CraftingAssemblerSimulation.MAX_GRID_CHOICES
+                : Math.min(checked + PER_TASK_GRIDS, CraftingAssemblerSimulation.MAX_GRID_CHOICES);
+            while (checked < stop && !budget.exhausted()) {
+                var proposal = allocation.next();
+                if (proposal == null) {
+                    finished = true;
                     return null;
                 }
+                budget.grids--;
+                checked++;
+                var evaluation = simulation.evaluateSelected(proposal.slots(), false);
+                if (evaluation.returned() == null) continue;
+                best = proposal.slots();
+                copies = proposal.copies();
+                reusable = evaluation.reusable();
+                finished = true;
+                return simulation.prepared(best, evaluation, Math.min(offer, copies));
             }
-            return simulation.prepared(best, winner, Math.min(offer, copies));
+            finished = checked >= CraftingAssemblerSimulation.MAX_GRID_CHOICES;
+            if (!finished) retryAt = budget.tick + 1;
+            return null;
         }
     }
 }

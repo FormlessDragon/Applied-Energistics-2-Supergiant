@@ -21,6 +21,7 @@ package ae2.tile;
 import ae2.api.AECapabilities;
 import ae2.api.behaviors.GenericInternalInventory;
 import ae2.api.behaviors.GenericInternalInventoryAdapters;
+import ae2.api.movable.BlockEntityMoveStrategies.NativeLease;
 import ae2.api.networking.GridHelper;
 import ae2.api.orientation.BlockOrientation;
 import ae2.api.orientation.IOrientableBlock;
@@ -47,11 +48,13 @@ import net.minecraft.util.ITickable;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.common.capabilities.Capability;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
@@ -71,6 +74,69 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     private BlockOrientation lastOrientation = BlockOrientation.NORTH_UP;
     private boolean orientationInitialized = false;
     private boolean pendingVisualStateUpdate = false;
+    private volatile @Nullable NativeLease nativeSpatialLease;
+    private volatile boolean nativeSpatialRetired;
+
+    @ApiStatus.Internal
+    public final boolean isNativeSpatialLocked() {
+        return nativeSpatialRetired || nativeSpatialLease != null;
+    }
+
+    protected final boolean isNativeSpatialRetired() {
+        return nativeSpatialRetired;
+    }
+
+    @ApiStatus.Internal
+    public final boolean hasNativeSpatialCustomData() {
+        return this.customTileData != null && !this.customTileData.isEmpty();
+    }
+
+    @ApiStatus.Internal
+    public final boolean allowsNativeSpatialCapture(UUID operationId) {
+        var lease = nativeSpatialLease;
+        return !nativeSpatialRetired && (lease == null || lease.operationId().equals(operationId));
+    }
+
+    @ApiStatus.Internal
+    public final boolean beginNativeSpatialLease(NativeLease lease) {
+        if (isNativeSpatialLocked() || !lease.belongsTo(this) || hasNativeSpatialCustomData()) return false;
+        nativeSpatialLease = lease;
+        try {
+            if (this.customTileData != null) this.customTileData = this.customTileData.copy();
+            detachNativeSpatialAliases();
+            return true;
+        } catch (RuntimeException | Error failure) {
+            nativeSpatialLease = null;
+            throw failure;
+        }
+    }
+
+    @ApiStatus.Internal
+    public final void retireNativeSpatialLease(NativeLease lease) {
+        if (nativeSpatialLease != lease || !lease.belongsTo(this)) throw new IllegalStateException("Wrong spatial tile lease");
+        nativeSpatialRetired = true;
+        this.customTileData = null;
+        discardRetiredNativeSpatialContents();
+    }
+
+    @ApiStatus.Internal
+    public final void endNativeSpatialLease(NativeLease lease) {
+        if (nativeSpatialLease == lease) nativeSpatialLease = null;
+    }
+
+    protected void detachNativeSpatialAliases() {
+    }
+
+    protected void discardRetiredNativeSpatialContents() {
+    }
+
+    @Override
+    public NBTTagCompound getTileData() {
+        if (isNativeSpatialLocked()) {
+            return this.customTileData == null ? new NBTTagCompound() : this.customTileData.copy();
+        }
+        return super.getTileData();
+    }
 
     private static EnumFacing readPackedFacing(int ordinal) {
         if (ordinal >= 0 && ordinal < EnumFacing.VALUES.length) {
@@ -81,6 +147,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public final void readFromNBT(@NotNull NBTTagCompound compound) {
+        if (isNativeSpatialLocked()) return;
         super.readFromNBT(compound);
 
         boolean changed = this.readUpdateData(compound, "Failed to read #upd payload");
@@ -96,10 +163,16 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     public final @NotNull NBTTagCompound writeToNBT(@NotNull NBTTagCompound compound) {
         super.writeToNBT(compound);
         this.saveAdditional(compound);
+        if (isNativeSpatialLocked()) detachNativeSpatialTags(compound);
         return compound;
     }
 
+    private static void detachNativeSpatialTags(NBTTagCompound compound) {
+        for (String key : compound.getKeySet()) compound.setTag(key, compound.getTag(key).copy());
+    }
+
     public void loadTag(NBTTagCompound data) {
+        if (isNativeSpatialLocked()) return;
         if (data.hasKey(FORWARD_TAG, 8) && data.hasKey(UP_TAG, 8)) {
             try {
                 this.setOrientationInternal(EnumFacing.valueOf(data.getString(FORWARD_TAG)),
@@ -146,6 +219,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     public @NotNull NBTTagCompound getUpdateTag() {
         NBTTagCompound data = super.getUpdateTag();
         this.writeUpdatePayload(data, "Failed to write update tag");
+        if (isNativeSpatialLocked()) detachNativeSpatialTags(data);
         return data;
     }
 
@@ -163,6 +237,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public void handleUpdateTag(NBTTagCompound tag) {
+        if (isNativeSpatialLocked()) return;
         if (tag.hasKey("#upd")) {
             if (this.readUpdateData(tag, "Failed to handle update tag")) {
                 this.queueVisualStateUpdate();
@@ -302,6 +377,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     }
 
     public void setCustomName(@Nullable String name) {
+        if (isNativeSpatialLocked()) return;
         this.customName = (name == null || name.isEmpty()) ? null : name;
     }
 
@@ -316,6 +392,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     }
 
     public void importSettings(SettingsFrom mode, NBTTagCompound input, @Nullable EntityPlayer player) {
+        if (isNativeSpatialLocked()) return;
         if (mode == SettingsFrom.DISMANTLE_ITEM && input.hasKey(CustomNameUtil.CUSTOM_NAME_TAG, 8)) {
             setCustomName(input.getString(CustomNameUtil.CUSTOM_NAME_TAG));
         } else if (mode == SettingsFrom.MEMORY_CARD && input.hasKey(MEMORY_CARD_CUSTOM_NAME_TAG, 8)) {
@@ -392,7 +469,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     }
 
     public void syncOrientationFromBlockState(@Nullable IBlockState state) {
-        if (state == null) {
+        if (state == null || isNativeSpatialLocked()) {
             return;
         }
 
@@ -419,6 +496,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     }
 
     public void setOrientation(EnumFacing forward, EnumFacing up) {
+        if (isNativeSpatialLocked()) return;
         if (!this.setOrientationInternal(forward, up)) {
             return;
         }
@@ -458,6 +536,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     }
 
     protected final void refreshBlockStateAfterReady() {
+        if (isNativeSpatialLocked()) return;
         IBlockState currentState = this.getBlockState();
         if (currentState != null && currentState.getBlock() instanceof AEBaseTileBlock<?> block) {
             // On the client this can run before the first sync packet arrived, when the tile still carries the
@@ -493,7 +572,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public void update() {
-        if (this.world == null) {
+        if (this.world == null || isNativeSpatialLocked()) {
             return;
         }
         if (this.world.isRemote && this.readyScheduled) {
@@ -556,7 +635,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     public final void validate() {
         super.validate();
         this.clearRemoved();
-        if (!this.orientationResolved) {
+        if (!this.orientationResolved && !isNativeSpatialLocked()) {
             this.syncOrientationFromBlockState(this.getBlockState());
         }
         this.refreshOrientation();
@@ -596,7 +675,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     @Override
     public void updateContainingBlockInfo() {
         super.updateContainingBlockInfo();
-        if (this.world != null && this.world.isBlockLoaded(this.pos)) {
+        if (!isNativeSpatialLocked() && this.world != null && this.world.isBlockLoaded(this.pos)) {
             this.refreshOrientation();
         }
     }

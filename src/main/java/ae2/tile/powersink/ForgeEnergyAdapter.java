@@ -65,6 +65,6 @@ public class ForgeEnergyAdapter implements IEnergyStorage {
 
     @Override
     public boolean canReceive() {
-        return true;
+        return this.sink.canReceiveExternalPower();
     }
 }

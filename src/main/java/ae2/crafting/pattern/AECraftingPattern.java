@@ -374,7 +374,10 @@ public class AECraftingPattern implements IAssemblerPattern {
         // Custom recipes (including subclasses) can implement coupled substitutions in matches().
         var type = recipe.getClass();
         if (type != ShapedRecipes.class && type != ShapelessRecipes.class
-            && type != ShapedOreRecipe.class && type != ShapelessOreRecipe.class) return true;
+            && type != ShapedOreRecipe.class && type != ShapelessOreRecipe.class) {
+            return !(input instanceof Input candidate)
+                || RecipeGridConstraints.mayMatch(recipe, candidate.slot, sparseToCompressed[candidate.slot], item);
+        }
         var ingredients = recipe.getIngredients();
         if (input instanceof Input candidate && recipe instanceof IShapedRecipe shaped) {
             // Only ingredients that can cover this slot, including every offset and horizontal mirror.
@@ -396,6 +399,11 @@ public class AECraftingPattern implements IAssemblerPattern {
             if (ingredient != Ingredient.EMPTY && item.matches(ingredient)) return true;
         }
         return false;
+    }
+
+    /** Called on the tick thread with all candidates, including any undeclared fallback variants. */
+    public boolean hasFixedGridReturns(List<List<GenericStack>> choices) {
+        return getClass() == AECraftingPattern.class && RecipeGridConstraints.fixedReturns(recipe, choices);
     }
 
     @Override

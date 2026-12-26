@@ -152,7 +152,7 @@ public class SkyChestBlock extends AEBaseTileBlock<TileSkyChest> implements ICus
 
         TileSkyChest tile = this.getTileEntity(world, pos);
         if (tile != null) {
-            if (!world.isRemote) {
+            if (!world.isRemote && !tile.isNativeSpatialLocked()) {
                 GuiOpener.openGui(player, GuiIds.GuiKey.SKY_CHEST, tile);
             }
             return true;

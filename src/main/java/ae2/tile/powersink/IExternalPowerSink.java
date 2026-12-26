@@ -24,6 +24,10 @@ import ae2.api.networking.energy.IAEPowerStorage;
 
 public interface IExternalPowerSink extends IAEPowerStorage {
 
+    default boolean canReceiveExternalPower() {
+        return true;
+    }
+
     double injectExternalPower(PowerUnit externalUnit, double amount, Actionable mode);
 
     @SuppressWarnings("unused")

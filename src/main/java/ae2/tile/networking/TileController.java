@@ -59,6 +59,8 @@ public class TileController extends AENetworkedPoweredTile {
     private boolean online;
     private boolean conflicted;
     private @Nullable NBTBase spatialEnergyMarker;
+    private final SpatialEnergyStorage.Guard spatialEnergyGuard = new SpatialEnergyStorage.Guard();
+    private boolean spatialDisplayDeferred;
 
     public TileController() {
         super();
@@ -76,6 +78,7 @@ public class TileController extends AENetworkedPoweredTile {
 
     @Override
     public void loadTag(NBTTagCompound data) {
+        if (isSpatialEnergyLeased()) return;
         super.loadTag(data);
         var marker = data.getTag(SpatialEnergyStorage.MARKER_TAG);
         this.spatialEnergyMarker = marker == null ? null : marker.copy();
@@ -88,6 +91,22 @@ public class TileController extends AENetworkedPoweredTile {
 
     @ApiStatus.Internal
     public final void installSpatialEnergy(double amount, NBTTagCompound marker) {
+        installSpatialEnergy(amount, marker, null);
+    }
+
+    @ApiStatus.Internal
+    public final SpatialEnergyStorage.Guard spatialEnergyGuard() {
+        return spatialEnergyGuard;
+    }
+
+    @Override
+    protected final boolean isSpatialEnergyLeased() {
+        return spatialEnergyGuard != null && spatialEnergyGuard.isLocked();
+    }
+
+    @ApiStatus.Internal
+    public final void installSpatialEnergy(double amount, NBTTagCompound marker, @Nullable SpatialEnergyStorage.Lease lease) {
+        spatialEnergyGuard.requireAccess(lease);
         installSpatialEnergyAmount(amount);
         this.spatialEnergyMarker = marker.copy();
     }
@@ -95,6 +114,22 @@ public class TileController extends AENetworkedPoweredTile {
     @ApiStatus.Internal
     public final void publishSpatialEnergy() {
         emitPowerStorageChanged(ChangeType.VALUES_CHANGED);
+        if (!isSpatialEnergyLeased() && spatialDisplayDeferred) {
+            spatialDisplayDeferred = false;
+            updateState();
+        }
+    }
+
+    @Override
+    public void onChunkUnloaded() {
+        spatialEnergyGuard.invalidate();
+        super.onChunkUnloaded();
+    }
+
+    @Override
+    public void setRemoved() {
+        spatialEnergyGuard.invalidate();
+        super.setRemoved();
     }
 
     @Override
@@ -104,7 +139,8 @@ public class TileController extends AENetworkedPoweredTile {
 
     @Override
     public double getExtractableAEPower(double maximum) {
-        return maximum < StoredEnergyAmount.MIN_AMOUNT ? 0 : Math.min(maximum, getInternalCurrentPower());
+        return isSpatialEnergyLeased() || maximum < StoredEnergyAmount.MIN_AMOUNT ? 0
+            : Math.min(maximum, getInternalCurrentPower());
     }
 
     @Override
@@ -119,6 +155,10 @@ public class TileController extends AENetworkedPoweredTile {
     }
 
     public void updateState() {
+        if (isSpatialEnergyLeased()) {
+            spatialDisplayDeferred = true;
+            return;
+        }
         if (!this.getMainNode().isReady()) {
             return;
         }

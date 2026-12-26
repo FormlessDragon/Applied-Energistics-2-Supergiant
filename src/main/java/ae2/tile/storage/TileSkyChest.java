@@ -21,14 +21,19 @@ import ae2.api.inventories.InternalInventory;
 import ae2.tile.AEBaseInvTile;
 import ae2.tile.ClientTickingTile;
 import ae2.util.inv.AppEngInternalInventory;
+import ae2.util.inv.filter.IAEItemFilter;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.SoundEvents;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.SoundCategory;
 import org.jetbrains.annotations.ApiStatus;
 
+import java.util.List;
+
 public class TileSkyChest extends AEBaseInvTile implements ClientTickingTile {
-    private final AppEngInternalInventory inv = new AppEngInternalInventory(this, 9 * 4);
+    private final ChestInventory inv = new ChestInventory();
 
     private int numPlayersUsing;
     private long lastEvent;
@@ -65,6 +70,7 @@ public class TileSkyChest extends AEBaseInvTile implements ClientTickingTile {
     }
 
     public void openInventory(EntityPlayer player) {
+        if (isNativeSpatialLocked()) return;
         if (!player.isSpectator()) {
             this.numPlayersUsing++;
             this.world.addBlockEvent(this.pos, this.getBlockType(), 1, this.numPlayersUsing);
@@ -78,6 +84,7 @@ public class TileSkyChest extends AEBaseInvTile implements ClientTickingTile {
     }
 
     public void closeInventory(EntityPlayer player) {
+        if (isNativeSpatialLocked()) return;
         if (!player.isSpectator()) {
             this.numPlayersUsing--;
             this.world.addBlockEvent(this.pos, this.getBlockType(), 1, this.numPlayersUsing);
@@ -117,6 +124,7 @@ public class TileSkyChest extends AEBaseInvTile implements ClientTickingTile {
     @Override
     public boolean receiveClientEvent(int id, int type) {
         if (id == 1) {
+            if (isNativeSpatialLocked()) return false;
             this.numPlayersUsing = type;
             return true;
         }
@@ -133,5 +141,107 @@ public class TileSkyChest extends AEBaseInvTile implements ClientTickingTile {
 
     public long getLastEvent() {
         return this.lastEvent;
+    }
+
+    @Override
+    public void addAdditionalDrops(List<ItemStack> drops) {
+        if (!isNativeSpatialLocked()) super.addAdditionalDrops(drops);
+    }
+
+    @Override
+    protected void detachNativeSpatialAliases() {
+        inv.detachStacks();
+    }
+
+    @Override
+    protected void discardRetiredNativeSpatialContents() {
+        inv.discardStacks();
+    }
+
+    private final class ChestInventory extends AppEngInternalInventory {
+        private ChestInventory() {
+            super(TileSkyChest.this, 9 * 4);
+        }
+
+        private void detachStacks() {
+            var detached = new ItemStack[size()];
+            for (int i = 0; i < detached.length; i++) detached[i] = copyWithoutCapabilities(super.getStackInSlot(i));
+            for (int i = 0; i < detached.length; i++) super.setItemDirect(i, detached[i]);
+        }
+
+        private void discardStacks() {
+            for (int i = 0; i < size(); i++) super.setItemDirect(i, ItemStack.EMPTY);
+        }
+
+        private static ItemStack copyWithoutCapabilities(ItemStack stack) {
+            if (stack.isEmpty()) return ItemStack.EMPTY;
+            if (stack.capabilities != null) throw new IllegalStateException("Cannot detach a stack with Forge capabilities");
+            // ItemStack.copy() initializes item and third-party capabilities even if the source has none.
+            var copy = new ItemStack(stack.getItem(), (Object) null);
+            copy.delegate = stack.delegate;
+            copy.itemDamage = stack.itemDamage;
+            copy.setCount(stack.getCount());
+            copy.setAnimationsToGo(stack.getAnimationsToGo());
+            if (stack.getTagCompound() != null) copy.setTagCompound(stack.getTagCompound().copy());
+            return copy;
+        }
+
+        @Override
+        public ItemStack getStackInSlot(int slot) {
+            if (isNativeSpatialRetired()) return ItemStack.EMPTY;
+            var stack = super.getStackInSlot(slot);
+            return isNativeSpatialLocked() ? copyWithoutCapabilities(stack) : stack;
+        }
+
+        @Override
+        public void setItemDirect(int slot, ItemStack stack) {
+            if (!isNativeSpatialLocked()) super.setItemDirect(slot, stack);
+        }
+
+        @Override
+        public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
+            return isNativeSpatialLocked() ? stack : super.insertItem(slot, stack, simulate);
+        }
+
+        @Override
+        public ItemStack extractItem(int slot, int amount, boolean simulate) {
+            return isNativeSpatialLocked() ? ItemStack.EMPTY : super.extractItem(slot, amount, simulate);
+        }
+
+        @Override
+        public boolean isItemValid(int slot, ItemStack stack) {
+            return !isNativeSpatialLocked() && super.isItemValid(slot, stack);
+        }
+
+        @Override
+        protected void onContentsChanged(int slot) {
+            if (!isNativeSpatialLocked()) super.onContentsChanged(slot);
+        }
+
+        @Override
+        public void setFilter(IAEItemFilter filter) {
+            if (!isNativeSpatialLocked()) super.setFilter(filter);
+        }
+
+        @Override
+        public void setMaxStackSize(int slot, int size) {
+            if (!isNativeSpatialLocked()) super.setMaxStackSize(slot, size);
+        }
+
+        @Override
+        public void setEnableClientEvents(boolean enableClientEvents) {
+            if (!isNativeSpatialLocked()) super.setEnableClientEvents(enableClientEvents);
+        }
+
+        @Override
+        public void readFromNBT(NBTTagCompound data, String name) {
+            if (!isNativeSpatialLocked()) super.readFromNBT(data, name);
+        }
+
+        @Override
+        public void writeToNBT(NBTTagCompound data, String name) {
+            super.writeToNBT(data, name);
+            if (isNativeSpatialLocked() && data.hasKey(name)) data.setTag(name, data.getTag(name).copy());
+        }
     }
 }

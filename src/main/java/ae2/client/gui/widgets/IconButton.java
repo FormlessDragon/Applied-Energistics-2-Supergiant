@@ -142,6 +142,8 @@ public abstract class IconButton extends GuiButton implements ITooltip {
                 renderItem(minecraft, item, contentX, contentY, 20);
             } else if (icon != null) {
                 renderIcon(icon, contentX, contentY, 20, true);
+            } else {
+                renderCustomContent(minecraft, contentX, contentY, 20, partialTicks);
             }
         } else {
             if (!disableBackground) {
@@ -157,8 +159,13 @@ public abstract class IconButton extends GuiButton implements ITooltip {
                 renderItem(minecraft, item, this.x, this.y + 1 + yOffset, 3);
             } else if (icon != null) {
                 renderIcon(icon, this.x, this.y + 1 + yOffset, 3, false);
+            } else {
+                renderCustomContent(minecraft, this.x, this.y + 1 + yOffset, 3, partialTicks);
             }
         }
+    }
+
+    protected void renderCustomContent(Minecraft minecraft, float x, float y, int zOffset, float partialTicks) {
     }
 
     protected abstract Icon getIcon();

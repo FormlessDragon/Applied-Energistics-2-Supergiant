@@ -137,7 +137,7 @@ public final class IC2PowerSinkAdapter extends BasicSink implements IC2PowerSink
 
     @Override
     public boolean acceptsEnergyFrom(IEnergyEmitter emitter, EnumFacing side) {
-        return this.validFaces.contains(side);
+        return this.powerSink.canReceiveExternalPower() && this.validFaces.contains(side);
     }
 
     @Override

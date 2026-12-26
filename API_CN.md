@@ -470,7 +470,11 @@ public interface ICraftingForceStartRequester extends ICraftingRequester {
 
 受管能源支持普通及致密能源元件和 ME 控制器。创意及调试供电无需扣能。如果正常供电顺序需要使用网格内部缓冲、无法固定寻址的第三方储能源，或交换体积及外框内的储能源，受管提交会拒绝。托管扣能会刷新余额和路由，暂不计入滚动耗能速率统计。
 
+跨 tick 发布时，在服务端主线程先调用 `Port.tryAcquire(operation, commit)`，再按供电计划的顺序用 `SpatialEnergyStorage.tryAcquire(world, change)` 取得各储能源的租约。落盘前核对端口和能源前像，落盘后先安装全部能源后像，再发布能源更新并调用端口租约的 `finish()`。输出槽在端口租约关闭前保持锁定。成功或失败都按逆序关闭租约。宿主负责保护世界、区块和方块实体实例，恢复时沿用已记录的后像。
+
 可搬方块实体由 `BlockEntityMoveStrategies.capture(MoveId, TileEntity)` 在完整且受保护的源索引上捕获，由 `relocate(CapturedMove)` 纯转换为目标 NBT。其键包含操作 UUID 和有方向的两个端点。通过 `ITransactionalBlockEntityMoveStrategy` 声明可重复且无副作用的转换。未经声明的旧策略和空间锚会阻止受管交换。宿主必须处理外框写入、计划刻、实体和通知的事务语义，无法处理时应拒绝。
+
+`BlockEntityMoveStrategies.tryAcquireNative(UUID, TileEntity)` 在服务端主线程锁住已审计的内建实例。取租后，用同一个操作 UUID 重新核对源 NBT。私有目的实例在装入 NBT 并设置服务端世界和坐标后也可取租。持有期间，库存和流体处理器拒绝转移，先前缓存的处理器也受限，读取得到独立数据。旧源从实体索引移除后调用 `retire()`，再关闭租约。关闭目的或放弃搬运的源租约会恢复访问，已退休实例则保持失效。区块保护和发布由宿主负责。
 
 ## 新增升级卡或让机器可升级
 
@@ -599,6 +603,8 @@ public class MyMachine implements IConfigurableObject {
 | `ae2.api.implementations.items.WirelessTerminalUpgradeHelper`  | 向所有已注册无线终端注册升级卡。                                 |
 
 定义包含唯一 id、终端物品、图标工厂、GUI 打开器、宿主工厂、容器工厂、界面工厂、热键名称，以及该终端支持的升级槽位数。终端物品应继承 `WirelessTerminalItem`。容器工厂创建终端的服务端容器，界面工厂创建客户端界面；这使外部无线终端不必保留或依赖 AE2 的 `GuiKey`。省略 GUI 打开器的构建器重载会回退到 AE2 标准的基于物品的打开器。
+
+`WirelessTerminalItem` 的子类可覆盖 `getTerminalSwitchButtonStyle()` 和 `getTerminalSwitchButtonIcon()`。客户端为无线通用终端的工具栏入口和弹窗中的各终端按钮调用这两个方法。`ICON` 返回 `ae2.client.gui.Icon`，`AEKEY` 返回 `AEKey`，`CUSTOM` 返回 `WirelessTerminalIconRenderer`。非物品类型的 `AEKey` 需要已注册的 GUI 渲染器。自绘回调以图标区域的左上角为原点，收到 Minecraft 实例、图标区域宽高、帧插值和按钮的悬停、启用状态。默认使用 `AEKEY` 和终端注册的物品图标。
 
 注册示例：
 

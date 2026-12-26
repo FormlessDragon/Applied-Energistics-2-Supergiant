@@ -23,16 +23,20 @@
 
 package ae2.api.movable;
 
+import ae2.tile.AEBaseTile;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -120,6 +124,86 @@ public final class BlockEntityMoveStrategies {
      */
     public static IBlockEntityMoveStrategy getDefault() {
         return DEFAULT_STRATEGY;
+    }
+
+    /**
+     * Reserve an audited native instance on its server owner thread. A destination may be reserved after its NBT,
+     * world and position have been installed on the object, before it enters the live tile index. The host still
+     * owns the world and chunk fences, and must recheck any previously captured source image under the lease.
+     */
+    public static @Nullable NativeLease tryAcquireNative(UUID operationId, TileEntity tile) {
+        Objects.requireNonNull(operationId, "operationId");
+        if (!(tile instanceof AEBaseTile nativeTile) || !(tile.getWorld() instanceof WorldServer level)
+            || level.isRemote || tile.isInvalid() || nativeTile.isNativeSpatialLocked()) return null;
+        var server = level.getMinecraftServer();
+        if (server == null || !server.isCallingFromMinecraftThread()) return null;
+        if (selectForCapture(tile.getClass()) != DEFAULT_STRATEGY
+            || !NativeSpatialBlockEntityMoveStrategy.isSupportedTile(tile)) return null;
+
+        var lease = new NativeLease(operationId, server, level, nativeTile);
+        return nativeTile.beginNativeSpatialLease(lease) ? lease : null;
+    }
+
+    public static final class NativeLease implements AutoCloseable {
+        private final UUID operationId;
+        private final MinecraftServer server;
+        private final WorldServer level;
+        private final AEBaseTile tile;
+        private final BlockPos pos;
+        private final boolean installedAtAcquisition;
+        private boolean retired;
+        private boolean closed;
+
+        private NativeLease(UUID operationId, MinecraftServer server, WorldServer level, AEBaseTile tile) {
+            this.operationId = operationId;
+            this.server = server;
+            this.level = level;
+            this.tile = tile;
+            this.pos = tile.getPos().toImmutable();
+            this.installedAtAcquisition = isInTileIndex(level, pos, tile);
+        }
+
+        public UUID operationId() {
+            return operationId;
+        }
+
+        @ApiStatus.Internal
+        public boolean belongsTo(AEBaseTile target) {
+            return tile == target && !closed && !retired && server.isCallingFromMinecraftThread();
+        }
+
+        /** Permanently discard the storage of this exact source after the host has removed it from the world. */
+        public void retire() {
+            requireOwner();
+            if (retired) return;
+            if (closed) throw new IllegalStateException("Cannot retire a closed spatial tile lease");
+            if (!installedAtAcquisition) throw new IllegalStateException("Cannot retire a private destination tile");
+            if (isInTileIndex(level, pos, tile) || tile.getWorld() instanceof WorldServer current
+                && isInTileIndex(current, tile.getPos(), tile)) {
+                throw new IllegalStateException("Cannot retire a spatial tile that is still installed");
+            }
+            tile.retireNativeSpatialLease(this);
+            retired = true;
+        }
+
+        @Override
+        public void close() {
+            if (closed) return;
+            requireOwner();
+            tile.endNativeSpatialLease(this);
+            closed = true;
+        }
+
+        private void requireOwner() {
+            if (!server.isCallingFromMinecraftThread()) {
+                throw new IllegalStateException("Spatial tile leases require their server owner thread");
+            }
+        }
+
+        private static boolean isInTileIndex(WorldServer level, BlockPos pos, AEBaseTile tile) {
+            var chunk = level.getChunkProvider().loadedChunks.get(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
+            return chunk != null && chunk.getTileEntityMap().get(pos) == tile;
+        }
     }
 
     /**
@@ -266,6 +350,9 @@ public final class BlockEntityMoveStrategies {
         }
         if (tile.isInvalid() || world.provider.getDimension() != id.sourceDimension()
             || !id.sourcePosition().equals(tile.getPos())) {
+            return CaptureResult.UNSUPPORTED;
+        }
+        if (tile instanceof AEBaseTile nativeTile && !nativeTile.allowsNativeSpatialCapture(id.operationId())) {
             return CaptureResult.UNSUPPORTED;
         }
         var selected = selectForCapture(tile.getClass());

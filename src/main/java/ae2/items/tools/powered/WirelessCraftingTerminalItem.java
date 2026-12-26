@@ -1,7 +1,9 @@
 package ae2.items.tools.powered;
 
+import ae2.api.stacks.AEItemKey;
 import ae2.container.GuiIds;
 import ae2.helpers.WirelessCraftingTerminalGuiHost;
+import net.minecraft.init.Blocks;
 import net.minecraft.item.ItemStack;
 
 public class WirelessCraftingTerminalItem extends WirelessTerminalItem {
@@ -19,4 +21,8 @@ public class WirelessCraftingTerminalItem extends WirelessTerminalItem {
             true);
     }
 
+    @Override
+    public AEItemKey getTerminalSwitchButtonIcon() {
+        return AEItemKey.of(new ItemStack(Blocks.CRAFTING_TABLE));
+    }
 }

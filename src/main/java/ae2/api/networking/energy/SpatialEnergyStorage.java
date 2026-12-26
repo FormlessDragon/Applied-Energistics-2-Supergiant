@@ -10,6 +10,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
@@ -45,7 +46,8 @@ public final class SpatialEnergyStorage {
         var pos = tile.getPos();
         var chunk = resident(level, pos);
         if (chunk == null || chunk.getTileEntityMap().get(pos) != tile || tile.isInvalid()
-            || !storage.isAEPublicPowerStorage() || !storage.getPowerFlow().isAllowExtraction()) return null;
+            || guard(kind, tile).isLocked() || !storage.isAEPublicPowerStorage()
+            || !storage.getPowerFlow().isAllowExtraction()) return null;
         var type = TileEntity.getKey(tile.getClass());
         var marker = marker(kind, tile);
         var previous = readMarker(marker);
@@ -71,6 +73,129 @@ public final class SpatialEnergyStorage {
     public static boolean matchesApplied(WorldServer level, Change change) {
         var target = find(level, change);
         return target != null && matches(target.tile(), change, true);
+    }
+
+    /**
+     * Reserve the exact loaded instance on the owner thread. A fresh before-image or an already applied image can
+     * be reserved. The host must protect the chunk and tile identity until it closes the lease on that thread.
+     */
+    public static @Nullable Lease tryAcquire(WorldServer level, Change change) {
+        var target = find(level, change);
+        if (target == null) return null;
+        var guard = guard(change.kind, target.tile());
+        if (guard.isLocked() || !(matches(target.tile(), change, false) || matches(target.tile(), change, true))) return null;
+
+        var lease = new Lease(level, target, change, guard);
+        guard.lease = lease;
+        lease.notifying = true;
+        try {
+            notifyChanged(change.kind, target.tile());
+        } catch (RuntimeException | Error failure) {
+            lease.notifying = false;
+            try {
+                lease.close();
+            } catch (RuntimeException | Error releaseFailure) {
+                if (releaseFailure != failure) failure.addSuppressed(releaseFailure);
+            }
+            throw failure;
+        } finally {
+            lease.notifying = false;
+        }
+        if (lease.matches() || lease.matchesApplied()) return lease;
+        lease.close();
+        return null;
+    }
+
+    @ApiStatus.Internal
+    public static final class Guard {
+        private volatile @Nullable Lease lease;
+
+        public boolean isLocked() {
+            return lease != null;
+        }
+
+        public void invalidate() {
+            var active = lease;
+            if (active != null) active.invalidated = true;
+        }
+
+        /** Only the active lease may install a reserved image. Null is for the legacy owner-thread API. */
+        public void requireAccess(@Nullable Lease token) {
+            if (lease != token || token != null && (token.notifying || !token.isCurrent())) {
+                throw new IllegalStateException("Spatial energy storage is reserved or unavailable");
+            }
+        }
+    }
+
+    public static final class Lease implements AutoCloseable {
+        private final WorldServer level;
+        private final Target target;
+        private final Change change;
+        private final Guard guard;
+        private boolean notifying;
+        private boolean published;
+        private boolean closed;
+        private boolean invalidated;
+
+        private Lease(WorldServer level, Target target, Change change, Guard guard) {
+            this.level = level;
+            this.target = target;
+            this.change = change;
+            this.guard = guard;
+        }
+
+        public boolean matches() {
+            return isCurrent() && SpatialEnergyStorage.matches(target.tile(), change, false);
+        }
+
+        public boolean matchesApplied() {
+            return isCurrent() && SpatialEnergyStorage.matches(target.tile(), change, true);
+        }
+
+        /** Install the already durable amount and marker. Repeated application of that image is a no-op. */
+        public void apply() {
+            if (notifying) throw new IllegalStateException("Reentrant spatial energy application");
+            if (matchesApplied()) return;
+            if (!matches()) throw new IllegalStateException("Spatial energy lease no longer matches its before-image");
+            install(target, change, this);
+        }
+
+        /** Publish after all sources have been applied. The source remains unavailable through notification. */
+        public void publish() {
+            if (!matchesApplied() || notifying) throw new IllegalStateException("Spatial energy image is not ready to publish");
+            if (published) return;
+            notifying = true;
+            try {
+                notifyChanged(change.kind, target.tile());
+                published = true;
+            } finally {
+                notifying = false;
+            }
+        }
+
+        /** Release availability without rolling back committed values. */
+        @Override
+        public void close() {
+            if (closed) return;
+            if (!isOwner(level) || notifying) throw new IllegalStateException("Cannot release spatial energy lease here");
+            boolean resident = isSameInstance();
+            closed = true;
+            guard.lease = null;
+            if (resident) notifyChanged(change.kind, target.tile());
+        }
+
+        private boolean isCurrent() {
+            if (closed || invalidated || guard.lease != this) return false;
+            var current = find(level, change);
+            return current != null && current.tile() == target.tile() && current.chunk() == target.chunk();
+        }
+
+        private boolean isSameInstance() {
+            var pos = change.position;
+            var chunk = level.getChunkProvider().loadedChunks.get(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
+            return chunk == target.chunk() && !target.tile().isInvalid() && target.tile().getWorld() == level
+                && pos.equals(target.tile().getPos()) && chunk.getTileEntityMap().get(pos) == target.tile();
+        }
     }
 
     /**
@@ -104,33 +229,51 @@ public final class SpatialEnergyStorage {
      */
     public static boolean apply(WorldServer level, Change change) {
         var target = find(level, change);
-        if (target == null) return false;
+        if (target == null || guard(change.kind, target.tile()).isLocked()) return false;
         var tile = target.tile();
         if (matches(tile, change, true)) return true;
         if (!matches(tile, change, false)) return false;
+        install(target, change, null);
+        return true;
+    }
+
+    private static void install(Target target, Change change, @Nullable Lease lease) {
+        var tile = target.tile();
         var marker = change.markerAfter().write();
         switch (change.kind) {
-            case CELL -> ((TileEnergyCell) tile).installSpatialEnergy(change.after, marker);
-            case CONTROLLER -> ((TileController) tile).installSpatialEnergy(change.after, marker);
+            case CELL -> ((TileEnergyCell) tile).installSpatialEnergy(change.after, marker, lease);
+            case CONTROLLER -> ((TileController) tile).installSpatialEnergy(change.after, marker, lease);
         }
         target.chunk().markDirty();
-        return true;
     }
 
     /** Refresh routing and scheduled display updates after all live images have been installed. */
     public static boolean publish(WorldServer level, Change change) {
         var target = find(level, change);
-        if (target == null || !matches(target.tile(), change, true)) return false;
-        switch (change.kind) {
-            case CELL -> ((TileEnergyCell) target.tile()).publishSpatialEnergy();
-            case CONTROLLER -> ((TileController) target.tile()).publishSpatialEnergy();
+        if (target == null) return false;
+        var guard = guard(change.kind, target.tile());
+        if (guard.isLocked() || !matches(target.tile(), change, true)) return false;
+        try (var lease = new Lease(level, target, change, guard)) {
+            guard.lease = lease;
+            lease.publish();
         }
         return true;
     }
 
-    private static @Nullable Chunk resident(WorldServer level, BlockPos pos) {
+    private static void notifyChanged(Kind kind, TileEntity tile) {
+        switch (kind) {
+            case CELL -> ((TileEnergyCell) tile).publishSpatialEnergy();
+            case CONTROLLER -> ((TileController) tile).publishSpatialEnergy();
+        }
+    }
+
+    private static boolean isOwner(WorldServer level) {
         var server = level.getMinecraftServer();
-        if (server == null || !server.isCallingFromMinecraftThread() || level.isRemote) return null;
+        return server != null && server.isCallingFromMinecraftThread() && !level.isRemote;
+    }
+
+    private static @Nullable Chunk resident(WorldServer level, BlockPos pos) {
+        if (!isOwner(level)) return null;
         var chunk = level.getChunkProvider().loadedChunks.get(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
         return chunk != null && !chunk.unloadQueued ? chunk : null;
     }
@@ -157,6 +300,13 @@ public final class SpatialEnergyStorage {
         return switch (kind) {
             case CELL -> ((TileEnergyCell) tile).spatialEnergyMarker();
             case CONTROLLER -> ((TileController) tile).spatialEnergyMarker();
+        };
+    }
+
+    private static Guard guard(Kind kind, TileEntity tile) {
+        return switch (kind) {
+            case CELL -> ((TileEnergyCell) tile).spatialEnergyGuard();
+            case CONTROLLER -> ((TileController) tile).spatialEnergyGuard();
         };
     }
 

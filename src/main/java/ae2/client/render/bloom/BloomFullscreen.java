@@ -14,10 +14,10 @@ final class BloomFullscreen {
         Tessellator tessellator = Tessellator.getInstance();
         BufferBuilder buffer = tessellator.getBuffer();
         buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-        buffer.pos(-1.0D, 1.0D, 0.0D).tex(0.0D, 0.0D).endVertex();
-        buffer.pos(-1.0D, -1.0D, 0.0D).tex(0.0D, 1.0D).endVertex();
-        buffer.pos(1.0D, -1.0D, 0.0D).tex(1.0D, 1.0D).endVertex();
-        buffer.pos(1.0D, 1.0D, 0.0D).tex(1.0D, 0.0D).endVertex();
+        buffer.pos(-1.0D, 1.0D, 0.0D).tex(0.0D, 1.0D).endVertex();
+        buffer.pos(-1.0D, -1.0D, 0.0D).tex(0.0D, 0.0D).endVertex();
+        buffer.pos(1.0D, -1.0D, 0.0D).tex(1.0D, 0.0D).endVertex();
+        buffer.pos(1.0D, 1.0D, 0.0D).tex(1.0D, 1.0D).endVertex();
         tessellator.draw();
     }
 }

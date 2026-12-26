@@ -3,6 +3,7 @@ package ae2.api.movable;
 import ae2.api.movable.BlockEntityMoveStrategies.MoveId;
 import ae2.core.AppEng;
 import ae2.helpers.Splotch;
+import ae2.tile.AEBaseTile;
 import ae2.tile.misc.TileLightDetector;
 import ae2.tile.misc.TileMysteriousCube;
 import ae2.tile.misc.TilePaint;
@@ -53,47 +54,53 @@ final class NativeSpatialBlockEntityMoveStrategy extends DefaultBlockEntityMoveS
 
     @Override
     public @Nullable NBTTagCompound capture(MoveId id, TileEntity tile) {
+        if (!isSupportedTile(tile)) return null;
+        var snapshot = tile.writeToNBT(new NBTTagCompound());
+        return isSupportedSnapshot(snapshot) ? snapshot : null;
+    }
+
+    static boolean isSupportedTile(TileEntity tile) {
         var type = nativeType(tile.getClass());
         var registeredType = TileEntity.getKey(tile.getClass());
         // Check before serialization so capture never invokes attached capability providers.
         if (type == null || registeredType == null || !type.equals(registeredType.toString())
-            || tile.capabilities != null) return null;
+            || tile.capabilities != null || !(tile instanceof AEBaseTile nativeTile)
+            || nativeTile.hasNativeSpatialCustomData()) return false;
         switch (tile) {
             case TileSkyChest chest -> {
-                if (!chest.isIdleForSpatialMove()) return null;
+                if (!chest.isIdleForSpatialMove()) return false;
                 var inventory = chest.getInternalInventory();
                 for (int i = 0; i < inventory.size(); i++) {
                     var stack = inventory.getStackInSlot(i);
-                    if (!stack.isEmpty() && stack.capabilities != null) return null;
+                    if (!stack.isEmpty() && stack.capabilities != null) return false;
                 }
             }
             case TileSkyStoneTank tank -> {
                 var tankData = tank.getTank();
-                if (tankData.getCapacity() != TileSkyStoneTank.BUCKET_CAPACITY * Fluid.BUCKET_VOLUME) return null;
+                if (tankData.getCapacity() != TileSkyStoneTank.BUCKET_CAPACITY * Fluid.BUCKET_VOLUME) return false;
                 var stack = tankData.getFluid();
                 if (stack != null) {
                     if (stack.getClass() != FluidStack.class || stack.amount <= 0 || stack.amount > tankData.getCapacity()
-                        || stack.tag != null && !stack.tag.isEmpty()) return null;
+                        || stack.tag != null && !stack.tag.isEmpty()) return false;
                     var fluid = stack.getFluid();
                     if (fluid == null || fluid.getClass() != Fluid.class && fluid != FluidRegistry.WATER
-                        && fluid != FluidRegistry.LAVA) return null;
+                        && fluid != FluidRegistry.LAVA) return false;
                 }
             }
             case TilePaint paint -> {
                 var dots = paint.getDots();
                 // TilePaint's persisted format is limited to 21 dots and four bits for color.
-                if (dots.size() > 21) return null;
+                if (dots.size() > 21) return false;
                 for (Object dot : dots) {
                     if (!(dot instanceof Splotch splotch) || splotch.getClass() != Splotch.class
                         || splotch.getSide() == null || splotch.getColor() == null || splotch.getColor().ordinal() > 15)
-                        return null;
+                        return false;
                 }
             }
             default -> {
             }
         }
-        var snapshot = tile.writeToNBT(new NBTTagCompound());
-        return isSupportedSnapshot(snapshot) ? snapshot.copy() : null;
+        return true;
     }
 
     @Override

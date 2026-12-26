@@ -15,6 +15,7 @@ public class TileLightDetector extends AEBaseTile implements ServerTickingTile {
 
     @Override
     public void serverTick() {
+        if (isNativeSpatialLocked()) return;
         this.ticksSinceCheck++;
         if (this.ticksSinceCheck > 30) {
             this.ticksSinceCheck = 0;
@@ -23,7 +24,7 @@ public class TileLightDetector extends AEBaseTile implements ServerTickingTile {
     }
 
     public void updateLight() {
-        if (this.world == null) {
+        if (this.world == null || isNativeSpatialLocked()) {
             return;
         }
 

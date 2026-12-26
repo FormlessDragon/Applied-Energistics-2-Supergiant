@@ -60,6 +60,7 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
     private boolean neighborChangePending;
     private boolean suppressPowerStateEvent;
     private @Nullable NBTBase spatialEnergyMarker;
+    private final SpatialEnergyStorage.Guard spatialEnergyGuard = new SpatialEnergyStorage.Guard();
 
     public TileEnergyCell() {
         super();
@@ -117,6 +118,7 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
     @Override
     public void onReady() {
         super.onReady();
+        if (spatialEnergyGuard.isLocked()) return;
         this.getMainNode().setVisualRepresentation(getItemFromTile());
         double previousMaximum = this.stored.getMaximum();
         boolean previouslySuppressed = this.suppressPowerStateEvent;
@@ -137,6 +139,18 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
                 this.stored.getAmount() / this.stored.getMaximum());
         }
         this.updateStateForPowerLevel();
+    }
+
+    @Override
+    public void onChunkUnloaded() {
+        spatialEnergyGuard.invalidate();
+        super.onChunkUnloaded();
+    }
+
+    @Override
+    public void setRemoved() {
+        spatialEnergyGuard.invalidate();
+        super.setRemoved();
     }
 
     @Override
@@ -217,6 +231,7 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
 
     @Override
     public void loadTag(NBTTagCompound data) {
+        if (spatialEnergyGuard.isLocked()) return;
         super.loadTag(data);
         double storedEnergy = data.getDouble(INTERNAL_CURRENT_POWER_TAG);
         setStoredEnergy(Math.max(readSavedMaxPower(data, this.stored.getMaximum()), storedEnergy), storedEnergy);
@@ -232,6 +247,17 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
 
     @ApiStatus.Internal
     public final void installSpatialEnergy(double amount, NBTTagCompound marker) {
+        installSpatialEnergy(amount, marker, null);
+    }
+
+    @ApiStatus.Internal
+    public final SpatialEnergyStorage.Guard spatialEnergyGuard() {
+        return spatialEnergyGuard;
+    }
+
+    @ApiStatus.Internal
+    public final void installSpatialEnergy(double amount, NBTTagCompound marker, @Nullable SpatialEnergyStorage.Lease lease) {
+        spatialEnergyGuard.requireAccess(lease);
         boolean suppressed = this.suppressPowerStateEvent;
         this.suppressPowerStateEvent = true;
         try {
@@ -246,11 +272,14 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
     @ApiStatus.Internal
     public final void publishSpatialEnergy() {
         emitPowerStorageChanged(ChangeType.VALUES_CHANGED);
-        getMainNode().ifPresent((grid, node) -> grid.getTickManager().alertDevice(node));
+        if (!spatialEnergyGuard.isLocked() && neighborChangePending) {
+            getMainNode().ifPresent((grid, node) -> grid.getTickManager().alertDevice(node));
+        }
     }
 
     @Override
     public void importSettings(SettingsFrom mode, NBTTagCompound input, @Nullable EntityPlayer player) {
+        if (spatialEnergyGuard.isLocked()) return;
         super.importSettings(mode, input, player);
 
         if (mode == SettingsFrom.DISMANTLE_ITEM) {
@@ -272,6 +301,7 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
 
     @Override
     public final double injectAEPower(double amt, Actionable mode) {
+        if (spatialEnergyGuard.isLocked()) return amt;
         var inserted = this.stored.insert(amt, mode == Actionable.MODULATE);
         if (mode == Actionable.MODULATE && inserted > 0) {
             this.onAmountChanged();
@@ -285,6 +315,7 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
     }
 
     private double extractAEPower(double amt, Actionable mode) {
+        if (spatialEnergyGuard.isLocked()) return 0;
         var extracted = this.stored.extract(amt, mode == Actionable.MODULATE);
         if (mode == Actionable.MODULATE && extracted > 0) {
             this.onAmountChanged();
@@ -304,12 +335,14 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
 
     @Override
     public double getExtractableAEPower(double maximum) {
-        return maximum < StoredEnergyAmount.MIN_AMOUNT ? 0 : Math.min(maximum, this.stored.getAmount());
+        return spatialEnergyGuard.isLocked() || maximum < StoredEnergyAmount.MIN_AMOUNT ? 0
+            : Math.min(maximum, this.stored.getAmount());
     }
 
     @Override
     public double getReceivableAEPower(double maximum) {
-        return maximum < StoredEnergyAmount.MIN_AMOUNT ? 0 : Math.clamp(this.stored.remainingCapacity(), 0, maximum);
+        return spatialEnergyGuard.isLocked() || maximum < StoredEnergyAmount.MIN_AMOUNT ? 0
+            : Math.clamp(this.stored.remainingCapacity(), 0, maximum);
     }
 
     @Override
@@ -354,6 +387,7 @@ public class TileEnergyCell extends AENetworkedTile implements IAEPowerStorage, 
 
     @Override
     public TickRateModulation tickingRequest(IGridNode node, int ticksSinceLastCall) {
+        if (spatialEnergyGuard.isLocked()) return TickRateModulation.SLEEP;
         if (Platform.areBlockEntitiesTicking(getWorld(), getPos())) {
             if (neighborChangePending) {
                 neighborChangePending = false;

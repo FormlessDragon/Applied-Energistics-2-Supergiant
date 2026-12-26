@@ -37,7 +37,10 @@ public final class SpatialStorageTransactions {
     }
 
     public static @Nullable Handler handler(WorldServer level) {
-        return handler(level.getMinecraftServer(), level.provider.getDimension());
+        var current = handler;
+        if (current == null) return null;
+        var server = level.getMinecraftServer();
+        return server != null && current.manages(server, level.provider.getDimension()) ? current : null;
     }
 
     public static @Nullable Handler handler(@Nullable MinecraftServer server, int dimension) {
@@ -111,12 +114,17 @@ public final class SpatialStorageTransactions {
         @Nullable Operation pending();
 
         /**
-         * Freeze the port in the final owner-thread commit fence, after async preparation. A null result forbids
-         * publishing. Keep the port/slot/region fence through durable publication and the live commit receipt.
-         * This does not fire the cancellable event again. Neither snapshot may be used to replace a different
-         * live tile or a newer slot revision.
+         * Prepare the port and energy images on the owner thread after asynchronous preparation. A null result
+         * forbids publishing. Hold the appropriate port and region fences through durable publication and the
+         * live receipt. This does not fire the cancellable event again. The images apply only to the same live
+         * tile and slot revision.
          */
         @Nullable Commit prepareCommit(Operation operation);
+
+        /** Reserve the loaded port and its slots for this prepared commit on the owner thread. */
+        default @Nullable PortLease tryAcquire(Operation operation, Commit commit) {
+            return null;
+        }
 
         /**
          * Deliver the host's durable decision on the owner thread. COMMITTED requires the port, both regions,
@@ -125,6 +133,18 @@ public final class SpatialStorageTransactions {
          * False leaves a receipt outstanding (for example after unload or before energy is settled).
          */
         boolean finish(Operation operation, Outcome outcome);
+    }
+
+    public interface PortLease extends AutoCloseable {
+        /** Check the original port instance and before-image immediately before committing the WAL. */
+        boolean matches();
+
+        /** Apply the durable committed receipt while keeping the slots locked through {@link #close()}. */
+        boolean finish();
+
+        /** Release this reservation without reversing the receipt or cancelling the pending operation. */
+        @Override
+        void close();
     }
 
     public enum Outcome { COMMITTED, REJECTED }

@@ -782,12 +782,26 @@ without a fixed supported address, or a store inside a swap or frame footprint, 
 The live installer refreshes balances and routing. Transactional debits do not contribute to the rolling
 extraction-rate statistic.
 
+For publication that spans ticks, acquire `Port.tryAcquire(operation, commit)` and then call
+`SpatialEnergyStorage.tryAcquire(world, change)` for each source in plan order on the owner thread. Check the port
+and fresh energy before-images before committing. After durability, apply all energy leases, publish them, and
+finish the port lease. The output remains locked until the port lease is closed. Release leases in reverse order
+on success or failure. They protect local state and do not keep worlds or chunks loaded. The host still protects
+the exact instances, owns recovery, and uses the recorded images on replay.
+
 Use `BlockEntityMoveStrategies.capture(MoveId, TileEntity)` on a complete, pinned tile index and
 `BlockEntityMoveStrategies.relocate(CapturedMove)` on detached NBT. Each move ID includes the operation UUID and both
 directional endpoints. An unregistered or legacy-only mover, including the spatial anchor, blocks the managed swap
 when its tile is present. Transactional movers opt in through `ITransactionalBlockEntityMoveStrategy` and supply
 repeatable, side-effect-free relocation. A host must account for frame writes, scheduled ticks, entities and
 notifications in its transaction or refuse the operation when it cannot account for them.
+
+`BlockEntityMoveStrategies.tryAcquireNative(UUID, TileEntity)` reserves an audited built-in tile on its owner
+thread. Recheck the source snapshot using the same operation ID after acquiring it. A private destination can
+also be reserved after loading its NBT and setting its server world and position. Ordinary and cached inventory
+and fluid handlers reject transfers during the lease. Reads return detached data. Call `retire()` on the source
+after removing that exact instance from the tile index, then close the lease. Closing a destination or an aborted
+source lease restores access. A retired instance stays disabled. The host owns chunk protection and publication.
 
 ## Adding New Upgrades or Making Upgradable Machines
 
@@ -961,6 +975,13 @@ factory, a screen factory, a hotkey name, and the number of upgrade slots suppor
 should extend `WirelessTerminalItem`. The container factory creates the server-side container for the terminal, and
 the screen factory creates the client screen; this keeps external wireless terminals from having to reserve or depend
 on an AE2 `GuiKey`. A builder overload that omits the GUI opener falls back to AE2's standard item-based opener.
+
+`WirelessTerminalItem` subclasses can override `getTerminalSwitchButtonStyle()` and `getTerminalSwitchButtonIcon()`.
+The wireless universal terminal uses these client-side hooks for the toolbar button and each terminal in the selector.
+Return an `ae2.client.gui.Icon` for `TerminalSwitchButtonStyle.ICON`, an `AEKey` for `AEKEY`, or a
+`WirelessTerminalIconRenderer` for `CUSTOM`. Non-item keys require a registered GUI renderer. The custom callback
+draws from the top left of the icon area and receives Minecraft, the dimensions, partial ticks, and the hover and
+enabled states. The default style is `AEKEY` and uses the terminal's registered item icon.
 
 Example registration:
 

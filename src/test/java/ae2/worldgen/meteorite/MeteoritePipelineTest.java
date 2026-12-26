@@ -15,6 +15,7 @@ import ae2.core.AEConfig;
 import ae2.core.definitions.AEBlocks;
 import ae2.server.services.compass.ServerCompassService;
 import ae2.tile.misc.TileMysteriousCube;
+import ae2.util.CollectionLoops;
 import ae2.util.HeightTestWorld;
 import ae2.worldgen.MeteoriteWorldGen;
 import ae2.worldgen.meteorite.fallout.FalloutMode;
@@ -56,7 +57,6 @@ import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.IntStream;
 
 import static ae2.api.features.MeteoriteTerrain.EMPTY;
 import static ae2.api.features.MeteoriteTerrain.UNKNOWN;
@@ -359,8 +359,10 @@ class MeteoritePipelineTest {
                     actual.putAll(page.writes);
                     var delivery = Delivery.read(decision, roundTrip(result.delivery().write()));
                     assertEquals(slice.effects(), delivery.effects());
-                    ticks += (int) slice.effects().stream().filter(e -> e.kind() == Kind.WATER_TICK).count();
-                    cubes += (int) slice.effects().stream().filter(e -> e.kind() == Kind.CUBE).count();
+                    for (var effect : slice.effects()) {
+                        if (effect.kind() == Kind.WATER_TICK) ticks++;
+                        if (effect.kind() == Kind.CUBE) cubes++;
+                    }
                 }
                 var saved = roundTrip(decision.write());
                 MeteoriteTerrain.close(world, scope);
@@ -448,7 +450,7 @@ class MeteoritePipelineTest {
         assertSame(AEBlocks.MYSTERIOUS_CUBE.block(), chunk.getBlockState(center).getBlock());
         assertNull(chunk.getTileEntityMap().get(center));
         assertTrue(delivery.effects().size() > 10);
-        assertEquals(1, delivery.effects().stream().filter(e -> e.kind() == Kind.CUBE).count());
+        assertEquals(1, CollectionLoops.count(delivery.effects(), e -> e.kind() == Kind.CUBE));
         var operations = new ObjectOpenHashSet<Operation>();
         var fifo = new ObjectArrayList<Effect>();
         assertFalse(MeteoriteTerrain.install(world, chunk, delivery, (key, effect) -> {
@@ -489,7 +491,7 @@ class MeteoritePipelineTest {
             return true;
         }));
         assertTrue(restored.finished());
-        assertEquals(restored.effects().stream().filter(e -> e.kind() != Kind.CUBE).toList(), fifo);
+        assertEquals(CollectionLoops.filter(restored.effects(), e -> e.kind() != Kind.CUBE), fifo);
         assertEquals(restored.effects().size() - 1, operations.size());
         var tile = chunk.getTileEntityMap().get(center);
         assertInstanceOf(TileMysteriousCube.class, tile);
@@ -528,7 +530,7 @@ class MeteoritePipelineTest {
         assertNotNull(MeteoriteTerrain.decide(site, true).apply(protectedSlice, protectedPage));
         assertFalse(protectedPage.writes.containsKey(center));
         assertFalse(protectedPage.writes.containsValue(Blocks.CHEST.getDefaultState()));
-        assertFalse(protectedSlice.effects().stream().anyMatch(e -> e.kind() == Kind.CUBE));
+        assertTrue(CollectionLoops.noneMatch(protectedSlice.effects(), e -> e.kind() == Kind.CUBE));
 
         var normal = MeteoriteTerrain.prepare(site, X, Z, flat);
         var page = new Page(X, Z, flat);
@@ -608,7 +610,7 @@ class MeteoritePipelineTest {
         var slice = MeteoriteTerrain.prepare(site, X, Z, flooded);
         var page = new Page(X, Z, flooded);
         var result = MeteoriteTerrain.decide(site, true).apply(slice, page);
-        var ticks = result.delivery().effects().stream().filter(e -> e.kind() == Kind.WATER_TICK).toList();
+        var ticks = CollectionLoops.filter(result.delivery().effects(), e -> e.kind() == Kind.WATER_TICK);
         assertEquals(256, ticks.size());
         for (int i = 0; i < ticks.size(); i++) {
             var tick = ticks.get(i);
@@ -626,7 +628,8 @@ class MeteoritePipelineTest {
         assertTrue(site.centerY() > 255);
         var decision = MeteoriteTerrain.decide(site, true);
         int empty = 0;
-        for (int i : IntStream.range(0, 81).map(i -> (i * 43) % 81).toArray()) {
+        for (int step = 0; step < 81; step++) {
+            int i = (step * 43) % 81;
             int x = site.targetX(i), z = site.targetZ(i);
             var slice = MeteoriteTerrain.prepare(site, x, z, high);
             var page = new Page(x, z, high);
@@ -637,7 +640,7 @@ class MeteoritePipelineTest {
                 empty++;
             }
             assertTrue(decision.completed(x, z));
-            assertTrue(page.writes.keySet().stream().allMatch(pos -> pos.getY() > 255));
+            assertTrue(CollectionLoops.allMatch(page.writes.keySet(), pos -> pos.getY() > 255));
         }
         assertTrue(empty > 0);
         assertEquals(81, decision.completedCount());
@@ -687,7 +690,7 @@ class MeteoritePipelineTest {
         var delivery = result.delivery();
         var chunk = world.getChunk(X, Z);
         page.writes.forEach((pos, state) -> world.setBlockState(pos, state, 0));
-        int cube = delivery.effects().stream().filter(e -> e.kind() == Kind.CUBE).findFirst().orElseThrow().ordinal();
+        int cube = CollectionLoops.findFirst(delivery.effects(), e -> e.kind() == Kind.CUBE).orElseThrow().ordinal();
         assertTrue(delivery.retire(cube));
         assertFalse(delivery.retire(cube));
         assertTrue(delivery.retired(cube));
@@ -814,9 +817,9 @@ class MeteoritePipelineTest {
             var restored = Decision.read(s, roundTrip(published.decision().write()));
             assertSameSlice(first, MeteoriteTerrain.prepare(restored.site(), cx, cz, input));
             assertEquals(first.effects(), Delivery.read(restored, roundTrip(published.delivery().write())).effects());
-            assertTrue(first.effects().stream().allMatch(e -> e.y() >= -64 && e.y() < 319));
+            assertTrue(CollectionLoops.allMatch(first.effects(), e -> e.y() >= -64 && e.y() < 319));
             assertEquals(AEConfig.WORLD_GEN.spawnPressesInMeteoritesEnabled,
-                first.effects().stream().anyMatch(e -> e.kind() == Kind.CUBE));
+                CollectionLoops.anyMatch(first.effects(), e -> e.kind() == Kind.CUBE));
             generate(independent, cx, cz);
             var live = MeteoritesWorldData.get(independent).getNearByMeteorites(cx, cz).iterator().next();
             assertEquals(live.pos(), new BlockPos(site.centerX(), site.centerY(), site.centerZ()));

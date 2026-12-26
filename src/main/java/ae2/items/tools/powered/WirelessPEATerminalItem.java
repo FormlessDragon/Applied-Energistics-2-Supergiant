@@ -1,8 +1,11 @@
 package ae2.items.tools.powered;
 
+import ae2.client.gui.me.items.PatternEncodingAccessIconRenderer;
 import ae2.container.GuiIds;
 import ae2.helpers.WirelessPEATerminalGuiHost;
 import net.minecraft.item.ItemStack;
+import net.minecraftforge.fml.relauncher.Side;
+import net.minecraftforge.fml.relauncher.SideOnly;
 
 public class WirelessPEATerminalItem extends WirelessTerminalItem {
 
@@ -19,4 +22,14 @@ public class WirelessPEATerminalItem extends WirelessTerminalItem {
             true);
     }
 
+    @Override
+    public TerminalSwitchButtonStyle getTerminalSwitchButtonStyle() {
+        return TerminalSwitchButtonStyle.CUSTOM;
+    }
+
+    @Override
+    @SideOnly(Side.CLIENT)
+    public Object getTerminalSwitchButtonIcon() {
+        return PatternEncodingAccessIconRenderer.INSTANCE;
+    }
 }

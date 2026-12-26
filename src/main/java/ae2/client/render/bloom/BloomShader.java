@@ -23,17 +23,34 @@ final class BloomShader {
     private final Object2IntMap<String> uniformLocations = new Object2IntOpenHashMap<>();
 
     BloomShader(String fragmentShader) {
-        int vertex = compile(GL20.GL_VERTEX_SHADER, VERTEX_SHADER);
-        int fragment = compile(GL20.GL_FRAGMENT_SHADER, fragmentShader);
-        this.program = GL20.glCreateProgram();
-        GL20.glAttachShader(this.program, vertex);
-        GL20.glAttachShader(this.program, fragment);
-        GL20.glLinkProgram(this.program);
-        if (GL20.glGetProgrami(this.program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-            throw new IllegalStateException(GL20.glGetProgramInfoLog(this.program, 32768));
+        this(VERTEX_SHADER, fragmentShader);
+    }
+
+    BloomShader(String vertexShader, String fragmentShader) {
+        int vertex = compile(GL20.GL_VERTEX_SHADER, vertexShader);
+        int fragment = 0;
+        int shaderProgram = 0;
+        try {
+            fragment = compile(GL20.GL_FRAGMENT_SHADER, fragmentShader);
+            shaderProgram = GL20.glCreateProgram();
+            GL20.glAttachShader(shaderProgram, vertex);
+            GL20.glAttachShader(shaderProgram, fragment);
+            GL20.glLinkProgram(shaderProgram);
+            if (GL20.glGetProgrami(shaderProgram, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
+                throw new IllegalStateException(GL20.glGetProgramInfoLog(shaderProgram, 32768));
+            }
+            this.program = shaderProgram;
+        } catch (RuntimeException e) {
+            if (shaderProgram != 0) {
+                GL20.glDeleteProgram(shaderProgram);
+            }
+            throw e;
+        } finally {
+            GL20.glDeleteShader(vertex);
+            if (fragment != 0) {
+                GL20.glDeleteShader(fragment);
+            }
         }
-        GL20.glDeleteShader(vertex);
-        GL20.glDeleteShader(fragment);
     }
 
     static boolean isSupported() {

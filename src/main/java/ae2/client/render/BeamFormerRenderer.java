@@ -79,9 +79,16 @@ public final class BeamFormerRenderer {
     private static void renderVanillaBeaconBeam(BeamFormerEndpoint endpoint, double x, double y, double z,
                                                 EnumFacing direction, double length, double radius, AEColor color,
                                                 Minecraft minecraft) {
+        if (GL11.glGetInteger(GL11.GL_DEPTH_BITS) == 0) {
+            return;
+        }
+        int depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
         int segmentHeight = (int) Math.ceil(length);
         GlStateManager.pushMatrix();
         try {
+            GlStateManager.enableDepth();
+            GlStateManager.depthFunc(depthFunc == GL11.GL_GREATER || depthFunc == GL11.GL_GEQUAL
+                ? GL11.GL_GEQUAL : GL11.GL_LEQUAL);
             GlStateManager.setActiveTexture(GL13.GL_TEXTURE0);
             GlStateManager.enableTexture2D();
             minecraft.getTextureManager().bindTexture(TileEntityBeaconRenderer.TEXTURE_BEACON_BEAM);
@@ -99,11 +106,11 @@ public final class BeamFormerRenderer {
                 0, segmentHeight, BEACON_COLOR_CACHE[color.ordinal()], radius * CORE_RADIUS_SCALE, radius * 1.25D);
         } finally {
             GlStateManager.popMatrix();
-            restoreVanillaBeaconRenderState(minecraft);
+            restoreVanillaBeaconRenderState(minecraft, depthFunc);
         }
     }
 
-    private static void restoreVanillaBeaconRenderState(Minecraft minecraft) {
+    private static void restoreVanillaBeaconRenderState(Minecraft minecraft, int depthFunc) {
         GlStateManager.enableAlpha();
         GlStateManager.alphaFunc(GL11.GL_GREATER, 0.1F);
         GlStateManager.enableLighting();
@@ -114,7 +121,7 @@ public final class BeamFormerRenderer {
         GlStateManager.tryBlendFuncSeparate(
             GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
         GlStateManager.enableDepth();
-        GlStateManager.depthFunc(GL11.GL_LEQUAL);
+        GlStateManager.depthFunc(depthFunc);
         GlStateManager.depthMask(true);
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
 

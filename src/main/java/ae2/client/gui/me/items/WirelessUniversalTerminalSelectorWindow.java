@@ -1,9 +1,14 @@
 package ae2.client.gui.me.items;
 
+import ae2.api.client.AEKeyRendering;
+import ae2.api.client.WirelessTerminalIconRenderer;
+import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKey;
 import ae2.client.Point;
 import ae2.client.gui.AEBaseGui;
 import ae2.client.gui.GuiRenderLayers;
 import ae2.client.gui.ICompositeWidget;
+import ae2.client.gui.Icon;
 import ae2.client.gui.Tooltip;
 import ae2.client.gui.style.BackgroundGenerator;
 import ae2.client.gui.widgets.ItemStackButton;
@@ -12,9 +17,10 @@ import ae2.core.localization.GuiText;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.serverbound.SelectWirelessTerminalPacket;
 import ae2.helpers.WirelessTerminalGuiHost;
+import ae2.items.tools.powered.WirelessTerminalItem;
+import ae2.items.tools.powered.WirelessTerminalItem.TerminalSwitchButtonStyle;
 import ae2.items.tools.powered.WirelessTerminalRegistry;
 import ae2.items.tools.powered.WirelessUniversalTerminalItem;
-import ae2.text.TextComponentItemStack;
 import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
@@ -24,6 +30,7 @@ import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
@@ -73,8 +80,7 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
         this.parent = parent;
         this.host = host;
         this.universal = universal;
-        var current = host.getTerminalItem();
-        this.toggleButton = new ItemStackButton(current.getWirelessTerminalDefinition().icon(current),
+        this.toggleButton = new SwitchButton(host.getTerminalItem(),
             GuiText.WirelessTerminalSelector.text(), this::toggle);
     }
 
@@ -145,7 +151,7 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
             var current = this.host.getTerminalItem();
             CollectionLoops.forEach(WirelessTerminalRegistry.allDefinitions(), definition -> {
                 if (definition.item() != current && installed.contains(definition.id())) {
-                    this.buttons.add(new TerminalButton(definition.id(), definition.icon()));
+                    this.buttons.add(new TerminalButton(definition.id(), definition.item(), definition.displayName()));
                 }
             });
         }
@@ -225,6 +231,7 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
         int x = this.screenOrigin.x() + this.bounds.x;
         int y = this.screenOrigin.y() + this.bounds.y;
         Minecraft minecraft = this.parent.getMinecraft();
+        float partialTicks = minecraft.getRenderPartialTicks();
         GuiRenderLayers.beginGuiLayer();
         GlStateManager.pushMatrix();
         try {
@@ -235,14 +242,14 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
             int end = visibleEnd(start);
             Object[] elements = this.buttons.elements();
             for (int i = start; i < end; i++) {
-                ((TerminalButton) elements[i]).drawButton(minecraft, mouse.x() - x, mouse.y() - y, 0);
+                ((TerminalButton) elements[i]).drawButton(minecraft, mouse.x() - x, mouse.y() - y, partialTicks);
             }
             // The toolbar button must remain reachable even after dragging the window over it.
             if (this.toggleButton.visible && this.bounds.intersects(
                 this.toggleButton.x - this.screenOrigin.x(), this.toggleButton.y - this.screenOrigin.y(),
                 this.toggleButton.width, this.toggleButton.height)) {
                 GlStateManager.translate(-x - this.renderOffsetX, -y - this.renderOffsetY, TOGGLE_Z_OFFSET);
-                this.toggleButton.drawButton(minecraft, mouse.x(), mouse.y(), 0);
+                this.toggleButton.drawButton(minecraft, mouse.x(), mouse.y(), partialTicks);
             }
         } finally {
             GlStateManager.popMatrix();
@@ -393,11 +400,63 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
         InitNetwork.sendToServer(new SelectWirelessTerminalPacket(this.parent.getContainer().windowId, id));
     }
 
-    private final class TerminalButton extends ItemStackButton {
+    private static class SwitchButton extends ItemStackButton {
+        private final @Nullable Icon icon;
+        private final @Nullable AEKey key;
+        private final @Nullable WirelessTerminalIconRenderer renderer;
+
+        SwitchButton(WirelessTerminalItem terminal, ITextComponent message, Runnable onPress) {
+            this(resolveIcon(terminal), message, onPress);
+        }
+
+        private SwitchButton(Object appearance, ITextComponent message, Runnable onPress) {
+            super(appearance instanceof ItemStack stack ? stack : ItemStack.EMPTY, message, onPress);
+            this.icon = appearance instanceof Icon sprite ? sprite : null;
+            this.key = appearance instanceof AEKey resource ? resource : null;
+            this.renderer = appearance instanceof WirelessTerminalIconRenderer custom ? custom : null;
+        }
+
+        private static Object resolveIcon(WirelessTerminalItem terminal) {
+            var style = terminal.getTerminalSwitchButtonStyle();
+            var appearance = terminal.getTerminalSwitchButtonIcon();
+            if (style == TerminalSwitchButtonStyle.ICON && appearance instanceof Icon icon) return icon;
+            if (style == TerminalSwitchButtonStyle.CUSTOM && appearance instanceof WirelessTerminalIconRenderer custom) {
+                return custom;
+            }
+            if (style == TerminalSwitchButtonStyle.AEKEY && appearance instanceof AEKey key) {
+                if (key instanceof AEItemKey item) return item.getReadOnlyStack();
+                if (AEKeyRendering.get(key.getType()) != null) return key;
+            }
+            return terminal.getWirelessTerminalDefinition().icon(terminal);
+        }
+
+        @Override
+        protected @Nullable Icon getIcon() {
+            return this.icon;
+        }
+
+        @Override
+        protected void renderCustomContent(Minecraft minecraft, float x, float y, int zOffset, float partialTicks) {
+            if (this.key == null && this.renderer == null) return;
+            GlStateManager.pushMatrix();
+            try {
+                GlStateManager.translate(x, y, zOffset);
+                if (this.renderer != null) {
+                    this.renderer.run(minecraft, this.width, this.height, partialTicks, this.hovered, this.enabled);
+                } else if (this.key != null) {
+                    AEKeyRendering.drawInGui(minecraft, 0, 0, this.key);
+                }
+            } finally {
+                GlStateManager.popMatrix();
+            }
+        }
+    }
+
+    private final class TerminalButton extends SwitchButton {
         private Tooltip tooltip;
 
-        TerminalButton(String id, ItemStack icon) {
-            super(icon, TextComponentItemStack.of(icon), () -> selectTerminal(id));
+        TerminalButton(String id, WirelessTerminalItem terminal, ITextComponent message) {
+            super(terminal, message, () -> selectTerminal(id));
         }
 
         Tooltip tooltip() {

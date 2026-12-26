@@ -254,13 +254,17 @@ class CraftingFailureDiagnosticsTest extends CraftingRecipeTestSupport {
                     default: return method.invoke(rule.pattern, args);
                 }
             });
-        for (int variant = 0; variant < 17; variant++) f.stock(damage(variant), 4);
+        // Supply enough distinct coherent sets to actually hit the bounded fallback.
+        for (int variant = 0; variant <= CraftingAssemblerSimulation.MAX_GRID_CHOICES; variant++) {
+            f.stock(damage(variant), 4);
+        }
         var simulation = new CraftingAssemblerSimulation(adapter, CraftingTestNetwork.world());
         var inventory = new NetworkCraftingSimulationState(f.net.stock);
         assertNull(simulation.select(inventory, false));
         var failure = simulation.selectionFailure(rule.output.what(), 1, "budget");
         assertEquals(PlayerMessages.CraftingGridSearchLimit, failure.getDiagnosticReason());
-        assertTrue(failure.getMessage().contains("evaluatedGrids=65536"));
+        assertTrue(failure.getMessage().contains("evaluatedGrids=" + CraftingAssemblerSimulation.MAX_GRID_CHOICES));
+        assertEquals(CraftingAssemblerSimulation.MAX_GRID_CHOICES, callbacks.get());
         int evaluated = callbacks.get();
         assertNull(simulation.select(inventory, false));
         assertEquals(failure.getDiagnosticReason(), simulation.selectionFailure(rule.output.what(), 1, "budget").getDiagnosticReason());

@@ -29,7 +29,9 @@ import ae2.integration.Integrations;
 import ae2.integration.abstraction.IC2PowerSink;
 import ae2.me.energy.StoredEnergyAmount;
 import ae2.tile.AEBaseInvTile;
+import ae2.util.SettingsFrom;
 import com.google.common.collect.ImmutableSet;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
 import net.minecraftforge.common.capabilities.Capability;
@@ -66,6 +68,7 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
     }
 
     protected void setPowerSides(Set<EnumFacing> sides) {
+        if (isSpatialEnergyLeased()) return;
         this.internalPowerSides = ImmutableSet.copyOf(sides);
         this.ic2Sink.setValidFaces(this.internalPowerSides);
     }
@@ -78,12 +81,19 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
 
     @Override
     public void loadTag(NBTTagCompound data) {
+        if (isSpatialEnergyLeased()) return;
         super.loadTag(data);
         this.setInternalCurrentPower(data.getDouble("internalCurrentPower"));
     }
 
     @Override
+    public void importSettings(SettingsFrom mode, NBTTagCompound input, @Nullable EntityPlayer player) {
+        if (!isSpatialEnergyLeased()) super.importSettings(mode, input, player);
+    }
+
+    @Override
     public final double getExternalPowerDemand(PowerUnit externalUnit, double maxPowerRequired) {
+        if (isSpatialEnergyLeased()) return 0;
         return PowerUnit.AE.convertTo(externalUnit,
             Math.max(0.0, this.getFunnelPowerDemand(externalUnit.convertTo(PowerUnit.AE, maxPowerRequired))));
     }
@@ -94,7 +104,17 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
 
     @Override
     public final double injectExternalPower(PowerUnit input, double amt, Actionable mode) {
+        if (isSpatialEnergyLeased()) return amt;
         return PowerUnit.AE.convertTo(input, this.funnelPowerIntoStorage(input.convertTo(PowerUnit.AE, amt), mode));
+    }
+
+    @Override
+    public final boolean canReceiveExternalPower() {
+        return !isSpatialEnergyLeased();
+    }
+
+    protected boolean isSpatialEnergyLeased() {
+        return false;
     }
 
     protected double funnelPowerIntoStorage(double power, Actionable mode) {
@@ -108,12 +128,14 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
 
     @Override
     public final double injectAEPower(double amt, Actionable mode) {
+        if (isSpatialEnergyLeased()) return amt;
         return amt - stored.insert(amt, mode == Actionable.MODULATE);
     }
 
     @Override
     public double getReceivableAEPower(double maximum) {
-        return maximum < StoredEnergyAmount.MIN_AMOUNT ? 0 : Math.clamp(this.stored.remainingCapacity(), 0, maximum);
+        return isSpatialEnergyLeased() || maximum < StoredEnergyAmount.MIN_AMOUNT ? 0
+            : Math.clamp(this.stored.remainingCapacity(), 0, maximum);
     }
 
     protected void emitPowerStateEvent(PowerEventType x) {
@@ -168,6 +190,7 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
 
     @Override
     public final double extractAEPower(double amt, Actionable mode, PowerMultiplier multiplier) {
+        if (isSpatialEnergyLeased()) return 0;
         return multiplier.divide(this.extractAEPower(multiplier.multiply(amt), mode));
     }
 
@@ -180,6 +203,7 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
     }
 
     public void setInternalCurrentPower(double internalCurrentPower) {
+        if (isSpatialEnergyLeased()) return;
         double previousPower = this.stored.getAmount();
         boolean previouslySuppressed = this.suppressPowerStateEvent;
         this.suppressPowerStateEvent = true;
@@ -212,6 +236,7 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
     }
 
     public void setInternalMaxPower(double internalMaxPower) {
+        if (isSpatialEnergyLeased()) return;
         double previousMaximum = this.stored.getMaximum();
         double previousPower = this.stored.getAmount();
         boolean previouslySuppressed = this.suppressPowerStateEvent;
@@ -234,7 +259,7 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
     }
 
     public void setInternalPublicPowerStorage(boolean internalPublicPowerStorage) {
-        if (this.internalPublicPowerStorage == internalPublicPowerStorage) {
+        if (isSpatialEnergyLeased() || this.internalPublicPowerStorage == internalPublicPowerStorage) {
             return;
         }
         this.internalPublicPowerStorage = internalPublicPowerStorage;
@@ -246,7 +271,7 @@ public abstract class AEBasePoweredTile extends AEBaseInvTile
     }
 
     public void setInternalPowerFlow(AccessRestriction internalPowerFlow) {
-        if (this.internalPowerFlow == internalPowerFlow) {
+        if (isSpatialEnergyLeased() || this.internalPowerFlow == internalPowerFlow) {
             return;
         }
         this.internalPowerFlow = internalPowerFlow;

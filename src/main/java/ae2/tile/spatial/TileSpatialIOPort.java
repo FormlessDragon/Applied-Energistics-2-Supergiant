@@ -38,6 +38,7 @@ import ae2.api.networking.spatial.SpatialStorageTransactions.Operation;
 import ae2.api.networking.spatial.SpatialStorageTransactions.Outcome;
 import ae2.api.networking.spatial.SpatialStorageTransactions.Port;
 import ae2.api.networking.spatial.SpatialStorageTransactions.PortKey;
+import ae2.api.networking.spatial.SpatialStorageTransactions.PortLease;
 import ae2.api.util.AECableType;
 import ae2.core.AELog;
 import ae2.core.definitions.AEBlocks;
@@ -58,6 +59,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
+import net.minecraft.world.chunk.Chunk;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.UUID;
@@ -76,7 +78,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
     private final PortInventory inv = new PortInventory();
     private final InternalInventory invExt = new FilteredInternalInventory(this.inv, new SpatialIOFilter());
     private final ILevelRunnable transitionCallback = level -> transition();
-    private final Port managedPort = new ManagedPort();
+    private final ManagedPort managedPort = new ManagedPort();
     private YesNo lastRedstoneState = YesNo.UNDECIDED;
     private boolean active;
     private @Nullable UUID portId;
@@ -87,6 +89,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
     private long revision;
     private boolean callingHost;
     private boolean finishing;
+    private @Nullable CommitLease commitLease;
     private boolean reconciled;
     private @Nullable UUID clientPortId;
     private long clientRevision = -1;
@@ -97,6 +100,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
 
     @Override
     public void loadTag(NBTTagCompound data) {
+        if (commitLease != null) return;
         super.loadTag(data);
         if (data.hasKey("lastRedstoneState")) {
             int state = data.getInteger("lastRedstoneState");
@@ -212,7 +216,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
         if (!(this.world instanceof WorldServer level)) {
             return;
         }
-        if (unreadableTransaction != null || callingHost || finishing) return;
+        if (unreadableTransaction != null || callingHost || finishing || commitLease != null) return;
         var boundHost = SpatialStorageTransactions.handler(level);
         if (pending != null) {
             if (boundHost != null) recoverManagedPort(level);
@@ -278,12 +282,20 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
     @Override
     public void onChunkUnloaded() {
         reconciled = false;
+        if (commitLease != null) commitLease.invalidated = true;
         super.onChunkUnloaded();
+    }
+
+    @Override
+    public void setRemoved() {
+        if (commitLease != null) commitLease.invalidated = true;
+        super.setRemoved();
     }
 
     private void recoverManagedPort(WorldServer level) {
         Handler host = SpatialStorageTransactions.handler(level);
-        if (host == null || callingHost || finishing || unreadableTransaction != null || !isCurrent(level)) return;
+        if (host == null || callingHost || finishing || commitLease != null || unreadableTransaction != null
+            || !isCurrent(level)) return;
         if (portId == null) {
             portId = UUID.randomUUID();
             saveChanges();
@@ -368,10 +380,14 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
     }
 
     private boolean isCurrent(WorldServer level) {
+        return currentChunk(level) != null;
+    }
+
+    private @Nullable Chunk currentChunk(WorldServer level) {
         var server = level.getMinecraftServer();
-        if (server == null || !server.isCallingFromMinecraftThread() || isInvalid() || this.world != level) return false;
+        if (server == null || !server.isCallingFromMinecraftThread() || isInvalid() || this.world != level) return null;
         var chunk = level.getChunkProvider().loadedChunks.get(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
-        return chunk != null && !chunk.unloadQueued && chunk.getTileEntityMap().get(pos) == this;
+        return chunk != null && !chunk.unloadQueued && chunk.getTileEntityMap().get(pos) == this ? chunk : null;
     }
 
     /** Owner-side rebind used by SpatialStorageTransactions.loadedPort. */
@@ -405,6 +421,18 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
         return SpatialStorageCellItem.withStoredDimension(operation.intent().input(), operation.plot().id(), operation.plot().size());
     }
 
+    private static NBTTagCompound portAfterImage(Operation operation, NBTTagCompound before) {
+        var after = before.copy();
+        var items = new NBTTagList();
+        var stored = output(operation);
+        stored.setInteger("Slot", 1);
+        items.appendTag(stored);
+        after.setTag("inv", items);
+        after.setLong(REVISION, operation.committedRevision());
+        after.setUniqueId(COMMITTED, operation.id());
+        return after;
+    }
+
     private class ManagedPort implements Port {
         @Override
         public PortKey key() {
@@ -421,7 +449,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
 
         @Override
         public @Nullable Commit prepareCommit(Operation operation) {
-            if (!(world instanceof WorldServer level) || !isCurrent(level) || finishing
+            if (!(world instanceof WorldServer level) || !isCurrent(level) || finishing || commitLease != null
                 || !operation.equals(pending) || !operation.intent().port().equals(key())
                 || revision != operation.intent().revision() || !matchesInput(operation.intent())) return null;
             var intent = operation.intent();
@@ -440,19 +468,39 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
                     || insidePlotWithFrame(plot, dimension, location)) return null;
             }
             var before = writeToNBT(new NBTTagCompound());
-            var after = before.copy();
-            var items = new NBTTagList();
-            var stored = output(operation);
-            stored.setInteger("Slot", 1);
-            items.appendTag(stored);
-            after.setTag("inv", items);
-            after.setLong(REVISION, operation.committedRevision());
-            after.setUniqueId(COMMITTED, operation.id());
-            return new Commit(operation, before, after, power);
+            return new Commit(operation, before, portAfterImage(operation, before), power);
+        }
+
+        @Override
+        public @Nullable PortLease tryAcquire(Operation operation, Commit commit) {
+            if (!(world instanceof WorldServer level) || commitLease != null || finishing || portId == null
+                || !operation.equals(commit.operation()) || !operation.equals(pending)
+                || SpatialStorageTransactions.handler(level) == null) return null;
+            var chunk = currentChunk(level);
+            if (chunk == null || !operation.intent().port().equals(key())) return null;
+
+            var before = commit.before();
+            if (!portAfterImage(operation, before).equals(commit.after())) return null;
+            var lease = new CommitLease(level, chunk, operation, before);
+            commitLease = lease;
+            boolean acquired = false;
+            try {
+                if (!lease.matches()) return null;
+                inv.detachInput();
+                acquired = lease.matches();
+                return acquired ? lease : null;
+            } finally {
+                if (!acquired) lease.close();
+            }
         }
 
         @Override
         public boolean finish(Operation operation, Outcome outcome) {
+            if (commitLease != null) return false;
+            return finishReceipt(operation, outcome);
+        }
+
+        private boolean finishReceipt(Operation operation, Outcome outcome) {
             if (outcome == null) throw new IllegalArgumentException("Missing spatial outcome");
             if (!(world instanceof WorldServer level) || !isCurrent(level) || finishing || portId == null
                 || unreadableTransaction != null || !operation.intent().port().equals(key())) return false;
@@ -482,7 +530,7 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
                     inv.install(cell);
                     revision = operation.committedRevision();
                     lastCommitted = operation.id();
-                    saveChanges();
+                    if (commitLease == null) saveChanges();
                 } else if (revision != operation.committedRevision() || !operation.id().equals(lastCommitted)
                     || !inv.raw(0).isEmpty() || inv.raw(1).isEmpty()
                     || !output(operation).equals(inv.raw(1).writeToNBT(new NBTTagCompound()))) {
@@ -491,7 +539,11 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
 
                 pending = null;
                 reconciled = false;
-                saveChanges();
+                if (commitLease != null) {
+                    commitLease.chunk.markDirty();
+                } else {
+                    saveChanges();
+                }
                 markForClientUpdate();
                 return true;
             } finally {
@@ -500,8 +552,54 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
         }
     }
 
+    private final class CommitLease implements PortLease {
+        private final WorldServer level;
+        private final Chunk chunk;
+        private final Operation operation;
+        private final NBTTagCompound before;
+        private boolean finished;
+        private boolean closed;
+        private boolean invalidated;
+
+        private CommitLease(WorldServer level, Chunk chunk, Operation operation, NBTTagCompound before) {
+            this.level = level;
+            this.chunk = chunk;
+            this.operation = operation;
+            this.before = before;
+        }
+
+        private boolean isCurrent() {
+            return !closed && !invalidated && commitLease == this && currentChunk(level) == chunk
+                && operation.intent().port().equals(managedPort.key());
+        }
+
+        @Override
+        public boolean matches() {
+            return isCurrent() && !finished && revision == operation.intent().revision() && operation.equals(pending)
+                && matchesInput(operation.intent()) && before.equals(writeToNBT(new NBTTagCompound()));
+        }
+
+        @Override
+        public boolean finish() {
+            if (!isCurrent() || finishing) return false;
+            if (!finished) finished = managedPort.finishReceipt(operation, Outcome.COMMITTED);
+            return finished;
+        }
+
+        @Override
+        public void close() {
+            if (closed) return;
+            var server = level.getMinecraftServer();
+            if (server == null || !server.isCallingFromMinecraftThread() || finishing) {
+                throw new IllegalStateException("Cannot close a spatial port lease here");
+            }
+            closed = true;
+            if (commitLease == this) commitLease = null;
+        }
+    }
+
     private boolean slotsLocked() {
-        return pending != null || unreadableTransaction != null;
+        return pending != null || unreadableTransaction != null || commitLease != null;
     }
 
     public boolean isSpatialTransactionPending() {
@@ -517,6 +615,21 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
 
         private ItemStack raw(int slot) {
             return super.getStackInSlot(slot);
+        }
+
+        private void detachInput() {
+            var detached = raw(0).copy();
+            installing = true;
+            try {
+                super.setItemDirect(0, detached);
+            } finally {
+                installing = false;
+            }
+        }
+
+        @Override
+        public void readFromNBT(NBTTagCompound data, String name) {
+            if (commitLease == null) super.readFromNBT(data, name);
         }
 
         private void install(ItemStack cell) {

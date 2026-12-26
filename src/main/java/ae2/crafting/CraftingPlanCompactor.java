@@ -2,6 +2,7 @@ package ae2.crafting;
 
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
+import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
 import ae2.api.stacks.AmountOverflowException;
@@ -94,8 +95,12 @@ final class CraftingPlanCompactor {
         // Once missing inputs arrive, substitutions can change. Keep the already staged stock in previews.
         if (plan.simulation() || required == null || plan.remainderAllocations().isEmpty()) return plan;
         var returnedGroups = new ObjectOpenHashSet<>();
+        var returnedKeys = new ObjectOpenHashSet<AEKey>();
         for (var returns : plan.remainderAllocations().values()) {
-            for (var key : returns.keySet()) returnedGroups.add(key.getPrimaryKey());
+            for (var key : returns.keySet()) {
+                returnedGroups.add(key.getPrimaryKey());
+                returnedKeys.add(key);
+            }
         }
         var primaryOutputs = new ObjectOpenHashSet<AEKey>();
         for (var pattern : plan.patternTimes().keySet()) {
@@ -108,7 +113,12 @@ final class CraftingPlanCompactor {
             long amount = entry.getLongValue();
             if (returnedGroups.contains(key.getPrimaryKey()) && !primaryOutputs.contains(key)) {
                 long needed = Math.max(0, required.get(key) - plan.missingItems().get(key) - plan.emittedItems().get(key));
-                if (needed < amount) {
+                // The successful replay already proved this allocation. Keep spare identical tools
+                // rather than replaying the whole plan just to minimize the number taken from storage.
+                // Still remove unused variants and account for tools that change damage or charge.
+                boolean stockedTool = needed > 0 && returnedKeys.contains(key) && key instanceof AEItemKey item
+                    && (item.getItem().isDamageable() || item.hasTagCompound()) && amount <= calculation.getNetworkAmount(key);
+                if (needed < amount && !stockedTool) {
                     amount = needed;
                     changed = true;
                 }
@@ -216,7 +226,8 @@ final class CraftingPlanCompactor {
         if (CraftingCpuReplay.runs(supplied, calculation)) return supplied;
         // Some simultaneous seeds really are missing. Find their minimum without iterating over item counts.
         for (var key : candidates) {
-            long low = 0, high = plan.missingItems().get(key);
+            // The preceding replay already ruled out zero for a single missing key.
+            long low = candidates.size() == 1 ? 1 : 0, high = plan.missingItems().get(key);
             while (low < high) {
                 long middle = low + (high - low) / 2;
                 missing = KeyCounter.checked();

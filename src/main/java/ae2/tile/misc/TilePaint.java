@@ -24,6 +24,7 @@ import ae2.tile.AEBaseTile;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
@@ -55,6 +56,7 @@ public class TilePaint extends AEBaseTile {
 
     @Override
     public void loadTag(NBTTagCompound data) {
+        if (isNativeSpatialLocked()) return;
         super.loadTag(data);
         if (data.hasKey("dots", Constants.NBT.TAG_BYTE_ARRAY)) {
             this.readBuffer(Unpooled.copiedBuffer(data.getByteArray("dots")));
@@ -69,6 +71,7 @@ public class TilePaint extends AEBaseTile {
 
     @Override
     protected boolean readFromStream(ByteBuf data) {
+        if (isNativeSpatialLocked()) return false;
         super.readFromStream(data);
         this.readBuffer(data);
         return true;
@@ -115,7 +118,7 @@ public class TilePaint extends AEBaseTile {
     }
 
     public void neighborChanged() {
-        if (this.dots == null) {
+        if (isNativeSpatialLocked() || this.dots == null) {
             return;
         }
 
@@ -156,6 +159,7 @@ public class TilePaint extends AEBaseTile {
 
     @SuppressWarnings("deprecation")
     public void addBlot(AEColor color, boolean lit, EnumFacing side, Vec3d hitVec) {
+        if (isNativeSpatialLocked()) return;
         final BlockPos p = this.pos.offset(side);
         final IBlockState blk = this.world.getBlockState(p);
         if (blk.getBlock().isSideSolid(blk, this.world, p, side.getOpposite())) {
@@ -183,7 +187,18 @@ public class TilePaint extends AEBaseTile {
             return Collections.emptyList();
         }
 
-        return this.dots;
+        return isNativeSpatialLocked() ? ObjectLists.unmodifiable(new ObjectArrayList<>(this.dots)) : this.dots;
+    }
+
+    @Override
+    protected void detachNativeSpatialAliases() {
+        if (this.dots != null) this.dots = new ObjectArrayList<>(this.dots);
+    }
+
+    @Override
+    protected void discardRetiredNativeSpatialContents() {
+        this.dots = null;
+        this.isLit = 0;
     }
 
     private void updateLight() {

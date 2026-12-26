@@ -1,6 +1,8 @@
 package ae2.items.tools.powered;
 
+import ae2.api.stacks.AEItemKey;
 import ae2.container.GuiIds;
+import ae2.core.definitions.AEBlocks;
 import ae2.helpers.WirelessPatternAccessTerminalGuiHost;
 import net.minecraft.item.ItemStack;
 
@@ -19,4 +21,8 @@ public class WirelessPatternAccessTerminalItem extends WirelessTerminalItem {
             true);
     }
 
+    @Override
+    public AEItemKey getTerminalSwitchButtonIcon() {
+        return AEItemKey.of(AEBlocks.PATTERN_PROVIDER.item());
+    }
 }

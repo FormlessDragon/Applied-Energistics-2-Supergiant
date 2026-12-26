@@ -1495,6 +1495,9 @@ public class CraftingCalculation {
                 recordPerformanceCount("workerPauses", this.workerPauses);
                 recordPerformanceCount("mainThreadHandoffs", this.mainThreadHandoffs);
                 long loggingStart = System.nanoTime();
+                if (isPerformanceTrackingEnabled()) {
+                    for (var simulation : assemblerSimulations.values()) simulation.recordSearchCosts(this);
+                }
                 finishPerformanceListener(planningNanos);
                 performanceLoggingNanos = System.nanoTime() - loggingStart;
             }

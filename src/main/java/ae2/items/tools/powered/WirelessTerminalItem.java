@@ -17,6 +17,7 @@ import ae2.api.implementations.guiobjects.IGuiItem;
 import ae2.api.implementations.items.AddWirelessTerminalEvent;
 import ae2.api.implementations.items.WirelessTerminalDefinition;
 import ae2.api.networking.IGrid;
+import ae2.api.stacks.AEItemKey;
 import ae2.api.upgrades.IUpgradeInventory;
 import ae2.api.upgrades.IUpgradeableItem;
 import ae2.api.upgrades.UpgradeInventories;
@@ -148,6 +149,31 @@ public class WirelessTerminalItem extends PoweredContainerItem implements IGuiIt
 
     public final String getTerminalId() {
         return getWirelessTerminalDefinition().id();
+    }
+
+    public enum TerminalSwitchButtonStyle {
+        ICON,
+        AEKEY,
+        CUSTOM
+    }
+
+    /** Chooses how this terminal is shown in the wireless universal terminal selector. Called on the client. */
+    public TerminalSwitchButtonStyle getTerminalSwitchButtonStyle() {
+        return TerminalSwitchButtonStyle.AEKEY;
+    }
+
+    /**
+     * Returns an {@code ae2.client.gui.Icon} for {@code ICON}, an {@code ae2.api.stacks.AEKey} for {@code AEKEY},
+     * or an {@code ae2.api.client.WirelessTerminalIconRenderer} for {@code CUSTOM}.
+     * Called on the client when the selector builds its buttons. The default uses this terminal's registered item icon.
+     */
+    public Object getTerminalSwitchButtonIcon() {
+        var registered = this.definition;
+        if (registered != null) {
+            var icon = AEItemKey.of(registered.icon(this));
+            if (icon != null) return icon;
+        }
+        return AEItemKey.of(this);
     }
 
     @SuppressWarnings("unused")
