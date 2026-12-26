@@ -12,6 +12,7 @@ import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.block.Block;
@@ -31,7 +32,9 @@ import org.jetbrains.annotations.Nullable;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
@@ -85,6 +88,51 @@ public final class ServerCompassService {
     public static void clearCacheAndNotifyClients(WorldServer level) {
         clearCache(level);
         notifyClients(level);
+    }
+
+    /**
+     * Replace both compass indexes from the complete, committed list of mysterious cubes in a chunk column.
+     * Call on the server owner thread. An empty list marks the column as checked and clears all its targets.
+     * Positions must be distinct and belong to the column. All signed block Y coordinates are supported.
+     * This reads saved index data only. If anything changed, the caller can batch cache invalidation and
+     * client notification through {@link #clearCacheAndNotifyClients(WorldServer)}.
+     *
+     * @return whether the checked state, a section marker, or an exact extra target changed
+     */
+    public static boolean replaceColumnTargets(WorldServer level, int chunkX, int chunkZ, Collection<BlockPos> targets) {
+        var server = level.getMinecraftServer();
+        if (level.isRemote || server == null || !server.isCallingFromMinecraftThread()) {
+            throw new IllegalStateException("Compass column replacement requires the server owner thread.");
+        }
+        if (chunkX < (Integer.MIN_VALUE >> 4) || chunkX > (Integer.MAX_VALUE >> 4)
+            || chunkZ < (Integer.MIN_VALUE >> 4) || chunkZ > (Integer.MAX_VALUE >> 4)) {
+            throw new IllegalArgumentException("Compass chunk coordinates are outside the block coordinate range.");
+        }
+
+        Objects.requireNonNull(targets, "targets");
+        var positions = new ObjectLinkedOpenHashSet<BlockPos>(targets.size());
+        var occupiedSections = new IntOpenHashSet();
+        for (BlockPos target : targets) {
+            if (target == null) throw new IllegalArgumentException("Missing compass target position.");
+            var pos = target.toImmutable();
+            if ((pos.getX() >> 4) != chunkX || (pos.getZ() >> 4) != chunkZ || !positions.add(pos)) {
+                throw new IllegalArgumentException("Unexpected or duplicate compass target: " + pos);
+            }
+            occupiedSections.add(pos.getY() >> 4);
+        }
+
+        var region = CompassRegion.get(level, new ChunkPos(chunkX, chunkZ));
+        boolean changed = MeteoritesWorldData.replaceExtraCompassTargetsInColumn(level, chunkX, chunkZ, positions);
+        var previousSections = region.getTargetSections(chunkX, chunkZ);
+        for (var it = previousSections.iterator(); it.hasNext(); ) {
+            int index = it.nextInt();
+            if (!occupiedSections.remove(index)) changed |= region.setHasCompassTarget(chunkX, chunkZ, index, false);
+        }
+        for (var it = occupiedSections.iterator(); it.hasNext(); ) {
+            changed |= region.setHasCompassTarget(chunkX, chunkZ, it.nextInt(), true);
+        }
+        changed |= region.markChunkChecked(chunkX, chunkZ);
+        return changed;
     }
 
     private static ObjectList<BlockPos> findMeteoriteTargets(WorldServer level, int regionX, int regionZ) {

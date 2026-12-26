@@ -4,6 +4,7 @@ import ae2.api.movable.BlockEntityMoveStrategies.MoveId;
 import ae2.core.AppEng;
 import ae2.helpers.Splotch;
 import ae2.tile.misc.TileLightDetector;
+import ae2.tile.misc.TileMysteriousCube;
 import ae2.tile.misc.TilePaint;
 import ae2.tile.storage.TileSkyChest;
 import ae2.tile.storage.TileSkyStoneTank;
@@ -28,6 +29,7 @@ final class NativeSpatialBlockEntityMoveStrategy extends DefaultBlockEntityMoveS
     private static final String SKY_CHEST = AppEng.MOD_ID + ":sky_chest";
     private static final String SKY_STONE_TANK = AppEng.MOD_ID + ":sky_stone_tank";
     private static final String LIGHT_DETECTOR = AppEng.MOD_ID + ":light_detector";
+    private static final String MYSTERIOUS_CUBE = AppEng.MOD_ID + ":mysterious_cube";
     private static final String PAINT = AppEng.MOD_ID + ":paint";
 
     @Override
@@ -44,6 +46,7 @@ final class NativeSpatialBlockEntityMoveStrategy extends DefaultBlockEntityMoveS
         if (type == TileSkyChest.class) return SKY_CHEST;
         if (type == TileSkyStoneTank.class) return SKY_STONE_TANK;
         if (type == TileLightDetector.class) return LIGHT_DETECTOR;
+        if (type == TileMysteriousCube.class) return MYSTERIOUS_CUBE;
         if (type == TilePaint.class) return PAINT;
         return null;
     }
@@ -125,7 +128,7 @@ final class NativeSpatialBlockEntityMoveStrategy extends DefaultBlockEntityMoveS
                 var tank = tag.getCompoundTag("tank");
                 yield !tank.hasKey("Tag") || tank.hasKey("Tag", TAG_COMPOUND) && tank.getCompoundTag("Tag").isEmpty();
             }
-            case LIGHT_DETECTOR, PAINT -> true;
+            case LIGHT_DETECTOR, MYSTERIOUS_CUBE, PAINT -> true;
             default -> false;
         };
     }

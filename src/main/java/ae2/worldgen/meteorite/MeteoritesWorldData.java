@@ -5,16 +5,18 @@ import ae2.core.AEConfig;
 import ae2.server.services.compass.ServerCompassService;
 import ae2.util.MeteoriteCompassSearch;
 import ae2.worldgen.MeteoriteWorldGen;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2BooleanLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectSet;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.util.math.BlockPos;
@@ -24,6 +26,7 @@ import net.minecraft.world.gen.structure.StructureBoundingBox;
 import net.minecraft.world.storage.MapStorage;
 import net.minecraft.world.storage.WorldSavedData;
 import net.minecraftforge.common.util.Constants.NBT;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
@@ -44,6 +47,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     private static final int MAX_COMPLETED_BITMAP_BYTES = (COMPLETED_BITMAP_LENGTH + Byte.SIZE - 1) / Byte.SIZE;
     private static final String TAG_COMPASS_TARGETS = "compassTargets";
     private static final String TAG_TARGET_POS = "pos";
+    private static final String TAG_TARGET_XYZ = "xyz";
     private static final String TAG_LEGACY_SPAWN_DATA_CHECKED = "legacySpawnDataChecked";
     private static final String TAG_LEGACY_SPAWN_DATA_SIGNATURE = "legacySpawnDataSignature";
     private static final String TAG_LEGACY_SPAWN_DATA_FAILED_FILES = "legacySpawnDataFailedFiles";
@@ -57,11 +61,10 @@ public class MeteoritesWorldData extends WorldSavedData {
         new Long2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<ObjectList<PlacedMeteoriteSettings>> meteoritesByCompletionRegion =
         new Long2ObjectOpenHashMap<>();
-    private final Long2ObjectLinkedOpenHashMap<BlockPos> compassTargets = new Long2ObjectLinkedOpenHashMap<>();
+    private final ObjectLinkedOpenHashSet<BlockPos> compassTargets = new ObjectLinkedOpenHashSet<>();
     private final Long2ObjectOpenHashMap<ObjectList<BlockPos>> compassTargetsByRegion = new Long2ObjectOpenHashMap<>();
-    private final Object2ObjectOpenHashMap<SectionKey, ObjectList<BlockPos>> compassTargetsBySection =
-        new Object2ObjectOpenHashMap<>();
-    private final Long2IntOpenHashMap compassTargetCountsByChunk = new Long2IntOpenHashMap();
+    private final Long2ObjectOpenHashMap<Int2ObjectOpenHashMap<ObjectList<BlockPos>>> compassTargetsByChunk =
+        new Long2ObjectOpenHashMap<>();
     private final Long2BooleanLinkedOpenHashMap generatedChunks = new Long2BooleanLinkedOpenHashMap();
     private final Long2ObjectLinkedOpenHashMap<BitSet> completedMeteoriteChunks = new Long2ObjectLinkedOpenHashMap<>();
     private final MeteoritePlacementQueue placements = new MeteoritePlacementQueue();
@@ -87,13 +90,18 @@ public class MeteoritesWorldData extends WorldSavedData {
             throw new IllegalStateException("MeteoritesWorldData requires a server world");
         }
 
-        MapStorage storage = worldServer.getPerWorldStorage();
+        var result = getOrLoad(worldServer);
+        if (!MeteoriteTerrain.managed(worldServer)) result.checkLegacySpawnData(worldServer, System.nanoTime());
+        return result;
+    }
+
+    private static MeteoritesWorldData getOrLoad(WorldServer world) {
+        MapStorage storage = world.getPerWorldStorage();
         MeteoritesWorldData result = (MeteoritesWorldData) storage.getOrLoadData(MeteoritesWorldData.class, ID);
         if (result == null) {
             result = new MeteoritesWorldData();
             storage.setData(ID, result);
         }
-        if (!MeteoriteTerrain.managed(worldServer)) result.checkLegacySpawnData(worldServer, System.nanoTime());
         return result;
     }
 
@@ -180,14 +188,6 @@ public class MeteoritesWorldData extends WorldSavedData {
             Math.floorDiv(chunkZ, COMPLETION_REGION_SIZE_CHUNKS));
     }
 
-    private static SectionKey getCompassSectionKey(int chunkX, int chunkZ, int sectionIndex) {
-        return new SectionKey(chunkX, chunkZ, sectionIndex);
-    }
-
-    private static SectionKey getCompassSectionKey(BlockPos pos) {
-        return getCompassSectionKey(pos.getX() >> 4, pos.getZ() >> 4, pos.getY() >> 4);
-    }
-
     private static int unpackChunkX(long packedChunk) {
         return (int) (packedChunk & 4294967295L);
     }
@@ -222,16 +222,7 @@ public class MeteoritesWorldData extends WorldSavedData {
             return false;
         }
 
-        LongOpenHashSet previousTargetSet = new LongOpenHashSet(previousTargets.size());
-        for (BlockPos pos : previousTargets) {
-            previousTargetSet.add(pos.toLong());
-        }
-        for (BlockPos pos : targets) {
-            if (!previousTargetSet.contains(pos.toLong())) {
-                return false;
-            }
-        }
-        return true;
+        return new ObjectOpenHashSet<>(previousTargets).containsAll(targets);
     }
 
     public boolean hasGenerated(int chunkX, int chunkZ) {
@@ -290,8 +281,8 @@ public class MeteoritesWorldData extends WorldSavedData {
 
     public boolean syncCompassTargetsInSection(int chunkX, int chunkZ, int sectionIndex, Collection<BlockPos> targets) {
         boolean changed = false;
-        ObjectList<BlockPos> previousTargets = compassTargetsBySection.get(getCompassSectionKey(chunkX, chunkZ,
-            sectionIndex));
+        var sections = compassTargetsByChunk.get(packChunk(chunkX, chunkZ));
+        var previousTargets = sections == null ? null : sections.get(sectionIndex);
         if (previousTargets != null && containsSameTargets(previousTargets, targets)) {
             return false;
         }
@@ -310,7 +301,33 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     public boolean hasCompassTargetsInChunk(int chunkX, int chunkZ) {
-        return compassTargetCountsByChunk.get(packChunk(chunkX, chunkZ)) > 0;
+        return compassTargetsByChunk.containsKey(packChunk(chunkX, chunkZ));
+    }
+
+    /** Update extra targets after {@link ServerCompassService#replaceColumnTargets} has validated the column. */
+    @ApiStatus.Internal
+    public static boolean replaceExtraCompassTargetsInColumn(WorldServer world, int chunkX, int chunkZ,
+                                                             ObjectSet<BlockPos> targets) {
+        var data = getOrLoad(world);
+        data.requireValid();
+        return data.replaceExtraCompassTargetsInColumn(chunkX, chunkZ, targets);
+    }
+
+    private boolean replaceExtraCompassTargetsInColumn(int chunkX, int chunkZ, ObjectSet<BlockPos> targets) {
+        boolean changed = false;
+        var sections = compassTargetsByChunk.get(packChunk(chunkX, chunkZ));
+        if (sections != null) {
+            var stale = new ObjectArrayList<BlockPos>();
+            for (var previous : sections.values()) {
+                for (BlockPos pos : previous) {
+                    if (!targets.contains(pos) || isRegisteredMeteorite(pos)) stale.add(pos);
+                }
+            }
+            for (BlockPos pos : stale) changed |= removeCompassTarget(pos);
+        }
+        for (BlockPos pos : targets) changed |= addCompassTargetIfExtra(pos);
+        if (changed) markDirty();
+        return changed;
     }
 
     boolean addCompassTarget(BlockPos pos) {
@@ -336,32 +353,23 @@ public class MeteoritesWorldData extends WorldSavedData {
         return legacySpawnDataFailedFiles.keySet().removeIf(name -> !fileNames.contains(name));
     }
 
+    private boolean isRegisteredMeteorite(BlockPos pos) {
+        var settings = meteorites.get(pos.toLong());
+        return settings != null && settings.pos().equals(pos);
+    }
+
     private boolean addCompassTargetIfExtra(BlockPos pos) {
-        if (meteorites.containsKey(pos.toLong())) {
-            return false;
-        }
-
-        long key = pos.toLong();
-        if (compassTargets.containsKey(key)) {
-            return false;
-        }
-
-        compassTargets.put(key, pos);
+        pos = pos.toImmutable();
+        if (isRegisteredMeteorite(pos) || !compassTargets.add(pos)) return false;
         addToCompassTargetBucket(pos);
         addToCompassTargetSectionBucket(pos);
-        addToCompassTargetChunkCount(pos);
         return true;
     }
 
     private boolean removeCompassTarget(BlockPos pos) {
-        BlockPos removed = compassTargets.remove(pos.toLong());
-        if (removed == null) {
-            return false;
-        }
-
-        removeFromCompassTargetBucket(removed);
-        removeFromCompassTargetSectionBucket(removed);
-        removeFromCompassTargetChunkCount(removed);
+        if (!compassTargets.remove(pos)) return false;
+        removeFromCompassTargetBucket(pos);
+        removeFromCompassTargetSectionBucket(pos);
         return true;
     }
 
@@ -376,8 +384,9 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     private void addToCompassTargetSectionBucket(BlockPos pos) {
-        SectionKey key = getCompassSectionKey(pos);
-        ObjectList<BlockPos> bucket = compassTargetsBySection.computeIfAbsent(key, ignored -> new ObjectArrayList<>());
+        long key = packChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        var sections = compassTargetsByChunk.computeIfAbsent(key, ignored -> new Int2ObjectOpenHashMap<>());
+        var bucket = sections.computeIfAbsent(pos.getY() >> 4, ignored -> new ObjectArrayList<>());
         bucket.add(pos);
     }
 
@@ -395,30 +404,16 @@ public class MeteoritesWorldData extends WorldSavedData {
     }
 
     private void removeFromCompassTargetSectionBucket(BlockPos pos) {
-        SectionKey key = getCompassSectionKey(pos);
-        ObjectList<BlockPos> bucket = compassTargetsBySection.get(key);
-        if (bucket == null) {
-            return;
-        }
-
+        long key = packChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        var sections = compassTargetsByChunk.get(key);
+        if (sections == null) return;
+        int sectionIndex = pos.getY() >> 4;
+        var bucket = sections.get(sectionIndex);
+        if (bucket == null) return;
         bucket.remove(pos);
         if (bucket.isEmpty()) {
-            compassTargetsBySection.remove(key);
-        }
-    }
-
-    private void addToCompassTargetChunkCount(BlockPos pos) {
-        long key = packChunk(pos.getX() >> 4, pos.getZ() >> 4);
-        compassTargetCountsByChunk.addTo(key, 1);
-    }
-
-    private void removeFromCompassTargetChunkCount(BlockPos pos) {
-        long key = packChunk(pos.getX() >> 4, pos.getZ() >> 4);
-        int count = compassTargetCountsByChunk.get(key);
-        if (count <= 1) {
-            compassTargetCountsByChunk.remove(key);
-        } else {
-            compassTargetCountsByChunk.put(key, count - 1);
+            sections.remove(sectionIndex);
+            if (sections.isEmpty()) compassTargetsByChunk.remove(key);
         }
     }
 
@@ -450,7 +445,7 @@ public class MeteoritesWorldData extends WorldSavedData {
     public ObjectList<BlockPos> getMeteoriteTargetsInCompassRegion(int regionX, int regionZ,
                                                                    Predicate<BlockPos> includeGeneratedMeteoriteTarget) {
         ObjectList<BlockPos> result = new ObjectArrayList<>();
-        LongOpenHashSet seen = new LongOpenHashSet();
+        var seen = new ObjectOpenHashSet<BlockPos>();
 
         ObjectList<PlacedMeteoriteSettings> meteoriteBucket =
             meteoritesByCompassRegion.get(packCompassRegion(regionX, regionZ));
@@ -458,7 +453,7 @@ public class MeteoritesWorldData extends WorldSavedData {
             for (PlacedMeteoriteSettings settings : meteoriteBucket) {
                 BlockPos pos = settings.pos();
                 if (!placements.contains(pos.toLong(), pos.getX() >> 4, pos.getZ() >> 4)
-                    && includeGeneratedMeteoriteTarget.test(pos) && seen.add(pos.toLong())) {
+                    && includeGeneratedMeteoriteTarget.test(pos) && seen.add(pos)) {
                     result.add(pos);
                 }
             }
@@ -467,7 +462,7 @@ public class MeteoritesWorldData extends WorldSavedData {
         ObjectList<BlockPos> compassTargetBucket = compassTargetsByRegion.get(packCompassRegion(regionX, regionZ));
         if (compassTargetBucket != null) {
             for (BlockPos pos : compassTargetBucket) {
-                if (seen.add(pos.toLong())) {
+                if (seen.add(pos)) {
                     result.add(pos);
                 }
             }
@@ -601,8 +596,7 @@ public class MeteoritesWorldData extends WorldSavedData {
         meteoritesByCompletionRegion.clear();
         compassTargets.clear();
         compassTargetsByRegion.clear();
-        compassTargetsBySection.clear();
-        compassTargetCountsByChunk.clear();
+        compassTargetsByChunk.clear();
         generatedChunks.clear();
         completedMeteoriteChunks.clear();
         placements.clear();
@@ -629,11 +623,12 @@ public class MeteoritesWorldData extends WorldSavedData {
         NBTTagList compassTargetTags = nbt.getTagList(TAG_COMPASS_TARGETS, NBT.TAG_COMPOUND);
         for (int i = 0; i < compassTargetTags.tagCount(); i++) {
             NBTTagCompound targetTag = compassTargetTags.getCompoundTagAt(i);
-            if (!targetTag.hasKey(TAG_TARGET_POS, NBT.TAG_LONG)) {
-                continue;
+            if (targetTag.hasKey(TAG_TARGET_XYZ, NBT.TAG_INT_ARRAY)) {
+                int[] xyz = targetTag.getIntArray(TAG_TARGET_XYZ);
+                if (xyz.length == 3) addCompassTarget(new BlockPos(xyz[0], xyz[1], xyz[2]));
+            } else if (targetTag.hasKey(TAG_TARGET_POS, NBT.TAG_LONG)) {
+                addCompassTarget(BlockPos.fromLong(targetTag.getLong(TAG_TARGET_POS)));
             }
-            BlockPos pos = BlockPos.fromLong(targetTag.getLong(TAG_TARGET_POS));
-            addCompassTarget(pos);
         }
 
         NBTTagList chunkTags = nbt.getTagList("generated", NBT.TAG_COMPOUND);
@@ -706,9 +701,15 @@ public class MeteoritesWorldData extends WorldSavedData {
         compound.setTag("meteorites", meteoriteTags);
 
         NBTTagList compassTargetTags = new NBTTagList();
-        for (BlockPos pos : compassTargets.values()) {
+        for (BlockPos pos : compassTargets) {
             NBTTagCompound targetTag = new NBTTagCompound();
-            targetTag.setLong(TAG_TARGET_POS, pos.toLong());
+            long packed = pos.toLong();
+            if (pos.equals(BlockPos.fromLong(packed))) {
+                targetTag.setLong(TAG_TARGET_POS, packed);
+            } else {
+                // Packed BlockPos cannot preserve all physical coordinates in an extended-height world.
+                targetTag.setIntArray(TAG_TARGET_XYZ, new int[]{pos.getX(), pos.getY(), pos.getZ()});
+            }
             compassTargetTags.appendTag(targetTag);
         }
         compound.setTag(TAG_COMPASS_TARGETS, compassTargetTags);
@@ -757,9 +758,6 @@ public class MeteoritesWorldData extends WorldSavedData {
         completedChunks.set(completionIndex);
         markDirty();
         return true;
-    }
-
-    private record SectionKey(int chunkX, int chunkZ, int sectionIndex) {
     }
 
     private record LegacySpawnDataFileSignature(String name, long length, long lastModified) {
