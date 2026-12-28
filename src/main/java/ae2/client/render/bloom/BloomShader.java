@@ -69,9 +69,8 @@ final class BloomShader {
         return shader;
     }
 
-    void use(Runnable uniforms) {
+    void use() {
         GL20.glUseProgram(this.program);
-        uniforms.run();
     }
 
     void release() {

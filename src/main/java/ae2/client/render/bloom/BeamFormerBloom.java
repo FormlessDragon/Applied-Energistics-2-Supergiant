@@ -45,20 +45,32 @@ public final class BeamFormerBloom {
             gl_Position = ftransform();
         }
         """;
-    private static final String HIGHLIGHT_FRAGMENT = """
+    static final String HIGHLIGHT_FRAGMENT = """
         #version 120
 
         varying vec3 beamColor;
-        uniform bool reverseDepth;
 
         void main() {
-            float depth = reverseDepth ? -gl_FragCoord.z : gl_FragCoord.z;
-            gl_FragColor = vec4(beamColor, depth);
+            gl_FragColor = vec4(beamColor, gl_FragCoord.z);
         }
         """;
-    private static final String BLUR_FRAGMENT = """
+    // Keep raw window depth, including reversed Z. Negative alpha can be discarded even when
+    // alpha testing is disabled by a core-profile compatibility layer. Black contributes no light.
+    private static final String BLOOM_DEPTH = """
+        uniform bool reverseDepth;
+
+        vec4 emptyBloom() {
+            return vec4(0.0, 0.0, 0.0, reverseDepth ? 1.0 : 0.0);
+        }
+
+        float farthestDepth(float a, float b) {
+            return reverseDepth ? min(a, b) : max(a, b);
+        }
+        """;
+    static final String BLUR_FRAGMENT = """
         #version 120
-        
+        """ + BLOOM_DEPTH + """
+
         varying vec2 textureCoords;
         uniform sampler2D sourceTexture;
         uniform vec2 texelStep;
@@ -68,11 +80,11 @@ public final class BeamFormerBloom {
             vec4 sampleColor = texture2D(sourceTexture, textureCoords + offset * texelStep);
             result.rgb += sampleColor.rgb * weight;
             // Keep the farthest contributor so the blurred light cannot move in front of an occluder.
-            result.a = max(result.a, sampleColor.a);
+            result.a = farthestDepth(result.a, sampleColor.a);
         }
         
         void main() {
-            vec4 color = vec4(0.0, 0.0, 0.0, -1.0);
+            vec4 color = emptyBloom();
             if (downsample) {
                 for (int y = 0; y < 4; y++) {
                     for (int x = 0; x < 4; x++) {
@@ -93,20 +105,20 @@ public final class BeamFormerBloom {
             gl_FragColor = color;
         }
         """;
-    private static final String ADD_FRAGMENT = """
+    static final String ADD_FRAGMENT = """
         #version 120
-        
+        """ + BLOOM_DEPTH + """
+
         varying vec2 textureCoords;
         uniform sampler2D sourceTexture;
         uniform vec2 sourceSize;
         uniform float intensity;
-        uniform bool reverseDepth;
 
         void accumulate(inout vec4 color, vec2 pixel, float weight) {
             if (weight > 0.0) {
                 vec4 sampleColor = texture2D(sourceTexture, (pixel + 0.5) / sourceSize);
                 color.rgb += sampleColor.rgb * weight;
-                color.a = max(color.a, sampleColor.a);
+                color.a = farthestDepth(color.a, sampleColor.a);
             }
         }
         
@@ -114,7 +126,7 @@ public final class BeamFormerBloom {
             vec2 samplePos = textureCoords * sourceSize - 0.5;
             vec2 pixel = floor(samplePos);
             vec2 fraction = fract(samplePos);
-            vec4 color = vec4(0.0, 0.0, 0.0, -1.0);
+            vec4 color = emptyBloom();
             accumulate(color, pixel, (1.0 - fraction.x) * (1.0 - fraction.y));
             accumulate(color, pixel + vec2(1.0, 0.0), fraction.x * (1.0 - fraction.y));
             accumulate(color, pixel + vec2(0.0, 1.0), (1.0 - fraction.x) * fraction.y);
@@ -122,7 +134,7 @@ public final class BeamFormerBloom {
             if (max(color.r, max(color.g, color.b)) <= 0.0) {
                 discard;
             }
-            gl_FragDepth = reverseDepth ? -color.a : color.a;
+            gl_FragDepth = color.a;
             gl_FragColor = vec4(color.rgb * intensity, 0.0);
         }
         """;
@@ -137,7 +149,7 @@ public final class BeamFormerBloom {
     private static final IntBuffer VIEWPORT = BufferUtils.createIntBuffer(4);
     private static final FloatBuffer COLOR = BufferUtils.createFloatBuffer(4);
     private static final ByteBuffer COLOR_MASK = BufferUtils.createByteBuffer(4);
-    private static final FloatBuffer CLEAR_COLOR = BufferUtils.createFloatBuffer(4).put(3, -1.0F);
+    private static final FloatBuffer CLEAR_COLOR = BufferUtils.createFloatBuffer(4);
 
     private BloomFramebuffer highlight;
     private BloomFramebuffer blurA;
@@ -304,7 +316,6 @@ public final class BeamFormerBloom {
         try {
             GlStateManager.disableAlpha();
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL30.glClampColor(GL30.GL_CLAMP_FRAGMENT_COLOR, GL11.GL_FALSE);
             GL30.glColorMaski(0, true, true, true, true);
             ensureResources(scene.width, scene.height);
             this.highlight.bind();
@@ -315,16 +326,15 @@ public final class BeamFormerBloom {
                     || GL30.glCheckFramebufferStatus(GL30.GL_DRAW_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
                     return;
                 }
-                GL30.glClearBuffer(GL11.GL_COLOR, 0, CLEAR_COLOR);
-                this.highlightShader.use(() ->
-                    GL20.glUniform1i(this.highlightShader.uniformLocation("reverseDepth"), reverseDepth ? 1 : 0));
+                clearBloom(reverseDepth);
+                this.highlightShader.use();
                 drawBeams(minecraft, BLOOM_SOURCE_RADIUS_SCALE);
             } finally {
                 this.highlightShader.release();
                 DepthAttachment.detach();
             }
 
-            blur();
+            blur(reverseDepth);
             scene.restore();
             scene.restoreRasterState();
             GlStateManager.enableDepth();
@@ -333,12 +343,11 @@ public final class BeamFormerBloom {
             GlStateManager.tryBlendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
             this.blurA.bindTexture();
             try {
-                this.addShader.use(() -> {
-                    GL20.glUniform1i(this.addShader.uniformLocation("sourceTexture"), 0);
-                    GL20.glUniform2f(this.addShader.uniformLocation("sourceSize"), this.blurA.width(), this.blurA.height());
-                    GL20.glUniform1f(this.addShader.uniformLocation("intensity"), BLOOM_INTENSITY);
-                    GL20.glUniform1i(this.addShader.uniformLocation("reverseDepth"), reverseDepth ? 1 : 0);
-                });
+                this.addShader.use();
+                GL20.glUniform1i(this.addShader.uniformLocation("sourceTexture"), 0);
+                GL20.glUniform2f(this.addShader.uniformLocation("sourceSize"), this.blurA.width(), this.blurA.height());
+                GL20.glUniform1f(this.addShader.uniformLocation("intensity"), BLOOM_INTENSITY);
+                GL20.glUniform1i(this.addShader.uniformLocation("reverseDepth"), reverseDepth ? 1 : 0);
                 BloomFullscreen.draw();
             } finally {
                 this.addShader.release();
@@ -371,28 +380,37 @@ public final class BeamFormerBloom {
         this.blurB.resize(lowWidth, lowHeight);
     }
 
-    private void blur() {
-        GlStateManager.disableDepth();
-        blurPass(this.highlight, this.blurA, 1.0F / this.highlight.width(), 1.0F / this.highlight.height(), true);
-        for (int i = 0; i < BLUR_PASSES; i++) {
-            blurPass(this.blurA, this.blurB, 0.0F, 1.0F / this.blurA.height(), false);
-            blurPass(this.blurB, this.blurA, 1.0F / this.blurB.width(), 0.0F, false);
-        }
+    private static void clearBloom(boolean reverseDepth) {
+        // The near plane is neutral for farthestDepth. Never clear the borrowed scene depth.
+        GL30.glClearBuffer(GL11.GL_COLOR, 0, CLEAR_COLOR.put(3, reverseDepth ? 1.0F : 0.0F));
     }
 
-    private void blurPass(BloomFramebuffer source, BloomFramebuffer target, float dx, float dy, boolean downsample) {
-        target.bind();
-        source.bindTexture();
+    private void blur(boolean reverseDepth) {
+        GlStateManager.disableDepth();
         try {
-            this.blurShader.use(() -> {
-                GL20.glUniform1i(this.blurShader.uniformLocation("sourceTexture"), 0);
-                GL20.glUniform2f(this.blurShader.uniformLocation("texelStep"), dx, dy);
-                GL20.glUniform1i(this.blurShader.uniformLocation("downsample"), downsample ? 1 : 0);
-            });
-            BloomFullscreen.draw();
+            this.blurShader.use();
+            GL20.glUniform1i(this.blurShader.uniformLocation("sourceTexture"), 0);
+            GL20.glUniform1i(this.blurShader.uniformLocation("reverseDepth"), reverseDepth ? 1 : 0);
+            GL20.glUniform1i(this.blurShader.uniformLocation("downsample"), 1);
+            blurPass(this.highlight, this.blurA, 1.0F / this.highlight.width(), 1.0F / this.highlight.height(),
+                reverseDepth);
+            GL20.glUniform1i(this.blurShader.uniformLocation("downsample"), 0);
+            for (int i = 0; i < BLUR_PASSES; i++) {
+                blurPass(this.blurA, this.blurB, 0.0F, 1.0F / this.blurA.height(), reverseDepth);
+                blurPass(this.blurB, this.blurA, 1.0F / this.blurB.width(), 0.0F, reverseDepth);
+            }
         } finally {
             this.blurShader.release();
         }
+    }
+
+    private void blurPass(BloomFramebuffer source, BloomFramebuffer target, float dx, float dy, boolean reverseDepth) {
+        target.bind();
+        // A discarded or uncovered fragment must never retain light from a previous pass or frame.
+        clearBloom(reverseDepth);
+        source.bindTexture();
+        GL20.glUniform2f(this.blurShader.uniformLocation("texelStep"), dx, dy);
+        BloomFullscreen.draw();
     }
 
     private void releaseResources() {
@@ -422,7 +440,7 @@ public final class BeamFormerBloom {
         this.addShader = null;
     }
 
-    private record SceneTarget(int framebuffer, int width, int height, boolean scissor, int fragmentClamp,
+    private record SceneTarget(int framebuffer, int width, int height, boolean scissor,
                                int blendEquationRgb, int blendEquationAlpha, boolean redMask, boolean greenMask,
                                boolean blueMask, boolean alphaMask, DepthAttachment depth) {
         static SceneTarget capture() {
@@ -442,7 +460,7 @@ public final class BeamFormerBloom {
             }
             GL11.glGetBoolean(GL11.GL_COLOR_WRITEMASK, COLOR_MASK);
             return new SceneTarget(framebuffer, width, height, GL11.glIsEnabled(GL11.GL_SCISSOR_TEST),
-                GL11.glGetInteger(GL30.GL_CLAMP_FRAGMENT_COLOR), GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB),
+                GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB),
                 GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA), COLOR_MASK.get(0) != 0, COLOR_MASK.get(1) != 0,
                 COLOR_MASK.get(2) != 0, COLOR_MASK.get(3) != 0, depth);
         }
@@ -457,7 +475,6 @@ public final class BeamFormerBloom {
                 GL11.glEnable(GL11.GL_SCISSOR_TEST);
             }
             GL30.glColorMaski(0, this.redMask, this.greenMask, this.blueMask, this.alphaMask);
-            GL30.glClampColor(GL30.GL_CLAMP_FRAGMENT_COLOR, this.fragmentClamp);
         }
     }
 
