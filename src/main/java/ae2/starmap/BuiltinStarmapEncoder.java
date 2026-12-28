@@ -40,8 +40,8 @@ public record BuiltinStarmapEncoder(ResourceLocation id) implements StarmapEncod
         if (crafting() && pattern instanceof AECraftingPattern p) {
             options.setString("recipe", p.getRecipeId().toString());
             options.setBoolean("substitute", p.canSubstitute());
-            options.setBoolean("fluids", p.canSubstituteFluids());
-            return new StarmapPatternForm(id, p.getSparseInputs(), p.getSparseOutputs(), options);
+            options.setBoolean("fluids", p.isFluidInputEnabled());
+            return new StarmapPatternForm(id, p.getRecipeInputs(), p.getSparseOutputs(), options);
         }
         if (!crafting() && pattern instanceof AEProcessingPattern p) {
             if (p.getRecipeTypeUid() != null) options.setString("category", p.getRecipeTypeUid());

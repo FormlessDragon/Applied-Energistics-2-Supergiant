@@ -8,6 +8,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.localization.PlayerMessages;
 import ae2.container.ContainerConstants;
+import ae2.container.me.crafting.CraftingPlanSummary;
 import ae2.crafting.inv.NetworkCraftingSimulationState;
 import ae2.crafting.pattern.AECraftingPattern;
 import net.minecraft.entity.player.EntityPlayer;
@@ -63,6 +64,10 @@ class CraftingFailureDiagnosticsTest extends CraftingRecipeTestSupport {
         materials(plan.missingItems(), rule.output.what(), 1);
         assertTrue(plan.patternTimes().isEmpty());
         assertTrue(plan.usedItems().isEmpty());
+        var summary = CraftingPlanSummary.fromJob(f.net.grid(), plan).entries().getFirst();
+        assertEquals(1, summary.missingAmount());
+        assertEquals(0, summary.craftAmount());
+        assertEquals(0, summary.requestCount());
         var branch = plan.unavailableReason(rule.output.what());
         assertNotNull(branch);
         assertEquals(PlayerMessages.CraftingRecipeRejectedGrid, branch.getDiagnosticReason());

@@ -376,7 +376,9 @@ public CraftingCpuGroup getCpuListGroup() {
 
 样板管理终端的提供方通过公开的 `ae2.helpers.patternprovider.PatternContainer` 类型暴露其样板物品栏。`PatternContainer.isAssemblerPatternContainer()` 是类型边界，而不只是 UI 提示。返回 `true` 的容器只接受并只展示组装样板；返回 `false` 的容器只接受并只展示非组装样板。AE2 在为样板管理终端收集提供方物品栏、通过终端插入样板、快速移动样板、检查重复样板以及向合成服务发布样板时，都会使用这一边界。
 
-组装样板实现 `ae2.api.crafting.IAssemblerPattern`。它们是由分子装配室等组装类机器内部执行的样板，而不是被推入外部物品栏的样板。组装样板可以通过 `canSubstitute()` 与 `canSubstituteFluids()` 描述物品替换与直接使用流体。这些属性只属于组装样板。非组装样板是固定输入样板，不应暴露替换或直接流体行为。
+组装样板实现 `ae2.api.crafting.IAssemblerPattern`，由分子装配室等机器在内部执行。`canSubstitute()` 允许使用配方接受的替代物品，包括配方通过 Forge 矿物词典声明的候选物品。规划器优先使用可用库存，再合成缺少的部分。整张合成表仍须能产出样板记录的物品。
+
+`PatternDetailsHelper.encodeCraftingPattern` 的最后一个参数控制直接流体输入。如果排空装液容器得到的空容器与配方在该槽位返还的物品完全一致，AE2 会在编码时将流体键和用量写入样板。供应器应按 `getInputs()` 或 `AECraftingPattern.getSparseInputs()` 提供流体。该槽位只消耗指定流体，不返还空容器。会消耗容器本身的配方仍需提供实物。`AECraftingPattern.getRecipeInputs()` 保留编辑用的物品格，`isFluidInputEnabled()` 记录编辑器开关。`canSubstituteFluids()` 表示执行时能否在流体和实物容器之间选择，AE2 自带的合成样板始终返回 `false`。
 
 这一区分对附加模组提供方很重要：普通样板供应器可以假设非组装样板的输入是固定的键和固定的键类型。如果附加模组的样板需要替换输入，应使用组装样板实现，并通过组装样板容器暴露。
 

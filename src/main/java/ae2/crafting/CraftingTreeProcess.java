@@ -25,6 +25,7 @@ import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.crafting.ICraftingService;
+import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
@@ -33,6 +34,7 @@ import ae2.core.localization.PlayerMessages;
 import ae2.crafting.execution.CraftingSupplierLocation;
 import ae2.crafting.inv.ChildCraftingSimulationState;
 import ae2.crafting.inv.CraftingSimulationState;
+import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.me.service.CraftingService;
@@ -40,6 +42,7 @@ import ae2.util.CollectionLoops;
 
 import it.unimi.dsi.fastutil.objects.AbstractObject2LongMap;
 import it.unimi.dsi.fastutil.objects.AbstractObjectSet;
+import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
@@ -679,6 +682,7 @@ public class CraftingTreeProcess {
                 var selected = Objects.requireNonNull(this.assemblerSimulation).select(step, true, this.craftableInputs);
                 if (selected == null) throw this.assemblerSimulation.selectionFailure(this.parent.getWhat(),
                     requested - done, "select-with-missing");
+                selected = supplySubstitutes(step, selected, requested - done);
                 var keys = acquisitionOrder(selected.consumed());
                 acquireInputs(step, keys, selected, null, requested - done, false);
                 var result = this.assemblerSimulation.select(step, false);
@@ -711,6 +715,100 @@ public class CraftingTreeProcess {
             }
         }
         return done;
+    }
+
+    /**
+     * The grid allocator has already assigned real stock. A pattern being registered for the
+     * preferred material does not imply its ingredients are available. Let other legal producers
+     * cover just the shortfall, then validate the resulting grid before publishing their work.
+     */
+    private CraftingAssemblerSimulation.Result supplySubstitutes(ChildCraftingSimulationState inventory,
+                                                                CraftingAssemblerSimulation.Result selected, long count)
+        throws InterruptedException {
+        var simulation = Objects.requireNonNull(this.assemblerSimulation);
+        if (!(this.details instanceof AECraftingPattern pattern) || !pattern.canSubstitute()) return selected;
+        for (var entry : selected.consumed()) {
+            var key = entry.getKey();
+            if (!(key instanceof AEItemKey) || selected.output().get(key) > 0) continue;
+            long stock = inventory.getAvailableAmount(key);
+            if (stock >= selected.consumed().get(key)) continue;
+            var alternatives = new Object2LongLinkedOpenHashMap<AEKey>();
+            alternatives.put(key, 0);
+            for (int slot = 0; slot < selected.inputs().size(); slot++) {
+                var bag = selected.inputs().get(slot);
+                if (bag.size() != 1 || !key.matches(bag.getFirst())) continue;
+                for (var option : simulation.producers(slot, this.job, this.craftingService)) {
+                    if (option.equals(key) || this.job.isRequesting(option)) continue;
+                    alternatives.addTo(option, 1);
+                }
+            }
+            if (alternatives.size() == 1) continue;
+            long shortage = simulation.required(selected, key, count) - stock;
+            var marker = this.job.createCalculationMarker();
+            var trial = new ChildCraftingSimulationState(inventory);
+            boolean changed = false;
+            int slot = findSelectedInputSlot(selected, key);
+            for (var route : alternatives.object2LongEntrySet()) {
+                // Once the preferred producer can run the current grid, batch it to its real
+                // stock boundary. The next grid can then use a different combination of inputs.
+                if (shortage == 0 || trial.getAvailableAmount(key) >= selected.consumed().get(key)) break;
+                var option = route.getKey();
+                long limit = option.equals(key) ? shortage
+                    : Math.min(shortage, KeyAmounts.multiply(option, route.getLongValue(), count));
+                long made = supplyUpTo(trial, option, limit, slot);
+                shortage -= made;
+                if (made > 0 && !option.equals(key)) changed = true;
+            }
+            var filled = changed ? simulation.select(trial, true, this.craftableInputs) : selected;
+            if (filled != null && (!changed || filled.consumed().get(key) < selected.consumed().get(key))) {
+                trial.applyDiff(inventory);
+                selected = filled;
+            } else {
+                this.job.restoreCalculationMarker(marker);
+            }
+        }
+        return selected;
+    }
+
+    // Probe whole batches first. Split only a genuinely partial route, never once per item.
+    private long supplyUpTo(CraftingSimulationState inventory, AEKey key, long limit, int slot)
+        throws InterruptedException {
+        if (trySupply(inventory, key, limit, slot, true)) return limit;
+        if (limit == 1 || !trySupply(inventory, key, 1, slot, false)) return 0;
+        long low = 1, high = limit - 1;
+        while (low < high) {
+            long mid = low + (high - low + 1) / 2;
+            if (trySupply(inventory, key, mid, slot, false)) low = mid;
+            else high = mid - 1;
+        }
+        return trySupply(inventory, key, low, slot, true) ? low : 0;
+    }
+
+    private boolean trySupply(CraftingSimulationState inventory, AEKey key, long additional, int slot, boolean commit)
+        throws InterruptedException {
+        var marker = this.job.createCalculationMarker();
+        var trial = new ChildCraftingSimulationState(inventory);
+        boolean accepted = false;
+        this.job.pushMissingSuppression();
+        try {
+            // Stock for this key may already be assigned to other slots of the same grid.
+            long amount = KeyAmounts.add(key, inventory.getAvailableAmount(key), additional);
+            var node = new CraftingTreeNode(this.craftingService, this.job, key, 1, null, -1);
+            node.setRemainderRequestContext(this, slot, true);
+            node.request(trial, amount, null);
+            if (!this.job.canSupplyBoundaries(trial)) return false;
+            if (commit) {
+                trial.insert(key, amount, Actionable.MODULATE);
+                trial.applyDiff(inventory);
+                accepted = true;
+            }
+            return true;
+        } catch (CraftBranchFailure unavailable) {
+            return false;
+        } finally {
+            this.job.popMissingSuppression();
+            if (!accepted) this.job.restoreCalculationMarker(marker);
+        }
     }
 
     private ObjectArrayList<AEKey> acquisitionOrder(KeyCounter inputs) {

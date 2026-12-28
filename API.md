@@ -638,11 +638,17 @@ returning `false` accept and expose only non-assembler patterns. AE2 uses this b
 inventories for the pattern access terminal, inserting patterns through the terminal, quick-moving patterns, checking
 duplicate patterns, and publishing patterns to the crafting service.
 
-Assembler patterns implement `ae2.api.crafting.IAssemblerPattern`. They are patterns that are executed internally by
-assembler-style machines such as the molecular assembler instead of being pushed into an external inventory. An
-assembler pattern can describe item substitution and direct fluid use through `canSubstitute()` and
-`canSubstituteFluids()`. These properties belong to assembler patterns only. Non-assembler patterns are fixed-input
-patterns and should not expose substitution or direct-fluid behavior.
+Assembler patterns implement `ae2.api.crafting.IAssemblerPattern` and run inside machines such as the molecular
+assembler. `canSubstitute()` allows recipe-compatible item alternatives, including variants declared by Forge ore
+ingredients. The planner uses compatible stock first and crafts the shortfall. The complete grid must still produce
+the encoded output.
+
+The last argument of `PatternDetailsHelper.encodeCraftingPattern` enables direct fluid inputs. When draining a filled
+container leaves exactly the empty item returned by the recipe, AE2 encodes the fluid key and amount in that slot.
+Supply the fluid shown by `getInputs()` or `AECraftingPattern.getSparseInputs()`. The assembler consumes only that
+fluid and returns no empty container. A recipe that consumes the vessel still requires the item.
+`AECraftingPattern.getRecipeInputs()` preserves the editable item grid and `isFluidInputEnabled()` reports the editor
+setting. `canSubstituteFluids()` describes a choice at execution time and returns `false` for AE2 crafting patterns.
 
 This distinction matters for addon providers: ordinary pattern providers can assume non-assembler pattern inputs are
 fixed keys and fixed key types when dispatching materials. If an addon pattern can substitute inputs, use an assembler

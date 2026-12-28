@@ -214,7 +214,8 @@ final class CraftingTreeAudit {
                 }
             }
             assertEquals(requests, entry.requestCount());
-            assertEquals(entry.finalOutput() ? plan.finalOutput().amount() : crafted, entry.craftAmount());
+            boolean missingOnly = crafted == 0 && requests == 0 && plan.missingItems().get(entry.what()) > 0;
+            assertEquals(entry.finalOutput() && !missingOnly ? plan.finalOutput().amount() : crafted, entry.craftAmount());
         }
         assertEquals(expectedKeys, seen, "summary key coverage");
         assertEquals(amounts(plan.missingItems()), amounts(shownMissing));

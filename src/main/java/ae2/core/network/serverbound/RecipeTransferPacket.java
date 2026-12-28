@@ -489,7 +489,7 @@ public final class RecipeTransferPacket extends ServerboundPacket {
                     }
                 }
                 var provider = new TemporaryPseudoCraftingProvider(targets, this.pseudoOutputs);
-                boolean opened = ContainerCraftConfirm.openWithBatchCrafting(wireless.actionHost(), player,
+                boolean opened = ContainerCraftConfirm.openWithRecipeTransfer(wireless.actionHost(), player,
                     wireless.locator(), targets, provider, container);
                 if (opened && player.openContainer instanceof ContainerCraftConfirm confirm) {
                     confirm.setRecipeTransferCancellation(() ->

@@ -31,7 +31,7 @@ public class GuiCraftingPattern extends GuiPattern<ContainerCraftingPattern> {
             8, 6, 0x303030);
         this.fontRenderer.drawString(
             I18n.format("gui.pattern_view.craft.fluid_substitute",
-                this.container.canSubstituteFluids() ? Tooltips.On.getLocal() : Tooltips.Off.getLocal()),
+                this.container.isFluidInputEnabled() ? Tooltips.On.getLocal() : Tooltips.Off.getLocal()),
             8, 19, 0x303030);
     }
 }

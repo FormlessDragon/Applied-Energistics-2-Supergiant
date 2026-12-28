@@ -34,6 +34,13 @@ public class ChildCraftingSimulationState extends CraftingSimulationState {
     }
 
     @Override
+    public long getReservedBoundaryAmount(AEKey key) {
+        long amount = super.getReservedBoundaryAmount(key);
+        return parent instanceof CraftingSimulationState state
+            ? Math.addExact(amount, state.getReservedBoundaryAmount(key)) : amount;
+    }
+
+    @Override
     protected Iterable<AEKey> findFuzzyParent(AEKey input) {
         return parent.findFuzzyTemplates(input);
     }

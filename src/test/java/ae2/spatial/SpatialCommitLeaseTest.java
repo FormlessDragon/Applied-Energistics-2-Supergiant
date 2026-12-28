@@ -29,7 +29,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
@@ -229,15 +228,7 @@ class SpatialCommitLeaseTest {
     }
 
     private HeightTestWorld ownerWorld() throws Exception {
-        var world = HeightTestWorld.create(0, 255, 0, directory);
-        var server = HeightTestWorld.allocate(DedicatedServer.class);
-        var owner = MinecraftServer.class.getDeclaredField("serverThread");
-        owner.setAccessible(true);
-        owner.set(server, Thread.currentThread());
-        var worldServer = WorldServer.class.getDeclaredField("server");
-        worldServer.setAccessible(true);
-        worldServer.set(world, server);
-        return world;
+        return HeightTestWorld.createOwner(directory);
     }
 
     private static void attach(HeightTestWorld world, BlockPos pos, TileEntity tile) {

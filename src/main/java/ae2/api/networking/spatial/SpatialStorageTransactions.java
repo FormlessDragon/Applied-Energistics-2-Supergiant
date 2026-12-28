@@ -2,11 +2,8 @@ package ae2.api.networking.spatial;
 
 import ae2.api.networking.energy.SpatialEnergyStorage.Change;
 import ae2.tile.spatial.TileSpatialIOPort;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.nbt.NBTTagList;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
@@ -271,12 +268,11 @@ public final class SpatialStorageTransactions {
 
     /**
      * Fixed owner-prepared debit in the same provider order as a normal AE extraction.
-     * The host must fence every address from validation through publication. WAL recovery must use the recorded
+     * The host must fence every address, including each composite route's channel, controller and full
+     * ordered membership, from validation through release. WAL recovery must use the recorded
      * changes. It must not simulate the current grid to find replacement providers or call extract again.
      */
     public record PowerPlan(UUID id, long cost, double multiplier, boolean creative, List<Change> changes) {
-        private record Address(int dimension, BlockPos position) {}
-
         public PowerPlan {
             Objects.requireNonNull(id);
             changes = new ObjectImmutableList<>(changes);
@@ -284,11 +280,10 @@ public final class SpatialStorageTransactions {
                 || !Double.isFinite(cost * multiplier) || creative != changes.isEmpty())
                 throw new IllegalArgumentException("Invalid spatial power plan");
             if (!creative) {
-                var addresses = new ObjectOpenHashSet<Address>();
+                if (!Change.validOrder(changes)) throw new IllegalArgumentException("Invalid spatial energy route");
                 double taken = 0;
                 for (var change : changes) {
-                    if (!change.operationId().equals(id)
-                        || !addresses.add(new Address(change.dimension(), change.position())))
+                    if (!change.operationId().equals(id))
                         throw new IllegalArgumentException("Invalid spatial energy source");
                     taken += change.extracted();
                 }
@@ -304,9 +299,7 @@ public final class SpatialStorageTransactions {
             tag.setLong("cost", cost);
             tag.setDouble("multiplier", multiplier);
             tag.setBoolean("creative", creative);
-            var rows = new NBTTagList();
-            for (var change : changes) rows.appendTag(change.write());
-            tag.setTag("changes", rows);
+            tag.setTag("changes", Change.writeRows(changes));
             return tag;
         }
 
@@ -314,8 +307,7 @@ public final class SpatialStorageTransactions {
             if (!tag.hasUniqueId("operation") || tag.getInteger("format") != 1)
                 throw new IllegalArgumentException("Invalid spatial power plan");
             var rows = tag.getTagList("changes", TAG_COMPOUND);
-            var changes = new ObjectArrayList<Change>(rows.tagCount());
-            for (int i = 0; i < rows.tagCount(); i++) changes.add(Change.read(rows.getCompoundTagAt(i)));
+            var changes = Change.readRows(rows);
             var plan = new PowerPlan(tag.getUniqueId("operation"), tag.getLong("cost"), tag.getDouble("multiplier"),
                 tag.getBoolean("creative"), changes);
             if (!plan.write().equals(tag)) throw new IllegalArgumentException("Malformed spatial power plan");

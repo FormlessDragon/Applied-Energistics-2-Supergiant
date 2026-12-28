@@ -331,7 +331,7 @@ public class GuiCraftConfirm extends AEBaseGui<ContainerCraftConfirm> implements
         }
         for (CraftingPlanSummaryEntry entry : plan.entries()) {
             if (entry.finalOutput()) {
-                return new GenericStack(entry.what(), entry.craftAmount());
+                return new GenericStack(entry.what(), entry.craftAmount() > 0 ? entry.craftAmount() : entry.missingAmount());
             }
         }
         return null;

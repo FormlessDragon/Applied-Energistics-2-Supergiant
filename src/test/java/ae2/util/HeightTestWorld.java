@@ -10,6 +10,8 @@ import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Biomes;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
@@ -96,6 +98,14 @@ public final class HeightTestWorld extends WorldServer {
         set(World.class, world, "provider", new WorldProviderSurface());
         set(World.class, world, "rand", new Random(17));
         set(World.class, world, "playerEntities", new ObjectArrayList<>());
+        return world;
+    }
+
+    public static HeightTestWorld createOwner(Path directory) throws Exception {
+        var world = create(0, 255, 0, directory);
+        var server = allocate(DedicatedServer.class);
+        set(MinecraftServer.class, server, "serverThread", Thread.currentThread());
+        set(WorldServer.class, world, "server", server);
         return world;
     }
 

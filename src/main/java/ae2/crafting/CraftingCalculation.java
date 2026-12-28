@@ -116,6 +116,7 @@ public class CraftingCalculation {
     final ICraftingSimulationRequester simRequester;
     private final ICraftingService craftingService;
     private final NetworkCraftingSimulationState networkInv;
+    private final @Nullable AEKey2LongMap batchStock;
     private final World level;
     private final Set<CraftingPlan> plansKnownToRun = new ReferenceOpenHashSet<>();
     private final KeyCounter recursiveMissingSeeds = KeyCounter.checked();
@@ -256,6 +257,8 @@ public class CraftingCalculation {
         var storage = grid.getStorageService();
         var craftingService = grid.getCraftingService();
         this.craftingService = craftingService;
+        this.batchStock = simRequester instanceof BatchCraftingRequest batch
+            && batch.mode() == BatchCraftingRequest.Mode.PRODUCE ? new AEKey2LongMap.OpenHashMap(batch.targets().size()) : null;
         this.networkInv = createNetworkInventory(storage);
         this.recursiveIngredientReserveAmount = Math.max(0, craftingService.getRecursiveIngredientReserveAmount());
         this.processHashPrefixes.add(0);
@@ -559,6 +562,19 @@ public class CraftingCalculation {
         // Fetch the cached network inventory exactly once: fetching may trigger an expensive full rebuild when the
         // cache is dirty, so it must not happen once per snapshot branch.
         var cached = storage.getCachedInventory();
+
+        if (this.batchStock != null && this.simRequester instanceof BatchCraftingRequest batch) {
+            // The caller has already counted existing products. Protect them in every planner, including
+            // alternative selection and CPU repair. Outputs made during this attempt stay available to siblings.
+            var targets = batch.targets();
+            for (int i = 0, size = targets.size(); i < size; i++) {
+                var key = targets.get(i).what();
+                this.batchStock.put(key, Math.max(0, cached.get(key)));
+            }
+            var snapshot = new NetworkCraftingSimulationState(cached, this.batchStock.keySet());
+            recordPerformanceCount("inventorySnapshotKeys", snapshot.getSnapshotEntryCount());
+            return snapshot;
+        }
 
         var service = graphCacheService();
         var closure = service == null ? null : service.peekSimulationClosure(this.output);
@@ -1542,6 +1558,36 @@ public class CraftingCalculation {
         }
     }
 
+    public boolean isBatchProductionTarget(AEKey key) {
+        return this.batchStock != null && this.batchStock.containsKey(key);
+    }
+
+    private CraftingPlan supplyBatchSeeds(CraftingPlan plan) throws InterruptedException {
+        if (this.batchStock == null || plan.missingItems().isEmpty() || plan.patternTimes().size() <= 1) return plan;
+        var candidates = KeyCounter.checked();
+        plan.missingItems().forEach((key, amount) -> {
+            long available = Math.min(amount, this.batchStock.getLong(key));
+            if (available > 0) candidates.add(key, available);
+        });
+        if (candidates.isEmpty()) return plan;
+
+        // A target may itself start a growing recipe. Only borrow units left over after the virtual
+        // delivery consumed all targets. Reclassifying those units leaves the CPU's starting inventory intact.
+        var returned = CraftingCpuReplay.returnedStock(plan, this, candidates);
+        if (returned.isEmpty()) return plan;
+        var used = KeyCounter.checked();
+        used.addAll(plan.usedItems());
+        used.addAll(returned);
+        var missing = KeyCounter.checked();
+        missing.addAll(plan.missingItems());
+        missing.removeAll(returned);
+        missing.removeZeros();
+        var supplied = plan.withContents(used, plan.emittedItems(), missing, plan.patternTimes(), this);
+        supplied.recordDispatchOrder(plan.dispatchOrder());
+        this.plansKnownToRun.add(supplied);
+        return supplied;
+    }
+
     private CraftingPlan repairPlan(CraftingPlan plan) throws InterruptedException {
         KeyCounter used = null;
         KeyCounter missing = null;
@@ -1559,6 +1605,7 @@ public class CraftingCalculation {
         }
         if (used != null) plan = plan.withContents(used, plan.emittedItems(), missing, plan.patternTimes(), this);
         validateAmounts(plan);
+        plan = supplyBatchSeeds(plan);
         // The compactor may otherwise put a rejected producer back into an already executable
         // partial plan, moving the shortage around a losing cycle and adding redundant crafts.
         if (unavailableReasons != null && !plan.missingItems().isEmpty()
@@ -2888,6 +2935,20 @@ public class CraftingCalculation {
         return Math.min(wanted, available / unit);
     }
 
+    // A successful local request can be a promise to supply its ingredients later. Check these
+    // promises before committing to one of several interchangeable producers.
+    boolean canSupplyBoundaries(CraftingSimulationState trial) throws InterruptedException {
+        if (!this.localUnitMode) return true;
+        for (var entry : trial.getBoundaryDemands()) {
+            var key = entry.getKey();
+            long reserved = trial.getReservedBoundaryAmount(key);
+            // Some of the original stock may already have funded an earlier grid in this trial.
+            long production = Math.max(0, boundaryCapacity(key, null) - getNetworkAmount(key));
+            if (LongMath.saturatedAdd(trial.getAvailableAmount(key), production) < reserved) return false;
+        }
+        return true;
+    }
+
     private long boundaryCapacity(AEKey key, @Nullable Set<AEKey> visiting) throws InterruptedException {
         long cached = this.boundaryCapacities.getLong(key);
         if (cached != 0 || this.boundaryCapacities.containsKey(key)) return cached;
@@ -2910,25 +2971,26 @@ public class CraftingCalculation {
                 long made = getPatternOutputCount(pattern, key);
                 if (made <= 0) continue;
                 long times = Long.MAX_VALUE, feedback = 0;
+                var fixedInputs = KeyCounter.checked();
                 for (var input : pattern.getInputs()) {
                     var options = input.possibleInputs();
-                    long templates;
                     if (options.length == 1) {
                         var option = options[0];
-                        if (option.what().equals(key)) {
-                            feedback = KeyAmounts.add(key, feedback,
-                                KeyAmounts.multiply(key, option.amount(), input.getMultiplier()));
-                            continue;
-                        }
-                        templates = boundaryCapacity(option.what(), visiting) / option.amount();
+                        long amount = KeyAmounts.multiply(option.what(), option.amount(), input.getMultiplier());
+                        if (option.what().equals(key)) feedback = KeyAmounts.add(key, feedback, amount);
+                        else fixedInputs.add(option.what(), amount);
                     } else {
-                        templates = 0;
+                        long templates = 0;
                         var seen = new ObjectOpenHashSet<AEKey>();
                         for (var option : options)
                             if (seen.add(option.what())) templates = LongMath.saturatedAdd(templates,
                                 boundaryCapacity(option.what(), visiting) / option.amount());
+                        times = Math.min(times, templates / input.getMultiplier());
                     }
-                    times = Math.min(times, templates / input.getMultiplier());
+                }
+                // Multiple grid slots draw from the same raw stock, including in intermediate recipes.
+                for (var input : fixedInputs) {
+                    times = Math.min(times, boundaryCapacity(input.getKey(), visiting) / input.getLongValue());
                 }
                 if (feedback > 0) {
                     if (stocked < feedback || made <= feedback) times = 0;
@@ -3454,7 +3516,7 @@ public class CraftingCalculation {
     }
 
     /**
-     * How much of the key the network held when the calculation started.
+     * Stock available to this calculation, excluding finished goods protected by a production order.
      */
     long getNetworkAmount(AEKey what) {
         return this.networkInv.getSnapshotAmount(what);

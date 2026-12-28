@@ -308,7 +308,7 @@ public class DemandPropagation {
         // From here on the direct net is positive: non-positive nets never pass the expanded/batch guard above,
         // because getRecursivePatternBatch falls back to a positive direct output for them.
         long seedCapacity = feedback.amountPerCraft();
-        boolean root = node == graph.getRootNode();
+        boolean root = node == graph.getRootNode() || calculation.isBatchProductionTarget(node.getWhat());
         long seedRequired = root ? seedCapacity : Math.min(totalDemand, seedCapacity);
         // Stock already includes the seed. Only a seed we must supply externally reduces the deficit again.
         // The requested output is new production: even when it is also the seed, stock cannot satisfy the request.
@@ -370,6 +370,10 @@ public class DemandPropagation {
                 int producer = indexes.getInt(ring[i].producer());
                 if (i > producer) {
                     seed[producer] = ring[i].amountPerCraft() - stock[producer];
+                    // A borrowed batch target must still be there after the delivery takes its share.
+                    if (calculation.isBatchProductionTarget(nodes.get(producer).getWhat())) {
+                        reserve[producer] += seed[producer];
+                    }
                     break;
                 }
             }

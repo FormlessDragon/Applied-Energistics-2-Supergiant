@@ -3,6 +3,8 @@ package ae2.crafting;
 import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
+import ae2.api.networking.crafting.ICraftingService;
+import ae2.api.stacks.AEFluidKey;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKey2LongMap;
@@ -16,11 +18,13 @@ import ae2.crafting.execution.CraftingCpuHelper;
 import ae2.crafting.inv.ICraftingInventory;
 import ae2.crafting.inv.NetworkCraftingSimulationState;
 import ae2.crafting.pattern.AECraftingPattern;
+import ae2.me.service.CraftingService;
 import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.inventory.InventoryCrafting;
 import net.minecraft.world.World;
@@ -61,6 +65,7 @@ public final class CraftingAssemblerSimulation {
     private List<List<GenericStack>> defaultInputs;
     private @Nullable Result defaultResult;
     private @Nullable Boolean hasAlternative;
+    private List<AEKey>[] producers;
     private @Nullable AECraftingPattern.AssemblyFailure assemblyFailure;
     private final Consumer<AECraftingPattern.AssemblyFailure> assemblyDiagnostics = failure -> assemblyFailure = failure;
 
@@ -391,10 +396,42 @@ public final class CraftingAssemblerSimulation {
         return hasAlternative = false;
     }
 
+    /** Producer discovery is lazy. A fully stocked grid never needs to enumerate or test crafting routes. */
+    @SuppressWarnings("unchecked")
+    List<AEKey> producers(int slot, CraftingCalculation calculation, ICraftingService service) {
+        if (!directGrid || !pattern.canSubstitute()) return List.of();
+        var input = pattern.getInputs()[slot];
+        var declared = input.possibleInputs();
+        if (!(declared[0].what() instanceof AEItemKey) || declared[0].amount() != 1) return List.of();
+        if (producers == null) producers = new List[pattern.getInputs().length];
+        if (producers[slot] != null) return producers[slot];
+        if (CraftingCalculation.isCalculationThread()) {
+            return CraftingCalculation.runOnMainThread(() -> producers(slot, calculation, service));
+        }
+        var keys = new ObjectLinkedOpenHashSet<AEKey>();
+        var families = new ObjectOpenHashSet<Object>();
+        for (var option : declared) {
+            if (option.amount() != 1 || !(option.what() instanceof AEItemKey key)) continue;
+            if (service.canEmitFor(key) || !calculation.getCraftingFor(key).isEmpty()) keys.add(key);
+            if (!families.add(key.getPrimaryKey())) continue;
+            if (service instanceof CraftingService nativeService) {
+                keys.addAll(nativeService.getFuzzyCraftables(key));
+            } else {
+                var fuzzy = service.getFuzzyCraftable(key, candidate -> !keys.contains(candidate)
+                    && input.isValid(candidate, level));
+                if (fuzzy != null) keys.add(fuzzy);
+            }
+        }
+        // Ingredient lists (including OreIngredient) are hints. A different metadata or NBT
+        // variant is useful only if it can still make the encoded output in this slot.
+        keys.removeIf(key -> !input.isValid(key, level));
+        return producers[slot] = List.copyOf(keys);
+    }
+
     private @Nullable Boolean cachedAcceptance(IPatternDetails.IInput input, AEKey key) {
         if (pattern.getClass() == AECraftingPattern.class) {
             if (key.matches(input.possibleInputs()[0])) return true;
-            if (!pattern.canSubstitute()) return false;
+            if (!pattern.canSubstitute() || AEFluidKey.is(input.possibleInputs()[0])) return false;
         }
         return valid == null ? null : valid.get(new Validity(input, key));
     }
@@ -828,6 +865,7 @@ public final class CraftingAssemblerSimulation {
         final CraftingGridStock allocation;
         int checked;
         Evaluation best;
+        CraftingGridStock.Proposal bestProposal;
         long bestMissing = Long.MAX_VALUE;
         long bestUncraftable = Long.MAX_VALUE;
         List<List<GenericStack>> bestInputs;
@@ -848,7 +886,10 @@ public final class CraftingAssemblerSimulation {
 
         boolean advance() {
             for (int step = 0; step < CALLBACK_BATCH && checked < MAX_GRID_CHOICES; step++) {
-                var proposal = allocation.next();
+                // Even a very wide fuzzy family must not crowd the original recipe out of the search.
+                var proposal = selection.allowMissing() && checked == MAX_GRID_CHOICES - 1
+                    ? allocation.encodedFallback() : allocation.next();
+                if (proposal == null && bestProposal != null) proposal = allocation.improve(bestProposal);
                 if (proposal == null) return true;
                 if (proposal.missing() > bestMissing || proposal.missing() == bestMissing
                     && proposal.uncraftable() >= bestUncraftable) continue;
@@ -864,6 +905,7 @@ public final class CraftingAssemblerSimulation {
                     continue;
                 }
                 best = evaluation;
+                bestProposal = proposal;
                 bestMissing = proposal.missing();
                 bestUncraftable = proposal.uncraftable();
                 bestInputs = directGrid ? bags(grid) : bags;

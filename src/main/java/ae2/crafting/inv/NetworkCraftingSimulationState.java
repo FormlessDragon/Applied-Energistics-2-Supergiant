@@ -49,6 +49,12 @@ public class NetworkCraftingSimulationState extends CraftingSimulationState {
         this.list = cachedInventory.copyPositive();
     }
 
+    /** Exclude exact keys from this snapshot only, before any exact or fuzzy lookup can cache their stock. */
+    public NetworkCraftingSimulationState(KeyCounter cachedInventory, Collection<AEKey> excluded) {
+        this(cachedInventory);
+        for (var key : excluded) this.list.remove(key);
+    }
+
     /**
      * Snapshots only the given keys. The copied entries are always entries of the full inventory, so trimming can
      * never cost more than copying everything, while the size stays proportional to the crafting structure. Must be

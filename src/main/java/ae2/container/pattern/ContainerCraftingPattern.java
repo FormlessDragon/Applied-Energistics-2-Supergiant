@@ -53,7 +53,7 @@ public class ContainerCraftingPattern extends ContainerPattern {
         return this.details instanceof AECraftingPattern pattern && pattern.canSubstitute();
     }
 
-    public boolean canSubstituteFluids() {
-        return this.details instanceof AECraftingPattern pattern && pattern.canSubstituteFluids();
+    public boolean isFluidInputEnabled() {
+        return this.details instanceof AECraftingPattern pattern && pattern.isFluidInputEnabled();
     }
 }

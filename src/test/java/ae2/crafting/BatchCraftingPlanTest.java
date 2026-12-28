@@ -124,15 +124,143 @@ class BatchCraftingPlanTest {
     }
 
     private static BatchCraftingPlan batch(CraftingTestNetwork net, List<GenericStack> targets, GenericStack output) {
+        return batch(net, targets, output, BatchCraftingRequest.Mode.PRODUCE);
+    }
+
+    private static BatchCraftingPlan batch(CraftingTestNetwork net, List<GenericStack> targets, GenericStack output,
+                                           BatchCraftingRequest.Mode mode) {
         var encoded = new ItemStack(Items.PAPER);
         AEProcessingPattern.encode(encoded, targets, List.of(output));
         var provider = new TemporaryPseudoCraftingProvider(new AEProcessingPattern(AEItemKey.of(encoded)));
-        var plan = net.planBatch(targets, provider);
+        var plan = mode == BatchCraftingRequest.Mode.PRODUCE
+            ? net.planBatch(targets, provider) : net.planTransfer(targets, provider);
+        assertEquals(mode, plan.mode());
         assertEquals(targets, plan.batchTargets());
         assertEquals(output, plan.finalOutput());
         assertEquals(List.of(provider), plan.temporaryProviders());
         assertEquals(1, plan.patternTimes().getLong(provider.pattern()));
         return plan;
+    }
+
+    @Test
+    void batchOrdersNewProductionWhileTransferCanUseStock() {
+        var net = new CraftingTestNetwork();
+        var maker = net.pattern("shell", of("raw", 1), of("shell", 1));
+        net.store("raw", 50);
+        var targets = List.of(new GenericStack(key("shell"), 50));
+        for (int stock : new int[]{30, 50, 80, 0}) {
+            net.setStock("shell", stock);
+            var plan = batch(net, targets, target("manual"));
+            assertFalse(plan.simulation());
+            assertEquals(50, plan.patternTimes().getLong(maker));
+            assertEquals(50, plan.usedItems().get(key("raw")));
+            assertEquals(0, plan.usedItems().get(key("shell")));
+            assertNull(CraftingTestNetwork.replay(plan));
+            assertEquals(stock, net.stock.get(key("shell")));
+
+            var transfer = batch(net, targets, target("manual"), BatchCraftingRequest.Mode.FILL_SLOTS);
+            assertFalse(transfer.simulation());
+            assertEquals(Math.max(0, 50 - stock), transfer.patternTimes().getLong(maker));
+            assertEquals(Math.min(stock, 50), transfer.usedItems().get(key("shell")));
+            assertNull(CraftingTestNetwork.replay(transfer));
+        }
+    }
+
+    @Test
+    void productionSurvivesCpuReloadAndReturnsTheEntireOrderOnTopOfExistingStock() throws Exception {
+        var net = new CraftingTestNetwork();
+        var maker = net.pattern("shell", of("raw", 1), of("shell", 10));
+        net.store("raw", 5);
+        net.store("shell", 30);
+        var plan = batch(net, new GenericStack(key("shell"), 50));
+        var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
+        plan.usedItems().forEach(cpu::stock);
+        assertEquals(0, cpu.stored(key("shell")));
+        var machine = new TestProvider(maker);
+        for (int i = 0; i < 5; i++) assertEquals(1, cpu.run(machine, 1));
+        assertEquals(50, cpu.pending(key("shell")));
+        cpu.saveAndRestore();
+        assertEquals(50, cpu.deliver(key("shell"), 50));
+        assertEquals(1, cpu.run(machine, 8));
+        assertEquals(0, cpu.remaining());
+        assertEquals(100, 20 + net.stock.get(key("shell")) + cpu.stored(key("shell")));
+    }
+
+    @Test
+    void stockedTargetsCannotHideShortagesOrReplaceASharedByproduct() {
+        var net = new CraftingTestNetwork();
+        var both = net.pattern("both", of("raw", 3), of("first", 2, "second", 1));
+        net.store("first", 10);
+        net.store("second", 10);
+        net.store("unknown", 10);
+        net.store("raw", 2);
+        var plan = batch(net, target("first"), target("second"), target("unknown"));
+        assertTrue(plan.simulation());
+        assertEquals(1, plan.patternTimes().getLong(both));
+        assertEquals(1, plan.missingItems().get(key("raw")));
+        assertEquals(1, plan.missingItems().get(key("unknown")));
+        assertEquals(1, plan.usedItems().size());
+        assertEquals(2, plan.usedItems().get(key("raw")));
+        assertNull(CraftingTestNetwork.replay(plan));
+    }
+
+    @Test
+    void oneTargetUsedByAnotherMustStillIncreaseByTheRequestedAmount() {
+        var net = new CraftingTestNetwork();
+        var make = net.pattern("plate", of("raw", 1), of("plate", 1));
+        net.pattern("gear", of("plate", 2), of("gear", 1));
+        net.store("plate", 10);
+        net.store("raw", 3);
+        var plan = batch(net, target("plate"), target("gear"));
+        assertFalse(plan.simulation());
+        assertEquals(3, plan.patternTimes().getLong(make));
+        assertEquals(0, plan.usedItems().get(key("plate")));
+        assertNull(CraftingTestNetwork.replay(plan));
+    }
+
+    @Test
+    void growingTargetCanBorrowASeedButMustReturnItAfterDelivery() {
+        var net = new CraftingTestNetwork();
+        var grow = net.pattern("grow", of("cell", 1), of("cell", 2));
+        net.store("cell", 20);
+        var plan = batch(net, new GenericStack(key("cell"), 5));
+        assertEquals(5, plan.patternTimes().getLong(grow));
+        assertEquals(1, plan.usedItems().get(key("cell")));
+        assertFalse(plan.simulation(), () -> CraftingTestNetwork.names(plan.missingItems()).toString());
+        assertNull(CraftingTestNetwork.replay(plan));
+
+        net.setStock("cell", 0);
+        var preview = batch(net, new GenericStack(key("cell"), 5));
+        assertTrue(preview.simulation());
+        assertEquals(1, preview.missingItems().get(key("cell")));
+        assertEquals(5, preview.patternTimes().getLong(grow));
+    }
+
+    @Test
+    void growingRingReplacesItsStartingTargetBeforeDelivery() {
+        var net = new CraftingTestNetwork();
+        var start = net.pattern("start", of("cell", 1), of("culture", 1));
+        var finish = net.pattern("finish", of("culture", 1), of("cell", 2));
+        net.store("cell", 20);
+        var plan = batch(net, new GenericStack(key("cell"), 5));
+        assertFalse(plan.simulation(), () -> CraftingTestNetwork.names(plan.missingItems()).toString());
+        assertEquals(5, plan.patternTimes().getLong(start));
+        assertEquals(5, plan.patternTimes().getLong(finish));
+        assertEquals(1, plan.usedItems().get(key("cell")));
+        assertNull(CraftingTestNetwork.replay(plan));
+    }
+
+    @Test
+    void batchQuantitiesMustAgreeWithTheCondensedDeliveryPattern() {
+        var net = new CraftingTestNetwork();
+        net.store("raw", 2);
+        var maker = net.pattern("shell", of("raw", 1), of("shell", 1));
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, List.of(new GenericStack(key("shell"), 2)), List.of(target("manual")));
+        var provider = new TemporaryPseudoCraftingProvider(new AEProcessingPattern(AEItemKey.of(encoded)));
+        var plan = net.planBatch(List.of(target("shell"), target("shell")), provider);
+        assertEquals(2, plan.patternTimes().getLong(maker));
+        assertThrows(IllegalArgumentException.class, () -> net.planBatch(List.of(target("shell")), provider));
     }
 
     @Test
@@ -333,7 +461,7 @@ class BatchCraftingPlanTest {
     void mergedBatchesKeepIdenticalMachineAndPlaceholderDefinitionsSeparateAfterReload() throws Exception {
         var net = new CraftingTestNetwork();
         net.store("plate", 2);
-        var first = batch(net, List.of(target("plate")), target("manual"));
+        var first = batch(net, List.of(target("plate")), target("manual"), BatchCraftingRequest.Mode.FILL_SLOTS);
         var placeholder = first.temporaryProviders().getFirst().getAvailablePatterns().getFirst();
         var real = net.addPattern(new AEProcessingPattern(placeholder.getDefinition()), 0);
         var gear = net.pattern("gear", of("manual", 1), of("gear", 1));
@@ -416,8 +544,11 @@ class BatchCraftingPlanTest {
         AEProcessingPattern.encode(encoded, List.of(target("ice")), List.of(bucket));
         var melt = net.addPattern(new AEProcessingPattern(AEItemKey.of(encoded)), 0);
         net.store("ice", 2);
+        net.store(water, AEFluidKey.AMOUNT_BUCKET);
         var plan = batch(net, List.of(bucket), target("manual"));
         assertFalse(plan.simulation());
+        assertEquals(0, plan.usedItems().get(water));
+        assertEquals(1, plan.patternTimes().getLong(melt));
         var cpu = new CraftingCpuTestDriver(plan, CraftingTestNetwork.world());
         plan.usedItems().forEach(cpu::stock);
         assertEquals(2, cpu.remainingWork());

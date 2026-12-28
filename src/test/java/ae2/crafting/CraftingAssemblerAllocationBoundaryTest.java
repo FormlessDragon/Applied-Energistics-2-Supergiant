@@ -83,6 +83,92 @@ class CraftingAssemblerAllocationBoundaryTest extends CraftingRecipeTestSupport 
         assertEquals(4, rule.callbacks.get(), "dispatch revalidates only its winning assignment");
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {1, 4})
+    void rejectedDyeVariantStillAllowsCraftingTheEncodedGrid(int wrongStock) {
+        var f = new Fixture();
+        var stick = item(Items.STICK);
+        var makeDye = f.rule("craft_encoded_dye", dye(0), false, new Slot[]{exact(stick)},
+            CraftingRemainderFixtures::remaining);
+        var slots = new Slot[4];
+        Arrays.fill(slots, exact(dye(0)));
+        var target = f.rule("exact_dye_grid", item(Items.CARROT), true, slots,
+            CraftingRemainderFixtures::remaining);
+        f.stock(stick, 4);
+        f.stock(dye(1), wrongStock);
+
+        var plan = f.net.plan(target.output.what(), 1);
+        assertAll(
+            () -> complete(f.net, plan, target.output.what(), 1),
+            () -> materials(plan.usedItems(), stick, 4),
+            () -> assertEquals(4, plan.patternTimes().getLong(makeDye.pattern)),
+            () -> assertEquals(1, plan.patternTimes().getLong(target.pattern)),
+            () -> f.assertExecutable(plan));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 3})
+    void consumesLegalMixedStockBeforeCraftingDye(int substituteStock) {
+        var f = new Fixture();
+        var encoded = dye(0);
+        var substitute = dye(2);
+        var stick = item(Items.STICK);
+        var makeDye = f.rule("craft_dye_shortage", encoded, false, new Slot[]{exact(stick)},
+            CraftingRemainderFixtures::remaining);
+        var slots = new Slot[4];
+        Arrays.fill(slots, variant(encoded, key -> key.equals(encoded) || key.equals(substitute), Items.DYE));
+        var target = f.rule("mixed_dye_grid", item(Items.CARROT), true, slots,
+            CraftingRemainderFixtures::remaining);
+        f.stock(encoded, 1);
+        f.stock(dye(1), 1);
+        f.stock(substitute, substituteStock);
+        f.stock(stick, 4);
+
+        int shortage = 3 - substituteStock;
+        var plan = f.net.plan(target.output.what(), 1);
+        assertAll(
+            () -> complete(f.net, plan, target.output.what(), 1),
+            () -> materials(plan.usedItems(), encoded, 1, substitute, substituteStock, stick, shortage),
+            () -> assertEquals(shortage, plan.patternTimes().getLong(makeDye.pattern)),
+            () -> assertEquals(1, plan.patternTimes().getLong(target.pattern)),
+            () -> f.assertExecutable(plan));
+    }
+
+    @Test
+    void keepsFragmentedLegalStockWhenSeveralDifferentVariantsAreRejected() {
+        var f = new Fixture();
+        var slots = new Slot[6];
+        Arrays.fill(slots, variant(dye(0), key -> key.equals(dye(0)) || key.equals(dye(2)) || key.equals(dye(4)),
+            Items.DYE));
+        var target = f.rule("several_invalid_variants", item(Items.CARROT), true, slots,
+            CraftingRemainderFixtures::remaining);
+        for (int meta = 0; meta <= 4; meta++) f.stock(dye(meta), 1);
+        var inventory = new NetworkCraftingSimulationState(f.net.stock) {
+            @Override public Iterable<AEKey> findFuzzyTemplates(AEKey key) {
+                return List.of(dye(0), dye(1), dye(2), dye(3), dye(4));
+            }
+        };
+        var simulation = new CraftingAssemblerSimulation(target.pattern, CraftingTestNetwork.world());
+        var result = selected(simulation, inventory, true);
+        materials(result.consumed(), dye(0), 4, dye(2), 1, dye(4), 1);
+    }
+
+    @Test
+    void widestFamilyStillReservesAValidationForTheEncodedGrid() {
+        var f = new Fixture();
+        var preferred = CraftingRemainderFixtures.charge(0);
+        var target = f.rule("wide_family_fallback", item(Items.CARROT), true,
+            new Slot[]{exact(preferred)}, CraftingRemainderFixtures::remaining);
+        for (int i = 1; i <= CraftingAssemblerSimulation.MAX_GRID_CHOICES + 2; i++) {
+            f.stock(CraftingRemainderFixtures.charge(i), 1);
+        }
+        var inventory = new NetworkCraftingSimulationState(f.net.stock);
+        var simulation = new CraftingAssemblerSimulation(target.pattern, CraftingTestNetwork.world());
+        target.callbacks.set(0);
+        materials(selected(simulation, inventory, true).consumed(), preferred, 1);
+        assertTrue(target.callbacks.get() <= CraftingAssemblerSimulation.MAX_GRID_CHOICES + 1);
+    }
+
     @Test
     void rejectingOneMaterialRefillsAllItsSlotsFromFragmentedSpares() {
         var f = new Fixture();

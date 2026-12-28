@@ -40,6 +40,7 @@ import ae2.core.definitions.AEItems;
 import ae2.core.gui.GuiOpener;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.clientbound.AssemblerAnimationPacket;
+import ae2.crafting.pattern.AECraftingPattern;
 import ae2.helpers.IPriorityHost;
 import ae2.helpers.externalstorage.GenericStackInv;
 import ae2.helpers.patternprovider.PatternContainer;
@@ -527,6 +528,9 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         if (multiplier > this.getParallelLimit() - this.pendingCrafts) {
             return false;
         }
+
+        if (assemblerPattern instanceof AECraftingPattern crafting
+            && !crafting.acceptsFluidInputs(inputHolder, multiplier)) return false;
 
         KeyCounter[] representativeInput = copyInputHolder(inputHolder);
         ItemStack[] sparseInputs = new ItemStack[BASE_INPUT_BUFFER_SLOTS];

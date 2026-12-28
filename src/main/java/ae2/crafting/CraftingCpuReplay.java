@@ -168,6 +168,31 @@ final class CraftingCpuReplay {
         return runs;
     }
 
+    /** Stock that can be lent to an entire batch without reducing its net production. */
+    static KeyCounter returnedStock(CraftingPlan plan, CraftingCalculation calculation, KeyCounter candidates)
+        throws InterruptedException {
+        var returned = KeyCounter.checked();
+        if (!plan.dispatchOrder().isEmpty()) {
+            var analysis = CraftingOrderReplay.analyze(plan, plan.dispatchOrder(), calculation);
+            if (analysis == null) return returned;
+            candidates.forEach((key, amount) -> {
+                var remaining = analysis.delta().getOrDefault(key, BigInteger.ZERO)
+                    .add(BigInteger.valueOf(plan.missingItems().get(key)))
+                    .add(BigInteger.valueOf(plan.emittedItems().get(key)));
+                if (remaining.signum() > 0) returned.add(key, remaining.min(BigInteger.valueOf(amount)).longValueExact());
+            });
+        } else {
+            var replay = new CraftingCpuReplay(calculation, plan, KeyCounter.checked()).execute(plan, false);
+            if (!replay.completed || !replay.coversOutput(plan)) return returned;
+            candidates.forEach((key, amount) -> {
+                long remaining = Math.min(amount, replay.inventory.getLong(key));
+                if (remaining > 0) returned.add(key, remaining);
+            });
+            if (!returned.isEmpty()) replay.recordAllocations(plan);
+        }
+        return returned;
+    }
+
     /**
      * Initial stock actually needed by the interleaved schedule, or null if the plan does not run.
      */

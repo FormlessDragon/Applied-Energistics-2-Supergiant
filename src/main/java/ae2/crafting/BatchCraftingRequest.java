@@ -12,6 +12,7 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.GenericStack;
+import ae2.api.stacks.KeyCounter;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
@@ -22,25 +23,61 @@ import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Future;
 
 /**
- * Plans every missing slot against the same inventory. The player makes the actual recipe output by hand, so its
- * stock, emitters and registered recipes must never satisfy this request or turn it into a recursive recipe.
+ * Plans all targets against one inventory. The displayed recipe output is only a placeholder.
  */
 public final class BatchCraftingRequest implements ICraftingSimulationRequester {
+    public enum Mode {
+        /** The caller has already accounted for stock. Each target is an additional quantity to produce. */
+        PRODUCE,
+        /** Fill the requested slots from storage first, then craft any shortfall. */
+        FILL_SLOTS
+    }
+
     private static final GenericStack OUTPUT = new GenericStack(new BatchKey(), 1);
     private final ICraftingSimulationRequester source;
     private final List<GenericStack> targets;
     private final TemporaryPseudoCraftingProvider provider;
     private final Root root;
+    private final Mode mode;
 
     public BatchCraftingRequest(ICraftingSimulationRequester source, List<GenericStack> targets,
                                 TemporaryPseudoCraftingProvider provider) {
+        this(source, targets, provider, Mode.PRODUCE);
+    }
+
+    public BatchCraftingRequest(ICraftingSimulationRequester source, List<GenericStack> targets,
+                                TemporaryPseudoCraftingProvider provider, Mode mode) {
         this.source = source;
         this.targets = List.copyOf(targets);
         this.provider = provider;
         this.root = new Root(provider.pattern());
+        this.mode = Objects.requireNonNull(mode);
+        var amounts = KeyCounter.checked();
+        for (int i = 0, size = this.targets.size(); i < size; i++) {
+            var target = this.targets.get(i);
+            if (target.amount() <= 0) throw new IllegalArgumentException("Batch quantities must be positive");
+            amounts.add(target.what(), target.amount());
+        }
+        for (var input : root.getInputs()) {
+            var key = input.possibleInputs()[0].what();
+            if (amounts.get(key) != input.getMultiplier()) {
+                throw new IllegalArgumentException("Batch targets must match the delivery pattern");
+            }
+            amounts.remove(key);
+        }
+        if (!amounts.isEmpty()) throw new IllegalArgumentException("Batch targets missing from delivery pattern");
+    }
+
+    public Mode mode() {
+        return mode;
+    }
+
+    List<GenericStack> targets() {
+        return targets;
     }
 
     public Future<ICraftingPlan> begin(World world, ICraftingService service) {
@@ -49,7 +86,7 @@ public final class BatchCraftingRequest implements ICraftingSimulationRequester 
     }
 
     BatchCraftingPlan finish(CraftingPlan plan) {
-        return BatchCraftingPlan.fromJointPlan(plan, this.root, this.targets, this.provider);
+        return BatchCraftingPlan.fromJointPlan(plan, this.root, this.targets, this.provider, this.mode);
     }
 
     @Override

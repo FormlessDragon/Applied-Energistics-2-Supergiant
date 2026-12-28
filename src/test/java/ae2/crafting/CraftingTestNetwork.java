@@ -501,6 +501,15 @@ final class CraftingTestNetwork {
 
     BatchCraftingPlan planBatch(List<GenericStack> targets, TemporaryPseudoCraftingProvider provider) {
         var request = new BatchCraftingRequest(requester(), targets, provider);
+        return awaitBatch(request, provider);
+    }
+
+    BatchCraftingPlan planTransfer(List<GenericStack> targets, TemporaryPseudoCraftingProvider provider) {
+        var request = new BatchCraftingRequest(requester(), targets, provider, BatchCraftingRequest.Mode.FILL_SLOTS);
+        return awaitBatch(request, provider);
+    }
+
+    private BatchCraftingPlan awaitBatch(BatchCraftingRequest request, TemporaryPseudoCraftingProvider provider) {
         var output = provider.pattern().getPrimaryOutput();
         return (BatchCraftingPlan) awaitPlan(request.begin(world, this.service), output.what(), output.amount());
     }

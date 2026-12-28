@@ -81,7 +81,7 @@ public final class PatternModifierLogic {
             oldInputs = pattern.getSparseInputs();
             oldOutputs = pattern.getSparseOutputs();
         } else if (details instanceof AECraftingPattern pattern) {
-            oldInputs = pattern.getSparseInputs();
+            oldInputs = pattern.getRecipeInputs();
             oldOutputs = pattern.getSparseOutputs();
         } else {
             return stack;
@@ -102,7 +102,7 @@ public final class PatternModifierLogic {
             var updated = encoder.encode(world, new StarmapPatternForm(form.type(), inputs, outputs, form.options()));
             var decoded = PatternDetailsHelper.decodePattern(updated, world);
             if (!(decoded instanceof AECraftingPattern crafting) || !outputs.getFirst().equals(crafting.getPrimaryOutput())
-                || !inputs.equals(crafting.getSparseInputs())) return stack;
+                || !inputs.equals(crafting.getRecipeInputs())) return stack;
             updated.setCount(stack.getCount());
             return updated;
         } catch (RuntimeException exception) {
@@ -118,11 +118,11 @@ public final class PatternModifierLogic {
         }
 
         boolean substitute = property == CraftingProperty.SUBSTITUTE ? value : pattern.canSubstitute();
-        boolean substituteFluids = property == CraftingProperty.FLUID_SUBSTITUTE ? value : pattern.canSubstituteFluids();
+        boolean substituteFluids = property == CraftingProperty.FLUID_SUBSTITUTE ? value : pattern.isFluidInputEnabled();
         try {
             ItemStack newPattern = PatternDetailsHelper.encodeCraftingPattern(
                 pattern.getRecipe(),
-                itemize(pattern.getSparseInputs()),
+                itemize(pattern.getRecipeInputs()),
                 itemize(pattern.getSparseOutputs().getFirst()),
                 substitute,
                 substituteFluids);

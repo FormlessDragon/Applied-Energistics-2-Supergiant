@@ -28,6 +28,7 @@ import ae2.api.networking.IGrid;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.IGridNodeListener;
 import ae2.api.networking.energy.IEnergyService;
+import ae2.api.networking.energy.SpatialEnergyStorage.Route;
 import ae2.api.networking.events.GridSpatialEvent;
 import ae2.api.networking.spatial.ISpatialService;
 import ae2.api.networking.spatial.SpatialStorageTransactions;
@@ -36,6 +37,7 @@ import ae2.api.networking.spatial.SpatialStorageTransactions.Handler;
 import ae2.api.networking.spatial.SpatialStorageTransactions.Intent;
 import ae2.api.networking.spatial.SpatialStorageTransactions.Operation;
 import ae2.api.networking.spatial.SpatialStorageTransactions.Outcome;
+import ae2.api.networking.spatial.SpatialStorageTransactions.Plot;
 import ae2.api.networking.spatial.SpatialStorageTransactions.Port;
 import ae2.api.networking.spatial.SpatialStorageTransactions.PortKey;
 import ae2.api.networking.spatial.SpatialStorageTransactions.PortLease;
@@ -460,15 +462,27 @@ public class TileSpatialIOPort extends AENetworkedInvTile {
                 || !(matchingEnergy(intent) instanceof EnergyService energy)) return null;
             var power = energy.prepareSpatialPower(operation.id(), intent.power());
             if (power == null) return null;
+            Route previous = null;
             for (var change : power.changes()) {
                 int dimension = change.dimension();
                 var location = change.position();
                 if (host != SpatialStorageTransactions.handler(level.getMinecraftServer(), dimension)
-                    || inside(dimension, location, intent.world(), intent.min(), intent.max())
-                    || insidePlotWithFrame(plot, dimension, location)) return null;
+                    || overlapsSwap(intent, plot, dimension, location)) return null;
+                var route = change.route();
+                if (route != null && route != previous) {
+                    if (overlapsSwap(intent, plot, dimension, route.channel())
+                        || overlapsSwap(intent, plot, dimension, route.controller())) return null;
+                    for (var pos : route.cells()) if (overlapsSwap(intent, plot, dimension, pos)) return null;
+                }
+                previous = route;
             }
             var before = writeToNBT(new NBTTagCompound());
             return new Commit(operation, before, portAfterImage(operation, before), power);
+        }
+
+        private static boolean overlapsSwap(Intent intent, Plot plot, int dimension, BlockPos location) {
+            return inside(dimension, location, intent.world(), intent.min(), intent.max())
+                || insidePlotWithFrame(plot, dimension, location);
         }
 
         @Override

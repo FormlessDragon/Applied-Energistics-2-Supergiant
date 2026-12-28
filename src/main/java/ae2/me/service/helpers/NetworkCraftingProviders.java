@@ -427,20 +427,23 @@ public class NetworkCraftingProviders {
 
     @Nullable
     public AEKey getFuzzyCraftable(AEKey whatToCraft, AEKeyFilter filter) {
+        var fuzzyCandidates = getFuzzyCraftables(whatToCraft);
+        for (int i = 0, size = fuzzyCandidates.size(); i < size; i++) {
+            var fuzzy = fuzzyCandidates.get(i);
+            if (filter.matches(fuzzy)) return fuzzy;
+        }
+        return null;
+    }
+
+    /** Snapshot a single family so recipe callbacks and producer trials run outside the provider lock. */
+    public List<AEKey> getFuzzyCraftables(AEKey whatToCraft) {
         ensureInitialized();
         var fuzzyCandidates = new ObjectArrayList<AEKey>();
         synchronized (lock) {
             craftableItemsList.forEachFuzzy(whatToCraft, FuzzyMode.IGNORE_ALL,
                 (key, _) -> fuzzyCandidates.add(key));
         }
-        Object[] candidates = fuzzyCandidates.elements();
-        for (int i = 0, size = fuzzyCandidates.size(); i < size; i++) {
-            var fuzzy = (AEKey) candidates[i];
-            if (filter.matches(fuzzy)) {
-                return fuzzy;
-            }
-        }
-        return null;
+        return fuzzyCandidates;
     }
 
     public boolean canEmitFor(AEKey someItem) {

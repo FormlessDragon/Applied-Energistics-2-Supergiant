@@ -291,7 +291,7 @@ public class ContainerCraftingTerm extends ContainerMEStorage implements ICrafti
         boolean clearOnClose = this.clearGridOnClose;
         this.clearGridOnClose = false;
         try {
-            if (!ContainerCraftConfirm.openWithBatchCrafting(getActionHost(), player, getLocator(), targets, provider, null)) {
+            if (!ContainerCraftConfirm.openWithRecipeTransfer(getActionHost(), player, getLocator(), targets, provider, null)) {
                 PendingGridFills.clearIfInactive(player, order);
             }
         } finally {

@@ -141,6 +141,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     private ItemStack dbl_whichItem = ItemStack.EMPTY;
     private Slot bl_clicked;
     private boolean handlingRightClick;
+    private boolean inputClosed;
     private boolean suppressVanillaSlotHover;
     private boolean suppressSelectionPopupMouseRelease;
     private boolean renderingModalSelectionPopup;
@@ -434,6 +435,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     @Override
     public void initGui() {
         super.initGui();
+        this.inputClosed = false;
         this.guiLeft += getGuiLeftOffset();
         int visualTopOutset = getGuiVisualTopOutset();
         int visualBottomOutset = getGuiVisualBottomOutset();
@@ -944,23 +946,45 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     }
 
     @Override
+    public void handleKeyboardInput() throws IOException {
+        if (isActiveContainerScreen()) {
+            super.handleKeyboardInput();
+        }
+    }
+
+    protected final boolean isActiveContainerScreen() {
+        return !this.inputClosed && this.mc != null && this.mc.currentScreen == this && this.mc.player != null
+            && this.mc.player.openContainer == this.container;
+    }
+
+    protected final boolean isCurrentSlotTarget(@Nullable Slot slot, int slotId) {
+        var slots = this.container.inventorySlots;
+        if (slot == null) {
+            // Vanilla sends these IDs for clicks in empty space and the start/end of a drag.
+            return slotId == -1 || slotId == -999;
+        }
+        return slotId >= 0 && slotId < slots.size() && slot.slotNumber == slotId && slots.get(slotId) == slot;
+    }
+
+    @Override
     protected void keyTyped(char typedChar, int keyCode) throws IOException {
-        suppressLockedOffhandSwapKey(keyCode);
-        if (widgets.onKeyTyped(typedChar, keyCode)) {
+        if (!isActiveContainerScreen()) {
             return;
         }
-        if (shouldReturnToPreviousGui(keyCode)) {
-            AESubGui.goBack();
+        suppressLockedOffhandSwapKey(keyCode);
+        if (widgets.onKeyTyped(typedChar, keyCode) || !isActiveContainerScreen()) {
+            return;
+        }
+        if (keyCode == Keyboard.KEY_ESCAPE || this.mc.gameSettings.keyBindInventory.isActiveAndMatches(keyCode)) {
+            if (this.container.hasExternalGuiReturn()) {
+                AESubGui.goBack();
+            } else {
+                // Vanilla keeps checking slot keybindings after closing the screen.
+                this.mc.player.closeScreen();
+            }
             return;
         }
         super.keyTyped(typedChar, keyCode);
-    }
-
-    private boolean shouldReturnToPreviousGui(int keyCode) {
-        if (!this.container.hasExternalGuiReturn()) {
-            return false;
-        }
-        return keyCode == Keyboard.KEY_ESCAPE || this.mc.gameSettings.keyBindInventory.isActiveAndMatches(keyCode);
     }
 
     private void suppressLockedOffhandSwapKey(int keyCode) {
@@ -981,8 +1005,11 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     @Override
     protected boolean checkHotbarKeys(int keyCode) {
         final Slot theSlot = this.getSlotUnderMouse();
+        if (!isActiveContainerScreen() || theSlot == null || !isCurrentSlotTarget(theSlot, theSlot.slotNumber)) {
+            return false;
+        }
 
-        if (this.playerInventory.getItemStack().isEmpty() && theSlot != null) {
+        if (this.playerInventory.getItemStack().isEmpty()) {
             for (int hotbarSlot = 0; hotbarSlot < 9; hotbarSlot++) {
                 if (this.mc.gameSettings.keyBindsHotbar[hotbarSlot].isActiveAndMatches(keyCode)) {
                     for (Slot inventorySlot : this.getInventorySlots()) {
@@ -994,11 +1021,12 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
                         }
                     }
 
-                    if (theSlot.getSlotStackLimit() != 64) {
+                    if (!this.container.isClientSideSlot(theSlot) && theSlot.getSlotStackLimit() != 64) {
                         for (Slot inventorySlot : this.getInventorySlots()) {
                             if (inventorySlot != null
                                 && inventorySlot.getSlotIndex() == hotbarSlot
-                                && inventorySlot.inventory == this.playerInventory) {
+                                && inventorySlot.inventory == this.playerInventory
+                                && !this.container.isClientSideSlot(inventorySlot)) {
                                 InitNetwork.sendToServer(new SwapSlotsPacket(
                                     this.container.windowId,
                                     inventorySlot.slotNumber,
@@ -1162,6 +1190,9 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
+        if (!isActiveContainerScreen()) {
+            return;
+        }
         resetSlotDrag();
         Point mousePos = getMousePoint(mouseX, mouseY);
 
@@ -1262,6 +1293,9 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     @Override
     protected void mouseReleased(int mouseX, int mouseY, int state) {
+        if (!isActiveContainerScreen()) {
+            return;
+        }
         if (this.suppressSelectionPopupMouseRelease) {
             this.suppressSelectionPopupMouseRelease = false;
             return;
@@ -1275,7 +1309,10 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     @Override
     protected void mouseClickMove(int mouseX, int mouseY, int clickedMouseButton, long timeSinceLastClick) {
-        if (widgets.onMouseDrag(getMousePoint(mouseX, mouseY), clickedMouseButton)) {
+        if (!isActiveContainerScreen()) {
+            return;
+        }
+        if (widgets.onMouseDrag(getMousePoint(mouseX, mouseY), clickedMouseButton) || !isActiveContainerScreen()) {
             return;
         }
 
@@ -1284,7 +1321,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
             this.drag_click.add(slot);
             if (this.drag_click.size() > 1) {
                 for (Slot draggedSlot : this.drag_click) {
-                    if (this.drag_click_sent.add(draggedSlot)) {
+                    if (isCurrentSlotTarget(draggedSlot, draggedSlot.slotNumber) && this.drag_click_sent.add(draggedSlot)) {
                         InventoryAction action = getDragFakeSlotAction(draggedSlot, carried, clickedMouseButton);
                         sendInventoryAction(action, draggedSlot.slotNumber);
                     }
@@ -1297,6 +1334,9 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     }
 
     public boolean handleAeMouseWheelInput() {
+        if (!isActiveContainerScreen()) {
+            return false;
+        }
         int delta = Mouse.getEventDWheel();
         if (delta == 0) {
             return false;
@@ -1308,7 +1348,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
             return true;
         }
 
-        return handleWirelessUniversalTerminalCycle(delta);
+        return isActiveContainerScreen() && handleWirelessUniversalTerminalCycle(delta);
     }
 
     private boolean handleWirelessUniversalTerminalCycle(int delta) {
@@ -1331,7 +1371,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     @Override
     protected void handleMouseClick(@Nullable Slot slot, int slotId, int mouseButton, @NotNull ClickType clickType) {
-        if (container.isClientSideSlot(slot)) {
+        if (!isActiveContainerScreen() || !isCurrentSlotTarget(slot, slotId) || container.isClientSideSlot(slot)) {
             return;
         }
 
@@ -1410,7 +1450,9 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
             this.disableShiftClick = false;
         }
 
-        super.handleMouseClick(slot, slotId, mouseButton, clickType);
+        if (isActiveContainerScreen() && isCurrentSlotTarget(slot, slotId)) {
+            super.handleMouseClick(slot, slotId, mouseButton, clickType);
+        }
     }
 
     @Override
@@ -1436,7 +1478,9 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     }
 
     private void sendInventoryAction(InventoryAction action, int slot) {
-        InitNetwork.sendToServer(new InventoryActionPacket(this.container.windowId, action, slot, 0));
+        if (isActiveContainerScreen()) {
+            InitNetwork.sendToServer(new InventoryActionPacket(this.container.windowId, action, slot, 0));
+        }
     }
 
     private Point getMousePoint(int mouseX, int mouseY) {
@@ -1669,7 +1713,8 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     @Override
     public Slot MT_getSlotUnderMouse() {
-        return getSlotUnderMouse();
+        Slot slot = getSlotUnderMouse();
+        return isActiveContainerScreen() && slot != null && isCurrentSlotTarget(slot, slot.slotNumber) ? slot : null;
     }
 
     @Override
@@ -1725,6 +1770,12 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
 
     @Override
     public void onGuiClosed() {
+        this.inputClosed = true;
+        this.hoveredSlot = null;
+        this.hoveredSlotForOverlay = null;
+        this.bl_clicked = null;
+        this.dbl_whichItem = ItemStack.EMPTY;
+        resetSlotDrag();
         this.widgets.commitSearchHistory();
         super.onGuiClosed();
     }

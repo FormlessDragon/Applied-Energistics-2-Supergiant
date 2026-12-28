@@ -1,12 +1,10 @@
 package ae2.crafting.pattern;
 
-import ae2.api.behaviors.ContainerItemStrategies;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.PatternDetailsTooltip;
 import ae2.api.stacks.AEFluidKey;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
-import ae2.api.stacks.AEKeyType;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.container.ContainerConstants;
@@ -15,13 +13,10 @@ import ae2.core.localization.GuiText;
 import ae2.core.localization.PlayerMessages;
 import ae2.crafting.CraftingCalculation;
 import ae2.crafting.CraftingEventSimulation;
-import ae2.util.CollectionLoops;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.client.util.ITooltipFlag;
-import net.minecraft.init.Items;
 import net.minecraft.inventory.InventoryCrafting;
-import net.minecraft.item.ItemBucket;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.IRecipe;
 import net.minecraft.item.crafting.Ingredient;
@@ -34,6 +29,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
 import net.minecraftforge.common.crafting.IShapedRecipe;
+import net.minecraftforge.common.util.RecipeMatcher;
 import net.minecraftforge.fml.common.registry.ForgeRegistries;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 import net.minecraftforge.oredict.ShapelessOreRecipe;
@@ -49,15 +45,20 @@ public class AECraftingPattern implements IAssemblerPattern {
     public static final int CRAFTING_GRID_DIMENSION = 3;
     public static final int CRAFTING_GRID_SLOTS = CRAFTING_GRID_DIMENSION * CRAFTING_GRID_DIMENSION;
     private static final String ENCODED_CRAFTING_PATTERN = "encoded_crafting_pattern";
+    private static final String DIRECT_FLUID_INPUTS = "fluidInputs";
+    private static final String LEGACY_FLUID_SUBSTITUTION = "canSubstituteFluids";
+    private static final String RECIPE_ITEM = "recipeItem";
     private final AEItemKey definition;
     private final boolean canSubstitute;
-    private final boolean canSubstituteFluids;
+    private final boolean encodeFluids;
     private final IRecipe recipe;
+    private final List<GenericStack> recipeInputs;
     private final List<GenericStack> sparseInputs;
     private final int[] sparseToCompressed = new int[9];
     private final Input[] inputs;
     private final ItemStack output;
     private final List<GenericStack> outputsArray;
+
     public AECraftingPattern(AEItemKey definition, World ignoredLevel) {
         this.definition = definition;
         var encoded = getEncodedTag(definition);
@@ -66,19 +67,26 @@ public class AECraftingPattern implements IAssemblerPattern {
         }
 
         this.canSubstitute = encoded.getBoolean("canSubstitute");
-        this.canSubstituteFluids = encoded.getBoolean("canSubstituteFluids");
-        ObjectArrayList<ItemStack> encodedInputs = readItemStackList(encoded.getTagList("in", 10));
-        if (encodedInputs.size() != CRAFTING_GRID_SLOTS) {
+        boolean legacyFluids = !encoded.hasKey(DIRECT_FLUID_INPUTS) && encoded.getBoolean(LEGACY_FLUID_SUBSTITUTION);
+        this.encodeFluids = legacyFluids || encoded.getBoolean(DIRECT_FLUID_INPUTS);
+        var inputTags = encoded.getTagList("in", 10);
+        if (inputTags.tagCount() != CRAFTING_GRID_SLOTS) {
             throw new IllegalArgumentException("Crafting pattern must contain exactly " + CRAFTING_GRID_SLOTS
                 + " input slots.");
         }
-        this.sparseInputs = getCraftingInputs(encodedInputs);
 
         var recipeId = new ResourceLocation(encoded.getString("recipeId"));
         this.recipe = ForgeRegistries.RECIPES.getValue(recipeId);
         if (this.recipe == null) {
             throw new IllegalArgumentException("Pattern references unknown recipe " + recipeId);
         }
+        var items = new ItemStack[CRAFTING_GRID_SLOTS];
+        for (int i = 0; i < items.length; i++) {
+            var tag = inputTags.getCompoundTagAt(i);
+            items[i] = new ItemStack(tag.hasKey(RECIPE_ITEM, 10) ? tag.getCompoundTag(RECIPE_ITEM) : tag);
+        }
+        this.recipeInputs = Collections.unmodifiableList(getCraftingInputs(Arrays.asList(items)));
+        this.sparseInputs = readInputs(inputTags, items, legacyFluids);
 
         this.output = new ItemStack(encoded.getCompoundTag("out"));
         if (this.output.isEmpty()) {
@@ -89,31 +97,33 @@ public class AECraftingPattern implements IAssemblerPattern {
         // A recipe may distinguish equal items by slot, both for substitution and for its remainders. Keep the
         // occupied slots separate; there are at most nine. Merging by item identity loses that recipe information.
         var slotInputs = new ObjectArrayList<Input>();
+        var ingredientOrder = canSubstitute ? ingredientOrder(items) : null;
         Arrays.fill(this.sparseToCompressed, -1);
         for (int i = 0; i < 9; ++i) {
             var input = sparseInputs.get(i);
             if (input == null) continue;
             sparseToCompressed[i] = slotInputs.size();
-            slotInputs.add(new Input(i, input));
+            slotInputs.add(new Input(i, input, ingredientOrder));
         }
         this.inputs = slotInputs.toArray(new Input[0]);
     }
 
     public static void encode(ItemStack result, IRecipe recipe, ItemStack[] sparseInputs, ItemStack output,
-                              boolean allowSubstitutes, boolean allowFluidSubstitutes) {
+                              boolean allowSubstitutes, boolean encodeFluidInputs) {
         Objects.requireNonNull(recipe, "recipe");
         Objects.requireNonNull(sparseInputs, "sparseInputs");
         Objects.requireNonNull(output, "output");
         Objects.requireNonNull(recipe.getRegistryName(), "recipe not registered");
 
         var encoded = new NBTTagCompound();
-        encoded.setTag("in", writeItemStackList(sparseInputs));
+        encoded.setTag("in", writeInputs(recipe, sparseInputs, encodeFluidInputs));
         var outputTag = new NBTTagCompound();
         output.writeToNBT(outputTag);
         encoded.setTag("out", outputTag);
         encoded.setString("recipeId", recipe.getRegistryName().toString());
         encoded.setBoolean("canSubstitute", allowSubstitutes);
-        encoded.setBoolean("canSubstituteFluids", allowFluidSubstitutes);
+        // Keep ordinary item-only definitions byte-for-byte compatible with existing patterns.
+        encoded.setBoolean(encodeFluidInputs ? DIRECT_FLUID_INPUTS : LEGACY_FLUID_SUBSTITUTION, encodeFluidInputs);
         result.setTagInfo(ENCODED_CRAFTING_PATTERN, encoded);
     }
 
@@ -125,12 +135,12 @@ public class AECraftingPattern implements IAssemblerPattern {
         var tag = stack.getTagCompound();
         var encoded = tag != null && tag.hasKey(ENCODED_CRAFTING_PATTERN, 10) ? tag.getCompoundTag(ENCODED_CRAFTING_PATTERN) : null;
         if (encoded != null) {
-            var inputs = readItemStackList(encoded.getTagList("in", 10));
-            for (int i = 0, iLimit = inputs.size(); i < iLimit; i++) {
-                var input = inputs.get(i);
-                if (!input.isEmpty()) {
-                    tooltip.addInput(AEItemKey.of(input), input.getCount());
-                }
+            var inputs = encoded.getTagList("in", 10);
+            for (int i = 0; i < inputs.tagCount(); i++) {
+                var inputTag = inputs.getCompoundTagAt(i);
+                var input = inputTag.hasKey(RECIPE_ITEM) ? GenericStack.readTag(inputTag)
+                    : GenericStack.fromItemStack(new ItemStack(inputTag));
+                if (input != null) tooltip.addInput(input.what(), input.amount());
             }
 
             var output = new ItemStack(encoded.getCompoundTag("out"));
@@ -142,7 +152,7 @@ public class AECraftingPattern implements IAssemblerPattern {
                 tooltip.addProperty(GuiText.PatternTooltipSubstitutions.text());
             }
 
-            if (encoded.getBoolean("canSubstituteFluids")) {
+            if (encoded.getBoolean(DIRECT_FLUID_INPUTS) || encoded.getBoolean(LEGACY_FLUID_SUBSTITUTION)) {
                 tooltip.addProperty(GuiText.PatternTooltipFluidSubstitutions.text());
             }
 
@@ -179,24 +189,47 @@ public class AECraftingPattern implements IAssemblerPattern {
         return tag.hasKey(ENCODED_CRAFTING_PATTERN, 10) ? tag.getCompoundTag(ENCODED_CRAFTING_PATTERN) : null;
     }
 
-    private static NBTTagList writeItemStackList(ItemStack[] stacks) {
+    private static NBTTagList writeInputs(IRecipe recipe, ItemStack[] stacks, boolean encodeFluids) {
         var list = new NBTTagList();
-        for (ItemStack stack : stacks) {
+        var fluids = encodeFluids ? CraftingFluidInputs.find(recipe, stacks, false) : null;
+        for (int i = 0; i < stacks.length; i++) {
+            var stack = stacks[i];
             var tag = new NBTTagCompound();
             if (stack != null && !stack.isEmpty()) {
                 stack.writeToNBT(tag);
+                if (fluids != null && fluids[i] != null) {
+                    var fluid = GenericStack.writeTag(fluids[i]);
+                    fluid.setTag(RECIPE_ITEM, tag);
+                    tag = fluid;
+                }
             }
             list.appendTag(tag);
         }
         return list;
     }
 
-    private static ObjectArrayList<ItemStack> readItemStackList(NBTTagList list) {
-        ObjectArrayList<ItemStack> result = new ObjectArrayList<>(list.tagCount());
-        for (int i = 0; i < list.tagCount(); i++) {
-            result.add(new ItemStack(list.getCompoundTagAt(i)));
+    private List<GenericStack> readInputs(NBTTagList list, ItemStack[] items, boolean legacyFluids) {
+        // Boolean-only patterns used to infer bucket contents on every read. Interpret their
+        // original eligible slots as fixed fluid inputs, without mutating the saved definition.
+        var checked = legacyFluids ? CraftingFluidInputs.find(recipe, items, true) : null;
+        var result = recipeInputs;
+        for (int i = 0; i < items.length; i++) {
+            var tag = list.getCompoundTagAt(i);
+            GenericStack fluid = null;
+            if (tag.hasKey(RECIPE_ITEM) || tag.hasKey(GenericStack.AMOUNT_FIELD)) {
+                fluid = GenericStack.readTag(tag);
+                if (checked == null) checked = CraftingFluidInputs.find(recipe, items, false);
+                if (!encodeFluids || legacyFluids || !AEFluidKey.is(fluid) || !fluid.equals(checked[i])) {
+                    throw new IllegalArgumentException("Invalid encoded fluid input at slot " + i);
+                }
+            } else if (legacyFluids) {
+                fluid = checked[i];
+            }
+            if (fluid == null) continue;
+            if (result == recipeInputs) result = new ObjectArrayList<>(recipeInputs);
+            result.set(i, fluid);
         }
-        return result;
+        return result == recipeInputs ? recipeInputs : Collections.unmodifiableList(result);
     }
 
     @Override
@@ -238,16 +271,46 @@ public class AECraftingPattern implements IAssemblerPattern {
         return Objects.requireNonNull(this.recipe.getRegistryName());
     }
 
+    @Override
     public boolean canSubstitute() {
         return canSubstitute;
     }
 
+    @Override
     public boolean canSubstituteFluids() {
-        return canSubstituteFluids;
+        return false;
     }
 
+    /** Retain the editor setting even if this particular recipe has no convertible containers. */
+    public boolean isFluidInputEnabled() {
+        return encodeFluids;
+    }
+
+    /** The network inputs, including the exact fluid amount for each converted slot. */
     public List<GenericStack> getSparseInputs() {
         return sparseInputs;
+    }
+
+    /** The editable item grid expected by the Minecraft recipe, including virtual containers. */
+    public List<GenericStack> getRecipeInputs() {
+        return recipeInputs;
+    }
+
+    public boolean hasFluidInputs() {
+        return sparseInputs != recipeInputs;
+    }
+
+    /** A merged push is represented by one grid but must pay for every copy of each fluid slot. */
+    public boolean acceptsFluidInputs(KeyCounter[] table, int copies) {
+        if (!hasFluidInputs()) return true;
+        if (table.length != inputs.length || copies <= 0) return false;
+        for (int i = 0; i < inputs.length; i++) {
+            var fluid = inputs[i].possibleInputs[0];
+            if (!AEFluidKey.is(fluid)) continue;
+            if (table[i] == null || table[i].size() != 1
+                || table[i].get(fluid.what()) != fluid.amount() * copies) return false;
+        }
+        return true;
     }
 
     public int getCompressedInputIndex(int sparseIndex) {
@@ -265,21 +328,37 @@ public class AECraftingPattern implements IAssemblerPattern {
         return recipe;
     }
 
-    private Ingredient getRecipeIngredient(int slot) {
-        if (recipe instanceof IShapedRecipe shapedRecipe) {
-            return getShapedRecipeIngredient(slot, shapedRecipe.getRecipeWidth());
+    // The recipe's declaration order can differ from the encoded layout. Match against the item
+    // templates, including containers that have already become fixed fluid inputs in the network.
+    private int @Nullable [] ingredientOrder(ItemStack[] items) {
+        if (CraftingCalculation.isCalculationThread()) {
+            return CraftingCalculation.runOnMainThread(() -> ingredientOrder(items));
         }
-        return getShapelessRecipeIngredient(slot);
-    }
-
-    private Ingredient getShapedRecipeIngredient(int slot, int recipeWidth) {
-        int ingredientIndex = getShapedRecipeIngredientIndex(slot, recipeWidth);
-
-        NonNullList<Ingredient> ingredients = recipe.getIngredients();
-        if (ingredientIndex < 0 || ingredientIndex >= ingredients.size()) {
-            return Ingredient.EMPTY;
+        var ingredients = recipe.getIngredients();
+        if (ingredients.isEmpty()) return null;
+        if (recipe instanceof ShapelessRecipes || recipe instanceof ShapelessOreRecipe) {
+            var occupied = new ObjectArrayList<ItemStack>(items.length);
+            for (var item : items) if (!item.isEmpty()) occupied.add(item);
+            return RecipeMatcher.findMatches(occupied, ingredients);
         }
-        return ingredients.get(ingredientIndex);
+        if (!(recipe instanceof IShapedRecipe shaped)) return null;
+        int width = shaped.getRecipeWidth();
+        int[] order = new int[items.length];
+        int count = 0;
+        boolean normal = true, mirrored = width > 1 && (recipe instanceof ShapedRecipes || recipe instanceof ShapedOreRecipe);
+        for (int slot = 0; slot < items.length; slot++) {
+            if (items[slot].isEmpty()) continue;
+            int index = getShapedRecipeIngredientIndex(slot, width);
+            order[count++] = index;
+            if (!mirrored) continue;
+            int mirror = index + width - 1 - 2 * (index % width);
+            normal &= index >= 0 && index < ingredients.size() && ingredients.get(index).apply(items[slot]);
+            mirrored = mirror >= 0 && mirror < ingredients.size() && ingredients.get(mirror).apply(items[slot]);
+        }
+        if (!normal && mirrored) {
+            for (int i = 0; i < count; i++) order[i] += width - 1 - 2 * (order[i] % width);
+        }
+        return order;
     }
 
     private int getShapedRecipeIngredientIndex(int slot, int recipeWidth) {
@@ -303,35 +382,15 @@ public class AECraftingPattern implements IAssemblerPattern {
         return slotY * recipeWidth + slotX;
     }
 
-    private Ingredient getShapelessRecipeIngredient(int slot) {
-        int ingredientIndex = 0;
-        for (int i = 0; i < slot; i++) {
-            if (sparseInputs.get(i) != null) {
-                ingredientIndex++;
-            }
-        }
-
-        NonNullList<Ingredient> ingredients = recipe.getIngredients();
-        if (ingredientIndex < ingredients.size()) {
-            return ingredients.get(ingredientIndex);
-        }
-        return Ingredient.EMPTY;
-    }
-
     @Nullable
     public GenericStack getValidFluid(int slot) {
-        int compressed = sparseToCompressed[slot];
-        if (compressed != -1) {
-            var itemOrFluid = inputs[compressed].possibleInputs[0];
-            if (itemOrFluid.what() instanceof AEFluidKey) {
-                return itemOrFluid;
-            }
-        }
-        return null;
+        var input = sparseInputs.get(slot);
+        return AEFluidKey.is(input) ? input : null;
     }
 
     @Override
     public boolean isItemValid(int slot, @Nullable AEItemKey key, World level) {
+        if (getValidFluid(slot) != null) return false;
         if (CraftingCalculation.isCalculationThread()) {
             return CraftingCalculation.runOnMainThread(() -> isItemValid(slot, key, level));
         }
@@ -369,7 +428,7 @@ public class AECraftingPattern implements IAssemblerPattern {
      */
     public boolean isInputCandidate(IInput input, AEKey key) {
         if (key.matches(input.possibleInputs()[0])) return true;
-        if (!canSubstitute || !(key instanceof AEItemKey item)) return false;
+        if (AEFluidKey.is(input.possibleInputs()[0]) || !canSubstitute || !(key instanceof AEItemKey item)) return false;
 
         // Custom recipes (including subclasses) can implement coupled substitutions in matches().
         var type = recipe.getClass();
@@ -417,11 +476,13 @@ public class AECraftingPattern implements IAssemblerPattern {
                 if (validFluid != null) {
                     var validFluidKey = validFluid.what();
                     long requiredAmount = validFluid.amount();
-                    if (list.get(validFluidKey) >= requiredAmount) {
+                    if (list.size() == 1 && list.get(validFluidKey) >= requiredAmount) {
                         gridAccessor.set(sparseIndex, GenericStack.wrapInItemStack(validFluidKey, requiredAmount));
                         list.remove(validFluidKey, requiredAmount);
-                        continue;
+                    } else {
+                        gridAccessor.set(sparseIndex, ItemStack.EMPTY);
                     }
+                    continue;
                 }
 
                 for (var entry : list) {
@@ -480,7 +541,7 @@ public class AECraftingPattern implements IAssemblerPattern {
             return rejectAssembly(diagnostics, PlayerMessages.CraftingGridShapeInvalid, input, ItemStack.EMPTY, null);
         }
 
-        if (!canSubstitute && !matchesFixedPatternInputs(input)) {
+        if ((!canSubstitute || hasFluidInputs()) && !matchesFixedPatternInputs(input)) {
             return rejectAssembly(diagnostics, PlayerMessages.CraftingFixedInputsMismatch, input, ItemStack.EMPTY, null);
         }
         var adjustedInput = disposable ? input : copyCraftingInventory(input);
@@ -528,9 +589,7 @@ public class AECraftingPattern implements IAssemblerPattern {
     }
 
     private void normalizeFluidInputs(InventoryCrafting input) {
-        if (!canSubstituteFluids) {
-            return;
-        }
+        if (!hasFluidInputs()) return;
 
         for (int i = 0; i < input.getSizeInventory(); i++) {
             var validFluid = getValidFluid(i);
@@ -540,7 +599,7 @@ public class AECraftingPattern implements IAssemblerPattern {
 
             var stack = GenericStack.unwrapItemStack(input.getStackInSlot(i));
             if (validFluid.equals(stack)) {
-                input.setInventorySlotContents(i, ((AEItemKey) sparseInputs.get(i).what()).toStack());
+                input.setInventorySlotContents(i, ((AEItemKey) recipeInputs.get(i).what()).toStack());
             }
         }
     }
@@ -548,12 +607,12 @@ public class AECraftingPattern implements IAssemblerPattern {
     private boolean matchesFixedPatternInputs(InventoryCrafting input) {
         for (int i = 0, iLimit = sparseInputs.size(); i < iLimit; i++) {
             var item = input.getStackInSlot(i);
-            var stack = GenericStack.unwrapItemStack(item);
             var validFluid = getValidFluid(i);
-            if (validFluid != null && validFluid.equals(stack)) {
+            if (validFluid != null) {
+                if (item.getCount() != 1 || !validFluid.equals(GenericStack.unwrapItemStack(item))) return false;
                 continue;
             }
-
+            if (canSubstitute) continue;
             var key = AEItemKey.of(item);
             var expected = sparseInputs.get(i);
             if ((expected == null) != (key == null)
@@ -569,28 +628,15 @@ public class AECraftingPattern implements IAssemblerPattern {
         if (CraftingCalculation.isCalculationThread()) {
             return CraftingCalculation.runOnMainThread(() -> getRemainingItems(input));
         }
-        if (!canSubstituteFluids) {
+        if (!hasFluidInputs()) {
             return recipe.getRemainingItems(input);
         }
 
         var adjustedInput = copyCraftingInventory(input);
-        var slotsToClear = new boolean[input.getSizeInventory()];
-        for (int i = 0; i < slotsToClear.length; i++) {
-            var validFluid = getValidFluid(i);
-            if (validFluid != null) {
-                var stack = GenericStack.unwrapItemStack(input.getStackInSlot(i));
-                if (validFluid.equals(stack)) {
-                    adjustedInput.setInventorySlotContents(i, ((AEItemKey) sparseInputs.get(i).what()).toStack());
-                    slotsToClear[i] = true;
-                }
-            }
-        }
-
+        normalizeFluidInputs(adjustedInput);
         var result = recipe.getRemainingItems(adjustedInput);
-        for (int i = 0; i < slotsToClear.length; i++) {
-            if (slotsToClear[i]) {
-                result.set(i, ItemStack.EMPTY);
-            }
+        for (int i = 0; i < result.size() && i < CRAFTING_GRID_SLOTS; i++) {
+            if (getValidFluid(i) != null) result.set(i, ItemStack.EMPTY);
         }
         return result;
     }
@@ -622,33 +668,15 @@ public class AECraftingPattern implements IAssemblerPattern {
 
     @SuppressWarnings("unused")
     public boolean hasRemainders() {
-        return CollectionLoops.anyMatch(getDefaultRemainingItems(), stack -> !stack.isEmpty());
+        var returns = getDefaultRemainingItems();
+        for (int i = 0; i < returns.size(); i++) {
+            if (!returns.get(i).isEmpty() && getValidFluid(i) == null) return true;
+        }
+        return false;
     }
 
     private List<ItemStack> getDefaultRemainingItems() {
         return CraftingCalculation.defaultRemainders(this, () -> this.recipe.getRemainingItems(makeCraftingInventory()));
-    }
-
-    private GenericStack getItemOrFluidInput(int slot, GenericStack item) {
-        if (!(item.what() instanceof AEItemKey itemKey)) {
-            return item;
-        }
-
-        var containedFluid = ContainerItemStrategies.getContainedStack(itemKey.toStack(), AEKeyType.fluids());
-        var ingredientItem = itemKey.getItem();
-        var isBucket = ingredientItem instanceof ItemBucket || ingredientItem == Items.MILK_BUCKET;
-
-        if (canSubstituteFluids && containedFluid != null && isBucket) {
-            var remainingItems = getDefaultRemainingItems();
-            if (slot >= 0 && slot < remainingItems.size()) {
-                var slotRemainder = remainingItems.get(slot);
-                if (slotRemainder.getCount() == 1 && slotRemainder.getItem() == Items.BUCKET) {
-                    return new GenericStack(containedFluid.what(), containedFluid.amount());
-                }
-            }
-        }
-
-        return item;
     }
 
     @Override
@@ -660,7 +688,7 @@ public class AECraftingPattern implements IAssemblerPattern {
             tooltip.addProperty(GuiText.PatternTooltipSubstitutions.text());
         }
 
-        if (canSubstituteFluids) {
+        if (encodeFluids) {
             tooltip.addProperty(GuiText.PatternTooltipFluidSubstitutions.text());
         }
 
@@ -674,8 +702,8 @@ public class AECraftingPattern implements IAssemblerPattern {
 
     private InventoryCrafting makeCraftingInventory() {
         var crafting = createCraftingInventory(CRAFTING_GRID_DIMENSION, CRAFTING_GRID_DIMENSION);
-        for (int i = 0, iLimit = sparseInputs.size(); i < iLimit; i++) {
-            var stack = sparseInputs.get(i);
+        for (int i = 0, iLimit = recipeInputs.size(); i < iLimit; i++) {
+            var stack = recipeInputs.get(i);
             crafting.setInventorySlotContents(i,
                 stack != null && stack.what() instanceof AEItemKey itemKey ? itemKey.toStack((int) stack.amount())
                     : ItemStack.EMPTY);
@@ -696,21 +724,21 @@ public class AECraftingPattern implements IAssemblerPattern {
         private final GenericStack[] possibleInputs;
         private final long multiplier;
 
-        private Input(int slot, GenericStack condensedInput) {
+        private Input(int slot, GenericStack condensedInput, int @Nullable [] ingredientOrder) {
             this.slot = slot;
-            this.multiplier = condensedInput.amount();
-
-            var itemOrFluidInput = getItemOrFluidInput(slot, sparseInputs.get(slot));
-
-            if (!canSubstitute) {
-                this.possibleInputs = new GenericStack[]{itemOrFluidInput};
+            this.multiplier = recipeInputs.get(slot).amount();
+            if (!canSubstitute || AEFluidKey.is(condensedInput)) {
+                this.possibleInputs = new GenericStack[]{condensedInput};
             } else {
-                this.possibleInputs = alternatives(itemOrFluidInput, getRecipeIngredient(slot).getMatchingStacks());
+                int occupied = sparseToCompressed[slot];
+                int index = ingredientOrder == null ? occupied : ingredientOrder[occupied];
+                var ingredients = recipe.getIngredients();
+                var ingredient = index >= 0 && index < ingredients.size() ? ingredients.get(index) : Ingredient.EMPTY;
+                this.possibleInputs = alternatives(condensedInput, ingredient.getMatchingStacks());
             }
         }
 
-        // Alternatives within a slot are not additional demand. Keep the encoded stack first, including its
-        // amount: a fluid template and the physical bucket from the ingredient are distinct choices.
+        // Only item slots have alternatives. Keep the exact encoded stack first.
         private static GenericStack[] alternatives(GenericStack first, ItemStack[] matching) {
             ObjectLinkedOpenHashSet<GenericStack> choices = null;
             for (var stack : matching) {
@@ -746,7 +774,7 @@ public class AECraftingPattern implements IAssemblerPattern {
         @Nullable
         @Override
         public AEKey getRemainingKey(AEKey template) {
-            if (template instanceof AEItemKey itemKey) {
+            if (!AEFluidKey.is(possibleInputs[0]) && template instanceof AEItemKey itemKey) {
                 return AEItemKey.of(getRecipeRemainder(slot, itemKey));
             }
             return null;

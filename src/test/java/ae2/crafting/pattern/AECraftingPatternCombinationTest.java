@@ -42,15 +42,17 @@ import net.minecraftforge.registries.IForgeRegistryEntry;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import sun.misc.Unsafe;
 
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.concurrent.Callable;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AECraftingPatternCombinationTest {
@@ -109,11 +111,12 @@ class AECraftingPatternCombinationTest {
         return new InventoryCrafting(ContainerConstants.EMPTY_CONTAINER, 3, 3);
     }
 
-    private static AECraftingPattern pattern(IRecipe recipe, InventoryCrafting template, boolean fluids) {
+    private static AECraftingPattern pattern(IRecipe recipe, InventoryCrafting template, boolean substituteItems,
+                                             boolean encodeFluids) {
         var encoded = new ItemStack(Items.PAPER);
         var inputs = new ItemStack[9];
         for (int i = 0; i < inputs.length; i++) inputs[i] = template.getStackInSlot(i);
-        AECraftingPattern.encode(encoded, recipe, inputs, recipe.getCraftingResult(template), true, fluids);
+        AECraftingPattern.encode(encoded, recipe, inputs, recipe.getCraftingResult(template), substituteItems, encodeFluids);
         return new AECraftingPattern(AEItemKey.of(encoded), null);
     }
 
@@ -167,7 +170,7 @@ class AECraftingPatternCombinationTest {
         template.setInventorySlotContents(6, new ItemStack(Items.APPLE));
         template.setInventorySlotContents(7, new ItemStack(Items.POTATO));
         template.setInventorySlotContents(8, new ItemStack(Items.BOOK));
-        var pattern = pattern(shaped, template, false);
+        var pattern = pattern(shaped, template, true, false);
         var left = pattern.getInputs()[0];
         assertTrue(pattern.isInputCandidate(left, AEItemKey.of(Items.BOOK)));
         assertFalse(pattern.isInputCandidate(left, AEItemKey.of(Items.POTATO)));
@@ -186,8 +189,8 @@ class AECraftingPatternCombinationTest {
         var template = inventory();
         template.setInventorySlotContents(0, new ItemStack(Items.APPLE));
         template.setInventorySlotContents(1, new ItemStack(Items.POTATO));
-        var shapedPattern = pattern(shaped, template, false);
-        var shapelessPattern = pattern(shapeless, template, false);
+        var shapedPattern = pattern(shaped, template, true, false);
+        var shapelessPattern = pattern(shapeless, template, true, false);
 
         var mirror = inventory();
         mirror.setInventorySlotContents(4, new ItemStack(Items.POTATO));
@@ -208,8 +211,9 @@ class AECraftingPatternCombinationTest {
         assertTrue(shapelessPattern.assemble(scattered, null).isEmpty());
     }
 
-    @Test
-    void fluidSubstitutionMatchesTheBucketRecipeWithoutCreatingAnExtraBucket() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void encodedFluidSlotAcceptsOnlyTheExactFluidStackAndReturnsNoBucket(boolean substituteItems) throws Exception {
         var previousCapability = CapabilityFluidHandler.FLUID_HANDLER_ITEM_CAPABILITY;
         var constructor = Capability.class.getDeclaredConstructor(String.class, Capability.IStorage.class, Callable.class);
         constructor.setAccessible(true);
@@ -229,22 +233,39 @@ class AECraftingPatternCombinationTest {
             var bucketRecipe = new ShapedRecipes("", 1, 1,
                 NonNullList.from(Ingredient.EMPTY, Ingredient.fromItems(Items.WATER_BUCKET)),
                 new ItemStack(Items.CARROT));
-            bucketRecipe.setRegistryName("ae2_audit", "fluid_substitution");
+            bucketRecipe.setRegistryName("ae2_audit", "fluid_substitution_" + substituteItems);
             ForgeRegistries.RECIPES.register(bucketRecipe);
             var buckets = inventory();
             buckets.setInventorySlotContents(0, new ItemStack(Items.WATER_BUCKET));
-            var pattern = pattern(bucketRecipe, buckets, true);
-            var fluid = pattern.getValidFluid(0);
-            assertNotNull(fluid);
-            assertEquals(new GenericStack(AEFluidKey.of(FluidRegistry.WATER), 1000), fluid);
+            var fluid = new GenericStack(AEFluidKey.of(FluidRegistry.WATER), 1000);
+            var pattern = pattern(bucketRecipe, buckets, substituteItems, true);
+            var input = pattern.getInputs()[0];
+            var filledBucket = AEItemKey.of(Items.WATER_BUCKET);
+            assertEquals(fluid, pattern.getValidFluid(0));
+            assertArrayEquals(new GenericStack[]{fluid}, input.possibleInputs());
+            assertTrue(pattern.isInputCandidate(input, fluid.what()));
+            assertFalse(pattern.isInputCandidate(input, filledBucket));
+            assertFalse(input.isValid(filledBucket, null));
+            assertTrue(pattern.assemble(buckets, null).isEmpty());
+            assertEquals(new GenericStack(filledBucket, 1), GenericStack.fromItemStack(buckets.getStackInSlot(0)));
+
             var actual = inventory();
             actual.setInventorySlotContents(0, GenericStack.wrapInItemStack(fluid));
-            assertEquals(pattern.assemble(buckets, null).getItem(), pattern.assemble(actual, null).getItem());
-            assertEquals(Items.BUCKET, pattern.getRemainingItems(buckets).get(0).getItem());
-            assertTrue(pattern.getRemainingItems(actual).get(0).isEmpty());
+            assertEquals(Items.CARROT, pattern.assemble(actual, null).getItem());
+            for (var remainder : pattern.getRemainingItems(actual)) assertTrue(remainder.isEmpty());
             assertEquals(fluid, GenericStack.unwrapItemStack(actual.getStackInSlot(0)));
             actual.setInventorySlotContents(0, GenericStack.wrapInItemStack(fluid.what(), fluid.amount() - 1));
             assertTrue(pattern.assemble(actual, null).isEmpty());
+            actual.setInventorySlotContents(0, GenericStack.wrapInItemStack(fluid.what(), fluid.amount() + 1));
+            assertTrue(pattern.assemble(actual, null).isEmpty());
+            actual.setInventorySlotContents(0, GenericStack.wrapInItemStack(AEFluidKey.of(FluidRegistry.LAVA), fluid.amount()));
+            assertTrue(pattern.assemble(actual, null).isEmpty());
+
+            var itemPattern = pattern(bucketRecipe, buckets, substituteItems, false);
+            assertEquals(Items.CARROT, itemPattern.assemble(buckets, null).getItem());
+            assertEquals(Items.BUCKET, itemPattern.getRemainingItems(buckets).get(0).getItem());
+            actual.setInventorySlotContents(0, GenericStack.wrapInItemStack(fluid));
+            assertTrue(itemPattern.assemble(actual, null).isEmpty());
         } finally {
             CapabilityFluidHandler.FLUID_HANDLER_ITEM_CAPABILITY = previousCapability;
         }

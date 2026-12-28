@@ -123,8 +123,8 @@ public class PatternEncodingLogic implements InternalInventoryHost {
     private void loadCraftingPattern(AECraftingPattern pattern) {
         setMode(EncodingMode.CRAFTING);
         this.substitute = pattern.canSubstitute();
-        this.substituteFluids = pattern.canSubstituteFluids();
-        fillInventoryFromSparseStacks(this.encodedInputInv, pattern.getSparseInputs());
+        this.substituteFluids = pattern.isFluidInputEnabled();
+        fillInventoryFromSparseStacks(this.encodedInputInv, pattern.getRecipeInputs());
         fillInventoryFromSparseStacks(this.encodedOutputInv, pattern.getSparseOutputs());
     }
 

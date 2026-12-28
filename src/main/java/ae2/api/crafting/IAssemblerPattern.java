@@ -22,6 +22,10 @@ public interface IAssemblerPattern extends IPatternDetails {
 
     boolean canSubstitute();
 
+    /**
+     * Whether the assembler may choose between a filled item and its fluid during execution.
+     * A pattern with fixed fluid inputs has no such choice.
+     */
     boolean canSubstituteFluids();
 
     @Override

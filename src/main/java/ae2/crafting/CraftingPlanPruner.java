@@ -72,7 +72,8 @@ final class CraftingPlanPruner {
                 calculation.handlePausing();
                 var pattern = entry.getKey();
                 // The requested output is production, not permission to deliver an existing seed instead.
-                if (CollectionLoops.anyMatch(pattern.getOutputs(), output -> output.what().equals(plan.finalOutput().what())))
+                if (CollectionLoops.anyMatch(pattern.getOutputs(), output -> output.what().equals(plan.finalOutput().what())
+                    || calculation.isBatchProductionTarget(output.what())))
                     continue;
                 if (!removals.containsKey(pattern) && removals.size() >= MAX_CHANGED_PATTERNS) continue;
                 long removable = entry.getLongValue() - removals.getLong(pattern);

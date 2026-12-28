@@ -810,6 +810,10 @@ class CraftConfirmCalculationCancellationTest {
 
     @Test
     void batchReplanStartsOneNewCalculationAndCancelsThePreviousWholeBatch() throws Exception {
+        for (var mode : BatchCraftingRequest.Mode.values()) checkBatchReplan(mode);
+    }
+
+    private void checkBatchReplan(BatchCraftingRequest.Mode mode) throws Exception {
         var container = allocate(HeadlessConfirm.class);
         container.calculationPlayer = allocate(ProbePlayer.class);
         container.calculationPlayer.world = allocate(WorldServer.class);
@@ -825,6 +829,7 @@ class CraftConfirmCalculationCancellationTest {
                 assertEquals("beginCraftingCalculation", method.getName());
                 assertSame(container.calculationPlayer.world, arguments[0]);
                 var request = (BatchCraftingRequest) arguments[1];
+                assertEquals(mode, request.mode());
                 var root = request.getAdditionalPatterns().getFirst();
                 assertEquals(2, root.getInputs().length);
                 assertEquals(List.of(provider), request.getAdditionalProviders());
@@ -838,9 +843,10 @@ class CraftConfirmCalculationCancellationTest {
         var grid = (IGrid) Proxy.newProxyInstance(IGrid.class.getClassLoader(), new Class<?>[]{IGrid.class},
             (_, method, _) -> method.getName().equals("getCraftingService") ? service : null);
         attachGrid(container, grid);
-        var method = ContainerCraftConfirm.class.getDeclaredMethod("planBatchJob", List.class, TemporaryPseudoCraftingProvider.class);
+        var method = ContainerCraftConfirm.class.getDeclaredMethod("planBatchJob", List.class,
+            TemporaryPseudoCraftingProvider.class, BatchCraftingRequest.Mode.class);
         method.setAccessible(true);
-        assertEquals(true, method.invoke(container, targets, provider));
+        assertEquals(true, method.invoke(container, targets, provider, mode));
         assertEquals(1, jobs.size());
         assertSame(jobs.getFirst(), get(container, "job"));
         assertEquals(output.what(), container.getWhatToCraft());

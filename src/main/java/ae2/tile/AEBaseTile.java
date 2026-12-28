@@ -23,6 +23,7 @@ import ae2.api.behaviors.GenericInternalInventory;
 import ae2.api.behaviors.GenericInternalInventoryAdapters;
 import ae2.api.movable.BlockEntityMoveStrategies.NativeLease;
 import ae2.api.networking.GridHelper;
+import ae2.api.networking.energy.SpatialEnergyStorage;
 import ae2.api.orientation.BlockOrientation;
 import ae2.api.orientation.IOrientableBlock;
 import ae2.api.orientation.IOrientationStrategy;
@@ -31,6 +32,8 @@ import ae2.api.util.ICustomName;
 import ae2.block.AEBaseTileBlock;
 import ae2.core.AELog;
 import ae2.items.tools.MemoryCardItem;
+import ae2.tile.networking.TileController;
+import ae2.tile.networking.TileEnergyCell;
 import ae2.util.CustomNameUtil;
 import ae2.util.Platform;
 import ae2.util.SettingsFrom;
@@ -82,6 +85,31 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
         return nativeSpatialRetired || nativeSpatialLease != null;
     }
 
+    /**
+     * An enclosing spatial transaction can reserve a channel or an unchanged member without a debit lease.
+     * Read only the local reservation state here, including during construction and while loading NBT.
+     */
+    protected boolean spatialDataReserved() {
+        return false;
+    }
+
+    private boolean spatialDataLocked() {
+        return spatialDataReserved() || isNativeSpatialLocked() || switch (this) {
+            case SpatialEnergyStorage.Participant participant -> participant.spatialEnergyGuard().isLocked();
+            case TileEnergyCell cell -> cell.spatialEnergyGuard().isLocked();
+            case TileController controller -> controller.spatialEnergyGuard().isLocked();
+            default -> false;
+        };
+    }
+
+    /**
+     * Call on each member after reserving the group and before notifying observers. This severs references
+     * to ForgeData retained before the reservation. The owner must also isolate its own mutable state.
+     */
+    public final void detachSpatialEnergyData() {
+        if (spatialDataLocked() && customTileData != null) customTileData = customTileData.copy();
+    }
+
     protected final boolean isNativeSpatialRetired() {
         return nativeSpatialRetired;
     }
@@ -99,7 +127,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @ApiStatus.Internal
     public final boolean beginNativeSpatialLease(NativeLease lease) {
-        if (isNativeSpatialLocked() || !lease.belongsTo(this) || hasNativeSpatialCustomData()) return false;
+        if (spatialDataLocked() || !lease.belongsTo(this) || hasNativeSpatialCustomData()) return false;
         nativeSpatialLease = lease;
         try {
             if (this.customTileData != null) this.customTileData = this.customTileData.copy();
@@ -132,7 +160,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public NBTTagCompound getTileData() {
-        if (isNativeSpatialLocked()) {
+        if (spatialDataLocked()) {
             return this.customTileData == null ? new NBTTagCompound() : this.customTileData.copy();
         }
         return super.getTileData();
@@ -147,7 +175,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public final void readFromNBT(@NotNull NBTTagCompound compound) {
-        if (isNativeSpatialLocked()) return;
+        if (spatialDataLocked()) return;
         super.readFromNBT(compound);
 
         boolean changed = this.readUpdateData(compound, "Failed to read #upd payload");
@@ -163,7 +191,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     public final @NotNull NBTTagCompound writeToNBT(@NotNull NBTTagCompound compound) {
         super.writeToNBT(compound);
         this.saveAdditional(compound);
-        if (isNativeSpatialLocked()) detachNativeSpatialTags(compound);
+        if (spatialDataLocked()) detachNativeSpatialTags(compound);
         return compound;
     }
 
@@ -172,7 +200,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     }
 
     public void loadTag(NBTTagCompound data) {
-        if (isNativeSpatialLocked()) return;
+        if (spatialDataLocked()) return;
         if (data.hasKey(FORWARD_TAG, 8) && data.hasKey(UP_TAG, 8)) {
             try {
                 this.setOrientationInternal(EnumFacing.valueOf(data.getString(FORWARD_TAG)),
@@ -219,7 +247,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
     public @NotNull NBTTagCompound getUpdateTag() {
         NBTTagCompound data = super.getUpdateTag();
         this.writeUpdatePayload(data, "Failed to write update tag");
-        if (isNativeSpatialLocked()) detachNativeSpatialTags(data);
+        if (spatialDataLocked()) detachNativeSpatialTags(data);
         return data;
     }
 
@@ -237,7 +265,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public void handleUpdateTag(NBTTagCompound tag) {
-        if (isNativeSpatialLocked()) return;
+        if (spatialDataLocked()) return;
         if (tag.hasKey("#upd")) {
             if (this.readUpdateData(tag, "Failed to handle update tag")) {
                 this.queueVisualStateUpdate();
@@ -259,6 +287,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public void onDataPacket(@NotNull NetworkManager net, SPacketUpdateTileEntity pkt) {
+        if (spatialDataLocked()) return;
         NBTTagCompound tag = pkt.getNbtCompound();
         if (this.readUpdateData(tag, "Failed to handle update packet")) {
             this.queueVisualStateUpdate();
@@ -626,6 +655,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public final void invalidate() {
+        if (this instanceof SpatialEnergyStorage.Participant participant) participant.spatialEnergyGuard().invalidate();
         super.invalidate();
         this.readyScheduled = false;
         this.setRemoved();
@@ -650,6 +680,7 @@ public class AEBaseTile extends TileEntity implements ITickable, ICustomName {
 
     @Override
     public final void onChunkUnload() {
+        if (this instanceof SpatialEnergyStorage.Participant participant) participant.spatialEnergyGuard().invalidate();
         super.onChunkUnload();
         this.readyScheduled = false;
         this.onChunkUnloaded();

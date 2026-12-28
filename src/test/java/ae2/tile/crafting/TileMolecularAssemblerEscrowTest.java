@@ -7,24 +7,38 @@ import ae2.api.crafting.PatternDetailsHelper;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.IManagedGridNode;
 import ae2.api.networking.ticking.TickRateModulation;
+import ae2.api.stacks.AEFluidKey;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.api.storage.MEStorage;
+import ae2.api.upgrades.Upgrades;
 import ae2.core.AEConfig;
 import ae2.core.definitions.AEItems;
+import ae2.crafting.pattern.AECraftingPattern;
 import ae2.helpers.externalstorage.GenericStackInv;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.crafting.Ingredient;
+import net.minecraft.item.crafting.ShapedRecipes;
 import net.minecraft.nbt.CompressedStreamTools;
+import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.NonNullList;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
+import net.minecraftforge.common.capabilities.Capability;
+import net.minecraftforge.fluids.FluidRegistry;
+import net.minecraftforge.fluids.capability.CapabilityFluidHandler;
+import net.minecraftforge.fluids.capability.IFluidHandlerItem;
+import net.minecraftforge.fluids.capability.templates.FluidHandlerItemStack;
 import net.minecraftforge.fml.common.FMLCommonHandler;
 import net.minecraftforge.fml.common.IFMLSidedHandler;
+import net.minecraftforge.fml.common.registry.ForgeRegistries;
 import net.minecraftforge.fml.relauncher.Side;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
@@ -37,8 +51,10 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -152,6 +168,44 @@ class TileMolecularAssemblerEscrowTest {
         var holder = new KeyCounter[]{new KeyCounter()};
         holder[0].add(AEItemKey.of(Items.APPLE), 7);
         return holder;
+    }
+
+    private static AECraftingPattern encodeWaterBucketPattern() throws Exception {
+        var previousCapability = CapabilityFluidHandler.FLUID_HANDLER_ITEM_CAPABILITY;
+        if (previousCapability == null) {
+            var constructor = Capability.class.getDeclaredConstructor(String.class, Capability.IStorage.class, Callable.class);
+            constructor.setAccessible(true);
+            var storage = new Capability.IStorage<IFluidHandlerItem>() {
+                @Override
+                public NBTBase writeNBT(Capability<IFluidHandlerItem> capability, IFluidHandlerItem instance, EnumFacing side) {
+                    return new NBTTagCompound();
+                }
+
+                @Override
+                public void readNBT(Capability<IFluidHandlerItem> capability, IFluidHandlerItem instance, EnumFacing side,
+                                    NBTBase data) {
+                }
+            };
+            @SuppressWarnings("unchecked")
+            var capability = (Capability<IFluidHandlerItem>) constructor.newInstance(IFluidHandlerItem.class.getName(),
+                storage, (Callable<IFluidHandlerItem>) () -> new FluidHandlerItemStack(new ItemStack(Items.BUCKET), 1000));
+            CapabilityFluidHandler.FLUID_HANDLER_ITEM_CAPABILITY = capability;
+        }
+        try {
+            var output = new ItemStack(Items.CARROT);
+            var recipe = new ShapedRecipes("", 1, 1, NonNullList.from(Ingredient.EMPTY,
+                Ingredient.fromItems(Items.WATER_BUCKET)), output);
+            recipe.setRegistryName("ae2_audit", "molecular_assembler_water_bucket_batch");
+            ForgeRegistries.RECIPES.register(recipe);
+            var slots = new ItemStack[9];
+            Arrays.fill(slots, ItemStack.EMPTY);
+            slots[0] = new ItemStack(Items.WATER_BUCKET);
+            var encoded = new ItemStack(Items.PAPER);
+            AECraftingPattern.encode(encoded, recipe, slots, output, true, true);
+            return new AECraftingPattern(AEItemKey.of(encoded), null);
+        } finally {
+            CapabilityFluidHandler.FLUID_HANDLER_ITEM_CAPABILITY = previousCapability;
+        }
     }
 
     private static byte[] nbtBytes(NBTTagCompound tag) throws IOException {
@@ -584,6 +638,65 @@ class TileMolecularAssemblerEscrowTest {
         var after = new NBTTagCompound();
         assembler.saveAdditional(after);
         assertEquals(before, after);
+    }
+
+    @Test
+    void parallelFluidCraftRequiresExactBatchInputsBeforeTakingCustody() throws Exception {
+        var assembler = new ActiveAssembler();
+        var upgrades = assembler.getUpgrades();
+        var parallelCard = AEItems.PARALLEL_CARD;
+        if (upgrades.getMaxInstalled(parallelCard.item()) == 0) {
+            Upgrades.add(parallelCard.item(), upgrades.getUpgradableItem(), 3);
+        }
+        upgrades.setItemDirect(0, parallelCard.stack());
+        var pattern = encodeWaterBucketPattern();
+        patterns(assembler).add(pattern);
+        int multiplier = 2;
+        assertEquals(multiplier, assembler.getMaxPatternPushMultiplier(pattern, multiplier));
+
+        var water = AEFluidKey.of(FluidRegistry.WATER);
+        var lava = AEFluidKey.of(FluidRegistry.LAVA);
+        var bucket = AEItemKey.of(Items.WATER_BUCKET);
+        var batchWater = new GenericStack(water, 2000);
+        assertEquals(new GenericStack(water, 1000), pattern.getValidFluid(0));
+        var before = new NBTTagCompound();
+        assembler.saveAdditional(before);
+
+        for (var resources : List.of(
+            List.of(new GenericStack(bucket, 2)),
+            List.of(batchWater, new GenericStack(bucket, 1)),
+            List.of(new GenericStack(water, 1000)),
+            List.of(new GenericStack(water, 2001)),
+            List.of(new GenericStack(lava, 2000)))) {
+            var counter = new KeyCounter();
+            for (var stack : resources) counter.add(stack.what(), stack.amount());
+            assertFalse(assembler.pushPattern(pattern, new KeyCounter[]{counter}, multiplier), resources::toString);
+            assertEquals(resources.size(), counter.size(), resources::toString);
+            for (var stack : resources) assertEquals(stack.amount(), counter.get(stack.what()), resources::toString);
+            var after = new NBTTagCompound();
+            assembler.saveAdditional(after);
+            assertEquals(before, after, resources::toString);
+        }
+
+        var counter = new KeyCounter();
+        counter.add(water, batchWater.amount());
+        assertTrue(assembler.pushPattern(pattern, new KeyCounter[]{counter}, multiplier));
+        assertTrue(counter.isEmpty());
+        var pending = new NBTTagCompound();
+        assembler.saveAdditional(pending);
+        assertEquals(multiplier, pending.getInteger("pendingCrafts"));
+        assertEquals(List.of(batchWater), GenericStack.readList(pending.getTagList("cachedInputs", 10)));
+        var crafted = new GenericStack(AEItemKey.of(Items.CARROT), multiplier);
+        assertEquals(List.of(crafted), GenericStack.readList(pending.getTagList("cachedOutputs", 10)));
+
+        assertTrue(complete(assembler));
+        var delivered = new ArrayList<GenericStack>();
+        inject(assembler, storage((key, amount) -> {
+            delivered.add(new GenericStack(key, amount));
+            return amount;
+        }));
+        assertEquals(List.of(crafted), delivered);
+        assertTrue(outputBuffer(assembler).isEmpty());
     }
 
     @Test

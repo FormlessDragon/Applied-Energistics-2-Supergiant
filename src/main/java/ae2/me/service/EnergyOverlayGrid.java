@@ -658,18 +658,36 @@ final class EnergyStorageCache {
         ensureOrder();
         var changes = new ObjectArrayList<Change>();
         double transferred = 0;
-        for (int position = this.firstExtractable, size = this.extractionOrder.size(); position < size; position++) {
-            double remaining = target - transferred;
-            if (remaining < StoredEnergyAmount.MIN_AMOUNT) break;
-            int index = this.extractionOrder.getInt(position);
-            double available = this.extractableContributions[index];
-            if (available < StoredEnergyAmount.MIN_AMOUNT) continue;
-            var change = SpatialEnergyStorage.prepare(id, this.storages.get(index), Math.min(available, remaining));
-            if (change == null) return null;
-            changes.add(change);
-            transferred += change.extracted();
+        this.operating = true;
+        try {
+            for (int position = this.firstExtractable, size = this.extractionOrder.size(); position < size; position++) {
+                double remaining = target - transferred;
+                if (remaining < StoredEnergyAmount.MIN_AMOUNT) break;
+                int index = this.extractionOrder.getInt(position);
+                double available = this.extractableContributions[index];
+                if (available < StoredEnergyAmount.MIN_AMOUNT) continue;
+                var storage = this.storages.get(index);
+                double request = Math.min(available, remaining);
+                if (storage.getAECurrentPower() != this.storedContributions[index]
+                    || storage.getAEMaxPower() != this.maximumContributions[index]
+                    || storage instanceof SpatialEnergyStorage.Composite && storage.getPriority() != this.priorities[index])
+                    return null;
+                var group = SpatialEnergyStorage.prepareChanges(id, storage, request);
+                if (!this.valid || group == null) return null;
+                double moved = 0;
+                for (var change : group) moved += change.extracted();
+                if (moved != request) return null;
+                changes.addAll(group);
+                transferred += moved;
+            }
+        } catch (RuntimeException failure) {
+            AELog.error(failure, "Cannot prepare spatial energy route");
+            return null;
+        } finally {
+            this.operating = false;
         }
-        return this.valid && !changes.isEmpty() && Math.abs(transferred / multiplier - cost) < cost * 0.001
+        return this.valid && !changes.isEmpty() && Change.validOrder(changes)
+            && Math.abs(transferred / multiplier - cost) < cost * 0.001
             ? changes : null;
     }
 

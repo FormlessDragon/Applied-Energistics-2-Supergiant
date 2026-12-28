@@ -112,7 +112,9 @@ public record CraftingPlanSummary(long usedBytes, boolean simulation, List<Craft
             long inventoryAmount = cachedInventory.get(out.getKey());
             boolean finalOutputEntry = out.getKey().equals(finalOutput);
             if (finalOutputEntry) {
-                craftAmount = job.finalOutput().amount();
+                // A rejected recipe can leave just the requested output in the missing list.
+                // The request itself is not evidence that any craft was scheduled.
+                if (missingAmount == 0 || requestCount > 0 || craftAmount > 0) craftAmount = job.finalOutput().amount();
                 intermediateCraftAmount = job.intermediateFinalOutputAmount();
             }
             entries.add(new CraftingPlanSummaryEntry(out.getKey(), missingAmount, storedAmount, craftAmount,

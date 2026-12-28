@@ -40,8 +40,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The terminal orders all missing materials in one calculation. The CPU returns them to the network when it pushes
- * the placeholder pattern, so the player can finish the transferred recipe in the crafting grid.
+ * The CPU returns the real targets to the network when it pushes the placeholder. The confirmation keeps the
+ * original quantity semantics when reopening a plan from the tree or requesting a fresh calculation.
  */
 public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProviderCarrier, CraftingPlanDisplaySource {
     private final GenericStack finalOutput;
@@ -55,6 +55,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
     private final Object2LongMap<IPatternDetails> patternTimes;
     private final List<ICraftingProvider> temporaryProviders;
     private final List<GenericStack> batchTargets;
+    private final BatchCraftingRequest.Mode mode;
     private final List<CraftingDispatchOrder.Batch> dispatchOrder;
     private final CraftingPlanDisplaySource display;
     Map<IPatternDetails, CraftingGridPlan> gridPlans = Map.of();
@@ -64,7 +65,8 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
                               long intermediateFinalOutputAmount,
                               Object2LongMap<IPatternDetails> patternTimes,
                               List<ICraftingProvider> temporaryProviders, List<GenericStack> batchTargets,
-                              List<CraftingDispatchOrder.Batch> dispatchOrder, CraftingPlanDisplaySource display) {
+                              BatchCraftingRequest.Mode mode, List<CraftingDispatchOrder.Batch> dispatchOrder,
+                              CraftingPlanDisplaySource display) {
         this.finalOutput = finalOutput;
         this.bytes = bytes;
         this.simulation = simulation;
@@ -76,12 +78,13 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
         this.patternTimes = patternTimes;
         this.temporaryProviders = temporaryProviders;
         this.batchTargets = batchTargets;
+        this.mode = mode;
         this.dispatchOrder = dispatchOrder;
         this.display = display;
     }
 
     static BatchCraftingPlan fromJointPlan(CraftingPlan plan, IPatternDetails root, List<GenericStack> targets,
-                                           TemporaryPseudoCraftingProvider provider) {
+                                           TemporaryPseudoCraftingProvider provider, BatchCraftingRequest.Mode mode) {
         var placeholder = provider.pattern();
         var output = placeholder.getPrimaryOutput();
         if (plan.patternTimes().getLong(root) != 1) {
@@ -111,7 +114,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
 
         var batch = new BatchCraftingPlan(output, plan.bytes(), plan.simulation(), plan.multiplePaths(),
             plan.usedItems(), plan.emittedItems(), plan.missingItems(), intermediate, tasks, List.of(provider), targets,
-            replaceRoot(plan.dispatchOrder(), root, placeholder),
+            mode, replaceRoot(plan.dispatchOrder(), root, placeholder),
             () -> plan.requestDisplayTree().thenApply(tree -> displayRoot(tree, root, placeholder)));
         batch.gridPlans = plan.gridPlans;
         CraftingCalculation.validateAmounts(batch);
@@ -225,7 +228,8 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
 
         var combined = new BatchCraftingPlan(finalOutput, bytes, !missingItems.isEmpty(), multiplePaths, usedItems,
             emittedItems, missingItems, intermediateFinalOutputAmount, patternTimes, providers, List.copyOf(targets),
-            combinedOrder(plans, providers), () -> combinedTree(finalOutput, missingItems, plans));
+            BatchCraftingRequest.Mode.PRODUCE, combinedOrder(plans, providers),
+            () -> combinedTree(finalOutput, missingItems, plans));
         combined.gridPlans = gridPlans;
         CraftingCalculation.validateAmounts(combined);
         return combined;
@@ -237,6 +241,10 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
      */
     public List<GenericStack> batchTargets() {
         return this.batchTargets;
+    }
+
+    public BatchCraftingRequest.Mode mode() {
+        return this.mode;
     }
 
     public List<CraftingDispatchOrder.Batch> dispatchOrder() {

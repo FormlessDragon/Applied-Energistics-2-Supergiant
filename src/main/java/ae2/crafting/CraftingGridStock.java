@@ -10,11 +10,12 @@ import it.unimi.dsi.fastutil.objects.ObjectSet;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 
 /**
- * Allocate stock once, then offer independent repairs of that grid. A rejected repair never
- * becomes the starting point of another repair, so slot alternatives do not form a product.
+ * Allocate stock once, then offer independent repairs of that grid. Only validated improvements
+ * can be combined, so slot alternatives do not form a product.
  */
 final class CraftingGridStock {
     record Proposal(GenericStack[] slots, int copies, long missing, long uncraftable) { }
@@ -30,13 +31,13 @@ final class CraftingGridStock {
 
     private Proposal first;
     private ObjectOpenHashSet<List<GenericStack>> seen;
-    private enum Stage { ALLOCATE, SINGLE_GAP, REFILL, SETS, POSITION, SWAP, ENCODED, DONE }
+    private enum Stage { ALLOCATE, SINGLE_GAP, REFILL, SETS, POSITION, SWAP, DEFERRED, DONE }
     private Stage stage = Stage.ALLOCATE;
     private int slot, variant;
     private int singleGap = -1;
     private int[] group;
     private List<ObjectSet<GenericStack>> membership;
-    private Proposal deferred;
+    private ObjectArrayList<Proposal> deferred;
 
     CraftingGridStock(IPatternDetails.IInput[] inputs, CraftingAssemblerSimulation.Selection selection,
                       int size, int maximum) {
@@ -192,23 +193,51 @@ final class CraftingGridStock {
         }
         if (stage == Stage.DONE) return null;
         if (seen == null) prepareRepairs();
-        while (stage != Stage.DONE) {
-            if (stage == Stage.ENCODED && deferred != null) {
-                var next = deferred;
-                deferred = null;
-                return next;
-            }
+        while (stage != Stage.DEFERRED) {
             var grid = repair();
             if (grid == null) continue;
+            if (allowMissing && Arrays.equals(grid, encoded)) continue;
             var proposal = score(grid);
             if (proposal == null || !seen.add(Arrays.asList(grid))) continue;
-            // Don't try a short encoded grid before a stocked coherent set. Preserve the
-            // least expensive shortage for preview if all actual stock proposals fail.
-            if (proposal.missing() == 0 || stage == Stage.DONE) return proposal;
-            if (deferred == null || proposal.missing() < deferred.missing()
-                || proposal.missing() == deferred.missing() && proposal.uncraftable() < deferred.uncraftable()) {
-                deferred = proposal;
+            if (proposal.missing() == 0) return proposal;
+            // A smaller deficit can belong to a grid the recipe rejects. Keep distinct partial
+            // allocations until they have actually had a chance to match the recipe.
+            if (deferred == null) deferred = new ObjectArrayList<>();
+            if (deferred.size() < CraftingAssemblerSimulation.MAX_GRID_CHOICES) deferred.add(proposal);
+        }
+        if (deferred != null && slot < deferred.size()) {
+            if (slot == 0) deferred.sort(Comparator.comparingLong(Proposal::missing)
+                .thenComparingLong(Proposal::uncraftable));
+            return deferred.get(slot++);
+        }
+        return encodedFallback();
+    }
+
+    @Nullable Proposal encodedFallback() {
+        if (stage == Stage.DONE) return null;
+        advance(Stage.DONE);
+        return allowMissing && !Arrays.equals(first.slots(), encoded) ? score(encoded) : null;
+    }
+
+    // Several unrelated metadata variants can invalidate the original allocation together.
+    // Walk the slots once, adding spare stock back to the best grid the recipe actually accepted.
+    @Nullable Proposal improve(Proposal best) {
+        if (seen == null || best.missing() == 0) return null;
+        var base = best.slots();
+        while (slot < base.length) {
+            var options = choices.get(slot);
+            while (variant < options.size()) {
+                var option = options.get(variant++);
+                if (option.equals(base[slot]) || !fits(base, option, 1, slot)) continue;
+                var grid = base.clone();
+                grid[slot] = option;
+                var candidate = score(grid);
+                if (candidate != null && candidate.missing() < best.missing() && seen.add(Arrays.asList(grid))) {
+                    return candidate;
+                }
             }
+            slot++;
+            variant = 0;
         }
         return null;
     }
@@ -306,10 +335,7 @@ final class CraftingGridStock {
                 grid[other] = base[slot];
                 return grid;
             }
-            advance(Stage.ENCODED);
-        } else {
-            advance(Stage.DONE);
-            if (allowMissing) return encoded;
+            advance(Stage.DEFERRED);
         }
         return null;
     }
@@ -329,7 +355,10 @@ final class CraftingGridStock {
                 grid[i] = option;
                 break;
             }
-            if (grid[i] == null) return null;
+            if (grid[i] == null) {
+                if (!allowMissing) return null;
+                grid[i] = replacement[i] != null && !replacement[i].equals(rejected) ? replacement[i] : encoded[i];
+            }
         }
         return grid;
     }

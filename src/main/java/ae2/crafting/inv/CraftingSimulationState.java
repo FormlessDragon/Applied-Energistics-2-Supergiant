@@ -238,6 +238,11 @@ public abstract class CraftingSimulationState implements ICraftingSimulationStat
         return result;
     }
 
+    /** Includes reservations already made by enclosing, uncommitted producer trials. */
+    public long getReservedBoundaryAmount(AEKey key) {
+        return this.boundaryRequests.get(key);
+    }
+
     /**
      * Extracts virtual pseudo outputs. This intentionally does not update requiredExtract because pseudo outputs are
      * never pulled from network storage.

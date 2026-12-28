@@ -129,19 +129,19 @@ public final class PatternDetailsHelper {
      * Encodes a crafting pattern which represents a Vanilla crafting recipe.
      *
      * @param recipe                The Vanilla crafting recipe to be encoded.
-     * @param in                    The items in the crafting grid, which are used to determine what items are supplied
-     *                              from the ME system to craft using this pattern.
+     * @param in                    The items in the recipe grid, used to determine what the ME system supplies for
+     *                              crafting.
      * @param out                   What is to be expected as the result of this crafting operation by the ME system.
      * @param allowSubstitutes      Controls whether the ME system will allow the use of equivalent items to craft this
      *                              recipe.
-     * @param allowFluidSubstitutes Controls whether the ME system will allow the use of equivalent fluids.
+     * @param encodeFluidInputs     If true, eligible filled containers are encoded as fluid inputs and those slots
+     *                              consume only the corresponding fluid. If false, those slots retain their item inputs.
      * @throws IllegalArgumentException If either in or out contain only empty ItemStacks.
      */
     public static ItemStack encodeCraftingPattern(IRecipe recipe, ItemStack[] in,
-                                                  ItemStack out, boolean allowSubstitutes, boolean allowFluidSubstitutes) {
+                                                  ItemStack out, boolean allowSubstitutes, boolean encodeFluidInputs) {
         var stack = AEItems.CRAFTING_PATTERN.stack();
-        AECraftingPattern.encode(stack, recipe, in, out, allowSubstitutes,
-            allowFluidSubstitutes);
+        AECraftingPattern.encode(stack, recipe, in, out, allowSubstitutes, encodeFluidInputs);
         return stack;
     }
 

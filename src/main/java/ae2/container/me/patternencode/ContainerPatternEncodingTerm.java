@@ -1165,11 +1165,20 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             if ((category == null || category.equals(processing.getRecipeTypeUid()))
                 && matchesSlots(encodedInputsInv, processing.getSparseInputs())
                 && matchesSlots(encodedOutputsInv, processing.getSparseOutputs())) return existing;
-        } else if (details instanceof AECraftingPattern) {
+        } else if (details instanceof AECraftingPattern crafting) {
             var recipeTag = encoded.getTagCompound();
             var outputTag = output.getTagCompound();
             if (recipeTag != null && outputTag != null && CollectionLoops.allMatch(recipeTag.getKeySet(),
                 key -> Objects.equals(recipeTag.getTag(key), outputTag.getTag(key)))) return existing;
+            // A legacy bucket pattern and its new fluid encoding have different NBT. Reuse the
+            // loaded pattern only if both its editable grid and its actual resource demands agree.
+            if (crafting.isFluidInputEnabled()
+                && PatternDetailsHelper.decodePattern(encoded, level) instanceof AECraftingPattern updated
+                && updated.isFluidInputEnabled() && updated.canSubstitute() == crafting.canSubstitute()
+                && updated.getRecipeId().equals(crafting.getRecipeId())
+                && updated.getRecipeInputs().equals(crafting.getRecipeInputs())
+                && updated.getSparseInputs().equals(crafting.getSparseInputs())
+                && updated.getOutputs().equals(crafting.getOutputs())) return existing;
         }
         return Transfer.decode(encoded, level, grid);
     }

@@ -13,6 +13,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.starmap.StarmapEncoders;
 import ae2.core.AELog;
+import ae2.crafting.pattern.AECraftingPattern;
 import ae2.helpers.patternprovider.PatternContainer;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.CraftingService;
@@ -98,7 +99,8 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         row.setBoolean("draft", draft);
         row.setTag("output", GenericStack.writeTag(pattern.getPrimaryOutput()));
         var inputs = new ObjectLinkedOpenHashSet<AEKey>();
-        var form = StarmapEncoders.open(pattern);
+        // The crafting editor shows recipe containers. Index what the grid actually consumes.
+        var form = pattern instanceof AECraftingPattern ? null : StarmapEncoders.open(pattern);
         if (form != null) {
             ListIteration.forEach(form.inputs(), input -> {
                 if (input != null) inputs.add(input.what());

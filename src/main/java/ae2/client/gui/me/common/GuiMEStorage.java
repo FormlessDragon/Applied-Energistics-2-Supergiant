@@ -621,7 +621,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
-        if (handleSelectionPopupMouseClicked(mouseX, mouseY)) {
+        if (!isActiveContainerScreen() || handleSelectionPopupMouseClicked(mouseX, mouseY)) {
             return;
         }
 
@@ -644,6 +644,9 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
 
     @Override
     protected void handleMouseClick(@Nullable Slot slot, int slotId, int mouseButton, @NotNull ClickType clickType) {
+        if (!isActiveContainerScreen() || !isCurrentSlotTarget(slot, slotId)) {
+            return;
+        }
         if (slot instanceof RepoSlot repoSlot) {
             if (canInteractWithRepo()) {
                 gridInteraction.handleRepoSlotMouseClick(repoSlot, mouseButton, clickType);
@@ -659,7 +662,13 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
     }
 
     public boolean handleBogoSorterGuardedClick(int mouseButton) {
+        if (!isActiveContainerScreen()) {
+            return true;
+        }
         Slot slot = getSlotUnderMouse();
+        if (slot != null && !isCurrentSlotTarget(slot, slot.slotNumber)) {
+            return true;
+        }
         ClickType clickType = isShiftKeyDown() ? ClickType.QUICK_MOVE : ClickType.PICKUP;
 
         if (slot instanceof RepoSlot repoSlot) {
@@ -723,6 +732,9 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
 
     @Override
     public void handleMouseInput() throws IOException {
+        if (!isActiveContainerScreen()) {
+            return;
+        }
         int delta = Mouse.getEventDWheel();
         if (delta != 0 && isShiftKeyDown() && canInteractWithRepo()) {
             int mouseX = Mouse.getEventX() * this.width / this.mc.displayWidth;
@@ -737,7 +749,7 @@ public class GuiMEStorage<C extends ContainerMEStorage> extends AEBaseGui<C> imp
                 long serial = entry != null ? entry.serial() : -1;
                 InventoryAction action = delta > 0 ? InventoryAction.ROLL_DOWN : InventoryAction.ROLL_UP;
                 int times = Math.max(1, Math.abs(delta) / 120);
-                for (int i = 0; i < times; i++) {
+                for (int i = 0; i < times && isActiveContainerScreen(); i++) {
                     this.container.handleInteraction(serial, action);
                 }
                 return;

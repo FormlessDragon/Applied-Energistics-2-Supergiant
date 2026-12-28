@@ -172,6 +172,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
     private List<GenericStack> batchTargets;
     @Nullable
     private TemporaryPseudoCraftingProvider batchMainProvider;
+    private BatchCraftingRequest.Mode batchMode = BatchCraftingRequest.Mode.PRODUCE;
 
     public ContainerCraftConfirm(InventoryPlayer ip, ISubGuiHost host) {
         super(ip, host);
@@ -226,10 +227,10 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
     }
 
     /**
-     * Opens the confirmation for a batch order of the crafting terminal.
+     * Opens a joint production order. Pass the quantities to make, without adding existing stock.
      *
-     * <p>All missing materials share one calculation. The recipe output is a placeholder for the item the player
-     * crafts by hand after the materials arrive.
+     * <p>The delivery pattern must take exactly the ordered quantities. Its displayed output is a placeholder.
+     * Recipe transfers that can use existing products should call {@link #openWithRecipeTransfer}.
      */
     public static void openWithBatchCrafting(@Nullable IActionHost terminal, EntityPlayerMP player,
                                              @Nullable GuiHostLocator locator, List<GenericStack> missingMaterials,
@@ -237,10 +238,28 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         openWithBatchCrafting(terminal, player, locator, missingMaterials, mainProvider, null);
     }
 
+    /** Same production semantics as the five-argument overload, with an explicit return destination. */
     public static boolean openWithBatchCrafting(@Nullable IActionHost terminal, EntityPlayerMP player,
                                                 @Nullable GuiHostLocator locator, List<GenericStack> missingMaterials,
                                                 TemporaryPseudoCraftingProvider mainProvider,
                                                 @Nullable Container returnToContainerOverride) {
+        return openBatch(terminal, player, locator, missingMaterials, mainProvider, returnToContainerOverride,
+            BatchCraftingRequest.Mode.PRODUCE);
+    }
+
+    /** A recipe transfer needs enough material to fill its slots, including stock available on replan. */
+    public static boolean openWithRecipeTransfer(@Nullable IActionHost terminal, EntityPlayerMP player,
+                                                 @Nullable GuiHostLocator locator, List<GenericStack> materials,
+                                                 TemporaryPseudoCraftingProvider mainProvider,
+                                                 @Nullable Container returnToContainerOverride) {
+        return openBatch(terminal, player, locator, materials, mainProvider, returnToContainerOverride,
+            BatchCraftingRequest.Mode.FILL_SLOTS);
+    }
+
+    private static boolean openBatch(@Nullable IActionHost terminal, EntityPlayerMP player,
+                                     @Nullable GuiHostLocator locator, List<GenericStack> missingMaterials,
+                                     TemporaryPseudoCraftingProvider mainProvider,
+                                     @Nullable Container returnToContainerOverride, BatchCraftingRequest.Mode mode) {
         if (terminal == null || locator == null || missingMaterials.isEmpty()) {
             return false;
         }
@@ -252,7 +271,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
             }
 
             if (player.openContainer instanceof ContainerCraftConfirm container) {
-                if (!container.planBatchJob(missingMaterials, mainProvider)) {
+                if (!container.planBatchJob(missingMaterials, mainProvider, mode)) {
                     container.setValidContainer(false);
                     if (returnToContainerOverride != null) {
                         SwitchGuisPacket.restoreExternalGui(player);
@@ -383,7 +402,8 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         return this.calculationGeneration == generation ? generation : null;
     }
 
-    private boolean planBatchJob(List<GenericStack> missingMaterials, TemporaryPseudoCraftingProvider mainProvider) {
+    private boolean planBatchJob(List<GenericStack> missingMaterials, TemporaryPseudoCraftingProvider mainProvider,
+                                 BatchCraftingRequest.Mode mode) {
         var generation = beginPlan();
         if (generation == null) {
             return false;
@@ -407,12 +427,13 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
             return false;
         }
         this.calculationGrid = grid;
-        var request = new BatchCraftingRequest(this::getActionSrc, targets, mainProvider);
+        var request = new BatchCraftingRequest(this::getActionSrc, targets, mainProvider, mode);
         if (!startCalculation(() -> request.begin(getPlayer().world, craftingService))) {
             return false;
         }
         this.batchTargets = targets;
         this.batchMainProvider = mainProvider;
+        this.batchMode = mode;
         return true;
     }
 
@@ -435,6 +456,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         this.job = null;
         this.batchTargets = null;
         this.batchMainProvider = null;
+        this.batchMode = BatchCraftingRequest.Mode.PRODUCE;
         // Detach all ownership before any extension cancellation callback can install new work.
         if (job != null) {
             cancelCalculation(job);
@@ -573,6 +595,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
             // A completed job can return from the tree view in a fresh confirmation container.
             this.batchTargets = batch.batchTargets();
             this.batchMainProvider = provider;
+            this.batchMode = batch.mode();
         }
         if (autoStart) {
             this.startJob(false, true);
@@ -1086,7 +1109,7 @@ public class ContainerCraftConfirm extends AEBaseContainer implements ISubGui {
         var batchTargets = this.batchTargets;
         var batchMainProvider = this.batchMainProvider;
         if (batchTargets != null && batchMainProvider != null) {
-            if (!planBatchJob(batchTargets, batchMainProvider)) {
+            if (!planBatchJob(batchTargets, batchMainProvider, this.batchMode)) {
                 goBack();
             }
             return;
