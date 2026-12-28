@@ -76,11 +76,15 @@ class GridPathingTest {
     private final List<GridNode> nodes = new ArrayList<>();
     private final Reference2IntOpenHashMap<IGridNode> channelNotifications = new Reference2IntOpenHashMap<>();
 
+    private static boolean servicesRegistered;
+
     @BeforeAll
-    static void registerGridService() {
+    static synchronized void registerGridService() {
+        if (servicesRegistered) return;
         GridServices.register(IPathingService.class, TestPathingService.class);
         GridServices.register(IEnergyService.class, TestEnergyService.class);
         GridServices.register(ActivePatternProviderDirectory.class, ActivePatternProviderDirectory.class);
+        servicesRegistered = true;
     }
 
     @AfterEach

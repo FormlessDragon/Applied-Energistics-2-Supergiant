@@ -18,6 +18,7 @@
 
 package ae2.hooks.ticking;
 
+import ae2.api.features.Locatables;
 import ae2.container.PendingGridFills;
 import ae2.core.AEConfig;
 import ae2.core.AELog;
@@ -187,6 +188,7 @@ public final class TickHandler {
             return;
         }
 
+        Locatables.quantumNetworkBridges().clear(level);
         PendingGridFills.clearWorld(level);
 
         if (this.processingQueue && this.processingLevel == level) {

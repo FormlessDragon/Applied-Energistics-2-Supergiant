@@ -71,6 +71,8 @@ public class Grid implements IGrid {
     private final SetMultimap<Class<?>, IGridNode> machines = MultimapBuilder.hashKeys().hashSetValues().build();
     private Reference2ObjectOpenHashMap<Class<?>, List<?>> machineSnapshots;
     private final GridServiceContainer services;
+    // Services, including the crafting pattern registry, are constructed synchronously on this thread.
+    private final Thread ownerThread = Thread.currentThread();
     private final int serialNumber = nextSerial++; // useful to keep track of grids in toString() for debugging purposes
     // Becomes null after the last node has left the grid.
     @Nullable
@@ -121,6 +123,10 @@ public class Grid implements IGrid {
 
     int getPriority() {
         return this.priority;
+    }
+
+    boolean isOnOwnerThread() {
+        return ownerThread == Thread.currentThread();
     }
 
     @Override

@@ -109,6 +109,13 @@ public final class HeightTestWorld extends WorldServer {
         return world;
     }
 
+    public HeightTestWorld createDimension(int dimension, Path directory) throws Exception {
+        var world = create(0, 255, 0, directory);
+        set(WorldServer.class, world, "server", getMinecraftServer());
+        world.provider.setDimension(dimension);
+        return world;
+    }
+
     private static void set(Class<?> type, Object target, String name, Object value) throws Exception {
         var field = type.getDeclaredField(name);
         field.setAccessible(true);

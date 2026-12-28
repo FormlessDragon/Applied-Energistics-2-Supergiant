@@ -24,7 +24,10 @@
 package ae2.api.features;
 
 import ae2.api.networking.security.IActionHost;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
@@ -48,7 +51,16 @@ public final class Locatables {
     }
 
     public static class Type<T> {
-        private final Long2ObjectOpenHashMap<T> objects = new Long2ObjectOpenHashMap<>();
+        // Dimensions share frequencies within a server. An integrated server restart creates a new namespace.
+        private final Reference2ObjectOpenHashMap<MinecraftServer, Long2ObjectOpenHashMap<Registration<T>>> servers =
+            new Reference2ObjectOpenHashMap<>();
+
+        private record Registration<T>(World level, T value) {}
+
+        @Nullable
+        private Long2ObjectOpenHashMap<Registration<T>> entries(World level) {
+            return level.isRemote ? null : servers.get(level.getMinecraftServer());
+        }
 
         /**
          * Gets the currently registered locatable object for a given key. This only works server-side, which is why a
@@ -64,11 +76,9 @@ public final class Locatables {
         @Nullable
         public T get(World level, long key) {
             Objects.requireNonNull(level, "level");
-            if (level.isRemote) {
-                return null;
-            } else {
-                return objects.get(key);
-            }
+            var entries = entries(level);
+            var registration = entries == null ? null : entries.get(key);
+            return registration == null ? null : registration.value();
         }
 
         /**
@@ -84,8 +94,10 @@ public final class Locatables {
             Objects.requireNonNull(level, "level");
             Objects.requireNonNull(locatable, "locatable");
 
-            if (!level.isRemote) {
-                objects.put(key, locatable);
+            var server = level.isRemote ? null : level.getMinecraftServer();
+            if (server != null) {
+                servers.computeIfAbsent(server, ignored -> new Long2ObjectOpenHashMap<>())
+                    .put(key, new Registration<>(level, locatable));
             }
         }
 
@@ -99,9 +111,35 @@ public final class Locatables {
         public void unregister(World level, long key) {
             Objects.requireNonNull(level, "level");
 
-            if (!level.isRemote) {
-                objects.remove(key);
+            var entries = entries(level);
+            if (entries != null) {
+                entries.remove(key);
+                if (entries.isEmpty()) servers.remove(level.getMinecraftServer());
             }
+        }
+
+        /** Late teardown of a replaced block entity must not remove its successor. */
+        public void unregister(World level, long key, T expected) {
+            var entries = entries(level);
+            var registration = entries == null ? null : entries.get(key);
+            if (registration != null && registration.level() == level && registration.value() == expected) {
+                unregister(level, key);
+            }
+        }
+
+        /** Forget just the unloading world, including when its dimension ID has already been reused. */
+        public void clear(World level) {
+            var entries = entries(level);
+            if (entries == null) return;
+            var it = Long2ObjectMaps.fastIterator(entries);
+            while (it.hasNext()) {
+                if (it.next().getValue().level() == level) it.remove();
+            }
+            if (entries.isEmpty()) servers.remove(level.getMinecraftServer());
+        }
+
+        public void clear() {
+            servers.clear();
         }
     }
 

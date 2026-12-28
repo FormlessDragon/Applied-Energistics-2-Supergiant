@@ -18,6 +18,7 @@
 
 package ae2.core;
 
+import ae2.api.features.Locatables;
 import ae2.api.implementations.items.AddWirelessTerminalEvent;
 import ae2.capabilities.Capabilities;
 import ae2.cellterminal.internal.InitCellTerminalApi;
@@ -132,6 +133,7 @@ public final class AppEngBase implements AppEng {
 
     @Mod.EventHandler
     public void serverAboutToStart(FMLServerAboutToStartEvent event) {
+        Locatables.quantumNetworkBridges().clear();
         PendingGridFills.startSession();
         PendingRecipeTransferManager.INSTANCE.clearAll();
         ChunkLoadingService.getInstance().onServerAboutToStart();
@@ -154,6 +156,7 @@ public final class AppEngBase implements AppEng {
 
     @Mod.EventHandler
     public void serverStopped(FMLServerStoppedEvent event) {
+        Locatables.quantumNetworkBridges().clear();
         PendingGridFills.shutdown();
         PendingRecipeTransferManager.INSTANCE.clearAll();
         RequestBox.clear();

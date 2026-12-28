@@ -23,7 +23,7 @@ import ae2.api.networking.GridHelper;
 import ae2.api.networking.IGridConnection;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.security.IActionHost;
-import ae2.core.AELog;
+import ae2.me.GridNode;
 import ae2.me.cluster.IAECluster;
 import ae2.me.cluster.MBCalculator;
 import ae2.me.service.helpers.ConnectionWrapper;
@@ -31,9 +31,9 @@ import ae2.tile.qnb.TileQuantumBridge;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.World;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.WorldServer;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Iterator;
@@ -45,10 +45,8 @@ public class QuantumCluster implements IAECluster, IActionHost {
     private boolean destroyed;
     private boolean updateStatus = true;
     private TileQuantumBridge[] ring = new TileQuantumBridge[8];
-    private boolean registered;
     private ConnectionWrapper connection;
     private long thisSide;
-    private long otherSide;
     private TileQuantumBridge center;
 
     public QuantumCluster(BlockPos min, BlockPos max) {
@@ -68,114 +66,103 @@ public class QuantumCluster implements IAECluster, IActionHost {
 
     @Override
     public void updateStatus(boolean updateGrid) {
-        if (this.center == null) {
+        var local = currentNode();
+        if (local == null) {
             return;
         }
 
+        var level = local.getLevel();
+        var bridges = Locatables.quantumNetworkBridges();
         final long qe = this.center.getQEFrequency();
-
-        if (this.thisSide != qe && this.thisSide != -qe) {
-            if (this.thisSide != 0) {
-                Locatables.quantumNetworkBridges().unregister(this.center.getWorld(), this.getLocatableKey());
-            }
-
-            this.thisSide = 0;
-            this.otherSide = 0;
-
-            if (qe != 0) {
-                if (this.canUseNode(-qe)) {
-                    this.otherSide = qe;
-                    this.thisSide = -qe;
-                } else if (this.canUseNode(qe)) {
-                    this.thisSide = qe;
-                    this.otherSide = -qe;
-                }
-
-                if (this.thisSide != 0) {
-                    Locatables.quantumNetworkBridges().register(this.center.getWorld(), this.getLocatableKey(), this);
-                }
-            }
+        if (thisSide != 0 && (!matchesFrequency(qe) || bridges.get(level, thisSide) != this)) {
+            unregister();
+            disconnect();
+            if (currentNode() != local || center.getQEFrequency() != qe || thisSide != 0) return;
         }
-
-        final Object myOtherSide = this.otherSide == 0 ? null
-            : Locatables.quantumNetworkBridges().get(this.center.getWorld(), this.otherSide);
-
-        boolean shutdown = false;
-
-        if (myOtherSide instanceof QuantumCluster sideB) {
-            final QuantumCluster sideA = this;
-
-            if (sideA.isActive() && sideB.isActive()) {
-                if (this.connection != null && this.connection.getConnection() != null) {
-                    final IGridConnection existing = this.connection.getConnection();
-                    final IGridNode a = existing.a();
-                    final IGridNode b = existing.b();
-                    final IGridNode sa = sideA.getNode();
-                    final IGridNode sb = sideB.getNode();
-
-                    if ((a == sa || b == sa) && (a == sb || b == sb)) {
-                        return;
-                    }
-                }
-
-                if (sideA.connection != null && sideA.connection.getConnection() != null) {
-                    sideA.connection.getConnection().destroy();
-                    sideA.connection = new ConnectionWrapper(null);
-                }
-
-                if (sideB.connection != null && sideB.connection.getConnection() != null) {
-                    sideB.connection.getConnection().destroy();
-                    sideB.connection = new ConnectionWrapper(null);
-                }
-
-                final ConnectionWrapper wrapper = new ConnectionWrapper(
-                    GridHelper.createConnection(sideA.getNode(), sideB.getNode()));
-                sideA.connection = wrapper;
-                sideB.connection = wrapper;
+        if (qe == 0 || qe == Long.MIN_VALUE) return;
+        if (thisSide == 0) {
+            if (findBridge(level, -qe) == null) {
+                thisSide = -qe;
+            } else if (findBridge(level, qe) == null) {
+                thisSide = qe;
             } else {
-                shutdown = true;
+                return;
             }
-        } else {
-            shutdown = true;
+            bridges.register(level, thisSide, this);
         }
 
-        if (shutdown && this.connection != null && this.connection.getConnection() != null) {
-            this.connection.getConnection().destroy();
-            this.connection = new ConnectionWrapper(null);
+        var peer = findBridge(level, -thisSide);
+        if (peer == null || peer == this) {
+            disconnect();
+            return;
         }
+        var remote = peer.center.getGridNode();
+        IGridConnection existing = connection == null ? null : connection.getConnection();
+        if (existing != null && ((existing.a() == local && existing.b() == remote)
+            || (existing.a() == remote && existing.b() == local))) {
+            return;
+        }
+
+        disconnect();
+        peer.disconnect();
+        // Disconnecting may split grids and run callbacks. Revalidate before the first merge mutation.
+        if (getActionableNode() != local || peer.getActionableNode() != remote || peer.thisSide != -thisSide
+            || connection != null || peer.connection != null) return;
+        connection = new ConnectionWrapper(GridHelper.createConnection(local, remote));
+        peer.connection = connection;
     }
 
-    private boolean canUseNode(long qe) {
-        final Object locatable = Locatables.quantumNetworkBridges().get(this.center.getWorld(), qe);
-        if (locatable instanceof QuantumCluster qc) {
-            final World level = qc.center.getWorld();
-
-            if (!qc.destroyed) {
-                if (level.isBlockLoaded(qc.center.getPos())) {
-                    final MinecraftServer server = level.getMinecraftServer();
-                    final World currentLevel = server != null ? server.getWorld(level.provider.getDimension()) : null;
-                    final TileEntity te = level.getTileEntity(qc.center.getPos());
-                    return te != qc.center || level != currentLevel;
-                } else {
-                    AELog.warn("Found a registered QNB with serial %s whose chunk seems unloaded: %s", qe, qc);
-                }
-            }
-        }
-
-        return true;
-    }
-
-    private boolean isActive() {
-        return !this.destroyed && this.registered && this.hasQES() && this.getNode() != null;
+    private boolean matchesFrequency(long frequency) {
+        return thisSide != 0 && (thisSide == frequency || thisSide == -frequency);
     }
 
     @Nullable
-    private IGridNode getNode() {
-        return this.center == null ? null : this.center.getGridNode();
+    private static QuantumCluster findBridge(WorldServer level, long key) {
+        var bridges = Locatables.quantumNetworkBridges();
+        if (!(bridges.get(level, key) instanceof QuantumCluster peer)) return null;
+        var peerLevel = peer.center == null ? null : peer.center.getWorld();
+        if (peerLevel == null || peerLevel.getMinecraftServer() != level.getMinecraftServer()) return null;
+        if (peer.thisSide != key || peer.currentNode() == null || !peer.matchesFrequency(peer.center.getQEFrequency())) {
+            bridges.unregister(peerLevel, key, peer);
+            return null;
+        }
+        return peer;
     }
 
-    private boolean hasQES() {
-        return this.thisSide != 0;
+    @Nullable
+    private GridNode currentNode() {
+        if (destroyed || center == null || !(center.getWorld() instanceof WorldServer level)) return null;
+        MinecraftServer server = level.getMinecraftServer();
+        if (server == null || !server.isCallingFromMinecraftThread() || server.worlds == null
+            || center.isInvalid() || center.getCluster() != this) return null;
+
+        // Never call server.getWorld or provideChunk to validate a possibly unloaded remote endpoint.
+        for (var loaded : server.worlds) {
+            if (loaded != level) continue;
+            var pos = center.getPos();
+            var chunk = level.getChunkProvider().loadedChunks.get(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
+            if (chunk == null || chunk.getTileEntityMap().get(pos) != center) return null;
+            return center.getGridNode() instanceof GridNode node && node.getLevel() == level
+                && node.getOwner() == center && node.isReadyOnCurrentThread() ? node : null;
+        }
+        return null;
+    }
+
+    private void unregister() {
+        if (thisSide != 0 && center != null) {
+            Locatables.quantumNetworkBridges().unregister(center.getWorld(), thisSide, this);
+        }
+        thisSide = 0;
+    }
+
+    private void disconnect() {
+        var wrapper = connection;
+        connection = null;
+        if (wrapper != null && wrapper.getConnection() != null) {
+            var previous = wrapper.getConnection();
+            wrapper.setConnection(null);
+            previous.destroy();
+        }
     }
 
     @Override
@@ -188,29 +175,21 @@ public class QuantumCluster implements IAECluster, IActionHost {
 
         MBCalculator.setModificationInProgress(this);
         try {
-            if (this.thisSide != 0 && this.center != null) {
-                this.updateStatus(true);
-                Locatables.quantumNetworkBridges().unregister(this.center.getWorld(), this.getLocatableKey());
-            } else if (this.connection != null && this.connection.getConnection() != null) {
-                this.connection.getConnection().destroy();
-                this.connection = new ConnectionWrapper(null);
-            }
+            unregister();
+            disconnect();
 
-            if (this.center != null) {
+            if (this.center != null && this.center.getCluster() == this) {
                 this.center.updateStatus(null, (byte) -1, this.isUpdateStatus());
             }
 
             for (TileQuantumBridge bridge : this.ring) {
-                if (bridge != null) {
+                if (bridge != null && bridge.getCluster() == this) {
                     bridge.updateStatus(null, (byte) -1, this.isUpdateStatus());
                 }
             }
 
             this.center = null;
             this.ring = new TileQuantumBridge[8];
-            this.registered = false;
-            this.thisSide = 0;
-            this.otherSide = 0;
         } finally {
             MBCalculator.setModificationInProgress(null);
         }
@@ -235,30 +214,19 @@ public class QuantumCluster implements IAECluster, IActionHost {
         return result.iterator();
     }
 
-    private long getLocatableKey() {
-        return this.thisSide;
-    }
-
     public TileQuantumBridge getCenter() {
         return this.center;
     }
 
     void setCenter(TileQuantumBridge center) {
-        this.registered = true;
         this.center = center;
     }
 
     @Nullable
     public TileQuantumBridge getLinkedCenter() {
-        if (this.center == null || this.otherSide == 0) {
-            return null;
-        }
-
-        Object other = Locatables.quantumNetworkBridges().get(this.center.getWorld(), this.otherSide);
-        if (other instanceof QuantumCluster otherCluster && !otherCluster.destroyed) {
-            return otherCluster.center;
-        }
-        return null;
+        var local = getActionableNode();
+        var peer = local == null ? null : findBridge(local.getLevel(), -thisSide);
+        return peer == null ? null : peer.center;
     }
 
     boolean isUpdateStatus() {
@@ -285,6 +253,8 @@ public class QuantumCluster implements IAECluster, IActionHost {
     @Nullable
     @Override
     public IGridNode getActionableNode() {
-        return this.center == null ? null : this.center.getMainNode().getNode();
+        var node = currentNode();
+        return node != null && matchesFrequency(center.getQEFrequency())
+            && Locatables.quantumNetworkBridges().get(node.getLevel(), thisSide) == this ? node : null;
     }
 }

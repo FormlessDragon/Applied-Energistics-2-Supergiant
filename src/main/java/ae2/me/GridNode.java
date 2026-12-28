@@ -202,6 +202,11 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
         return this.ready;
     }
 
+    /** Check a remote endpoint without creating a grid for an unready or destroyed node. */
+    public boolean isReadyOnCurrentThread() {
+        return ready && myGrid != null && myGrid.isOnOwnerThread();
+    }
+
     boolean hasConnection(IGridNode otherSide) {
         return this.connections.containsKey(otherSide);
     }
