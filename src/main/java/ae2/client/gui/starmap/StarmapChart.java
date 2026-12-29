@@ -8,6 +8,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.client.gui.me.search.AEKeySearch;
 import ae2.container.me.starmap.StarmapSessionRows;
 import ae2.starmap.StarmapWire;
+import ae2.util.CollectionLoops;
 import ae2.util.ListIteration;
 import com.google.common.hash.Hashing;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
@@ -310,21 +311,7 @@ public final class StarmapChart {
             var candidate = future.join();
             future = null;
             if (building == rows) {
-                System.arraycopy(candidate.counts, 0, counts, 0, counts.length);
-                patternSignature = candidate.patternSignature;
-                nodes = candidate.nodes;
-                symbols = candidate.symbols;
-                byId = candidate.byId;
-                duplicates = candidate.duplicates;
-                rowNodes = candidate.rowNodes;
-                links = candidate.links;
-                layout = candidate.layout;
-                if (focus != null) focus = byId.get(focus.id);
-                if (!selection.isEmpty()) selection.retainAll(candidate.activeRows());
-                applyFilter();
-                projectionDirty = true;
-                fitOnFirstOpen();
-                updateProjection();
+                installTopology(candidate);
                 building = null;
                 loading = null;
                 return true;
@@ -332,6 +319,14 @@ public final class StarmapChart {
             building = null;
         }
         if (System.nanoTime() >= deadline) return false;
+        // A callback that mutated an item key may have broken equality with its group's canonical key.
+        // Check before copying or unlinking anything, while the original wire rows are still available.
+        if (removed == null ? CollectionLoops.anyMatch(rowNodes.values(), this::brokenLinks)
+            : CollectionLoops.anyMatch(removed, row -> brokenLinks(rowNodes.get(row)))) {
+            rebuildTopology(rows, removed);
+            loading = null;
+            return true;
+        }
         if (deadline != Long.MAX_VALUE && Math.max(rowNodes.size(), rows.size()) >= ASYNC_MIN_ROWS
             && needsWorker(rows, removed)) {
             var candidate = new StarmapChart();
@@ -353,6 +348,67 @@ public final class StarmapChart {
         }
         loading = null;
         return true;
+    }
+
+    private boolean brokenLinks(@Nullable Node node) {
+        if (node == null) return false;
+        if (links.get(node.item) != node.group || !node.group.rows.contains(node)) return true;
+        if (node.inactive()) return false;
+        if (!node.group.producers.contains(node)) return true;
+        for (var input : node.inputs) {
+            var group = links.get(input);
+            if (group == null || !group.consumers.contains(node)) return true;
+        }
+        return false;
+    }
+
+    private void rebuildTopology(List<NBTTagCompound> rows, @Nullable List<NBTTagCompound> removed) {
+        var snapshot = rows;
+        if (removed != null) {
+            var oldRows = new Reference2ObjectOpenHashMap<Node, NBTTagCompound>(rowNodes.size());
+            var retiring = new ReferenceOpenHashSet<>(removed);
+            for (var it = Reference2ObjectMaps.fastIterator(rowNodes); it.hasNext(); ) {
+                var entry = it.next();
+                if (!retiring.contains(entry.getKey())) oldRows.put(entry.getValue(), entry.getKey());
+            }
+            // Recreate duplicate definitions in display order, independent of the row map's hash order.
+            snapshot = new ObjectArrayList<>(oldRows.size() + rows.size());
+            for (var node : nodes) {
+                var row = oldRows.get(node);
+                if (row != null) snapshot.add(row);
+            }
+            snapshot.addAll(rows);
+        }
+        var candidate = new StarmapChart();
+        candidate.setRows(snapshot);
+        for (var it = Object2ObjectMaps.fastIterator(knownReferences); it.hasNext(); ) {
+            var entry = it.next();
+            candidate.bind(entry.getValue(), entry.getKey());
+        }
+        finishPreload();
+        decoded.clear();
+        decoded.putAll(candidate.decoded);
+        inputHits.clear();
+        outputHits.clear();
+        installTopology(candidate);
+    }
+
+    private void installTopology(StarmapChart candidate) {
+        System.arraycopy(candidate.counts, 0, counts, 0, counts.length);
+        patternSignature = candidate.patternSignature;
+        nodes = candidate.nodes;
+        symbols = candidate.symbols;
+        byId = candidate.byId;
+        duplicates = candidate.duplicates;
+        rowNodes = candidate.rowNodes;
+        links = candidate.links;
+        layout = candidate.layout;
+        if (focus != null) focus = byId.get(focus.id);
+        if (!selection.isEmpty()) selection.retainAll(candidate.activeRows());
+        applyFilter();
+        projectionDirty = true;
+        fitOnFirstOpen();
+        updateProjection();
     }
 
     private boolean needsWorker(List<NBTTagCompound> rows, @Nullable List<NBTTagCompound> removed) {
@@ -468,10 +524,9 @@ public final class StarmapChart {
             if (node == null) return;
             node.group.rows.remove(node);
             if (node.group.preferred == node) node.group.preferred = null;
-            dirty.add(node.item);
+            dirty.add(node.group.symbol.item);
             if (!node.inactive()) {
-                var output = links.get(node.item);
-                output.producers.remove(node);
+                node.group.producers.remove(node);
                 for (var input : node.inputs) {
                     var group = links.get(input);
                     dependency(group.symbol, node, -1);

@@ -134,10 +134,9 @@ public enum Tooltips implements LocalizationEnum {
     }
 
     public static boolean shouldShowAmountTooltip(AEKey what, long amount) {
-        ItemStack readOnlyStack = what instanceof AEItemKey itemKey ? itemKey.getReadOnlyStack() : null;
         return amount > 9999L * what.getAmountPerUnit()
             || what.getUnitSymbol() != null
-            || readOnlyStack != null && readOnlyStack.isItemDamaged();
+            || what instanceof AEItemKey itemKey && itemKey.getRenderStack().isItemDamaged();
     }
 
     public static ITextComponent getAmountTooltip(LocalizationEnum baseText, GenericStack stack) {

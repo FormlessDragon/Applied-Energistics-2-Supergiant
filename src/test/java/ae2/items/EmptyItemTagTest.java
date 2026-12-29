@@ -76,7 +76,8 @@ class EmptyItemTagTest {
             assertEquals(capacity, item.getAEMaxPower(stack));
             item.getAEMaxPower(key.getReadOnlyStack());
             assertNull(stack.getTagCompound());
-            assertNull(key.getReadOnlyStack().getTagCompound());
+            assertFalse(key.hasTagCompound());
+            assertTrue(key.getReadOnlyStack().getTagCompound().isEmpty());
             assertEquals(key, AEItemKey.of(stack));
             item.injectAEPower(stack, 100, Actionable.SIMULATE);
             assertNull(stack.getTagCompound());
@@ -118,7 +119,8 @@ class EmptyItemTagTest {
                     inventory.persist();
                     var keyInventory = requireNonNull(BasicCellInventory.createInventory(key.getReadOnlyStack(), null));
                     keyInventory.getStatus();
-                    assertNull(key.getReadOnlyStack().getTagCompound());
+                    assertFalse(key.hasTagCompound());
+                    assertTrue(key.getReadOnlyStack().getTagCompound().isEmpty());
                     if (item instanceof PortableCellItem portableItem) {
                         portableItem.getAECurrentPower(stack);
                         portableItem.getAEMaxPower(stack);

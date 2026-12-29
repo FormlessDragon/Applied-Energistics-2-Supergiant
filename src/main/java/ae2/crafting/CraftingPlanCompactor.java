@@ -10,6 +10,7 @@ import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AELog;
 import ae2.core.localization.PlayerMessages;
+import ae2.crafting.inv.ChildCraftingSimulationState;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
 import ae2.util.CollectionLoops;
 import com.google.common.math.LongMath;
@@ -447,10 +448,29 @@ final class CraftingPlanCompactor {
         // A returned byproduct may have been declared missing before its producer was ever scheduled.
         // Admit only direct producers of the reported shortages; do not expand the whole network recipe catalog.
         if (!plan.missingItems().isEmpty()) {
+            ChildCraftingSimulationState candidates = null;
             for (var pattern : this.calculation.getMissingProducers(plan.missingItems())) {
                 if (!included.add(pattern)) continue;
                 if (included.size() > MAX_STEPS) return false;
-                var recipe = Recipe.of(pattern, 0, this);
+                Recipe recipe;
+                if (pattern instanceof IAssemblerPattern assembler
+                    && calculation.assemblerSimulation(assembler).defaultRemainders() == null) {
+                    // A declaration alone cannot supply a shortage. A rejected default grid may still
+                    // have a valid substitute, but modelling its encoded slots would undo that choice.
+                    if (!assembler.canSubstitute() && !assembler.canSubstituteFluids()
+                        && !CollectionLoops.anyMatch(pattern.getInputs(), input -> input.possibleInputs().length > 1))
+                        continue;
+                    if (candidates == null) candidates = calculation.repairCandidates(plan);
+                    var selected = calculation.assemblerSimulation(assembler).select(candidates, true);
+                    if (selected == null) continue;
+                    var inputs = new AEKey2LongMap.CheckedOpenHashMap();
+                    var outputs = new AEKey2LongMap.CheckedOpenHashMap();
+                    selected.consumed().forEach(inputs::addTo);
+                    selected.output().forEach(outputs::addTo);
+                    recipe = Recipe.register(pattern, 0, this, inputs, outputs, new Slot[0]);
+                } else {
+                    recipe = Recipe.of(pattern, 0, this);
+                }
                 if (recipe == null) return false;
                 this.recipes.add(recipe);
                 this.flexible |= recipe.slots.length > 0;
@@ -1472,6 +1492,11 @@ final class CraftingPlanCompactor {
                 if (returned != null) returned.forEach(entry -> outputs.addTo(entry.getKey(), entry.getLongValue()));
             }
 
+            return register(pattern, limit, compactor, inputs, outputs, slots.toArray(new Slot[0]));
+        }
+
+        private static Recipe register(IPatternDetails pattern, long limit, CraftingPlanCompactor compactor,
+                                       AEKey2LongMap inputs, AEKey2LongMap outputs, Slot[] slots) {
             final var order = new ObjectArrayList<AEKey>(inputs.size() + outputs.size());
             for (var it = Object2LongMaps.fastIterator(inputs); it.hasNext(); ) order.add(it.next().getKey());
             for (var it = Object2LongMaps.fastIterator(outputs); it.hasNext(); ) {
@@ -1497,7 +1522,7 @@ final class CraftingPlanCompactor {
                 keys,
                 in,
                 out,
-                slots.toArray(new Slot[0]));
+                slots);
             for (int i = 0; i < keys.length; i++) {
                 if (out[i] > in[i]) {
                     compactor.producers.get(keys[i])

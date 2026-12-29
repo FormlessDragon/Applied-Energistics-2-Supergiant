@@ -254,7 +254,7 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
     }
 
     private static ItemStack getKeyTooltipStack(AEKey what) {
-        return what instanceof AEItemKey itemKey ? itemKey.getReadOnlyStack() : ItemStack.EMPTY;
+        return what instanceof AEItemKey itemKey ? itemKey.getRenderStack() : ItemStack.EMPTY;
     }
 
     protected static void restoreStateForVanillaItemRender() {
@@ -685,12 +685,11 @@ public abstract class AEBaseGui<T extends AEBaseContainer> extends GuiContainer 
             return ItemStack.EMPTY;
         }
 
-        ItemStack stack = itemKey.getReadOnlyStack();
-        if (stack.isEmpty() || !(stack.getItem() instanceof IStackTooltipDataProvider)) {
+        if (!(itemKey.getItem() instanceof IStackTooltipDataProvider)) {
             return ItemStack.EMPTY;
         }
 
-        return stack;
+        return itemKey.getRenderStack();
     }
 
     protected final void drawTooltipLines(ItemStack tooltipStack, int mouseX, int mouseY, List<String> tooltip) {

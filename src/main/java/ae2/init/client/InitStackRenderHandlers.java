@@ -109,7 +109,7 @@ public final class InitStackRenderHandlers {
     private static final class ItemKeyRenderHandler implements AEKeyRenderHandler<AEItemKey> {
         @Override
         public void drawInGui(Minecraft minecraft, int x, int y, AEItemKey stack) {
-            ItemStack displayStack = stack.getReadOnlyStack();
+            ItemStack displayStack = stack.getRenderStack();
             RenderItem itemRenderer = minecraft.getRenderItem();
             GlStateManager.pushMatrix();
             try {
@@ -128,7 +128,7 @@ public final class InitStackRenderHandlers {
 
         @Override
         public void drawOnBlockFace(AEItemKey what, float scale, int combinedLight, World level) {
-            ItemStack displayStack = what.getReadOnlyStack();
+            ItemStack displayStack = what.getRenderStack();
             if (displayStack.isEmpty()) {
                 return;
             }
@@ -160,7 +160,7 @@ public final class InitStackRenderHandlers {
         @Override
         public List<ITextComponent> getTooltip(AEItemKey stack) {
             Minecraft minecraft = Minecraft.getMinecraft();
-            List<String> lines = stack.getReadOnlyStack().getTooltip(
+            List<String> lines = stack.getRenderStack().getTooltip(
                 minecraft.player,
                 minecraft.gameSettings.advancedItemTooltips
                     ? ITooltipFlag.TooltipFlags.ADVANCED

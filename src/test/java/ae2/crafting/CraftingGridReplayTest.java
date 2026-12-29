@@ -5,11 +5,14 @@ import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.AEConfig;
+import ae2.core.localization.PlayerMessages;
 import ae2.crafting.pattern.AEProcessingPattern;
 
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.minecraft.init.Items;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,8 +29,11 @@ import static ae2.crafting.CraftingRemainderFixtures.exact;
 import static ae2.crafting.CraftingRemainderFixtures.item;
 import static ae2.crafting.CraftingRemainderFixtures.tool;
 import static ae2.crafting.CraftingRemainderFixtures.variant;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CraftingGridReplayTest extends CraftingRecipeTestSupport {
@@ -48,6 +54,99 @@ class CraftingGridReplayTest extends CraftingRecipeTestSupport {
         var encoded = new ItemStack(Items.PAPER);
         AEProcessingPattern.encode(encoded, List.of(new GenericStack(input, count)), List.of(new GenericStack(output, 1)));
         return new AEProcessingPattern(AEItemKey.of(encoded));
+    }
+
+    private static void processing(Fixture f, Item input, Item output, Item returned) {
+        var encoded = new ItemStack(Items.PAPER);
+        AEProcessingPattern.encode(encoded, List.of(new GenericStack(item(input), 1)),
+            List.of(new GenericStack(item(output), 1), new GenericStack(item(returned), 1)));
+        f.net.addPattern(new AEProcessingPattern(AEItemKey.of(encoded)), 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void repairingACycleDoesNotResurrectARejectedTool(boolean substitute) throws InterruptedException {
+        var f = new Fixture();
+        var tool = item(Items.IRON_PICKAXE);
+        var target = item(Items.COMPASS);
+        var rule = f.rule("repair_tool", tool, substitute, new Slot[]{exact(item(Items.DIAMOND))},
+            CraftingRemainderFixtures::remaining);
+        f.rule("repair_parent", target, false, new Slot[]{exact(tool), exact(item(Items.CLOCK)), exact(item(Items.BRICK))},
+            CraftingRemainderFixtures::remaining);
+        processing(f, Items.CARROT, Items.BRICK, Items.COAL);
+        processing(f, Items.COAL, Items.CLOCK, Items.CARROT);
+        f.stock(item(Items.COAL), 1);
+        f.stock(item(Items.DIAMOND), 2);
+        var clean = f.net.plan(target, 2);
+        assertFalse(clean.simulation());
+        assertEquals(2, clean.patternTimes().getLong(rule.pattern));
+
+        var template = rule.recipe.getRecipeOutput();
+        template.setTagInfo("chiseldata", new NBTTagCompound());
+        try {
+            var partial = (CraftingPlan) f.net.plan(target, 2);
+            materials(partial.missingItems(), tool, 2);
+            assertFalse(partial.patternTimes().containsKey(rule.pattern));
+            assertEquals(PlayerMessages.CraftingGridOutputMismatch, partial.unavailableReason(tool).getDiagnosticReason());
+            assertTrue(CraftingCpuReplay.runs(partial, f.net.calculation(target, 2)));
+            assertEquals(0, partial.usedItems().get(item(Items.DIAMOND)));
+        } finally {
+            template.setTagCompound(null);
+        }
+        assertFalse(f.net.plan(target, 2).simulation());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRejectedDefaultDoesNotExcludeAValidReplacementOrOtherProducer(boolean byproduct) throws InterruptedException {
+        var f = new Fixture();
+        var target = item(Items.COMPASS);
+        var tool = item(Items.IRON_PICKAXE);
+        if (byproduct) {
+            processing(f, Items.COAL, Items.CLOCK, Items.CARROT);
+            f.stock(item(Items.COAL), 1);
+        }
+        f.rule("repair_consumer", target, false, new Slot[]{exact(tool), byproduct ? exact(item(Items.CLOCK)) : null},
+            CraftingRemainderFixtures::remaining);
+        var partial = (CraftingPlan) f.net.plan(target, 1);
+        materials(partial.missingItems(), tool, 1);
+        var invalid = f.rule("repair_invalid", tool, false, new Slot[]{exact(item(Items.STICK))},
+            CraftingRemainderFixtures::remaining);
+        invalid.recipe.getRecipeOutput().setStackDisplayName("different");
+        var replacement = f.jointRule("repair_substitute", tool,
+            new Slot[]{variant(item(Items.APPLE), k -> true, Items.APPLE, Items.CARROT)},
+            grid -> grid.getStackInSlot(0).getItem() == Items.CARROT, CraftingRemainderFixtures::remaining);
+        if (!byproduct) f.stock(item(Items.CARROT), 1);
+        f.stock(item(Items.STICK), 1);
+        var calculation = f.net.calculation(target, 1);
+        assertNull(calculation.assemblerSimulation(replacement.pattern).defaultRemainders());
+        var repaired = CraftingPlanCompactor.repair(partial, calculation);
+        assertFalse(repaired.simulation());
+        assertFalse(repaired.patternTimes().containsKey(invalid.pattern));
+        assertEquals(1, repaired.patternTimes().getLong(replacement.pattern));
+        materials(repaired.usedItems(), item(byproduct ? Items.COAL : Items.CARROT), 1);
+        assertTrue(CraftingCpuReplay.runs(repaired, calculation));
+    }
+
+    @Test
+    void replayOfAnAlreadyInvalidTaskIdentifiesTheRejectedGrid() {
+        var f = new Fixture();
+        var rule = f.rule("replay_invalid", item(Items.CARROT), false, new Slot[]{exact(item(Items.APPLE))},
+            CraftingRemainderFixtures::remaining);
+        f.stock(item(Items.APPLE), 2);
+        var plan = f.net.plan(rule.output.what(), 2);
+        rule.recipe.getRecipeOutput().setStackDisplayName("observed_nbt");
+        var calculation = f.net.calculation(rule.output.what(), 2);
+        var failure = assertThrows(CraftingCalculationFailure.class, () -> CraftingCpuReplay.lacking(plan, calculation));
+        assertEquals(PlayerMessages.CraftingRecipeStalledWithReason, failure.getMessageKey());
+        var branch = (CraftBranchFailure) failure.getCause();
+        assertEquals(PlayerMessages.CraftingGridOutputMismatch, branch.getDiagnosticReason());
+        assertEquals(2, branch.getMissingAmount());
+        assertTrue(branch.getMessage().contains("stage=cpu-replay-with-missing"));
+        assertTrue(branch.getMessage().contains("recipeId=ae2_remainder_test:replay_invalid"));
+        assertTrue(branch.getMessage().contains("expectedOutput="));
+        assertTrue(branch.getMessage().contains("actualOutput="));
+        assertTrue(branch.getMessage().contains("observed_nbt"));
     }
 
     private static final class Passes implements CraftingPerformanceListener {

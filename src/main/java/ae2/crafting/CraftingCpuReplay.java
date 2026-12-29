@@ -249,7 +249,7 @@ final class CraftingCpuReplay {
                     plan.finalOutput().what().getDisplayName().createCopy(), Long.toString(plan.finalOutput().amount()),
                     Integer.toString(MAX_PASSES));
             }
-            var shortages = replay.shortages();
+            var shortages = replay.shortages(plan.finalOutput());
             if (shortages.isEmpty()) {
                 var pending = CollectionLoops.findFirst(replay.tasks, task -> task.remaining > 0).orElseThrow();
                 throw CraftingCalculationFailure.withDetails(PlayerMessages.CraftingRecipeStalled,
@@ -1541,9 +1541,10 @@ final class CraftingCpuReplay {
     }
 
     // What each planned craft that cannot run lacks for one craft, on the first possible stack of each short input
-    private KeyCounter shortages() {
+    private KeyCounter shortages(GenericStack target) {
         var result = KeyCounter.checked();
         var reserved = this.takenKeys;
+        Task rejected = null;
         for (int i = 0, iLimit = this.tasks.size(); i < iLimit; i++) {
             var task = ((Task) this.taskElements[i]);
             if (task.remaining <= 0) continue;
@@ -1556,6 +1557,7 @@ final class CraftingCpuReplay {
                     });
                     continue;
                 }
+                if (rejected == null) rejected = task;
             }
             reserved.clear();
             for (var input : task.inputs) {
@@ -1578,6 +1580,19 @@ final class CraftingCpuReplay {
                     result.add(possible[0].what(), KeyAmounts.multiply(possible[0].what(), need, possible[0].amount()));
                 }
             }
+        }
+        if (result.isEmpty() && rejected != null) {
+            // Each task owns a distinct pattern simulation. Use the rejection captured above, without
+            // executing another recipe callback or blaming an unrelated task waiting on this one.
+            var output = rejected.pattern.getPrimaryOutput();
+            var cause = rejected.assemblerSimulation.selectionFailure(output.what(),
+                LongMath.saturatedMultiply(output.amount(), rejected.remaining), "cpu-replay-with-missing");
+            var failure = CraftingCalculationFailure.withDetails(PlayerMessages.CraftingRecipeStalledWithReason,
+                target.what().getDisplayName().createCopy(), Long.toString(target.amount()),
+                output.what().getDisplayName().createCopy(), Long.toString(rejected.remaining),
+                cause.getDiagnosticReason().text());
+            failure.initCause(cause);
+            throw failure;
         }
         return result;
     }

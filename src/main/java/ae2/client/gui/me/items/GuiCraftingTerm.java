@@ -142,7 +142,7 @@ public class GuiCraftingTerm extends GuiMEStorage<ContainerCraftingTerm> {
                 continue;
             }
 
-            PendingRecipeTransferVisuals.drawPendingItem(this.itemRender, itemKey.getReadOnlyStack(), slot.xPos,
+            PendingRecipeTransferVisuals.drawPendingItem(this.itemRender, itemKey.getRenderStack(), slot.xPos,
                 slot.yPos);
         }
     }

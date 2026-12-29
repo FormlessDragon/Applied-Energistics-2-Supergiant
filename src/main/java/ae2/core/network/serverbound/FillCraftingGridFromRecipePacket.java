@@ -312,7 +312,7 @@ public class FillCraftingGridFromRecipePacket extends ServerboundPacket {
         Object[] keys = matches.elements();
         for (int i = 0, size = matches.size(); i < size; i++) {
             var what = (AEItemKey) keys[i];
-            if (!canMergeIntoIngredientStack(result, what.getReadOnlyStack())) {
+            if (!result.isEmpty() && !what.matches(result)) {
                 continue;
             }
 

@@ -117,9 +117,9 @@ final class KeySorters {
         if (left instanceof AEItemKey leftItem && right instanceof AEItemKey rightItem) {
             var bogoComparator = InventoryBogoSortModule.getComparator();
             if (bogoComparator != null) {
-                compared = bogoComparator.compare(leftItem.getReadOnlyStack(), rightItem.getReadOnlyStack());
+                compared = bogoComparator.compare(leftItem.getRenderStack(), rightItem.getRenderStack());
             } else if (InventoryTweaksModule.isLoaded()) {
-                compared = InventoryTweaksModule.compareItems(leftItem.getReadOnlyStack(), rightItem.getReadOnlyStack());
+                compared = InventoryTweaksModule.compareItems(leftItem.getRenderStack(), rightItem.getRenderStack());
             } else {
                 compared = compareByFallback(left, right);
             }

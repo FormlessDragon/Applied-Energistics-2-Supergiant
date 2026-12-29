@@ -58,9 +58,9 @@ public class EncodedPatternItem<T extends IPatternDetails> extends AEBaseItem {
 
     protected static ITextComponent getTooltipEntryLine(GenericStack stack) {
         if (stack.what() instanceof AEItemKey itemKey) {
-            if (itemKey.getReadOnlyStack().getItem() instanceof MissingContentItem missingContentItem) {
+            if (itemKey.getItem() instanceof MissingContentItem missingContentItem) {
                 MissingContentItem.BrokenStackInfo brokenStackInfo = missingContentItem
-                    .getBrokenStackInfo(itemKey.getReadOnlyStack());
+                    .getBrokenStackInfo(itemKey.getRenderStack());
                 if (brokenStackInfo != null) {
                     ITextComponent displayName = brokenStackInfo.displayName().createCopy();
                     displayName.getStyle().setColor(TextFormatting.RED);

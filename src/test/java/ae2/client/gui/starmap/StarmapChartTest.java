@@ -90,6 +90,31 @@ class StarmapChartTest {
     }
 
     @Test
+    void removingAProducerWithADamagedKeyRestoresItsConsumersFromWireRows() {
+        var parent = row(Items.BOOK, Items.COMPASS, false, Items.APPLE);
+        var child = row(Items.PAPER, Items.APPLE, false, Items.COAL);
+        var chart = new StarmapChart();
+        chart.setRows(List.of(parent, child));
+        var producer = requireNonNull(chart.find(key(Items.PAPER), false));
+        var output = (AEItemKey) producer.item();
+        assertNotSame(producer.geometry().item(), output);
+        // Simulate legacy code violating the read-only contract after indexing.
+        output.getReadOnlyStack().setCount(2);
+        assertNotEquals(producer.geometry().item(), output);
+        var replacement = row(Items.FEATHER, Items.CLOCK, false, Items.APPLE);
+        assertTrue(chart.applyChange(new StarmapSessionRows.Change(List.of(child), List.of(replacement)), Long.MAX_VALUE));
+        assertNull(chart.find(key(Items.PAPER), false));
+        assertNull(chart.findMaterial(key(Items.COAL)));
+        var material = requireNonNull(chart.findMaterial(key(Items.APPLE)));
+        assertEquals(2, material.geometry().adjacent.size());
+        assertTrue(material.geometry().adjacent.containsKey(chart.find(key(Items.BOOK), false).geometry()));
+        assertTrue(material.geometry().adjacent.containsKey(chart.find(key(Items.FEATHER), false).geometry()));
+        chart.setRows(List.of(parent, child));
+        assertNull(chart.findMaterial(key(Items.APPLE)));
+        assertEquals(2, chart.find(key(Items.PAPER), false).geometry().adjacent.size());
+    }
+
+    @Test
     void delayedSearchMetadataRefreshesMatchesWithoutRebuildingTheGraph() {
         var source = row(Items.PAPER, Items.APPLE, false, Items.COAL);
         source.setInteger("id", 1);

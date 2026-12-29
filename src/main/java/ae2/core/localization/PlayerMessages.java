@@ -115,6 +115,7 @@ public enum PlayerMessages implements LocalizationEnum {
     CraftingReplayLimit,
     CraftingLocalPlanningLimit,
     CraftingRecipeStalled,
+    CraftingRecipeStalledWithReason,
     CraftingShortageResolutionLimit,
     CraftingCalculationCancelled,
     CraftingUnexpectedError,

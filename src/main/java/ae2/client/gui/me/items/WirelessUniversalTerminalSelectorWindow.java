@@ -424,7 +424,7 @@ public final class WirelessUniversalTerminalSelectorWindow implements IComposite
                 return custom;
             }
             if (style == TerminalSwitchButtonStyle.AEKEY && appearance instanceof AEKey key) {
-                if (key instanceof AEItemKey item) return item.getReadOnlyStack();
+                if (key instanceof AEItemKey item) return item.toStack();
                 if (AEKeyRendering.get(key.getType()) != null) return key;
             }
             return terminal.getWirelessTerminalDefinition().icon(terminal);
