@@ -6,6 +6,7 @@ import ae2.api.networking.IGrid;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
+import ae2.api.starmap.StarmapEncoder;
 import ae2.api.starmap.StarmapEncoders;
 import ae2.api.starmap.StarmapPatternForm;
 import ae2.container.GuiIds;
@@ -97,6 +98,9 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
     private AEItemKey original;
     private StarmapPatternForm baseline;
     private Encoded chooserPattern;
+    private StarmapPatternForm tooltipForm;
+    private Encoded tooltipPattern;
+    private long tooltipExpiry;
     private boolean chooserCopy;
     private long targetGeneration;
     private int writableCount;
@@ -483,14 +487,12 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         if (grid != null && original != null && (origin.equals("live") || origin.equals("readonly"))
             && tick >= nextSourceCheck) {
             nextSourceCheck = tick + 10;
-            refreshSourceCounts(grid.getService(StarmapGrid.class));
+            refreshSourceCounts(grid.getService(StarmapGrid.class).sourceCounts(original));
         }
     }
 
     private void startSearch(StarmapGrid index) {
-        var all = new ObjectArrayList<>(index.rows());
-        all.addAll(draftRows.values());
-        outgoing = StarmapGrid.batch(all);
+        outgoing = index.searchPages(draftRows.values());
         outgoingSearch = outgoingSearchIncluded = true;
         searchPending = false;
         nextPage = 0;
@@ -817,8 +819,15 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                 }
                 case "uploadTarget" -> {
                     if (baseline == null || args.getLong("editor") != editorToken) return;
-                    var encoded = encode(readForm(args));
-                    var target = encoded == null ? null : transfers.automaticTarget(grid, encoded.stack(), encoded.details());
+                    var form = readForm(args);
+                    long now = getPlayer().world.getTotalWorldTime();
+                    // Only the hint may reuse a decoded form. Actual edits and uploads revalidate it.
+                    if (tooltipPattern == null || now >= tooltipExpiry || !form.equals(tooltipForm)) {
+                        tooltipPattern = encode(form);
+                        tooltipForm = form;
+                        tooltipExpiry = now + 40;
+                    }
+                    var target = tooltipPattern == null ? null : targets(grid, tooltipPattern).automaticTarget();
                     var response = message("uploadTarget");
                     response.setLong("editor", editorToken);
                     response.setInteger("revision", args.getInteger("revision"));
@@ -885,7 +894,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                 var list = new NBTTagList();
                 if (!draft) for (var source : index.sources(key)) {
                     var tag = new NBTTagCompound();
-                    tag.setString("name", source.name());
+                    tag.setString("name", TextComponents.componentKey(source.displayName()));
                     tag.setInteger("count", source.count());
                     tag.setBoolean("readonly", !source.writable());
                     list.appendTag(tag);
@@ -918,15 +927,17 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         var response = message("editor");
         writableCount = readOnlyCount = 0;
         if (kind.equals("live") && key != null) {
-            for (var source : index.sources(key)) {
-                if (source.writable()) writableCount += source.count();
-                else readOnlyCount += source.count();
-            }
+            var counts = index.sourceCounts(key);
+            writableCount = counts.writable();
+            readOnlyCount = counts.readOnly();
+            nextSourceCheck = getPlayer().world.getTotalWorldTime() + 10;
             if (writableCount == 0 && readOnlyCount > 0) kind = "readonly";
         }
         allowIndependentCopy = kind.equals("readonly");
         original = key;
         baseline = form;
+        tooltipPattern = null;
+        tooltipForm = null;
         origin = kind;
         chooserPattern = null;
         response.setString("origin", origin);
@@ -942,12 +953,8 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         return response;
     }
 
-    private boolean refreshSourceCounts(StarmapGrid index) {
-        int writable = 0, readonly = 0;
-        for (var source : index.sources(original)) {
-            if (source.writable()) writable += source.count();
-            else readonly += source.count();
-        }
+    private boolean refreshSourceCounts(StarmapGrid.SourceCounts counts) {
+        int writable = counts.writable(), readonly = counts.readOnly();
         if (writable == writableCount && readonly == readOnlyCount) return false;
         writableCount = writable;
         readOnlyCount = readonly;
@@ -972,7 +979,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         stack.setCount(1);
         var pattern = PatternDetailsHelper.decodePattern(stack, getPlayer().world);
         return pattern != null && pattern.getDefinition().matches(stack) && encoder.open(pattern) != null
-            ? new Encoded(stack, pattern) : null;
+            ? new Encoded(stack, pattern, encoder) : null;
     }
 
     private void editAction(String action, NBTTagCompound args, IGrid grid, StarmapGrid index) {
@@ -996,7 +1003,8 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         Encoded encoded;
         if (!dirty && original != null) {
             var details = PatternDetailsHelper.decodePattern(original, getPlayer().world);
-            encoded = details == null ? null : new Encoded(original.toStack(1), details);
+            var opened = details == null ? null : StarmapEncoders.open(details);
+            encoded = opened == null ? null : new Encoded(original.toStack(1), details, StarmapEncoders.get(opened.type()));
         } else encoded = encode(form);
         if (encoded == null) {
             notice("invalid");
@@ -1006,13 +1014,14 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         switch (action) {
             case "confirm" -> {
                 if (origin.equals("live") && !copy) {
-                    if (refreshSourceCounts(index) || args.getInteger("expectedWritable") != writableCount
+                    var snapshot = index.sourceSnapshot(original);
+                    if (refreshSourceCounts(snapshot.counts()) || args.getInteger("expectedWritable") != writableCount
                         || args.getInteger("expectedReadonly") != readOnlyCount) {
                         notice("sources_changed");
                         return;
                     }
                     var result = ((CraftingService) grid.getCraftingService()).batchPatternChanges(
-                        () -> transfers.replace(grid, original, encoded.stack(), encoded.details()));
+                        () -> transfers.replace(grid, original, encoded.stack(), encoded.details(), snapshot.sources()));
                     report("modified", result);
                     if (result.changed() > 0) {
                         if (result.skipped() == 0) index.patternEdited(null, original, key);
@@ -1034,7 +1043,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                 providerSelectionSession.open("", mapping, !processing);
             }
             case "upload" -> {
-                var result = transfers.upload(grid, encoded.stack(), encoded.details(), null);
+                var result = transfers.upload(grid, targets(grid, encoded), null);
                 report("uploaded", result);
                 if (result.changed() > 0) finishUpload(encoded, index);
             }
@@ -1097,11 +1106,20 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         send(tag);
     }
 
-    private record Encoded(ItemStack stack, IPatternDetails details) {
+    private StarmapTargets targets(IGrid grid, Encoded encoded) {
+        return new StarmapTargets(grid, getPlayer().world, encoded.details(), encoded.encoder());
+    }
+
+    private record Encoded(ItemStack stack, IPatternDetails details, StarmapEncoder encoder) {
     }
 
     private final class DispatcherProviderHost extends ProviderHost {
         private IGrid chargedGrid;
+
+        @Override
+        public boolean validatesSelectedUpload() {
+            return true;
+        }
 
         @Override
         public void syncProviderSelectionOverlay(ProviderSelectionSession.ProviderSelectionOverlayOpenRequest request) {
@@ -1117,7 +1135,9 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             var entries = new ObjectArrayList<ProviderDescriptor>();
             var grid = getProviderSelectionGrid();
             if (grid != null) {
-                for (var target : transfers.targets(grid, chooserPattern.stack(), chooserPattern.details())) {
+                var lookup = targets(grid, chooserPattern);
+                for (var target : lookup.candidates(null)) {
+                    if (lookup.prepare(target) == null) continue;
                     var descriptor = directory.describeActive(target);
                     if (descriptor != null) entries.add(descriptor);
                 }
@@ -1139,7 +1159,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         public ProcessingPatternUploadResult uploadProcessingPattern(ItemStack stack, IGrid grid, ProviderKey key) {
             var target = grid.getService(ActivePatternProviderDirectory.class).resolveActive(key);
             if (target == null) return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
-            var result = transfers.upload(grid, stack, chooserPattern.details(), target);
+            var result = transfers.upload(grid, targets(grid, chooserPattern), target);
             report("uploaded", result);
             if (result.changed() == 0) return ProcessingPatternUploadResult.NO_PROVIDER_TARGET;
             finishUpload(chooserPattern, grid.getService(StarmapGrid.class));
@@ -1149,10 +1169,9 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         @Override
         public ProcessingPatternUploadPreparation prepareProcessingPatternUpload(ItemStack stack, IGrid grid, ProviderKey key) {
             var target = grid.getService(ActivePatternProviderDirectory.class).resolveActive(key);
-            if (target != null && transfers.targets(grid, stack, chooserPattern.details()).contains(target)) {
-                var inventory = target.getTerminalPatternInventory();
-                int slot = StarmapTargets.firstAcceptingSlot(inventory, stack);
-                if (slot >= 0) return ProcessingPatternUploadPreparation.ready(inventory.getSlotInv(slot), stack);
+            if (target != null) {
+                var prepared = targets(grid, chooserPattern).prepare(target);
+                if (prepared != null) return prepared;
             }
             notice("no_target");
             return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_PROVIDER_TARGET);

@@ -7,6 +7,7 @@ import ae2.core.AEConfig;
 import ae2.core.network.StarmapWindowMessage;
 import ae2.starmap.StarmapGrid;
 import ae2.starmap.StarmapWire;
+import ae2.text.TextComponents;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.init.Bootstrap;
@@ -16,6 +17,8 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
+import net.minecraft.util.text.TextComponentTranslation;
+import net.minecraft.util.text.translation.LanguageMap;
 import net.minecraftforge.fml.common.FMLCommonHandler;
 import net.minecraftforge.fml.common.IFMLSidedHandler;
 import net.minecraftforge.fml.relauncher.Side;
@@ -25,8 +28,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.awt.geom.Line2D;
+import java.io.ByteArrayInputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -207,6 +212,24 @@ class StarmapChartTest {
         float middle = StarmapChart.ambientOpacity(240 * 240, 240);
         float distant = StarmapChart.ambientOpacity(1e12, 240);
         assertTrue(near > middle && middle > distant && distant >= .30f);
+    }
+
+    @Test
+    void providerSearchResolvesTranslatedAndStyledNamesOnClient() {
+        LanguageMap.inject(new ByteArrayInputStream(
+            "ae2.test.starmap=§bME §e矩阵通信接口\n".getBytes(StandardCharsets.UTF_8)));
+        var row = row(Items.PAPER, Items.APPLE, false, Items.COAL);
+        var names = new NBTTagList();
+        var encoded = TextComponents.componentKey(new TextComponentTranslation("ae2.test.starmap"));
+        names.appendTag(new NBTTagString(encoded));
+        row.setTag("providers", names);
+        var chart = new StarmapChart();
+        chart.setRows(List.of(row));
+        chart.setSearch("", "", "me 矩阵");
+        assertEquals(1, chart.matchCount());
+        chart.setSearch("", "", "ae2.test.starmap");
+        assertEquals(0, chart.matchCount());
+        assertTrue(StarmapChart.localizeProvider(encoded).contains("矩阵通信接口"));
     }
 
     @Test

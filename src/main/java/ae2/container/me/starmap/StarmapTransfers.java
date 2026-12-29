@@ -1,7 +1,6 @@
 package ae2.container.me.starmap;
 
 import ae2.api.config.Actionable;
-import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.inventories.InternalInventory;
 import ae2.api.networking.IGrid;
@@ -13,8 +12,8 @@ import ae2.core.AELog;
 import ae2.core.definitions.AEItems;
 import ae2.helpers.patternprovider.PatternContainer;
 import ae2.starmap.StarmapGrid;
+import ae2.text.TextComponents;
 import ae2.util.inv.PlayerInternalInventory;
-import com.google.common.collect.Iterators;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -89,40 +88,30 @@ final class StarmapTransfers {
         }
     }
 
-    List<PatternContainer> targets(IGrid grid, ItemStack encoded, IPatternDetails details) {
-        return new ObjectArrayList<>(StarmapTargets.available(grid, menu.getPlayer(), encoded, details));
-    }
-
-    @Nullable PatternContainer automaticTarget(IGrid grid, ItemStack encoded, IPatternDetails details) {
-        if (details instanceof IAssemblerPattern && grid.getCraftingService().isKnownPattern(details.getDefinition()))
-            return null;
-        var available = StarmapTargets.available(grid, menu.getPlayer(), encoded, details);
-        return available.hasNext() ? available.next() : null;
-    }
-
-    Result upload(IGrid grid, ItemStack encoded, IPatternDetails details, @Nullable PatternContainer selected) {
-        if (selected == null && details instanceof IAssemblerPattern
-            && grid.getCraftingService().isKnownPattern(details.getDefinition())) {
-            return Result.failed("duplicate");
-        }
-        var available = Iterators.filter(
-            StarmapTargets.available(grid, menu.getPlayer(), encoded, details),
-            provider -> selected == null || selected == provider);
-        if (!available.hasNext()) return Result.failed("no_target");
-        if (withdrawBlanks(grid, 1) == 0) return Result.failed("no_blank");
-
+    Result upload(IGrid grid, StarmapTargets targets, @Nullable PatternContainer selected) {
+        if (selected == null && targets.duplicate()) return Result.failed("duplicate");
+        boolean charged = false;
         boolean uploaded = false;
         try {
-            do {
-                var destination = available.next();
-                if (destination.getGrid() == grid && StarmapTargets.insert(destination, encoded)) {
-                    uploaded = true;
-                    return Result.delivered(1);
+            for (var destination : targets.candidates(selected)) {
+                var prepared = targets.prepare(destination);
+                if (prepared == null) continue;
+                if (!charged) {
+                    if (withdrawBlanks(grid, 1) == 0) return Result.failed("no_blank");
+                    charged = true;
                 }
-            } while (available.hasNext());
+                try {
+                    uploaded = prepared.commit();
+                } catch (RuntimeException e) {
+                    AELog.warn(e, "Starmap upload failed in %s", destination.getClass().getName());
+                }
+                // A notification may have failed after the pattern was stored.
+                if (!uploaded) uploaded = prepared.containsUploadedPattern();
+                if (uploaded) return Result.delivered(1);
+            }
             return Result.failed("no_target");
         } finally {
-            if (!uploaded) returnBlanks(grid, 1);
+            if (charged && !uploaded) returnBlanks(grid, 1);
         }
     }
 
@@ -221,16 +210,12 @@ final class StarmapTransfers {
             int remaining = source.count() - moved;
             if (remaining > 0) {
                 skipped += remaining;
-                retained.add(source.name() + " ×" + remaining);
+                if (!clear) retained.add(TextComponents.componentKey(source.displayName().createCopy().appendText(" ×" + remaining)));
             }
             delivered += moved;
         }
         if (delivered > 0 && !clear) syncPlayer();
         return new Result(delivered, skipped, "", retained);
-    }
-
-    Result replace(IGrid grid, AEItemKey original, ItemStack encoded, IPatternDetails details) {
-        return replace(grid, original, encoded, details, grid.getService(StarmapGrid.class).sources(original));
     }
 
     Result replace(IGrid grid, AEItemKey original, ItemStack encoded, IPatternDetails details, List<StarmapGrid.Source> sources) {
@@ -252,6 +237,7 @@ final class StarmapTransfers {
             var inventory = target.getTerminalPatternInventory();
             for (var slots = source.slots().iterator(); slots.hasNext(); ) {
                 int slot = slots.nextInt();
+                if (slot >= inventory.size()) return Result.failed("stale");
                 var previous = inventory.getStackInSlot(slot);
                 if (!original.matches(previous)) return Result.failed("stale");
                 var updated = withCount(encoded, previous.getCount());

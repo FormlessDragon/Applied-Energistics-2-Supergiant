@@ -31,7 +31,6 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.ClickType;
 import net.minecraft.inventory.Slot;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.util.text.ITextComponent;
 import net.minecraftforge.client.event.GuiContainerEvent;
 import net.minecraftforge.client.event.GuiScreenEvent;
 import net.minecraftforge.common.MinecraftForge;
@@ -57,6 +56,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         new Int2ObjectLinkedOpenHashMap<>();
     private static StarmapJeiBridge overlay = StarmapJeiBridge.NONE;
     private static ReturnState previousState;
+    private static long cachedLanguage;
     private static WeakReference<NetHandlerPlayClient> cachedConnection =
         new WeakReference<>(null);
     private final InventoryPlayer inventory;
@@ -124,8 +124,11 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
         return event.hasKey(key, 10) ? AEItemKey.fromTag(event.getCompoundTag(key)) : null;
     }
 
+    @SuppressWarnings("deprecation")
     private void openNetwork() {
-        if (cachedConnection.get() != mc.getConnection()) {
+        long language = net.minecraft.util.text.translation.I18n.getLastTranslationUpdateTimeInMilliseconds();
+        if (cachedConnection.get() != mc.getConnection() || cachedLanguage != language) {
+            cachedLanguage = language;
             maps.clear();
             previousState = null;
             cachedConnection = new WeakReference<>(mc.getConnection());
@@ -287,14 +290,17 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                     var def = AEItemKey.fromTag(event.getCompoundTag("definition"));
                     var node = def == null ? null : chart.find(def, event.getBoolean("draft"));
                     if (node != null && node.visible()) {
+                        var sources = event.getTagList("sources", 10);
+                        for (int i = 0; i < sources.tagCount(); i++) {
+                            var source = sources.getCompoundTagAt(i);
+                            source.setString("name", StarmapChart.localizeProvider(source.getString("name")));
+                        }
                         selected = node;
                         controls.detail(event, node, (int) node.screenX(), (int) node.screenY());
                     }
                 }
-                case "uploadTarget" -> {
-                    var name = event.hasKey("name") ? ITextComponent.Serializer.jsonToComponent(event.getString("name")) : null;
-                    editor.acceptUploadTarget(event.getInteger("revision"), name == null ? "" : name.getFormattedText());
-                }
+                case "uploadTarget" -> editor.acceptUploadTarget(event.getInteger("revision"),
+                    StarmapChart.localizeProvider(event.getString("name")));
                 case "variantItem" -> {
                     var definition = readDefinition(event, "definition");
                     if (definition != null) {
@@ -311,7 +317,7 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                     var retained = event.getTagList("retained", 8);
                     StringBuilder message = new StringBuilder(text);
                     for (int i = 0; i < retained.tagCount(); i++)
-                        message.append("\n").append(retained.getStringTagAt(i));
+                        message.append("\n").append(StarmapChart.localizeProvider(retained.getStringTagAt(i)));
                     controls.notice(message.toString());
                 }
             }

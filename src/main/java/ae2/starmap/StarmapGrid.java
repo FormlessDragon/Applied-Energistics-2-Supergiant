@@ -18,6 +18,7 @@ import ae2.helpers.patternprovider.PatternContainer;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.CraftingService;
 import ae2.parts.AEBasePart;
+import ae2.text.TextComponents;
 import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import ae2.util.ListIteration;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
@@ -43,11 +44,14 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentString;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -132,11 +136,15 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     }
 
     public static String name(PatternContainer target) {
-        String name = target.getTerminalGroup().name().getUnformattedText();
+        return sourceLabel(target).getUnformattedText();
+    }
+
+    private static ITextComponent sourceLabel(PatternContainer target) {
+        var name = target.getTerminalGroup().name();
         TileEntity tile = target instanceof TileEntity te ? te :
             target instanceof AEBasePart part ? part.getTileEntity() : null;
-        return tile == null ? name : name + " [" + tile.getPos().getX() + ", " + tile.getPos().getY() + ", "
-            + tile.getPos().getZ() + "]";
+        return tile == null ? name : name.createCopy().appendText(" [" + tile.getPos().getX() + ", "
+            + tile.getPos().getY() + ", " + tile.getPos().getZ() + "]");
     }
 
     public static NBTTagCompound removal(int id) {
@@ -445,8 +453,9 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
             for (var it = Reference2IntMaps.fastIterator(crafting.getSourceCounts(pattern)); it.hasNext(); ) {
                 var source = it.next().getKey();
                 if (source instanceof PatternContainer target && target.getGrid() == grid) {
-                    names.add(labels.computeIfAbsent(target, (PatternContainer provider) -> provider.getTerminalGroup().name().getFormattedText()));
-                } else names.add(source.getClass().getSimpleName());
+                    names.add(labels.computeIfAbsent(target, (PatternContainer provider) ->
+                        TextComponents.componentKey(provider.getTerminalGroup().name())));
+                } else names.add(TextComponents.componentKey(new TextComponentString(source.getClass().getSimpleName())));
             }
         }
         var list = new NBTTagList();
@@ -556,6 +565,15 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         return pages;
     }
 
+    /** Search-only packets project the same rows. Only drafts are private to the dispatcher. */
+    public List<NBTTagList> searchPages(Collection<NBTTagCompound> drafts) {
+        var shared = pages();
+        if (drafts.isEmpty()) return shared;
+        var combined = new ObjectArrayList<>(shared);
+        combined.addAll(batch(new ObjectArrayList<>(drafts)));
+        return combined;
+    }
+
     public int omittedRows() {
         return omittedRows;
     }
@@ -572,25 +590,46 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     }
 
     public List<Source> sources(AEItemKey key) {
-        var pattern = find(key);
-        if (pattern == null) return ObjectLists.emptyList();
-        var service = (CraftingService) grid.getCraftingService();
+        return sourceSnapshot(key).sources();
+    }
+
+    public SourceSnapshot sourceSnapshot(AEItemKey key) {
         var result = new ObjectArrayList<Source>();
-        var counts = service.getSourceCounts(pattern);
+        var counts = collectSources(key, result);
+        result.sort(Comparator.comparing(Source::name));
+        return new SourceSnapshot(result, counts);
+    }
+
+    public SourceCounts sourceCounts(AEItemKey key) {
+        return collectSources(key, null);
+    }
+
+    private SourceCounts collectSources(AEItemKey key, @Nullable ObjectArrayList<Source> result) {
+        var pattern = find(key);
+        if (pattern == null) return new SourceCounts(0, 0);
+        var counts = ((CraftingService) grid.getCraftingService()).getSourceCounts(pattern);
+        int writable = 0, readOnly = 0;
         for (var it = Reference2IntMaps.fastIterator(counts); it.hasNext(); ) {
             var entry = it.next();
             if (entry.getKey() instanceof PatternContainer target && target.getGrid() == grid) {
-                var copies = matchingSlots(target, key);
-                result.add(new Source(name(target), target, copies.slots(), copies.count() == 0 ? entry.getIntValue() : copies.count()));
+                var copies = matchingSlots(target, key, result != null);
+                int count = copies.count() == 0 ? entry.getIntValue() : copies.count();
+                if (result != null) {
+                    var label = sourceLabel(target);
+                    result.add(new Source(label.getUnformattedText(), target, copies.slots(), count, label));
+                }
+                if (copies.count() > 0 && !target.isReadOnly()) writable += count;
+                else readOnly += count;
             } else {
-                result.add(new Source(entry.getKey().getClass().getSimpleName(), null, IntLists.EMPTY_LIST, entry.getIntValue()));
+                if (result != null) result.add(new Source(entry.getKey().getClass().getSimpleName(), null,
+                    IntLists.EMPTY_LIST, entry.getIntValue()));
+                readOnly += entry.getIntValue();
             }
         }
-        result.sort(Comparator.comparing(Source::name));
-        return result;
+        return new SourceCounts(writable, readOnly);
     }
 
-    private Copies matchingSlots(PatternContainer target, AEItemKey key) {
+    private Copies matchingSlots(PatternContainer target, AEItemKey key, boolean collectSlots) {
         var inventory = target.getTerminalPatternInventory();
         int size = inventory.size();
         if (inventory instanceof VersionedInternalInventory versioned && attachedOwners.containsKey(target)) {
@@ -612,12 +651,12 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
             }
             return cache.definitions().getOrDefault(key, Copies.EMPTY);
         }
-        var slots = new IntArrayList();
+        IntList slots = collectSlots ? new IntArrayList() : IntLists.EMPTY_LIST;
         int count = 0;
         for (int i = 0; i < size; i++) {
             var stack = inventory.getStackInSlot(i);
             if (key.matches(stack)) {
-                slots.add(i);
+                if (collectSlots) slots.add(i);
                 count = Math.addExact(count, stack.getCount());
             }
         }
@@ -643,7 +682,17 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
                                  Object2ObjectOpenHashMap<AEItemKey, Copies> definitions) {
     }
 
-    public record Source(String name, @Nullable PatternContainer target, IntList slots, int count) {
+    public record SourceSnapshot(List<Source> sources, SourceCounts counts) {
+    }
+
+    public record SourceCounts(int writable, int readOnly) {
+    }
+
+    public record Source(String name, @Nullable PatternContainer target, IntList slots, int count, ITextComponent displayName) {
+        public Source(String name, @Nullable PatternContainer target, IntList slots, int count) {
+            this(name, target, slots, count, new TextComponentString(name));
+        }
+
         public Source {
             slots = IntLists.unmodifiable(slots);
         }
@@ -651,5 +700,6 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         public boolean writable() {
             return target != null && !target.isReadOnly() && !slots.isEmpty();
         }
+
     }
 }

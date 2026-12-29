@@ -21,6 +21,7 @@ import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.IPatternTerminalGuiHost;
 import ae2.helpers.InventoryAction;
 import ae2.helpers.patternprovider.PatternContainer;
+import ae2.helpers.patternprovider.PatternInventory;
 import ae2.helpers.patternprovider.PatternProviderLogic;
 import ae2.helpers.patternprovider.PatternProviderLogicHost;
 import ae2.me.service.ActivePatternProviderDirectory;
@@ -516,6 +517,25 @@ class PatternAccessTransferTest implements PatternAccessSession.PlayerHandAccess
         distinct.setTagInfo("id", new NBTTagInt(17));
         assertTrue(other.inventory.insertItem(1, distinct, false).isEmpty());
         assertEquals(AEItemKey.of(distinct), other.provider.getAvailablePatterns().get(1).getDefinition());
+    }
+
+    @Test
+    void decodedUploadChecksEncoderAgainAndReusesDetailsForTheAssembler() {
+        var host = new Host(0, true);
+        var stack = pattern(craftingItem, 1);
+        var details = PatternDetailsHelper.decodePattern(stack, level);
+        var transfer = PatternInventory.Transfer.fromDecoded(details, level);
+        var prepared = PatternProviderUploadService.findUploadSlot(grid, host, transfer,
+            (provider, pattern) -> provider == host && pattern == details && host.online);
+        host.online = false;
+        assertFalse(prepared.commit());
+        assertTrue(host.inventory.isEmpty());
+        host.online = true;
+        var fresh = PatternProviderUploadService.findUploadSlot(grid, host, transfer,
+            (provider, pattern) -> provider == host && pattern == details);
+        assertTrue(fresh.commit());
+        assertSame(details, host.assembler.getAvailablePatterns().getFirst());
+        assertEquals(1, decodes);
     }
 
     @Test

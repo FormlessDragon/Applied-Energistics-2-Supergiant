@@ -155,7 +155,7 @@ public final class ProviderSelectionSession {
         if (grid == null) {
             return;
         }
-        refreshDirectory(true, false);
+        refreshDirectory(!this.host.validatesSelectedUpload(), false);
         ProviderSelectionEntry entry = resolveActionEntry(action, grid, "upload processing pattern to");
         if (entry == null) {
             return;
@@ -223,7 +223,7 @@ public final class ProviderSelectionSession {
         if (grid == null) {
             return;
         }
-        refreshDirectory(true, false);
+        refreshDirectory(!this.host.validatesSelectedUpload(), false);
         ProviderSelectionEntry entry = resolveActionEntry(action, grid, "bind mapping and upload to");
         if (entry == null) {
             return;
@@ -596,6 +596,11 @@ public final class ProviderSelectionSession {
         int getWindowId();
 
         ItemStack getEncodedPattern();
+
+        /** The host resolves the selected key and repeats the full target preflight on click. */
+        default boolean validatesSelectedUpload() {
+            return false;
+        }
 
         default boolean canUploadToAssembler(PatternContainer provider) {
             return false;

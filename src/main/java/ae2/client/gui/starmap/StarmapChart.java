@@ -29,6 +29,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextFormatting;
 import net.minecraftforge.common.util.Constants;
 import org.jetbrains.annotations.Nullable;
 
@@ -1648,11 +1650,26 @@ public final class StarmapChart {
         }
     }
 
+    static String localizeProvider(String value) {
+        if (value.isEmpty()) return "";
+        // Older snapshots contain plain provider names.
+        if (value.startsWith("{") || value.startsWith("\"") || value.startsWith("[")) {
+            try {
+                var component = ITextComponent.Serializer.jsonToComponent(value);
+                if (component != null) return component.getFormattedText();
+            } catch (RuntimeException ignored) {
+                // A literal name can also start with a bracket.
+            }
+        }
+        return value;
+    }
+
     private static final class RowDecoder {
         private final Object2ObjectOpenHashMap<NBTTagCompound, AEKey> ingredientKeys = new Object2ObjectOpenHashMap<>();
         private final Object2ObjectOpenHashMap<NBTTagCompound, GenericStack> primaryOutputs = new Object2ObjectOpenHashMap<>();
         private final Object2ObjectOpenHashMap<NBTTagList, ObjectLinkedOpenHashSet<AEKey>> keyLists = new Object2ObjectOpenHashMap<>();
         private final Object2ObjectOpenHashMap<NBTTagList, ObjectArrayList<String>> providerNames = new Object2ObjectOpenHashMap<>();
+        private final Object2ObjectOpenHashMap<String, String> localizedNames = new Object2ObjectOpenHashMap<>();
 
         private Prepared decode(NBTTagCompound row) {
             var order = row.getCompoundTag("definition");
@@ -1673,7 +1690,10 @@ public final class StarmapChart {
 
         private ObjectArrayList<String> readProviderNames(NBTTagList names) {
             var result = new ObjectArrayList<String>(names.tagCount());
-            for (int i = 0; i < names.tagCount(); i++) result.add(names.getStringTagAt(i).toLowerCase(Locale.ROOT));
+            for (int i = 0; i < names.tagCount(); i++) {
+                result.add(localizedNames.computeIfAbsent(names.getStringTagAt(i), (String name) ->
+                    TextFormatting.getTextWithoutFormattingCodes(localizeProvider(name)).toLowerCase(Locale.ROOT)));
+            }
             return result;
         }
 

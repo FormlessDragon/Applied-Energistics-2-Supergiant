@@ -211,6 +211,11 @@ public final class PatternInventory extends AppEngInternalInventory {
             this.source = source;
         }
 
+        /** Reuse a definition already decoded on the server in the given world. */
+        public static Transfer fromDecoded(IPatternDetails details, World source) {
+            return new Transfer(details.getDefinition(), details, source);
+        }
+
         @Nullable
         public static Transfer decode(ItemStack stack, World source, @Nullable IGrid grid) {
             var key = AEItemKey.of(stack);

@@ -1,16 +1,22 @@
 package ae2.starmap;
 
 import ae2.api.crafting.IPatternDetails;
+import ae2.api.implementations.blockentities.PatternContainerGroup;
+import ae2.api.inventories.InternalInventory;
 import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.crafting.ICraftingService;
+import ae2.api.networking.storage.IStorageService;
 import ae2.api.stacks.AEItemKey;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.api.storage.AEKeyFilter;
 import ae2.core.AEConfig;
+import ae2.helpers.patternprovider.PatternContainer;
+import ae2.me.service.CraftingService;
 import ae2.me.service.helpers.NetworkCraftingProviders;
+import ae2.util.inv.AppEngInternalInventory;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
@@ -18,6 +24,7 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.common.FMLCommonHandler;
 import net.minecraftforge.fml.common.IFMLSidedHandler;
@@ -98,6 +105,13 @@ class StarmapGridTest {
         var pages = index.pages();
         assertEquals(2, rows.size());
         assertEquals(2, StarmapGrid.countRows(pages));
+        assertSame(pages, index.searchPages(List.of()));
+        var draft = StarmapGrid.row(pattern(Items.PAPER), true);
+        var search = index.searchPages(List.of(draft));
+        assertSame(pages.getFirst(), search.getFirst());
+        assertSame(draft, search.getLast().getCompoundTagAt(0));
+        assertEquals(3, StarmapGrid.countRows(search));
+        assertEquals(2, StarmapGrid.countRows(pages));
         for (int open = 0; open < 5; open++) {
             assertSame(rows, index.rows());
             assertSame(pages, index.pages());
@@ -121,6 +135,50 @@ class StarmapGridTest {
         assertNull(index.find(first.definition()));
         assertSame(second, index.find(second.definition()));
         assertEquals(2, provider.enumerations);
+    }
+
+    @Test
+    void sourceCountsSkipNamesAndTrackPhysicalCopiesAndReadOnlyFallback() {
+        var services = new CraftingService[1];
+        var grid = proxy(IGrid.class, (_, method, _) ->
+            method.getName().equals("getCraftingService") ? services[0] : null);
+        services[0] = new CraftingService(grid, proxy(IStorageService.class, (_, _, _) -> null), null);
+        var pattern = pattern(Items.PAPER);
+        var inventory = new AppEngInternalInventory(3);
+        inventory.setItemDirect(1, pattern.definition().toStack(3));
+        class SourceProvider extends Provider implements PatternContainer {
+            int names;
+            boolean readOnly;
+
+            @Override public IGrid getGrid() { return grid; }
+            @Override public InternalInventory getTerminalPatternInventory() { return inventory; }
+            @Override public boolean containsPattern(AEItemKey key) { return pattern.definition().equals(key); }
+            @Override public boolean isReadOnly() { return readOnly; }
+
+            @Override
+            public PatternContainerGroup getTerminalGroup() {
+                names++;
+                return new PatternContainerGroup(null, new TextComponentTranslation("ae2.test.source"), List.of());
+            }
+        }
+        var provider = new SourceProvider();
+        provider.getAvailablePatterns().add(pattern);
+        services[0].addGlobalCraftingProvider(provider);
+        var index = new StarmapGrid(grid);
+        var row = index.rows().getFirst();
+        assertTrue(row.getTagList("providers", 8).getStringTagAt(0).contains("\"translate\""));
+        int names = provider.names;
+        assertEquals(new StarmapGrid.SourceCounts(3, 0), index.sourceCounts(pattern.definition()));
+        provider.readOnly = true;
+        assertEquals(new StarmapGrid.SourceCounts(0, 3), index.sourceCounts(pattern.definition()));
+        assertEquals(names, provider.names);
+        var snapshot = index.sourceSnapshot(pattern.definition());
+        assertEquals(index.sourceCounts(pattern.definition()), snapshot.counts());
+        assertEquals(1, snapshot.sources().getFirst().slots().getInt(0));
+        assertTrue(snapshot.sources().getFirst().displayName() instanceof TextComponentTranslation);
+        provider.readOnly = false;
+        inventory.setItemDirect(1, ItemStack.EMPTY);
+        assertEquals(new StarmapGrid.SourceCounts(0, 1), index.sourceCounts(pattern.definition()));
     }
 
     @Test
@@ -274,7 +332,7 @@ class StarmapGridTest {
         }
     }
 
-    private static final class Provider implements ICraftingProvider {
+    private static class Provider implements ICraftingProvider {
         private final ObjectArrayList<IPatternDetails> patterns = new ObjectArrayList<>();
         private int enumerations;
 

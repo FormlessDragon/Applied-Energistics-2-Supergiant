@@ -167,6 +167,12 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         }
     }
 
+    public static boolean matchesReference(PatternContainer container, ProviderReference reference) {
+        var location = getProviderLocation(container);
+        return location != null && location.dimensionId() == reference.dimension()
+            && location.pos() == reference.pos() && location.side() == reference.side();
+    }
+
     @Nullable
     private static ProviderLocation getProviderLocation(PatternContainer container) {
         if (container instanceof TileEntity tile) {
