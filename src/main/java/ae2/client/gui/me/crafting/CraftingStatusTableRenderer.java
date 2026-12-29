@@ -79,7 +79,7 @@ public class CraftingStatusTableRenderer extends AbstractTableRenderer<CraftingS
             lines.add(GuiText.Scheduled.text(
                 what.getType().formatAmount(entry.pendingAmount(), AmountFormat.FULL)));
         }
-        if (entry.activeAmount() > 0 || entry.pendingAmount() > 0) {
+        if (entry.hasCraftingWork()) {
             lines.add(Tooltips.of(GuiText.CraftingStatusHighlightSupplier));
         }
         return lines;

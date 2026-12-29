@@ -56,6 +56,10 @@ public record CraftingStatusEntry(long serial, @Nullable AEKey what, long stored
         return this.storedAmount == 0 && this.activeAmount == 0 && this.pendingAmount == 0;
     }
 
+    public boolean hasCraftingWork() {
+        return this.activeAmount > 0 || this.pendingAmount > 0;
+    }
+
     public void write(PacketBuffer buffer) {
         buffer.writeVarLong(this.serial);
         buffer.writeVarLong(this.activeAmount);

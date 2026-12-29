@@ -67,6 +67,11 @@ public class GuiCraftingStatus extends GuiCraftingCPU<ContainerCraftingStatus> i
         widgets.add("terminalStyle", getTerminalStyleButton());
     }
 
+    @Override
+    protected void addHideStoredButton() {
+        widgets.add("hideStored", this.getHideStoredButton());
+    }
+
     private int getCpuListRows() {
         return Math.max(1, getCraftingRows() - 1);
     }

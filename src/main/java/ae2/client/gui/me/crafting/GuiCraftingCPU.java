@@ -23,8 +23,8 @@ import ae2.api.config.Settings;
 import ae2.api.config.TerminalStyle;
 import ae2.api.stacks.GenericStack;
 import ae2.client.gui.AEBaseGui;
+import ae2.client.gui.Icon;
 import ae2.client.gui.StackWithBounds;
-import ae2.client.gui.me.search.AEKeySearch;
 import ae2.client.gui.style.GuiStyle;
 import ae2.client.gui.widgets.AE2Button;
 import ae2.client.gui.widgets.AETextField;
@@ -32,23 +32,27 @@ import ae2.client.gui.widgets.ITextFieldGui;
 import ae2.client.gui.widgets.Scrollbar;
 import ae2.client.gui.widgets.ServerSettingToggleButton;
 import ae2.client.gui.widgets.SettingToggleButton;
+import ae2.client.gui.widgets.SimpleIconButton;
 import ae2.client.gui.widgets.TooltipButton;
 import ae2.container.implementations.ContainerCraftingCPU;
 import ae2.container.me.crafting.CraftingStatus;
 import ae2.container.me.crafting.CraftingStatusEntry;
 import ae2.core.AEConfig;
+import ae2.core.localization.ButtonToolTips;
 import ae2.core.localization.GuiText;
 import ae2.core.network.InitNetwork;
 import ae2.core.network.serverbound.TraceCraftingSupplierPacket;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.Style;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextFormatting;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.input.Keyboard;
 
@@ -74,12 +78,9 @@ public class GuiCraftingCPU<T extends ContainerCraftingCPU> extends AEBaseGui<T>
     private final Scrollbar scrollbar;
     private final SettingToggleButton<CpuSelectionMode> schedulingModeButton;
     private final SettingToggleButton<TerminalStyle> terminalStyleButton;
+    private final SimpleIconButton hideStoredButton;
     private final AETextField searchField;
-    private final AEKeySearch search = new AEKeySearch();
-    private final ObjectArrayList<CraftingStatusEntry> visibleEntries = new ObjectArrayList<>();
-    private String searchText = "";
-    @Nullable
-    private CraftingStatus filteredStatus;
+    private final CraftingStatusFilter filter = new CraftingStatusFilter();
     /**
      * Cached title suffix: elapsed time only changes once per second, so the per-frame update must not re-format it.
      */
@@ -110,11 +111,25 @@ public class GuiCraftingCPU<T extends ContainerCraftingCPU> extends AEBaseGui<T>
         this.schedulingModeButton = new ServerSettingToggleButton<>(Settings.CPU_SELECTION_MODE, CpuSelectionMode.ANY);
         this.terminalStyleButton = new SettingToggleButton<>(
             Settings.TERMINAL_STYLE, AEConfig.instance().getTerminalStyle(), this::toggleTerminalStyle);
+        this.hideStoredButton = new SimpleIconButton(Icon.CRAFTING_HIDE_STORED, ButtonToolTips.HideStored.text(),
+            () -> List.of(ButtonToolTips.HideStored.text(), AEConfig.instance().isCraftingStatusHideStored()
+                ? ButtonToolTips.HideStoredOn.text() : ButtonToolTips.HideStoredOff.text()), this::toggleHideStored) {
+            @Override
+            public void drawButton(@NotNull Minecraft minecraft, int mouseX, int mouseY, float partialTicks) {
+                if (AEConfig.instance().isCraftingStatusHideStored()) {
+                    super.drawButton(minecraft, this.x, this.y, partialTicks);
+                    this.hovered = getTooltipArea().contains(mouseX, mouseY);
+                } else {
+                    super.drawButton(minecraft, mouseX, mouseY, partialTicks);
+                }
+            }
+        };
 
         if (container.allowConfiguration()) {
             this.addToLeftToolbar(this.schedulingModeButton);
         }
         addTerminalStyleButton();
+        addHideStoredButton();
 
         if (title != null) {
             setTextContent(TEXT_ID_DIALOG_TITLE, title);
@@ -227,12 +242,11 @@ public class GuiCraftingCPU<T extends ContainerCraftingCPU> extends AEBaseGui<T>
 
         if (this.searchField.getVisible() && this.searchField.isMouseOver(mouseX, mouseY) && mouseButton == 1) {
             this.searchField.setText("");
-            updateSearch();
         }
 
         if (mouseButton == 0 && isShiftKeyDown()) {
             var hoveredEntry = this.table.getHoveredEntry();
-            if (hoveredEntry != null && (hoveredEntry.activeAmount() > 0 || hoveredEntry.pendingAmount() > 0)) {
+            if (hoveredEntry != null && hoveredEntry.hasCraftingWork()) {
                 InitNetwork.sendToServer(new TraceCraftingSupplierPacket(this.container.windowId, hoveredEntry.serial()));
                 this.mc.displayGuiScreen(null);
                 this.mc.setIngameFocus();
@@ -297,7 +311,6 @@ public class GuiCraftingCPU<T extends ContainerCraftingCPU> extends AEBaseGui<T>
             status.priority(),
             status.finalOutput());
         this.table.clearSnapshotCache();
-        this.filteredStatus = null;
         this.suspend.setMessage(status.suspended() ? GuiText.Resume.text() : GuiText.Suspend.text());
     }
 
@@ -340,33 +353,27 @@ public class GuiCraftingCPU<T extends ContainerCraftingCPU> extends AEBaseGui<T>
         return this.terminalStyleButton;
     }
 
+    protected void addHideStoredButton() {
+        this.addToLeftToolbar(this.hideStoredButton);
+    }
+
+    protected SimpleIconButton getHideStoredButton() {
+        return this.hideStoredButton;
+    }
+
     private List<CraftingStatusEntry> getVisualEntries() {
-        updateSearch();
         if (this.status == null) {
             return Collections.emptyList();
         }
-        if (this.filteredStatus == this.status) {
-            return this.visibleEntries;
-        }
-
-        this.filteredStatus = this.status;
-        this.visibleEntries.clear();
-        this.visibleEntries.ensureCapacity(this.status.entries().size());
-        for (CraftingStatusEntry entry : this.status.entries()) {
-            if (entry.what() != null && this.search.matches(entry.what())) {
-                this.visibleEntries.add(entry);
-            }
-        }
-        return this.visibleEntries;
+        return filter.getVisibleEntries(this.status, this.searchField.getText(),
+            AEConfig.instance().isCraftingStatusHideStored());
     }
 
-    private void updateSearch() {
-        String text = this.searchField.getText();
-        if (!this.searchText.equals(text)) {
-            this.searchText = text;
-            this.search.setSearchString(text);
-            this.filteredStatus = null;
-        }
+    private void toggleHideStored() {
+        var config = AEConfig.instance();
+        config.setCraftingStatusHideStored(!config.isCraftingStatusHideStored());
+        this.scrollbar.setCurrentScroll(0);
+        updateScrollbar(getVisualEntries().size());
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

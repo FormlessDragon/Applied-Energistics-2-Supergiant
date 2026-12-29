@@ -522,6 +522,17 @@ public class AEConfig {
         }
     }
 
+    public boolean isCraftingStatusHideStored() {
+        return TERMINALS.craftingStatusHideStored;
+    }
+
+    public void setCraftingStatusHideStored(boolean hideStored) {
+        if (TERMINALS.craftingStatusHideStored != hideStored) {
+            TERMINALS.craftingStatusHideStored = hideStored;
+            this.save();
+        }
+    }
+
     public CraftingPlanSortMode getCraftingPlanSortMode() {
         return TERMINALS.craftingPlanSortMode == null ? CraftingPlanSortMode.AVAILABILITY
             : TERMINALS.craftingPlanSortMode;
@@ -1054,6 +1065,9 @@ public class AEConfig {
         @Config.Name("terminalDisplayFrozen")
         @Config.Comment("Keep ME terminal entries in their current positions between updates.")
         public boolean terminalDisplayFrozen;
+        @Config.Name("craftingStatusHideStored")
+        @Config.Comment("Hide entries with no active or scheduled crafting in the crafting status screen.")
+        public boolean craftingStatusHideStored;
         @Config.Name("craftingPlanSortMode")
         @Config.Comment("Sort mode used by the crafting plan GUI.")
         public CraftingPlanSortMode craftingPlanSortMode = CraftingPlanSortMode.AVAILABILITY;
