@@ -2648,6 +2648,13 @@
       "after_bytes": 177,
       "optimizer": "oxipng-libdeflate"
     },
+    "src/main/resources/assets/ae2/textures/guis/icons/crafting_hide_stored.png": {
+      "input_sha256": "ee27428048e9b64ef3373b2d273002e6ec020905b7f6a6b5418fefeaf80d47c3",
+      "sha256": "edc1eec3b7b8e17e9fe1ea85999358fac050fbefb44890002918a370394d7f83",
+      "before_bytes": 183,
+      "after_bytes": 160,
+      "optimizer": "oxipng-libdeflate"
+    },
     "src/main/resources/assets/ae2/textures/guis/icons/crafting_plan_sort_ascending.png": {
       "input_sha256": "ed3143e86601059607486b3b99de36bbf8393649efb47138408a4e5f8108a211",
       "sha256": "6884e17dce11200c6d2d18a5ebd5af664f508a55dafe3cfb49ef8e8093463f22",
