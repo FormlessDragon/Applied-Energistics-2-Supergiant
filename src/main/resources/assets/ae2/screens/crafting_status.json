@@ -73,6 +73,12 @@
       "left": 0,
       "top": 0
     },
+    "hideStored": {
+      "left": -47,
+      "bottom": 26,
+      "width": 20,
+      "height": 20
+    },
     "terminalStyle": {
       "left": -25,
       "bottom": 26,

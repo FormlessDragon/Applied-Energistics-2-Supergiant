@@ -263,6 +263,7 @@ public final class Icon {
     public static final Icon CRAFTING_CPU_ACTIVITY_ALL = registerBuiltin("crafting_cpu_activity_all");
     public static final Icon CRAFTING_CPU_ACTIVITY_ACTIVE = registerBuiltin("crafting_cpu_activity_active");
     public static final Icon CRAFTING_CPU_ACTIVITY_INACTIVE = registerBuiltin("crafting_cpu_activity_inactive");
+    public static final Icon CRAFTING_HIDE_STORED = registerBuiltin("crafting_hide_stored");
     public static final Icon CRAFTING_CPU_LIST_ROW_BACKGROUND = registerBuiltin("crafting_cpu_list_row_background");
     public static final Icon CRAFTING_CPU_LIST_ROW_BACKGROUND_FOCUSED = registerBuiltin(
         "crafting_cpu_list_row_background_focused");
