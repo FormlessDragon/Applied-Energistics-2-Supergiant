@@ -7,13 +7,27 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 public class AEKeySearch {
 
     private final Map<AEKey, String> tooltipCache = new WeakHashMap<>();
+    private final Function<AEKey, String> searchName;
     private String searchString = "";
     private Predicate<AEKey> search = key -> true;
+
+    public AEKeySearch() {
+        this(key -> key.getDisplayName().getFormattedText().toLowerCase(Locale.ROOT));
+    }
+
+    AEKeySearch(Function<AEKey, String> searchName) {
+        this.searchName = searchName;
+    }
+
+    void clearTooltips() {
+        tooltipCache.clear();
+    }
 
     public String getSearchString() {
         return searchString;
@@ -73,7 +87,7 @@ public class AEKeySearch {
             } else if (part.startsWith("*")) {
                 predicateFilters.add(new ItemIdSearchPredicate(part.substring(1)));
             } else {
-                predicateFilters.add(new NameSearchPredicate(part));
+                predicateFilters.add(new NameSearchPredicate(part, searchName));
             }
         }
 

@@ -11,8 +11,11 @@ import ae2.client.gui.widgets.ISortSource;
 import ae2.container.me.common.ContainerMEStorage;
 import ae2.container.me.common.GridInventoryEntry;
 import ae2.util.HeightTestWorld;
+import it.unimi.dsi.fastutil.longs.LongLongPair;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.Ingredient;
 import org.junit.jupiter.api.BeforeAll;
@@ -41,6 +44,116 @@ class RepoRefreshTest {
         search.setSearchString("&minecraft:apple");
         assertTrue(search.matches(new GridInventoryEntry(-1, AEItemKey.of(Items.APPLE), 0, 0, false)));
         assertFalse(search.matches(new GridInventoryEntry(-1, AEItemKey.of(Items.STICK), 0, 0, false)));
+    }
+
+    @Test
+    void sortingAndSearchShareNamesAcrossQueriesAndAmountUpdates(@TempDir Path folder) throws Exception {
+        try (var ignored = PlayerPinRecoveryTest.useTemporaryPinStorage(folder)) {
+            var source = new SortSource();
+            source.order = SortOrder.NAME;
+            var repo = new Repo(() -> 0, source);
+            var item = new Item() {
+                int calls;
+                String name = "Iron Plate";
+
+                @Override
+                public String getItemStackDisplayName(ItemStack stack) {
+                    calls++;
+                    return name;
+                }
+            };
+            var plate = AEItemKey.of(item);
+            var apple = AEItemKey.of(Items.APPLE);
+            var data = List.of(new GridInventoryEntry(1, plate, 4, 0, false),
+                new GridInventoryEntry(2, apple, 8, 0, false));
+            repo.handleUpdate(true, data);
+            assertEquals(1, item.calls);
+            for (String query : List.of("I", "IR", "iron PLATE", "plate|nonexistent")) {
+                repo.setSearchString(query);
+                repo.updateView();
+                assertEquals(1, repo.size());
+                assertEquals(plate, repo.get(0).what());
+            }
+            repo.handleUpdate(false, List.of(new GridInventoryEntry(1, null, 11, 0, true)));
+            assertEquals(11, repo.get(0).storedAmount());
+            assertTrue(repo.get(0).craftable());
+            repo.setSearchString("");
+            repo.updateView();
+            assertEquals(apple, repo.get(0).what());
+            assertEquals(1, item.calls);
+
+            item.name = "Aluminium";
+            repo.setSearchString("plate");
+            repo.handleUpdate(true, data);
+            assertEquals(0, repo.size());
+            assertEquals(2, item.calls);
+        }
+    }
+
+    @Test
+    void cachedOrderTracksSerialReplacementDirectionAndAmount(@TempDir Path folder) throws Exception {
+        try (var ignored = PlayerPinRecoveryTest.useTemporaryPinStorage(folder)) {
+            var source = new SortSource();
+            source.order = SortOrder.NAME;
+            var repo = new Repo(() -> 0, source);
+            var apple = AEItemKey.of(Items.APPLE);
+            var book = AEItemKey.of(Items.BOOK);
+            var stick = AEItemKey.of(Items.STICK);
+            repo.handleUpdate(true, List.of(new GridInventoryEntry(3, apple, 4, 0, false),
+                new GridInventoryEntry(2, book, 7, 0, false), new GridInventoryEntry(1, apple, 9, 0, false)));
+            repo.setSearchString("apple");
+            repo.updateView();
+            assertEquals(1, repo.get(0).serial());
+            assertEquals(3, repo.get(1).serial());
+            repo.handleUpdate(false, List.of(new GridInventoryEntry(1, stick, 3, 0, false)));
+            assertEquals(1, repo.size());
+            assertEquals(3, repo.get(0).serial());
+            repo.setSearchString("");
+            repo.updateView();
+            assertEquals(stick, repo.get(2).what());
+            source.direction = SortDir.DESCENDING;
+            repo.updateView();
+            assertEquals(stick, repo.get(0).what());
+            source.order = SortOrder.MOD;
+            source.direction = SortDir.ASCENDING;
+            repo.updateView();
+            assertEquals(apple, repo.get(0).what());
+            source.order = SortOrder.AMOUNT;
+            repo.updateView();
+            assertEquals(stick, repo.get(0).what());
+            repo.handleUpdate(false, List.of(new GridInventoryEntry(1, null, 17, 0, false)));
+            assertEquals(stick, repo.get(2).what());
+            repo.handleUpdate(false, List.of(new GridInventoryEntry(3, null, 0, 0, false)));
+            assertEquals(book, repo.get(0).what());
+            repo.handleUpdate(false, List.of(new GridInventoryEntry(3, apple, 1, 0, false)));
+            assertEquals(apple, repo.get(0).what());
+        }
+    }
+
+    @Test
+    void flowOnlyRowsDoNotEnterTheCachedInventoryOrder(@TempDir Path folder) throws Exception {
+        try (var ignored = PlayerPinRecoveryTest.useTemporaryPinStorage(folder)) {
+            var source = new SortSource();
+            source.order = SortOrder.NAME;
+            var repo = new Repo(() -> 0, source);
+            var apple = AEItemKey.of(Items.APPLE);
+            var book = AEItemKey.of(Items.BOOK);
+            repo.handleUpdate(true, List.of(new GridInventoryEntry(1, book, 1, 0, false)));
+            source.mode = ViewItems.FLOWING;
+            repo.updateFlowRates(Object2ObjectMaps.singleton(apple, LongLongPair.of(1, 0)));
+            repo.setSearchString("apple");
+            repo.updateView();
+            assertEquals(1, repo.size());
+            assertEquals(apple, repo.get(0).what());
+            repo.updateFlowRates(Object2ObjectMaps.singleton(book, LongLongPair.of(0, 2)));
+            repo.updateView();
+            assertEquals(0, repo.size());
+            source.mode = ViewItems.ALL;
+            repo.setSearchString("");
+            repo.updateView();
+            assertEquals(1, repo.size());
+            assertEquals(book, repo.get(0).what());
+        }
     }
 
     @Test
@@ -154,6 +267,9 @@ class RepoRefreshTest {
 
     private static final class SortSource implements ISortSource {
         int reads;
+        SortOrder order = SortOrder.AMOUNT;
+        SortDir direction = SortDir.ASCENDING;
+        ViewItems mode = ViewItems.ALL;
         Set<AEKeyType> types = Set.of(AEKeyType.items());
         PinDisplayMode pinDisplayMode = PinDisplayMode.SORT_TOP;
 
@@ -164,17 +280,17 @@ class RepoRefreshTest {
 
         @Override
         public SortOrder getSortBy() {
-            return SortOrder.AMOUNT;
+            return order;
         }
 
         @Override
         public SortDir getSortDir() {
-            return SortDir.ASCENDING;
+            return direction;
         }
 
         @Override
         public ViewItems getSortDisplay() {
-            return ViewItems.ALL;
+            return mode;
         }
 
         @Override

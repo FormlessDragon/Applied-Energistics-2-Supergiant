@@ -46,6 +46,7 @@ import it.unimi.dsi.fastutil.longs.LongLongPair;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -104,6 +105,8 @@ public class Repo implements IClientRepo {
     @Nullable
     private Object2IntOpenHashMap<AEKey> craftableSerialCounts;
     private final RepoSearch search = new RepoSearch();
+    private final KeySorters keySorters = new KeySorters(search::formattedName);
+    private final RepoOrder order = new RepoOrder();
     private final IScrollSource src;
     @Nullable
     private final ISortSource sortSrc;
@@ -195,7 +198,7 @@ public class Repo implements IClientRepo {
 
         CollectionLoops.forEach(entries, this::handleUpdate);
 
-        updateView();
+        updateView(true);
     }
 
     private void handleUpdate(GridInventoryEntry serverEntry) {
@@ -207,6 +210,7 @@ public class Repo implements IClientRepo {
                 return;
             }
             if (serverEntry.isMeaningful()) {
+                order.clear();
                 entries.put(serverEntry.serial(), serverEntry);
                 addEntryByItemId(serverEntry);
             }
@@ -215,8 +219,9 @@ public class Repo implements IClientRepo {
 
         // Update the local entry
         if (!serverEntry.isMeaningful()) {
+            order.clear();
             entries.remove(serverEntry.serial());
-            this.search.invalidate(serverEntry.serial());
+            search.invalidate(localEntry.what(), serverEntry.serial());
             removeEntryByItemId(localEntry);
         } else if (serverEntry.what() == null) {
             var updatedEntry = new GridInventoryEntry(
@@ -229,7 +234,7 @@ public class Repo implements IClientRepo {
             replaceEntryByItemId(localEntry, updatedEntry);
         } else {
             if (!serverEntry.what().equals(localEntry.what())) {
-                this.search.invalidate(serverEntry.serial());
+                search.invalidate(localEntry.what(), serverEntry.serial());
             }
             entries.put(serverEntry.serial(), serverEntry);
             replaceEntryByItemId(localEntry, serverEntry);
@@ -276,7 +281,12 @@ public class Repo implements IClientRepo {
     }
 
     public final void updateView() {
+        updateView(false);
+    }
+
+    private void updateView(boolean inventoryUpdate) {
         if (sortSrc == null) return;
+        if (search.refreshLanguage()) order.clear();
         // GuiMEStorage materializes its selected key types. Share one snapshot across this refresh only.
         var filters = new ViewFilters(this.sortSrc.getSortDisplay(), this.sortSrc.getSortKeyTypes(),
             this.sortSrc.getPinDisplayMode() == PinDisplayMode.LOCKED_GRID);
@@ -316,34 +326,35 @@ public class Repo implements IClientRepo {
             newEntries.size(entriesToAppend);
 
             addEntriesToView(newEntries, filters);
+            addFlowOnlyEntriesToView(filters);
         } else {
             this.view.clear();
             this.craftingPinnedEntries.clear();
             this.playerPinnedEntries.clear();
             this.view.ensureCapacity(this.entries.size());
-            addEntriesToView(this.entries.values(), filters);
-        }
-        addFlowOnlyEntriesToView(filters);
-
-        // Don't re-sort while being paused
-        if (!isPaused()) {
-            // Sort older entries first in the pinned row
-            craftingPinnedEntries.sort(PINNED_ROW_COMPARATOR);
-
             var sortOrder = this.sortSrc.getSortBy();
             var sortDir = this.sortSrc.getSortDir();
-
-            var comparator = getComparator(sortOrder, sortDir);
+            // Flow-only rows are absent from the live inventory. External ranks can change independently.
+            boolean ordered = order.matches(sortOrder, sortDir);
+            // A busy network can invalidate amount order every tick. Sort just the hits until the next edit.
+            boolean reuseOrder = filters.mode() != ViewItems.FLOWING && !isExternalSortOrder(sortOrder)
+                && (ordered || !inventoryUpdate || search.getSearchString().isEmpty());
+            if (reuseOrder && !ordered) {
+                order.rebuild(entries.values(), sortOrder, sortDir, getComparator(sortOrder, sortDir));
+            }
+            addEntriesToView(reuseOrder ? order.entries() : entries.values(), filters);
+            addFlowOnlyEntriesToView(filters);
+            craftingPinnedEntries.sort(PINNED_ROW_COMPARATOR);
             if (isExternalSortOrder(sortOrder)) {
                 Throwable failure = ExternalSortFallback.sort(
                     this.view,
-                    comparator,
-                    getFallbackComparator(sortOrder, sortDir));
+                    getComparator(sortOrder, sortDir),
+                    getFallbackComparator(sortDir));
                 if (failure != null) {
                     AELog.warn(failure, "External terminal sorting failed for %s; using stable ordering", sortOrder);
                 }
-            } else {
-                this.view.sort(comparator);
+            } else if (!reuseOrder) {
+                this.view.sort(getComparator(sortOrder, sortDir));
             }
         }
 
@@ -361,10 +372,19 @@ public class Repo implements IClientRepo {
      */
     private void addFlowOnlyEntriesToView(ViewFilters filters) {
         if (filters.mode() != ViewItems.FLOWING || this.flowRates.isEmpty()) {
-            this.flowOnlySerials.clear();
+            if (!flowOnlySerials.isEmpty()) {
+                flowOnlySerials.forEachEntry(search::invalidate);
+                flowOnlySerials.clear();
+            }
             return;
         }
-        this.flowOnlySerials.keySet().removeIf(key -> !this.flowRates.containsKey(key));
+        for (var it = Object2LongMaps.fastIterator(flowOnlySerials); it.hasNext(); ) {
+            var entry = it.next();
+            if (!flowRates.containsKey(entry.getKey())) {
+                search.invalidate(entry.getKey(), entry.getLongValue());
+                it.remove();
+            }
+        }
 
         var shownKeys = new ObjectOpenHashSet<AEKey>(this.view.size() + this.playerPinnedEntries.size()
             + this.craftingPinnedEntries.size());
@@ -512,17 +532,12 @@ public class Repo implements IClientRepo {
             return sortDir == SortDir.ASCENDING ? AMOUNT_ASC : AMOUNT_DESC;
         }
 
-        return Comparator.comparing(GridInventoryEntry::what, getKeyComparator(sortOrder, sortDir))
+        return Comparator.comparing(GridInventoryEntry::what, keySorters.getComparator(sortOrder, sortDir))
                          .thenComparingLong(GridInventoryEntry::serial);
     }
 
-    private Comparator<? super GridInventoryEntry> getFallbackComparator(SortOrder sortOrder, SortDir sortDir) {
-        var keyComparator = sortOrder == SortOrder.INVTWEAKS
-            ? KeySorters.getInvTweaksFallbackComparator(sortDir)
-            : sortOrder == SortOrder.HEI
-            ? KeySorters.getHeiMissingRankComparator(sortDir)
-            : KeySorters.getFallbackComparator(sortDir);
-        return Comparator.comparing(GridInventoryEntry::what, keyComparator)
+    private Comparator<? super GridInventoryEntry> getFallbackComparator(SortDir sortDir) {
+        return Comparator.comparing(GridInventoryEntry::what, keySorters.typeGroupedFallback(sortDir))
                          .thenComparingLong(GridInventoryEntry::serial);
     }
 
@@ -609,6 +624,7 @@ public class Repo implements IClientRepo {
     }
 
     private void clearEntries() {
+        order.clear();
         this.entries.clear();
         this.search.clearCache();
         this.entriesByItemId.clear();
@@ -688,10 +704,6 @@ public class Repo implements IClientRepo {
 
     public final void setSearchString(String searchString) {
         this.search.setSearchString(searchString);
-    }
-
-    private Comparator<AEKey> getKeyComparator(SortOrder sortBy, SortDir sortDir) {
-        return KeySorters.getComparator(sortBy, sortDir);
     }
 
     public boolean isPaused() {
@@ -849,6 +861,7 @@ public class Repo implements IClientRepo {
         if (oldEntry == newEntry) {
             return;
         }
+        order.replace(oldEntry, newEntry);
         removeEntryByItemId(oldEntry);
         addEntryByItemId(newEntry);
     }

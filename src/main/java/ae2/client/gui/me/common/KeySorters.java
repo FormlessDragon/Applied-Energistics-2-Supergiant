@@ -30,61 +30,37 @@ import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 
 import java.util.Comparator;
+import java.util.function.Function;
 
 final class KeySorters {
 
-    public static final Comparator<AEKey> NAME_ASC = Comparator.comparing(
-        is -> is.getDisplayName().getFormattedText(),
-        String::compareToIgnoreCase);
-    public static final Comparator<AEKey> NAME_DESC = NAME_ASC.reversed();
-    public static final Comparator<AEKey> MOD_ASC = Comparator.comparing(
-        AEKey::getModId,
-        String::compareToIgnoreCase).thenComparing(NAME_ASC);
-    public static final Comparator<AEKey> MOD_DESC = MOD_ASC.reversed();
-    public static final Comparator<AEKey> INVTWEAKS_ASC = invTweaksComparator(SortDir.ASCENDING);
-    public static final Comparator<AEKey> INVTWEAKS_DESC = invTweaksComparator(SortDir.DESCENDING);
-    private static final Comparator<AEKey> FALLBACK_ASC = KeySorters::compareByFallback;
-    private static final Comparator<AEKey> FALLBACK_DESC = FALLBACK_ASC.reversed();
+    private final Comparator<AEKey> byName;
+    private final Comparator<AEKey> byMod;
 
-    private KeySorters() {
+    KeySorters(Function<AEKey, String> formattedName) {
+        byName = Comparator.comparing(formattedName, String::compareToIgnoreCase);
+        byMod = Comparator.comparing(AEKey::getModId, String::compareToIgnoreCase).thenComparing(byName);
     }
 
-    public static Comparator<AEKey> getComparator(SortOrder order, SortDir dir) {
+    Comparator<AEKey> getComparator(SortOrder order, SortDir dir) {
         return switch (order) {
-            case NAME -> dir == SortDir.ASCENDING ? NAME_ASC : NAME_DESC;
-            case MOD -> dir == SortDir.ASCENDING ? MOD_ASC : MOD_DESC;
-            case INVTWEAKS -> dir == SortDir.ASCENDING ? INVTWEAKS_ASC : INVTWEAKS_DESC;
+            case NAME -> dir == SortDir.ASCENDING ? byName : byName.reversed();
+            case MOD -> dir == SortDir.ASCENDING ? byMod : byMod.reversed();
+            case INVTWEAKS -> ExternalSortFallback.comparator(
+                (left, right) -> compareInvTweaks(left, right, dir), typeGroupedFallback(dir));
             case HEI -> {
                 HeiAdapter hei = Integrations.hei();
                 var componentWeights = new Object2IntOpenHashMap<AEKey>();
                 componentWeights.defaultReturnValue(-1);
                 yield ExternalSortFallback.comparator(
                     (left, right) -> compareHei(left, right, hei, componentWeights, dir),
-                    getHeiMissingRankComparator(dir));
+                    typeGroupedFallback(dir));
             }
             case AMOUNT -> throw new UnsupportedOperationException();
         };
     }
 
-    static Comparator<AEKey> getFallbackComparator(SortDir dir) {
-        return dir == SortDir.ASCENDING ? FALLBACK_ASC : FALLBACK_DESC;
-    }
-
-    static Comparator<AEKey> getInvTweaksFallbackComparator(SortDir dir) {
-        return typeGroupedFallback(dir);
-    }
-
-    private static Comparator<AEKey> invTweaksComparator(SortDir dir) {
-        return ExternalSortFallback.comparator(
-            (left, right) -> compareInvTweaks(left, right, dir),
-            typeGroupedFallback(dir));
-    }
-
-    static Comparator<AEKey> getHeiMissingRankComparator(SortDir dir) {
-        return typeGroupedFallback(dir);
-    }
-
-    private static Comparator<AEKey> typeGroupedFallback(SortDir dir) {
+    Comparator<AEKey> typeGroupedFallback(SortDir dir) {
         return (left, right) -> {
             int typeCompare = compareTypeGroup(left, right);
             if (typeCompare != 0) {
@@ -107,7 +83,7 @@ final class KeySorters {
         return 0;
     }
 
-    private static int compareInvTweaks(AEKey left, AEKey right, SortDir dir) {
+    private int compareInvTweaks(AEKey left, AEKey right, SortDir dir) {
         int typeCompare = compareTypeGroup(left, right);
         if (typeCompare != 0) {
             return typeCompare;
@@ -129,8 +105,8 @@ final class KeySorters {
         return dir == SortDir.DESCENDING ? -compared : compared;
     }
 
-    private static int compareHei(AEKey left, AEKey right, HeiAdapter hei, Object2IntMap<AEKey> componentWeights,
-                                  SortDir dir) {
+    private int compareHei(AEKey left, AEKey right, HeiAdapter hei, Object2IntMap<AEKey> componentWeights,
+                           SortDir dir) {
         int leftRank = hei.getIngredientSortRank(left);
         int rightRank = hei.getIngredientSortRank(right);
 
@@ -182,12 +158,12 @@ final class KeySorters {
         return weight;
     }
 
-    private static int compareByFallback(AEKey left, AEKey right) {
-        int nameCompare = NAME_ASC.compare(left, right);
+    private int compareByFallback(AEKey left, AEKey right) {
+        int nameCompare = byName.compare(left, right);
         if (nameCompare != 0) {
             return nameCompare;
         }
-        return MOD_ASC.compare(left, right);
+        return left.getModId().compareToIgnoreCase(right.getModId());
     }
 
 }

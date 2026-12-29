@@ -2,19 +2,12 @@ package ae2.client.gui.me.search;
 
 import ae2.api.stacks.AEKey;
 
-import java.util.Locale;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
-final class NameSearchPredicate implements Predicate<AEKey> {
-    private final String term;
-
-    public NameSearchPredicate(String term) {
-        this.term = term.toLowerCase(Locale.ROOT);
-    }
-
+record NameSearchPredicate(String term, Function<AEKey, String> searchName) implements Predicate<AEKey> {
     @Override
     public boolean test(AEKey what) {
-        String displayName = what.getDisplayName().getFormattedText();
-        return displayName.toLowerCase(Locale.ROOT).contains(term);
+        return searchName.apply(what).contains(term);
     }
 }
