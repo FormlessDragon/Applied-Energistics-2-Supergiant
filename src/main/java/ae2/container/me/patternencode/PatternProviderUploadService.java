@@ -288,15 +288,17 @@ public final class PatternProviderUploadService {
             return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.DUPLICATE_IN_CONTAINER);
         }
 
-        var target = findUploadSlot(container, transfer);
+        var target = findUploadSlot(grid, container, transfer);
         if (target != null) return target;
         player.sendStatusMessage(PlayerMessages.PatternUploadNoProviderTarget.text(), false);
         return ProcessingPatternUploadPreparation.failure(ProcessingPatternUploadResult.NO_PROVIDER_TARGET);
     }
 
     @Nullable
-    static ProcessingPatternUploadPreparation findUploadSlot(PatternContainer container, Transfer transfer) {
-        if (container.isReadOnly() || container.isAssemblerPatternContainer() != transfer.isAssembler()) return null;
+    static ProcessingPatternUploadPreparation findUploadSlot(@Nullable IGrid grid, PatternContainer container, Transfer transfer) {
+        if (grid == null || container.isReadOnly() || container.isAssemblerPatternContainer() != transfer.isAssembler()) {
+            return null;
+        }
         var inventory = container.getTerminalPatternInventory();
         for (int slot = 0, size = inventory.size(); slot < size; slot++) {
             if (!inventory.getStackInSlot(slot).isEmpty()) continue;
@@ -306,7 +308,7 @@ public final class PatternProviderUploadService {
                     : inventory.insertItem(slot, transfer.key().toStack(), true).isEmpty();
                 if (accepts) {
                     return new ProcessingPatternUploadPreparation(ProcessingPatternUploadResult.SUCCESS,
-                        container, inventory, slot, transfer, transfer.key().getReadOnlyStack());
+                        grid, container, inventory, slot, transfer, transfer.key().getReadOnlyStack());
                 }
             } catch (RuntimeException e) {
                 warnProviderUploadFailure(e, container, "Failed to simulate pattern insertion into provider");
@@ -542,17 +544,20 @@ public final class PatternProviderUploadService {
     public static final class ProcessingPatternUploadPreparation {
         private final ProcessingPatternUploadResult result;
         private final PatternContainer container;
+        private final IGrid grid;
         private final InternalInventory inventory;
         private final int slot;
         private final Transfer transfer;
         private final ItemStack encodedPattern;
         private boolean attempted;
 
-        private ProcessingPatternUploadPreparation(ProcessingPatternUploadResult result, @Nullable PatternContainer container,
+        private ProcessingPatternUploadPreparation(ProcessingPatternUploadResult result, @Nullable IGrid grid,
+                                                    @Nullable PatternContainer container,
                                                     @Nullable InternalInventory inventory, int slot,
                                                     @Nullable Transfer transfer, ItemStack encodedPattern) {
             this.result = result;
             this.container = container;
+            this.grid = grid;
             this.inventory = inventory;
             this.slot = slot;
             this.transfer = transfer;
@@ -563,11 +568,11 @@ public final class PatternProviderUploadService {
             if (result == ProcessingPatternUploadResult.SUCCESS) {
                 throw new IllegalArgumentException("Successful upload preparation requires a target slot");
             }
-            return new ProcessingPatternUploadPreparation(result, null, null, 0, null, ItemStack.EMPTY);
+            return new ProcessingPatternUploadPreparation(result, null, null, null, 0, null, ItemStack.EMPTY);
         }
 
         public static ProcessingPatternUploadPreparation ready(InternalInventory targetSlot, ItemStack encodedPattern) {
-            return new ProcessingPatternUploadPreparation(ProcessingPatternUploadResult.SUCCESS, null,
+            return new ProcessingPatternUploadPreparation(ProcessingPatternUploadResult.SUCCESS, null, null,
                 Objects.requireNonNull(targetSlot), 0, null, encodedPattern.copy());
         }
 
@@ -583,8 +588,9 @@ public final class PatternProviderUploadService {
             if (!ready()) {
                 throw new IllegalStateException("Cannot commit an unsuccessful provider upload preparation");
             }
-            if (container != null && (container.isReadOnly() || container.getTerminalPatternInventory() != inventory
-                || container.isAssemblerPatternContainer() != transfer.isAssembler())) return false;
+            if (attempted) return false;
+            // Keep the view that accepted the simulation. A provider can wrap its buses on each access.
+            if (container != null && !validTarget()) return false;
             if (slot >= inventory.size() || !inventory.getStackInSlot(slot).isEmpty()) return false;
             attempted = true;
             if (transfer != null && inventory instanceof PatternInventory.Active active) {
@@ -593,8 +599,16 @@ public final class PatternProviderUploadService {
             return inventory.insertItem(slot, encodedPattern.copy(), false).isEmpty();
         }
 
+        private boolean validTarget() {
+            return grid != null && container.getGrid() == grid && container.isVisibleInTerminal()
+                && !container.isReadOnly() && container.isAssemblerPatternContainer() == transfer.isAssembler()
+                && grid.getService(ActivePatternProviderDirectory.class).isActiveProvider(container)
+                && !container.containsPattern(transfer.key());
+        }
+
         boolean containsUploadedPattern() {
-            return attempted && ItemStack.areItemStacksEqual(inventory.getStackInSlot(slot), encodedPattern);
+            return attempted && slot < inventory.size()
+                && ItemStack.areItemStacksEqual(inventory.getStackInSlot(slot), encodedPattern);
         }
 
         public void restoreTargetSlot() {

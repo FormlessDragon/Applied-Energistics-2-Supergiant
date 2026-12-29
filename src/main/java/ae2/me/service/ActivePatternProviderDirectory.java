@@ -24,6 +24,8 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.text.TextComponentString;
+import net.minecraft.util.text.TextComponentTranslation;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.invoke.MethodHandles;
@@ -109,30 +111,22 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         Objects.requireNonNull(descriptor, "descriptor");
         Objects.requireNonNull(mappingData, "mappingData");
         ProviderReference reference = descriptor.reference();
-        String providerName = limitProviderName(descriptor.providerName(), providerEntryId);
+        var providerName = descriptor.group().name();
+        if (providerName instanceof TextComponentString literal
+            && literal.getText().length() > ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH) {
+            providerName = new TextComponentString(limitProviderName(literal.getText(), providerEntryId));
+        }
+        String normalized = query.trim().toLowerCase(Locale.ROOT);
         int recipeTypeCount = reference == null ? 0 : mappingData.getRecipeTypeCount(reference);
         List<String> recipeTypeUids = reference == null ? List.of()
-            : mappingData.getRecipeTypePreview(reference, query.trim().toLowerCase(Locale.ROOT));
+            : mappingData.getRecipeTypePreview(reference, normalized);
+        // The preview promotes matching UIDs, including those outside the usual first three.
+        boolean matchesMetadata = !normalized.isEmpty() && (formatLocationSearchText(descriptor).contains(normalized)
+            || !recipeTypeUids.isEmpty() && recipeTypeUids.getFirst().toLowerCase(Locale.ROOT).contains(normalized));
         return new ProviderDirectoryPage.Entry(providerEntryId, descriptor.group().icon(), providerName,
-            descriptor.emptySlots(), recipeTypeCount, recipeTypeUids, descriptor.acceptsProcessingPatterns(),
+            matchesMetadata, descriptor.emptySlots(), recipeTypeCount, recipeTypeUids, descriptor.acceptsProcessingPatterns(),
             descriptor.hasLocation(), descriptor.locationDimension(), descriptor.locationPos(),
             descriptor.locationSide());
-    }
-
-    /**
-     * Returns whether a descriptor matches a Provider Selection directory query.
-     */
-    public static boolean matchesDirectoryQuery(ProviderDescriptor descriptor, PatternProviderMappingData mappingData,
-                                                String query) {
-        Objects.requireNonNull(descriptor, "descriptor");
-        Objects.requireNonNull(mappingData, "mappingData");
-        String normalizedQuery = Objects.requireNonNull(query, "query").trim().toLowerCase(Locale.ROOT);
-        if (normalizedQuery.isEmpty() || descriptor.providerName().toLowerCase(Locale.ROOT).contains(normalizedQuery)
-            || formatLocationSearchText(descriptor).contains(normalizedQuery)) {
-            return true;
-        }
-        ProviderReference reference = descriptor.reference();
-        return reference != null && mappingData.matchesRecipeType(reference, normalizedQuery);
     }
 
     private static String formatLocationSearchText(ProviderDescriptor descriptor) {
@@ -364,11 +358,16 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         }
         ProviderLocation location = getProviderLocation(container);
         var group = container.getTerminalGroup();
+        String sortName = switch (group.name()) {
+            case TextComponentString text -> text.getText();
+            case TextComponentTranslation translation -> translation.getKey();
+            default -> "";
+        };
         return new ProviderDescriptor(providerKey, container.getTerminalSortOrder(), group,
             getEmptySlots(container), !container.isAssemblerPatternContainer(),
             location == null ? null : new ProviderReference(location.dimensionId(), location.pos(), location.side()),
             location != null, location == null ? 0 : location.dimensionId(), location == null ? 0L : location.pos(),
-            location == null ? -1 : location.side(), group.name().getUnformattedText(), container.getClass().getName());
+            location == null ? -1 : location.side(), sortName, container.getClass().getName());
     }
 
     /**

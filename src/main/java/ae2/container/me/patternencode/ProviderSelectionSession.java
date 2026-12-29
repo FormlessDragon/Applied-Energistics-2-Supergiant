@@ -360,24 +360,19 @@ public final class ProviderSelectionSession {
 
         refreshDirectory(false, false);
         PatternProviderMappingData mappingData = this.host.getProviderMappingData();
-        List<ProviderSelectionEntry> matches = this.directoryEntries;
-        if (!query.isEmpty() || focus != null) {
-            var filtered = new ObjectArrayList<ProviderSelectionEntry>();
-            for (int i = 0, size = matches.size(); i < size; i++) {
-                var entry = matches.get(i);
-                if (query.isEmpty() || ActivePatternProviderDirectory.matchesDirectoryQuery(entry.descriptor(), mappingData, query)) {
-                    filtered.add(entry);
-                }
-            }
-            promoteFocusedProvider(filtered, focus);
-            matches = filtered;
+        // Only the client can match translated names. Keep page offsets stable during a search.
+        List<ProviderSelectionEntry> entries = this.directoryEntries;
+        if (focus != null) {
+            var focused = new ObjectArrayList<>(entries);
+            promoteFocusedProvider(focused, focus);
+            entries = focused;
         }
-        int total = matches.size();
+        int total = entries.size();
         int first = request.page() * ProviderPageLimits.PAGE_SIZE;
         int count = Math.clamp(total - first, 0, ProviderPageLimits.PAGE_SIZE);
         var pageEntries = new ObjectArrayList<ProviderDirectoryPage.Entry>(count);
         for (int i = 0; i < count; i++) {
-            var entry = matches.get(first + i);
+            var entry = entries.get(first + i);
             pageEntries.add(ActivePatternProviderDirectory.createDirectoryPageEntry(entry.id(), entry.descriptor(),
                 mappingData, query));
         }

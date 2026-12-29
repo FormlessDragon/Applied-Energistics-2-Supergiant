@@ -13,6 +13,7 @@ public final class ProviderPageLimits {
     public static final int MAX_QUERY_UTF8_BYTES = 1024;
     public static final int MAX_PROVIDER_NAME_UTF16_LENGTH = 256;
     public static final int MAX_PROVIDER_NAME_UTF8_BYTES = 1024;
+    public static final int MAX_NAME_COMPONENT_BYTES = 3072;
     public static final int MAX_ICON_BYTES = 4096;
 
     private ProviderPageLimits() {

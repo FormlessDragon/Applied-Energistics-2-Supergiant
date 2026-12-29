@@ -61,6 +61,7 @@ import net.minecraft.nbt.JsonToNBT;
 import net.minecraft.nbt.NBTException;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -141,7 +142,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
     @GuiSync(82)
     public boolean mergeHeiProcessingInputs;
     @GuiSync(77)
-    private String automaticUploadTarget = "?";
+    private @Nullable ITextComponent automaticUploadTarget;
     private long nextUploadTargetQuery;
     private boolean patternModifierPanelVisible;
     @Nullable
@@ -232,7 +233,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             public boolean canUploadToAssembler(PatternContainer provider) {
                 return mode != EncodingMode.PROCESSING && providerSelectionPattern != null
                     && !provider.containsPattern(providerSelectionPattern.key())
-                    && findUploadSlot(provider, providerSelectionPattern) != null;
+                    && findUploadSlot(provider.getGrid(), provider, providerSelectionPattern) != null;
             }
 
             @Override
@@ -826,13 +827,13 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             nextUploadTargetQuery = now + 500;
             sendClientAction(ACTION_UPLOAD_TARGET);
         }
-        return "?".equals(automaticUploadTarget) ? ButtonToolTips.PatternUploadResolvingTarget.text()
-            : automaticUploadTarget.isEmpty() ? ButtonToolTips.PatternUploadNoTarget.text()
+        return automaticUploadTarget == null ? ButtonToolTips.PatternUploadResolvingTarget.text()
+            : automaticUploadTarget.getUnformattedText().isEmpty() ? ButtonToolTips.PatternUploadNoTarget.text()
             : ButtonToolTips.PatternUploadTarget.text(automaticUploadTarget);
     }
 
     private void updateUploadTarget() {
-        automaticUploadTarget = "";
+        automaticUploadTarget = new TextComponentString("");
         var grid = getProviderSelectionGrid();
         if (grid == null) return;
         var pattern = currentUploadPattern();
@@ -848,8 +849,8 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         Object[] entries = candidates.elements();
         for (int i = 0, size = candidates.size(); i < size; i++) {
             var target = (PatternContainer) entries[i];
-            if (!target.containsPattern(pattern.key()) && findUploadSlot(target, pattern) != null) {
-                automaticUploadTarget = target.getTerminalGroup().name().getFormattedText();
+            if (!target.containsPattern(pattern.key()) && findUploadSlot(grid, target, pattern) != null) {
+                automaticUploadTarget = target.getTerminalGroup().name();
                 return;
             }
         }
@@ -930,7 +931,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             }
 
             nonDuplicateCandidateFound = true;
-            var slot = findUploadSlot(container, transfer);
+            var slot = findUploadSlot(grid, container, transfer);
             if (slot != null) {
                 commitUpload(slot, encodedPattern);
                 return;
@@ -954,7 +955,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
             for (int i = 0, size = candidates.size(); i < size; i++) {
                 var provider = (PatternContainer) entries[i];
                 if (provider.containsPattern(transfer.key())) continue;
-                var slot = findUploadSlot(provider, transfer);
+                var slot = findUploadSlot(grid, provider, transfer);
                 if (slot == null) continue;
                 var result = tryCommitUpload(slot, transfer.key().toStack());
                 if (result != ProcessingPatternUploadResult.NO_PROVIDER_TARGET) return;
@@ -978,7 +979,7 @@ public class ContainerPatternEncodingTerm extends ContainerProviderSelection
         if (mode == EncodingMode.PROCESSING) return uploadProcessingPatternToProvider(pattern, grid, target);
         var transfer = Transfer.decode(pattern, getPlayer().world, grid);
         if (transfer != null && !target.containsPattern(transfer.key())) {
-            var slot = findUploadSlot(target, transfer);
+            var slot = findUploadSlot(grid, target, transfer);
             if (slot != null) return commitUpload(slot, pattern);
         }
         getPlayer().sendStatusMessage(PlayerMessages.PatternUploadNoTarget.text(), false);

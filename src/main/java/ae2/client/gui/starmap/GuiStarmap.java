@@ -31,6 +31,7 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.ClickType;
 import net.minecraft.inventory.Slot;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.util.text.ITextComponent;
 import net.minecraftforge.client.event.GuiContainerEvent;
 import net.minecraftforge.client.event.GuiScreenEvent;
 import net.minecraftforge.common.MinecraftForge;
@@ -290,7 +291,10 @@ public final class GuiStarmap extends AEBaseGui<ContainerStarmap> implements IPr
                         controls.detail(event, node, (int) node.screenX(), (int) node.screenY());
                     }
                 }
-                case "uploadTarget" -> editor.acceptUploadTarget(event.getInteger("revision"), event.getString("name"));
+                case "uploadTarget" -> {
+                    var name = event.hasKey("name") ? ITextComponent.Serializer.jsonToComponent(event.getString("name")) : null;
+                    editor.acceptUploadTarget(event.getInteger("revision"), name == null ? "" : name.getFormattedText());
+                }
                 case "variantItem" -> {
                     var definition = readDefinition(event, "definition");
                     if (definition != null) {

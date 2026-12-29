@@ -1,12 +1,16 @@
 package ae2.client.gui.me.patternaccess;
 
 import ae2.container.me.patternencode.ProviderDirectoryPage;
+import ae2.container.me.patternencode.ProviderPageLimits;
 import ae2.util.CollectionLoops;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.text.TextFormatting;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -20,6 +24,11 @@ public final class ProviderDirectoryPageCache {
     public static final int DEFAULT_MAX_PAGES = 64;
 
     private final int maximumPages;
+    // Keep only offsets after a search page is evicted. Fetch full rows again on scroll.
+    private final IntArrayList matches = new IntArrayList();
+    private String query = "";
+    private int nextPage;
+    private int rawTotal = -1;
     private final Object2ObjectLinkedOpenHashMap<DirectoryPageKey, DirectoryPageView> pages =
         new Object2ObjectLinkedOpenHashMap<>();
 
@@ -48,7 +57,7 @@ public final class ProviderDirectoryPageCache {
             entry.icon(),
             location,
             entry.hasLocation(),
-            entry.providerName(),
+            entry.providerName().getFormattedText(),
             entry.emptySlots(),
             entry.recipeTypeCount(),
             entry.recipeTypeUids(),
@@ -58,10 +67,36 @@ public final class ProviderDirectoryPageCache {
     public DirectoryPageView put(ProviderDirectoryPage page) {
         Objects.requireNonNull(page, "page");
         DirectoryPageKey key = DirectoryPageKey.of(page);
-        return getOrCreate(key, () -> new DirectoryPageView(
+        var view = getOrCreate(key, () -> new DirectoryPageView(
             key,
             page.total(),
             CollectionLoops.mapImmutable(page.entries(), ProviderDirectoryPageCache::convert)));
+        rawTotal = page.total();
+        if (!query.isEmpty() && page.page() == nextPage) {
+            int start = nextPage * ProviderPageLimits.PAGE_SIZE;
+            for (int i = 0; i < view.entries().size(); i++) {
+                var name = view.entries().get(i).providerName();
+                if (page.entries().get(i).matchesMetadata()
+                    || TextFormatting.getTextWithoutFormattingCodes(name).toLowerCase(Locale.ROOT).contains(query)) {
+                    matches.add(start + i);
+                }
+            }
+            nextPage++;
+        }
+        return view;
+    }
+
+    int nextSearchPage() {
+        return !query.isEmpty() && (rawTotal < 0 || (long) nextPage * ProviderPageLimits.PAGE_SIZE < rawTotal)
+            ? nextPage : -1;
+    }
+
+    int resultCount() {
+        return query.isEmpty() ? rawTotal : matches.size();
+    }
+
+    int sourceIndex(int index) {
+        return query.isEmpty() ? index : matches.getInt(index);
     }
 
     public DirectoryPageView getDirectoryPage(int windowId, long nonce, long revision, int page) {
@@ -69,7 +104,15 @@ public final class ProviderDirectoryPageCache {
     }
 
     public void clear() {
+        reset("");
+    }
+
+    void reset(String searchText) {
         this.pages.clear();
+        this.query = searchText.trim().toLowerCase(Locale.ROOT);
+        this.matches.clear();
+        this.nextPage = 0;
+        this.rawTotal = -1;
     }
 
     private DirectoryPageView getOrCreate(DirectoryPageKey key, Supplier<DirectoryPageView> factory) {

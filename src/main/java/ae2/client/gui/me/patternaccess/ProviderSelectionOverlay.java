@@ -631,6 +631,10 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         }
         if (this.mapping.managedProvider != null) {
             requestVisibleMappingPages(this.mapping.managedProvider);
+        } else if (!this.directory.searchRequestPending) {
+            // Advance at most one search page per tick, leaving room for user actions in the rate limit.
+            int next = this.directory.pageCache.nextSearchPage();
+            if (next >= 0) requestDirectoryPage(next);
         }
         requestVisiblePages();
         if (this.scrollbar.isVisible()) {
@@ -1169,6 +1173,10 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         if (page.directoryRevision() > this.directory.activeRevision) {
             this.directory.activeRevision = page.directoryRevision();
             clearPageState();
+            if (page.page() > 0 && this.directory.pageCache.nextSearchPage() == 0) {
+                requestDirectoryPage(0);
+                return;
+            }
         }
         ProviderDirectoryPageCache.DirectoryPageView existing = this.directory.pageCache.getDirectoryPage(
             page.windowId(), page.nonce(), page.directoryRevision(), page.page());
@@ -1177,13 +1185,25 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
             return;
         }
 
-        this.directory.pageCache.put(page);
-        this.directory.total = page.total();
+        var cache = this.directory.pageCache;
+        boolean scanning = cache.nextSearchPage() == page.page();
+        cache.put(page);
+        int previousTotal = this.directory.total;
+        this.directory.total = cache.resultCount();
+        if (scanning && previousTotal == this.directory.total && !this.directory.refreshPreservingButtons) return;
+        if (scanning && cache.nextSearchPage() >= 0
+            && this.directory.total < this.directory.scrollOffset + PAGE_SIZE && this.directory.refreshPreservingButtons) {
+            return;
+        }
         if (this.directory.refreshPreservingButtons && !areVisibleDirectoryPagesLoaded()) {
             requestVisiblePages();
             return;
         }
         this.directory.refreshPreservingButtons = false;
+        if (scanning && previousTotal >= this.directory.scrollOffset + PAGE_SIZE) {
+            updateScrollbar(this.directory.total);
+            return;
+        }
         this.buttonPressState.clearPressedButton();
         rebuildButtons();
     }
@@ -1397,7 +1417,7 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
     }
 
     private void clearPageState() {
-        this.directory.pageCache.clear();
+        this.directory.pageCache.reset(this.directory.searchText);
         this.directory.pendingPages.clear();
         this.directory.total = -1;
     }
@@ -1458,7 +1478,8 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
 
     private void requestVisibleDirectoryPages() {
         if (this.directory.total < 0) {
-            requestDirectoryPage(this.directory.scrollOffset / ProviderPageLimits.PAGE_SIZE);
+            int next = this.directory.pageCache.nextSearchPage();
+            requestDirectoryPage(next >= 0 ? next : this.directory.scrollOffset / ProviderPageLimits.PAGE_SIZE);
             return;
         }
         if (this.directory.total == 0) {
@@ -1466,8 +1487,9 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         }
         int firstVisible = Math.clamp(this.directory.scrollOffset, 0, getMaxScrollOffset(this.directory.total));
         int lastVisible = Math.min(this.directory.total - 1, firstVisible + PAGE_SIZE - 1);
-        requestDirectoryPage(firstVisible / ProviderPageLimits.PAGE_SIZE);
-        requestDirectoryPage(lastVisible / ProviderPageLimits.PAGE_SIZE);
+        for (int index = firstVisible; index <= lastVisible; index++) {
+            requestDirectoryPage(this.directory.pageCache.sourceIndex(index) / ProviderPageLimits.PAGE_SIZE);
+        }
     }
 
     private boolean areVisibleDirectoryPagesLoaded() {
@@ -1479,8 +1501,10 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         }
         int firstVisible = Math.clamp(this.directory.scrollOffset, 0, getMaxScrollOffset(this.directory.total));
         int lastVisible = Math.min(this.directory.total - 1, firstVisible + PAGE_SIZE - 1);
-        return hasDirectoryPage(firstVisible / ProviderPageLimits.PAGE_SIZE)
-            && hasDirectoryPage(lastVisible / ProviderPageLimits.PAGE_SIZE);
+        for (int index = firstVisible; index <= lastVisible; index++) {
+            if (!hasDirectoryPage(this.directory.pageCache.sourceIndex(index) / ProviderPageLimits.PAGE_SIZE)) return false;
+        }
+        return true;
     }
 
     private boolean hasDirectoryPage(int protocolPage) {
@@ -1502,10 +1526,11 @@ public final class ProviderSelectionOverlay<C extends AEBaseContainer & IProvide
         if (index < 0 || this.directory.total < 0 || index >= this.directory.total) {
             return null;
         }
-        int protocolPage = index / ProviderPageLimits.PAGE_SIZE;
+        int sourceIndex = this.directory.pageCache.sourceIndex(index);
+        int protocolPage = sourceIndex / ProviderPageLimits.PAGE_SIZE;
         ProviderDirectoryPageCache.DirectoryPageView page = this.directory.pageCache.getDirectoryPage(
             this.directory.activeWindowId, this.directory.activeRequestNonce, this.directory.activeRevision, protocolPage);
-        int pageOffset = index % ProviderPageLimits.PAGE_SIZE;
+        int pageOffset = sourceIndex % ProviderPageLimits.PAGE_SIZE;
         return page == null || pageOffset >= page.entries().size() ? null : page.entries().get(pageOffset);
     }
 

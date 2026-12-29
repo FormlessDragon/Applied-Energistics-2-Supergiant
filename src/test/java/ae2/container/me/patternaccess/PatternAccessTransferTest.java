@@ -28,6 +28,7 @@ import ae2.me.service.CraftingService;
 import ae2.tile.crafting.TileMolecularAssembler;
 import ae2.util.HeightTestWorld;
 import ae2.util.inv.AppEngInternalInventory;
+import ae2.util.inv.CombinedInternalInventory;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongLists;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
@@ -186,6 +187,8 @@ class PatternAccessTransferTest implements PatternAccessSession.PlayerHandAccess
         private boolean online = true;
         private boolean visible = true;
         private boolean readOnly;
+        private boolean transientView;
+        private int viewRequests;
         private int saves;
 
         Host(int order, boolean crafting) {
@@ -245,6 +248,10 @@ class PatternAccessTransferTest implements PatternAccessSession.PlayerHandAccess
 
         @Override
         public InternalInventory getTerminalPatternInventory() {
+            if (transientView) {
+                viewRequests++;
+                return new CombinedInternalInventory(inventory);
+            }
             return inventory;
         }
 
@@ -509,6 +516,35 @@ class PatternAccessTransferTest implements PatternAccessSession.PlayerHandAccess
         distinct.setTagInfo("id", new NBTTagInt(17));
         assertTrue(other.inventory.insertItem(1, distinct, false).isEmpty());
         assertEquals(AEItemKey.of(distinct), other.provider.getAvailablePatterns().get(1).getDefinition());
+    }
+
+    @Test
+    void uploadReusesTransientInventoryButRechecksMembershipAndDuplicates() {
+        var host = new Host(0, false);
+        host.transientView = true;
+        var terminal = proxy(IPatternTerminalGuiHost.class, (_, method, _) ->
+            method.getName().equals("getLinkStatus") ? ILinkStatus.ofConnected() : null);
+        var stack = pattern(processingItem, 1);
+        var target = PatternProviderUploadService.prepareProcessingPatternUpload(player, terminal, grid, host, stack);
+        assertTrue(target.ready());
+        assertEquals(1, host.viewRequests);
+        assertTrue(target.commit());
+        assertEquals(1, host.viewRequests);
+        assertTrue(host.containsPattern(AEItemKey.of(stack)));
+        target.restoreTargetSlot();
+        assertTrue(host.inventory.isEmpty());
+        assertFalse(target.commit());
+
+        var duplicate = PatternProviderUploadService.prepareProcessingPatternUpload(player, terminal, grid, host, stack);
+        host.inventory.setItemDirect(1, stack);
+        assertFalse(duplicate.commit());
+        assertTrue(host.inventory.getStackInSlot(0).isEmpty());
+        host.inventory.setItemDirect(1, ItemStack.EMPTY);
+
+        var stale = PatternProviderUploadService.prepareProcessingPatternUpload(player, terminal, grid, host, stack);
+        directory.removeNode(host.node);
+        assertFalse(stale.commit());
+        assertTrue(host.inventory.isEmpty());
     }
 
     @Test

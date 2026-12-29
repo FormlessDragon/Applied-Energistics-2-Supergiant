@@ -6,11 +6,14 @@ import ae2.container.me.patternencode.ProviderPageLimits;
 import ae2.core.network.ClientboundPacket;
 import ae2.core.network.NetworkPacketHelper;
 import ae2.core.worlddata.PatternProviderMappingData;
+import ae2.text.TextComponents;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.PacketBuffer;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentString;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.Nullable;
@@ -33,7 +36,8 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
     private static ProviderDirectoryPage.Entry readEntry(PacketBuffer data) {
         long providerEntryId = data.readVarLong();
         AEItemKey icon = readIcon(data);
-        String providerName = data.readString(ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH);
+        ITextComponent providerName = readName(data);
+        boolean matchesMetadata = data.readBoolean();
         int emptySlots = data.readVarInt();
         int recipeTypeCount = data.readVarInt();
         if (recipeTypeCount < 0) {
@@ -64,6 +68,7 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
             providerEntryId,
             icon,
             providerName,
+            matchesMetadata,
             emptySlots,
             recipeTypeCount,
             recipeTypeUids,
@@ -77,7 +82,8 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
     private static void writeEntry(PacketBuffer data, ProviderDirectoryPage.Entry entry) {
         data.writeVarLong(entry.providerEntryId());
         writeIcon(data, entry.providerEntryId(), entry.icon());
-        data.writeString(entry.providerName());
+        writeName(data, entry);
+        data.writeBoolean(entry.matchesMetadata());
         data.writeVarInt(entry.emptySlots());
         data.writeVarInt(entry.recipeTypeCount());
         var uids = entry.recipeTypeUids();
@@ -90,6 +96,35 @@ public final class ProviderDirectoryPagePacket extends ClientboundPacket {
             data.writeInt(entry.locationDimension());
             data.writeLong(entry.locationPos());
             data.writeByte(entry.locationSide());
+        }
+    }
+
+    private static ITextComponent readName(PacketBuffer data) {
+        int size = data.readVarInt();
+        if (size <= 0 || size > ProviderPageLimits.MAX_NAME_COMPONENT_BYTES || size > data.readableBytes()) {
+            throw new IllegalArgumentException("Invalid provider name length: " + size);
+        }
+        var field = new PacketBuffer(data.readSlice(size));
+        var name = TextComponents.readFromPacket(field);
+        if (name == null || field.isReadable()) throw new IllegalArgumentException("Invalid provider name");
+        return name;
+    }
+
+    private static void writeName(PacketBuffer data, ProviderDirectoryPage.Entry entry) {
+        var field = new PacketBuffer(Unpooled.buffer(128, ProviderPageLimits.MAX_NAME_COMPONENT_BYTES));
+        try {
+            try {
+                TextComponents.writeToPacket(field, entry.providerName());
+            } catch (RuntimeException e) {
+                NetworkPacketHelper.warnFailedPacket(e, "provider-directory-page:name",
+                    "Omitting oversized or invalid name for provider %s", entry.providerEntryId());
+                field.clear();
+                TextComponents.writeToPacket(field, new TextComponentString("#" + entry.providerEntryId()));
+            }
+            data.writeVarInt(field.readableBytes());
+            data.writeBytes(field);
+        } finally {
+            field.release();
         }
     }
 

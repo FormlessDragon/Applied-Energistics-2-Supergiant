@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.util.EnumFacing;
+import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -65,7 +66,8 @@ public record ProviderDirectoryPage(int windowId, long nonce, long directoryRevi
      *
      * @param providerEntryId           current server-side provider directory identifier
      * @param icon                      optional provider icon
-     * @param providerName              bounded provider name used for display and search
+     * @param providerName              resolved in the client's language for display and search
+     * @param matchesMetadata           server found the query in the location or a mapped recipe UID
      * @param emptySlots                number of currently empty pattern slots
      * @param recipeTypeCount           total recipe UIDs mapped to this provider
      * @param recipeTypeUids            bounded recipe UID preview, in binding/search order
@@ -75,7 +77,7 @@ public record ProviderDirectoryPage(int windowId, long nonce, long directoryRevi
      * @param locationPos               packed provider block position when a location is present
      * @param locationSide              provider side ordinal, or {@code -1} when no side applies
      */
-    public record Entry(long providerEntryId, @Nullable AEItemKey icon, String providerName,
+    public record Entry(long providerEntryId, @Nullable AEItemKey icon, ITextComponent providerName, boolean matchesMetadata,
                         int emptySlots, int recipeTypeCount, List<String> recipeTypeUids,
                         boolean acceptsProcessingPatterns,
                         boolean hasLocation, int locationDimension, long locationPos, int locationSide) {
@@ -83,11 +85,7 @@ public record ProviderDirectoryPage(int windowId, long nonce, long directoryRevi
             if (providerEntryId < 0) {
                 throw new IllegalArgumentException("Provider directory entry id must not be negative");
             }
-            providerName = ProviderPageLimits.requireBoundedText(
-                "provider directory provider name",
-                providerName,
-                ProviderPageLimits.MAX_PROVIDER_NAME_UTF16_LENGTH,
-                ProviderPageLimits.MAX_PROVIDER_NAME_UTF8_BYTES);
+            Objects.requireNonNull(providerName, "providerName");
             if (emptySlots < 0) {
                 throw new IllegalArgumentException("Provider directory empty slot count must not be negative");
             }

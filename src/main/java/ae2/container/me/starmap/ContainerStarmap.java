@@ -28,6 +28,7 @@ import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
 import ae2.me.service.CraftingService;
 import ae2.starmap.StarmapGrid;
 import ae2.starmap.StarmapWire;
+import ae2.text.TextComponents;
 import ae2.tile.crafting.TilePatternStarmapDispatcher;
 import ae2.util.ConfigGuiInventory;
 import ae2.util.ConfigInventory;
@@ -821,7 +822,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                     var response = message("uploadTarget");
                     response.setLong("editor", editorToken);
                     response.setInteger("revision", args.getInteger("revision"));
-                    response.setString("name", target == null ? "" : target.getTerminalGroup().name().getFormattedText());
+                    if (target != null) response.setString("name", TextComponents.componentKey(target.getTerminalGroup().name()));
                     send(response);
                 }
                 case "preview" -> {
