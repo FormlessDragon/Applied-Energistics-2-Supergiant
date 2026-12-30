@@ -161,6 +161,7 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
     private GenericStack unlockStack;
     private int nextExternalSide;
     private boolean wasProviderActive;
+    private boolean unresolvedPatterns;
     private boolean pushing;
     @Nullable
     private AEItemKey lastSuccessfulPattern;
@@ -428,9 +429,13 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         boolean pseudo = this.upgrades.isInstalled(AEItems.PSEUDO_CRAFTING_CARD.item());
         this.availablePatterns = pseudo ? new ObjectArrayList<>() : this.patterns;
         boolean keepLastPattern = false;
+        this.unresolvedPatterns = false;
         for (int slot = 0, size = this.getActivePatternSlots(); slot < size; slot++) {
             var entry = this.patternInventory.getPattern(slot, level);
-            if (entry == null) continue;
+            if (entry == null) {
+                if (!this.patternInventory.getStackInSlot(slot).isEmpty()) this.unresolvedPatterns = true;
+                continue;
+            }
             this.patterns.add(entry.details());
             if (pseudo) this.availablePatterns.add(entry.pseudo());
             this.patternKeys.add(entry.key);
@@ -1154,7 +1159,8 @@ public class PatternProviderLogic implements InternalInventoryHost, ICraftingPro
         boolean providerActive = this.mainNode.isOnline();
         if (this.wasProviderActive != providerActive) {
             this.wasProviderActive = providerActive;
-            ICraftingProvider.requestUpdate(this.mainNode);
+            if (providerActive && this.unresolvedPatterns) this.updatePatterns();
+            else ICraftingProvider.requestUpdate(this.mainNode);
         }
 
         if (providerActive && this.mainNode.hasGridBooted() && hasWorkToDo()) {

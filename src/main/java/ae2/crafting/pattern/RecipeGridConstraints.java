@@ -31,11 +31,15 @@ final class RecipeGridConstraints {
         };
     }
 
-    static boolean fixedReturns(IRecipe recipe, List<List<GenericStack>> choices) {
+    static boolean isStandard(IRecipe recipe) {
         var type = recipe.getClass();
-        if (type != ShapedRecipes.class && type != ShapelessRecipes.class
-            && type != ShapedOreRecipe.class && type != ShapelessOreRecipe.class) {
-            switch (type.getName()) {
+        return type == ShapedRecipes.class || type == ShapelessRecipes.class
+            || type == ShapedOreRecipe.class || type == ShapelessOreRecipe.class;
+    }
+
+    static boolean fixedReturns(IRecipe recipe, List<List<GenericStack>> choices) {
+        if (!isStandard(recipe)) {
+            switch (recipe.getClass().getName()) {
                 case IC2_SHAPED -> {
                     if (Industrial.consumesAll(recipe)) return true;
                 }

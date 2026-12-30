@@ -25,6 +25,7 @@ import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
+import ae2.core.localization.PlayerMessages;
 import ae2.crafting.graph.CompiledCraftingGraph;
 import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
 import ae2.crafting.pattern.AECraftingPattern;
@@ -66,6 +67,17 @@ public final class CraftingPlan implements ICraftingPlan, TemporaryProviderCarri
 
     @Nullable CraftBranchFailure unavailableReason(AEKey what) {
         return calculation == null || missingItems.get(what) == 0 ? null : calculation.unavailableReason(what);
+    }
+
+    @Override
+    public @Nullable PlayerMessages missingReason(AEKey what) {
+        var failure = unavailableReason(what);
+        if (failure != null) {
+            return failure.hasExplicitMessageKey() ? failure.getLocalizedMessageKey() : failure.getDiagnosticReason();
+        }
+        if (calculation != null && finalOutput.what().equals(what) && missingItems.get(what) > 0
+            && calculation.requestedOutputHadNoPattern()) return PlayerMessages.CraftingNoPatternCandidates;
+        return null;
     }
 
     public CraftingPlan(GenericStack finalOutput, long bytes, boolean simulation, boolean multiplePaths,

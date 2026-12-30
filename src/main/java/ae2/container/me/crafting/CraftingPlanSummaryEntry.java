@@ -19,16 +19,26 @@
 package ae2.container.me.crafting;
 
 import ae2.api.stacks.AEKey;
+import ae2.core.localization.PlayerMessages;
 import net.minecraft.network.PacketBuffer;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
 import java.util.Objects;
 
 public record CraftingPlanSummaryEntry(AEKey what, long missingAmount, long storedAmount,
                                        long craftAmount, long requestCount, long intermediateCraftAmount,
-                                       long inventoryAmount, boolean finalOutput, boolean batchTarget)
+                                       long inventoryAmount, boolean finalOutput, boolean batchTarget,
+                                       @Nullable PlayerMessages missingReason)
     implements Comparable<CraftingPlanSummaryEntry> {
+    public CraftingPlanSummaryEntry(AEKey what, long missingAmount, long storedAmount, long craftAmount,
+                                    long requestCount, long intermediateCraftAmount, long inventoryAmount,
+                                    boolean finalOutput, boolean batchTarget) {
+        this(what, missingAmount, storedAmount, craftAmount, requestCount, intermediateCraftAmount,
+            inventoryAmount, finalOutput, batchTarget, null);
+    }
+
     private static final Comparator<CraftingPlanSummaryEntry> COMPARATOR = Comparator
         .comparing(CraftingPlanSummaryEntry::missingAmount)
         .thenComparing(CraftingPlanSummaryEntry::craftAmount)
@@ -53,9 +63,13 @@ public record CraftingPlanSummaryEntry(AEKey what, long missingAmount, long stor
         }
 
         boolean finalOutput = buffer.readBoolean();
-        boolean batchTarget = buffer.readBoolean();
+        int flags = buffer.readUnsignedByte();
+        if ((flags & ~3) != 0 || (flags & 2) != 0 && missingAmount == 0) {
+            throw new IllegalArgumentException("Invalid crafting plan entry flags");
+        }
+        var reason = (flags & 2) == 0 ? null : buffer.readEnumValue(PlayerMessages.class);
         return new CraftingPlanSummaryEntry(what, missingAmount, storedAmount, craftAmount, requestCount,
-            intermediateCraftAmount, inventoryAmount, finalOutput, batchTarget);
+            intermediateCraftAmount, inventoryAmount, finalOutput, (flags & 1) != 0, reason);
     }
 
     @Override
@@ -73,7 +87,8 @@ public record CraftingPlanSummaryEntry(AEKey what, long missingAmount, long stor
         buffer.writeVarLong(this.intermediateCraftAmount);
         buffer.writeVarLong(this.inventoryAmount);
         buffer.writeBoolean(this.finalOutput);
-        buffer.writeBoolean(this.batchTarget);
+        buffer.writeByte((this.batchTarget ? 1 : 0) | (this.missingReason == null ? 0 : 2));
+        if (this.missingReason != null) buffer.writeEnumValue(this.missingReason);
     }
 
     public long inventoryUsageAmount() {

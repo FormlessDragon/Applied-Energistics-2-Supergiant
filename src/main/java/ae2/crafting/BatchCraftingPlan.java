@@ -21,9 +21,11 @@ package ae2.crafting;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.networking.crafting.ICraftingProvider;
+import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
+import ae2.core.localization.PlayerMessages;
 import ae2.integration.data.LiteCraftTreeNode;
 import ae2.integration.data.LiteCraftTreeProc;
 import ae2.util.CollectionLoops;
@@ -33,6 +35,7 @@ import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.List;
@@ -58,6 +61,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
     private final BatchCraftingRequest.Mode mode;
     private final List<CraftingDispatchOrder.Batch> dispatchOrder;
     private final CraftingPlanDisplaySource display;
+    private @Nullable Object2ObjectOpenHashMap<AEKey, PlayerMessages> missingReasons;
     Map<IPatternDetails, CraftingGridPlan> gridPlans = Map.of();
 
     private BatchCraftingPlan(GenericStack finalOutput, long bytes, boolean simulation, boolean multiplePaths,
@@ -117,6 +121,7 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
             mode, replaceRoot(plan.dispatchOrder(), root, placeholder),
             () -> plan.requestDisplayTree().thenApply(tree -> displayRoot(tree, root, placeholder)));
         batch.gridPlans = plan.gridPlans;
+        batch.copyReasons(plan);
         CraftingCalculation.validateAmounts(batch);
         return batch;
     }
@@ -231,6 +236,9 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
             BatchCraftingRequest.Mode.PRODUCE, combinedOrder(plans, providers),
             () -> combinedTree(finalOutput, missingItems, plans));
         combined.gridPlans = gridPlans;
+        if (!missingItems.isEmpty()) {
+            for (int i = 0, size = plans.size(); i < size; i++) combined.copyReasons(plans.get(i));
+        }
         CraftingCalculation.validateAmounts(combined);
         return combined;
     }
@@ -241,6 +249,21 @@ public final class BatchCraftingPlan implements ICraftingPlan, TemporaryProvider
      */
     public List<GenericStack> batchTargets() {
         return this.batchTargets;
+    }
+
+    private void copyReasons(ICraftingPlan plan) {
+        if (!(plan instanceof CraftingPlanDisplaySource source)) return;
+        for (var entry : plan.missingItems()) {
+            var reason = source.missingReason(entry.getKey());
+            if (reason == null) continue;
+            if (missingReasons == null) missingReasons = new Object2ObjectOpenHashMap<>();
+            missingReasons.putIfAbsent(entry.getKey(), reason);
+        }
+    }
+
+    @Override
+    public @Nullable PlayerMessages missingReason(AEKey what) {
+        return missingReasons == null ? null : missingReasons.get(what);
     }
 
     public BatchCraftingRequest.Mode mode() {

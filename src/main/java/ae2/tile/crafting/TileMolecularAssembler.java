@@ -142,6 +142,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
     private NBTTagCompound unresolvedCraft;
     private boolean powered;
     private boolean patternsActive;
+    private boolean unresolvedPatterns;
     private double progress;
     private boolean awake;
     private boolean reboot = true;
@@ -378,7 +379,8 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         boolean active = this.getMainNode().isOnline();
         if (active != this.patternsActive) {
             this.patternsActive = active;
-            ICraftingProvider.requestUpdate(this.getMainNode());
+            if (active && this.unresolvedPatterns) this.updatePatterns();
+            else ICraftingProvider.requestUpdate(this.getMainNode());
         }
         this.updateSleepiness();
     }
@@ -764,6 +766,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         int activeSlots = this.getActivePatternSlots();
         ObjectList<IAssemblerPattern> preparedPatterns = new ObjectArrayList<>();
         var preparedKeys = new ObjectOpenHashSet<AEItemKey>();
+        boolean unresolved = level == null;
         if (level != null) {
             for (int slot = 0; slot < activeSlots; slot++) {
                 try {
@@ -772,8 +775,11 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
                     if (entry != null) {
                         preparedPatterns.add((IAssemblerPattern) entry.details());
                         preparedKeys.add(entry.key);
+                    } else if (!this.patternInventory.getStackInSlot(slot).isEmpty()) {
+                        unresolved = true;
                     }
                 } catch (RuntimeException failure) {
+                    unresolved = true;
                     AELog.error(failure, "Failed to decode molecular assembler pattern at " + this.pos);
                     if (this.patternGeneration != generation || this.world != level) return;
                 }
@@ -781,6 +787,7 @@ public class TileMolecularAssembler extends AENetworkedTile implements IUpgradea
         }
         // No extension calls between publishing the complete list and its matching identity index.
         this.patterns = preparedPatterns;
+        this.unresolvedPatterns = unresolved;
         this.patternKeys = preparedKeys;
         this.indexedPatternSlots = activeSlots;
         this.terminalContentsVersion++;

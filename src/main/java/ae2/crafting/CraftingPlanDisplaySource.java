@@ -18,7 +18,10 @@
 
 package ae2.crafting;
 
+import ae2.api.stacks.AEKey;
+import ae2.core.localization.PlayerMessages;
 import ae2.integration.data.LiteCraftTreeNode;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -26,6 +29,11 @@ import java.util.concurrent.CompletableFuture;
  * A crafting plan that can materialize the crafting tree the confirmation GUI shows.
  */
 public interface CraftingPlanDisplaySource {
+    /** Only the localized reason is sent to the client. Diagnostic dumps and exceptions stay on the server. */
+    default @Nullable PlayerMessages missingReason(AEKey what) {
+        return null;
+    }
+
     /**
      * Requests the display tree of this plan. The tree is materialized on a background thread, so the caller has to
      * handle the result asynchronously.

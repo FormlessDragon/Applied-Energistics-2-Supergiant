@@ -11,14 +11,19 @@ import ae2.container.ContainerConstants;
 import ae2.container.me.crafting.CraftingPlanSummary;
 import ae2.crafting.inv.NetworkCraftingSimulationState;
 import ae2.crafting.pattern.AECraftingPattern;
+import com.google.gson.JsonParser;
+import io.netty.buffer.Unpooled;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Items;
 import net.minecraft.inventory.InventoryCrafting;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.Ingredient;
+import net.minecraft.item.crafting.ShapedRecipes;
 import net.minecraft.item.crafting.ShapelessRecipes;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.network.PacketBuffer;
 import net.minecraft.util.NonNullList;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.common.registry.ForgeRegistries;
@@ -26,7 +31,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.InputStreamReader;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
 import java.util.Arrays;
@@ -50,6 +57,114 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CraftingFailureDiagnosticsTest extends CraftingRecipeTestSupport {
     private static final AtomicInteger RECIPE_IDS = new AtomicInteger();
 
+    private static CraftingPlanSummary roundTrip(CraftingPlanSummary summary) {
+        var buffer = new PacketBuffer(Unpooled.buffer());
+        try {
+            summary.write(buffer);
+            var decoded = CraftingPlanSummary.read(buffer);
+            assertEquals(summary, decoded);
+            assertFalse(buffer.isReadable());
+            return decoded;
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 10000})
+    void vanillaFurnaceDistinguishesMissingProviderFromMissingCobble(int cache) throws Exception {
+        memo(cache);
+        var net = new CraftingTestNetwork();
+        var furnace = AEItemKey.of(new ItemStack(Blocks.FURNACE));
+        var cobble = AEItemKey.of(new ItemStack(Blocks.COBBLESTONE));
+        ShapedRecipes recipe;
+        try (var stream = getClass().getResourceAsStream("/assets/minecraft/recipes/furnace.json")) {
+            assertNotNull(stream);
+            recipe = ShapedRecipes.deserialize(new JsonParser().parse(
+                new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject());
+        }
+        recipe.setRegistryName("ae2_diagnostics_test", "furnace_" + RECIPE_IDS.getAndIncrement());
+        ForgeRegistries.RECIPES.register(recipe);
+        var slots = new ItemStack[9];
+        for (int i = 0; i < slots.length; i++) slots[i] = i == 4 ? ItemStack.EMPTY : cobble.toStack();
+        var encoded = new ItemStack(Items.PAPER);
+        AECraftingPattern.encode(encoded, recipe, slots, recipe.getRecipeOutput(), false, false);
+        var pattern = new AECraftingPattern(AEItemKey.of(encoded), CraftingTestNetwork.world());
+        var old = net.plan(furnace, 10);
+        assertEquals(18, old.bytes());
+        materials(old.missingItems(), furnace, 10);
+        assertTrue(old.patternTimes().isEmpty());
+        net.addPattern(pattern, 1);
+        assertEquals(PlayerMessages.CraftingNoPatternCandidates,
+            roundTrip(CraftingPlanSummary.fromJob(net.grid(), old)).entries().getFirst().missingReason());
+        var shortPlan = net.plan(furnace, 10);
+        materials(shortPlan.missingItems(), cobble, 80);
+        assertEquals(108, shortPlan.bytes());
+        for (var entry : roundTrip(CraftingPlanSummary.fromJob(net.grid(), shortPlan)).entries())
+            assertNull(entry.missingReason());
+        net.store(cobble, 80);
+        for (int i = 0; i < 3; i++) {
+            var plan = net.plan(furnace, 10);
+            complete(net, plan, furnace, 10);
+            materials(plan.usedItems(), cobble, 80);
+            assertNull(recipe.getRecipeOutput().getTagCompound());
+            assertFalse(((AEItemKey) pattern.getPrimaryOutput().what()).hasTagCompound());
+            complete(net, net.plan(furnace, 1), furnace, 1);
+        }
+    }
+
+    @Test
+    void fixedGridOnlyInvokesTheCreationHookToResolveAnEncodedTransformation() {
+        var calls = new AtomicInteger();
+        var output = new Item() {
+            @Override
+            public void onCreated(ItemStack stack, World world, EntityPlayer player) {
+                calls.incrementAndGet();
+                stack.setStackDisplayName("transformed");
+            }
+        };
+        output.setRegistryName("ae2_diagnostics_test", "fixed_event_" + RECIPE_IDS.getAndIncrement());
+        ForgeRegistries.ITEMS.register(output);
+        var recipe = new ShapelessRecipes("", new ItemStack(output),
+            NonNullList.from(Ingredient.EMPTY, Ingredient.fromItems(Items.APPLE)));
+        recipe.setRegistryName("ae2_diagnostics_test", "fixed_event_" + RECIPE_IDS.getAndIncrement());
+        ForgeRegistries.RECIPES.register(recipe);
+        var slots = new ItemStack[9];
+        Arrays.fill(slots, ItemStack.EMPTY);
+        slots[0] = new ItemStack(Items.APPLE);
+        for (boolean transformed : new boolean[]{false, true}) {
+            var target = new ItemStack(output);
+            if (transformed) target.setStackDisplayName("transformed");
+            var encoded = new ItemStack(Items.PAPER);
+            AECraftingPattern.encode(encoded, recipe, slots, target, false, false);
+            var net = new CraftingTestNetwork();
+            var pattern = net.addPattern(new AECraftingPattern(AEItemKey.of(encoded), CraftingTestNetwork.world()), 0);
+            net.store(item(Items.APPLE), 10);
+            for (int i = 1; i <= 3; i++) {
+                var key = AEItemKey.of(target);
+                complete(net, net.plan(key, i), key, i);
+                assertEquals(transformed ? 1 : 0, calls.get());
+            }
+            var wrong = new InventoryCrafting(ContainerConstants.EMPTY_CONTAINER, 3, 3);
+            wrong.setInventorySlotContents(0, new ItemStack(Items.STICK));
+            assertTrue(pattern.assemble(wrong, CraftingTestNetwork.world()).isEmpty());
+        }
+    }
+
+    @Test
+    void emptyCompoundAndUntaggedOutputAreEquivalentForCustomRecipes() {
+        var net = new CraftingTestNetwork();
+        var actual = new ItemStack(Items.CARROT);
+        actual.setTagCompound(new NBTTagCompound());
+        var calls = new AtomicInteger();
+        var pattern = nativePattern(actual, calls);
+        net.addPattern(pattern, 1);
+        net.store(item(Items.APPLE), 10);
+        for (int i = 1; i <= 3; i++) complete(net, net.plan(item(Items.CARROT), i), item(Items.CARROT), i);
+        assertTrue(calls.get() >= 3, "custom recipe output still follows world state");
+        assertNotNull(actual.getTagCompound());
+    }
+
     @Test
     void rejectedLocalRecipeRetainsItsReasonOnTheMissingPlan() {
         var f = new Fixture();
@@ -64,7 +179,12 @@ class CraftingFailureDiagnosticsTest extends CraftingRecipeTestSupport {
         materials(plan.missingItems(), rule.output.what(), 1);
         assertTrue(plan.patternTimes().isEmpty());
         assertTrue(plan.usedItems().isEmpty());
-        var summary = CraftingPlanSummary.fromJob(f.net.grid(), plan).entries().getFirst();
+        var summary = roundTrip(CraftingPlanSummary.fromJob(f.net.grid(), plan)).entries().getFirst();
+        assertEquals(PlayerMessages.CraftingRecipeRejectedGrid, summary.missingReason());
+        var batch = BatchCraftingPlan.combine(plan.finalOutput(), List.of(plan), List.of());
+        var entry = roundTrip(CraftingPlanSummary.fromJob(f.net.grid(), batch)).entries().getFirst();
+        assertTrue(entry.batchTarget());
+        assertEquals(summary.missingReason(), entry.missingReason());
         assertEquals(1, summary.missingAmount());
         assertEquals(0, summary.craftAmount());
         assertEquals(0, summary.requestCount());

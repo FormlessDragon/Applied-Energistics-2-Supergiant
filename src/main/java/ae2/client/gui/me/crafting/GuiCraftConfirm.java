@@ -101,6 +101,7 @@ public class GuiCraftConfirm extends AEBaseGui<ContainerCraftConfirm> implements
      */
     @Nullable
     private CraftingPlanSummary lastBytesPlan;
+    private boolean hasPatternIssue;
     @Nullable
     private String lastBytesText;
 
@@ -270,7 +271,7 @@ public class GuiCraftConfirm extends AEBaseGui<ContainerCraftConfirm> implements
             planDetails = GuiText.BytesUsed.text(byteUsed);
 
             if (plan.simulation()) {
-                cpuDetails = GuiText.PartialPlan.text();
+                cpuDetails = (hasPatternIssue ? GuiText.PartialPlanPatternIssue : GuiText.PartialPlan).text();
             } else if (this.container.getCpuAvailableBytes() > 0) {
                 cpuDetails = GuiText.ConfirmCraftCpuStatus.text(
                     this.container.getCpuAvailableBytes(),
@@ -301,6 +302,13 @@ public class GuiCraftConfirm extends AEBaseGui<ContainerCraftConfirm> implements
     private String formatUsedBytes(CraftingPlanSummary plan) {
         if (plan != this.lastBytesPlan) {
             this.lastBytesPlan = plan;
+            this.hasPatternIssue = false;
+            for (var entry : plan.entries()) {
+                if (entry.missingReason() != null) {
+                    this.hasPatternIssue = true;
+                    break;
+                }
+            }
             this.lastBytesText = NumberFormat.getInstance().format(plan.usedBytes());
         }
         return this.lastBytesText;

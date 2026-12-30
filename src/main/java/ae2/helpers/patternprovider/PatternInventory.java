@@ -135,11 +135,17 @@ public final class PatternInventory extends AppEngInternalInventory {
     @Nullable
     private Entry decode(Entry entry, @Nullable World world) {
         if (world == null) return null;
+        // Mark the in-flight decode so a reentrant lookup cannot recurse. A failed lookup must not
+        // hide the slot on subsequent rebuilds in the same world.
         entry.world = world;
-        var details = resolve(entry.key, world, grid.get());
-        if (!accepts(details)) return null;
-        entry.details = details;
-        return entry;
+        try {
+            var details = resolve(entry.key, world, grid.get());
+            if (!accepts(details)) return null;
+            entry.details = details;
+            return entry;
+        } finally {
+            if (entry.details == null) entry.world = null;
+        }
     }
 
     @Nullable

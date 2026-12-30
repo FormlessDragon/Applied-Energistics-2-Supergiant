@@ -24,6 +24,7 @@ import ae2.api.networking.crafting.ICraftingPlan;
 import ae2.api.stacks.AEKey;
 import ae2.api.stacks.GenericStack;
 import ae2.crafting.BatchCraftingPlan;
+import ae2.crafting.CraftingPlanDisplaySource;
 import ae2.crafting.TemporaryProviderCarrier;
 import ae2.util.CollectionLoops;
 import com.google.common.collect.ImmutableList;
@@ -119,7 +120,8 @@ public record CraftingPlanSummary(long usedBytes, boolean simulation, List<Craft
             }
             entries.add(new CraftingPlanSummaryEntry(out.getKey(), missingAmount, storedAmount, craftAmount,
                 requestCount, intermediateCraftAmount, inventoryAmount, finalOutputEntry,
-                batchTargets.contains(out.getKey())));
+                batchTargets.contains(out.getKey()), missingAmount > 0 && job instanceof CraftingPlanDisplaySource source
+                    ? source.missingReason(out.getKey()) : null));
         }
 
         Collections.sort(entries);

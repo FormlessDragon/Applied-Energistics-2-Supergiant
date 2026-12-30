@@ -52,6 +52,7 @@ public class AECraftingPattern implements IAssemblerPattern {
     private final boolean canSubstitute;
     private final boolean encodeFluids;
     private final IRecipe recipe;
+    private boolean fixedOutputVerified;
     private final List<GenericStack> recipeInputs;
     private final List<GenericStack> sparseInputs;
     private final int[] sparseToCompressed = new int[9];
@@ -410,12 +411,24 @@ public class AECraftingPattern implements IAssemblerPattern {
         }
 
         var testOutput = recipe.getCraftingResult(testFrame);
+        if (RecipeGridConstraints.isStandard(recipe) && matchesOutput(testOutput)) return true;
         try {
             CraftingEventSimulation.processCraftingResult(testOutput, testFrame, level);
         } catch (RuntimeException e) {
             return false;
         }
-        return !testOutput.isEmpty() && ItemStack.areItemStacksEqual(output, testOutput);
+        return matchesOutput(testOutput);
+    }
+
+    private boolean matchesOutput(ItemStack actual) {
+        if (actual.isEmpty()) return false;
+        var expectedTag = output.getTagCompound();
+        var actualTag = actual.getTagCompound();
+        if ((expectedTag == null) == (actualTag == null)) return ItemStack.areItemStacksEqual(output, actual);
+        // A callback can leave an empty compound on an otherwise untagged result. Neither stack is ours to edit.
+        return (expectedTag == null ? actualTag : expectedTag).isEmpty()
+            && output.getItem() == actual.getItem() && output.itemDamage == actual.itemDamage
+            && output.getCount() == actual.getCount() && output.areCapsCompatible(actual);
     }
 
     @Override
@@ -431,9 +444,7 @@ public class AECraftingPattern implements IAssemblerPattern {
         if (AEFluidKey.is(input.possibleInputs()[0]) || !canSubstitute || !(key instanceof AEItemKey item)) return false;
 
         // Custom recipes (including subclasses) can implement coupled substitutions in matches().
-        var type = recipe.getClass();
-        if (type != ShapedRecipes.class && type != ShapelessRecipes.class
-            && type != ShapedOreRecipe.class && type != ShapelessOreRecipe.class) {
+        if (!RecipeGridConstraints.isStandard(recipe)) {
             return !(input instanceof Input candidate)
                 || RecipeGridConstraints.mayMatch(recipe, candidate.slot, sparseToCompressed[candidate.slot], item);
         }
@@ -544,6 +555,9 @@ public class AECraftingPattern implements IAssemblerPattern {
         if ((!canSubstitute || hasFluidInputs()) && !matchesFixedPatternInputs(input)) {
             return rejectAssembly(diagnostics, PlayerMessages.CraftingFixedInputsMismatch, input, ItemStack.EMPTY, null);
         }
+        // Verify the encoded result of a standard fixed recipe once, on first use. Custom recipes
+        // can change matches() or their result with world state even when substitution is disabled.
+        if (fixedOutputVerified) return output.copy();
         var adjustedInput = disposable ? input : copyCraftingInventory(input);
         normalizeFluidInputs(adjustedInput);
         if (!recipe.matches(adjustedInput, level)) {
@@ -551,6 +565,13 @@ public class AECraftingPattern implements IAssemblerPattern {
         }
 
         var result = recipe.getCraftingResult(adjustedInput);
+        boolean standard = RecipeGridConstraints.isStandard(recipe);
+        if ((!canSubstitute || standard) && matchesOutput(result)) {
+            fixedOutputVerified = !canSubstitute && standard;
+            return output.copy();
+        }
+        // Some packs encode a result modified by a crafting hook. Only those fixed results need
+        // the hook to establish the match. Substituted grids can still change the actual result.
         try {
             CraftingEventSimulation.processCraftingResult(result, adjustedInput, level);
         } catch (RuntimeException e) {
@@ -564,10 +585,11 @@ public class AECraftingPattern implements IAssemblerPattern {
         if (result.isEmpty()) {
             return rejectAssembly(diagnostics, PlayerMessages.CraftingRecipeEmptyOutput, adjustedInput, result, null);
         }
-        if (!ItemStack.areItemStacksEqual(output, result)) {
+        if (!matchesOutput(result)) {
             return rejectAssembly(diagnostics, PlayerMessages.CraftingGridOutputMismatch, adjustedInput, result, null);
         }
 
+        fixedOutputVerified = !canSubstitute && standard;
         return output.copy();
     }
 

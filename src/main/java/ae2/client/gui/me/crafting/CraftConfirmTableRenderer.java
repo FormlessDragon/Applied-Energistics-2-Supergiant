@@ -24,6 +24,7 @@ import ae2.api.stacks.AmountFormat;
 import ae2.client.gui.AEBaseGui;
 import ae2.container.me.crafting.CraftingPlanSummaryEntry;
 import ae2.core.localization.GuiText;
+import ae2.core.localization.PlayerMessages;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextFormatting;
@@ -86,6 +87,11 @@ public class CraftConfirmTableRenderer extends AbstractTableRenderer<CraftingPla
         if (entry.missingAmount() > 0) {
             String amount = entry.what().getType().formatAmount(entry.missingAmount(), AmountFormat.SLOT);
             lines.add(GuiText.Missing.getLocal(amount));
+            if (entry.missingReason() != null) {
+                var label = entry.missingReason() == PlayerMessages.CraftingNoPatternCandidates
+                    ? GuiText.PatternUnavailable : GuiText.PatternRejected;
+                lines.add(TextFormatting.DARK_RED + label.getLocal());
+            }
         }
 
         if (entry.craftAmount() > 0) {
@@ -120,6 +126,11 @@ public class CraftConfirmTableRenderer extends AbstractTableRenderer<CraftingPla
         if (entry.missingAmount() > 0) {
             lines.add(GuiText.Missing.text(
                 entry.what().getType().formatAmount(entry.missingAmount(), AmountFormat.FULL)));
+            if (entry.missingReason() != null) {
+                var reason = entry.missingReason().text();
+                reason.getStyle().setColor(TextFormatting.RED);
+                lines.add(reason);
+            }
         }
         if (entry.craftAmount() > 0) {
             lines.add(GuiText.Crafting

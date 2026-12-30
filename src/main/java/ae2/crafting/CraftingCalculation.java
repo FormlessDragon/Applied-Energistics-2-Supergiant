@@ -542,6 +542,10 @@ public class CraftingCalculation {
         return unavailableReasons == null ? null : unavailableReasons.get(what);
     }
 
+    boolean requestedOutputHadNoPattern() {
+        return graph != null && graph.getRootNode() != null && graph.getRootNode().isExternalLeaf();
+    }
+
     public void addMissing(AEKey what, long amount) {
         if (this.realSeededRecursiveKeys.contains(what) || this.realRecursiveSeeds.contains(what)
             || hasRealSeededRecursiveRequestFor(what)) {

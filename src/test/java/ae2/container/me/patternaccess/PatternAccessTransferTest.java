@@ -124,6 +124,7 @@ class PatternAccessTransferTest implements PatternAccessSession.PlayerHandAccess
     private IManagedGridNode managedNode() {
         return proxy(IManagedGridNode.class, (node, method, _) -> switch (method.getName()) {
             case "isOnline", "isActive" -> true;
+            case "hasGridBooted" -> false;
             case "getGrid" -> grid;
             default -> method.getReturnType() == IManagedGridNode.class ? node : null;
         });
@@ -265,6 +266,41 @@ class PatternAccessTransferTest implements PatternAccessSession.PlayerHandAccess
         public PatternContainerGroup getTerminalGroup() {
             return new PatternContainerGroup(null, new TextComponentString(group), List.of());
         }
+    }
+
+    @Test
+    void aTransientDecodeFailureIsRetriedWhenTheProviderComesOnline() {
+        var host = new Host(0, false);
+        processingItem = PatternDetailsHelper.encodedPatternItemBuilder((key, world) -> {
+            if (++decodes == 1) return null;
+            return new AEProcessingPattern(key);
+        }).build();
+        host.inventory.setItemDirect(0, pattern(processingItem, 1));
+        assertFalse(host.inventory.getStackInSlot(0).isEmpty());
+        assertTrue(host.provider.getAvailablePatterns().isEmpty());
+        assertEquals(1, decodes);
+        host.provider.onMainNodeStateChanged();
+        var recovered = host.provider.getAvailablePatterns().getFirst();
+        host.provider.updatePatterns();
+        assertSame(recovered, host.provider.getAvailablePatterns().getFirst());
+        assertEquals(2, decodes);
+    }
+
+    @Test
+    void rebuildRetriesFailedAssemblerSlotsWithoutReparsingValidNeighbors() {
+        var host = new Host(0, true);
+        craftingItem = PatternDetailsHelper.encodedPatternItemBuilder((key, world) -> {
+            if (++decodes == 2) throw new IllegalStateException("not ready");
+            return proxy(IAssemblerPattern.class, (_, method, _) -> method.getName().equals("getDefinition") ? key : null);
+        }).build();
+        host.inventory.setItemDirect(0, pattern(craftingItem, 0));
+        var valid = host.assembler.getAvailablePatterns().getFirst();
+        host.inventory.setItemDirect(1, pattern(craftingItem, 1));
+        assertEquals(1, host.assembler.getAvailablePatterns().size());
+        host.inventory.setItemDirect(2, pattern(craftingItem, 2));
+        assertEquals(3, host.assembler.getAvailablePatterns().size());
+        assertSame(valid, host.assembler.getAvailablePatterns().getFirst());
+        assertEquals(4, decodes);
     }
 
     @Test
