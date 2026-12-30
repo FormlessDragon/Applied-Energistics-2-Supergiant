@@ -86,6 +86,10 @@ public class GridConnection implements IGridConnection, IPathItem {
         if (detached.isEmpty()) {
             return;
         }
+        GridTopology.change(() -> detachAll(detached));
+    }
+
+    private static void detachAll(ObjectArrayList<GridConnection> detached) {
         var seeds = new ObjectArrayList<GridNode>();
         var grids = new ReferenceOpenHashSet<Grid>();
         for (int i = 0; i < detached.size(); i++) {
@@ -218,17 +222,15 @@ public class GridConnection implements IGridConnection, IPathItem {
 
         // Create the actual connection
         var connection = new GridConnection(a, b, fromAtoB);
-
-        mergeGrids(a, b);
-
-        // a connection was destroyed RE-PATH!!
-        var p = connection.sideA.getInternalGrid().getPathingService();
-        p.repath();
-
-        connection.sideA.addConnection(connection);
-        connection.sideB.addConnection(connection);
-
+        GridTopology.change(connection::attach);
         return connection;
+    }
+
+    private void attach() {
+        mergeGrids(sideA, sideB);
+        sideA.getInternalGrid().getPathingService().repath();
+        sideA.addConnection(this);
+        sideB.addConnection(this);
     }
 
     /**
@@ -314,6 +316,10 @@ public class GridConnection implements IGridConnection, IPathItem {
         if (!attachedA) {
             return;
         }
+        GridTopology.change(this::detach);
+    }
+
+    private void detach() {
         this.sideA.getInternalGrid().getPathingService().repath();
         this.sideA.detachConnection(this);
         this.sideB.detachConnection(this);

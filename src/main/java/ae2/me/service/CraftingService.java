@@ -54,6 +54,7 @@ import ae2.crafting.execution.CraftingSubmitResult;
 import ae2.crafting.graph.CraftingGraph;
 import ae2.crafting.graph.MaterialClosure;
 import ae2.hooks.ticking.TickHandler;
+import ae2.me.GridTopology;
 import ae2.me.cluster.implementations.CraftingCPUCluster;
 import ae2.me.helpers.InterestManager;
 import ae2.me.helpers.StackWatcher;
@@ -274,7 +275,11 @@ public class CraftingService implements ICraftingService, IGridServiceProvider {
         if (watchingNode != null) {
             var watcher = new StackWatcher<>(this.interestManager, watchingNode);
             this.craftingWatchers.put(gridNode, watcher);
-            watchingNode.updateWatcher(watcher);
+            GridTopology.afterChange(() -> {
+                if (this.craftingWatchers.get(gridNode) == watcher) {
+                    watchingNode.updateWatcher(watcher);
+                }
+            });
         }
 
         var craftingRequester = gridNode.getService(ICraftingRequester.class);

@@ -25,11 +25,15 @@ import ae2.api.networking.IGridMultiblock;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.IGridNodeListener;
 import ae2.api.networking.IGridServiceProvider;
+import ae2.api.networking.IStackWatcher;
 import ae2.api.networking.energy.IEnergyService;
 import ae2.api.networking.pathing.ChannelMode;
 import ae2.api.networking.pathing.ControllerState;
 import ae2.api.networking.pathing.IPathingService;
+import ae2.api.networking.storage.IStorageService;
+import ae2.api.networking.storage.IStorageWatcherNode;
 import ae2.api.stacks.AEItemKey;
+import ae2.api.stacks.AEKey;
 import ae2.api.upgrades.IUpgradeInventory;
 import ae2.api.upgrades.UpgradeInventories;
 import ae2.api.util.DimensionalBlockPos;
@@ -40,6 +44,7 @@ import ae2.me.pathfinding.ChannelFinalizer;
 import ae2.me.pathfinding.PathingCalculation;
 import ae2.me.pathfinding.PathingCalculationTestAccess;
 import ae2.me.service.ActivePatternProviderDirectory;
+import ae2.me.service.StorageService;
 import ae2.util.HeightTestWorld;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -83,6 +88,7 @@ class GridPathingTest {
         if (servicesRegistered) return;
         GridServices.register(IPathingService.class, TestPathingService.class);
         GridServices.register(IEnergyService.class, TestEnergyService.class);
+        GridServices.register(IStorageService.class, StorageService.class);
         GridServices.register(ActivePatternProviderDirectory.class, ActivePatternProviderDirectory.class);
         servicesRegistered = true;
     }
@@ -384,6 +390,149 @@ class GridPathingTest {
             () -> GridHelper.destroyConnections(Arrays.asList(connection, null)));
         assertTrue(topology.controller.hasConnection(leaf));
         assertTrue(leaf.hasConnection(topology.controller));
+    }
+
+    @Test
+    void watcherCanReconnectAfterSingleEdgeSplit() {
+        reconnectFromWatcher(false, false);
+    }
+
+    @Test
+    void batchSplitSkipsWatchersReplacedByAnEarlierReconnect() {
+        reconnectFromWatcher(true, true);
+    }
+
+    private void reconnectFromWatcher(boolean batch, boolean reconnectAtRoot) {
+        var topology = new Topology(ChannelMode.DEFAULT);
+        var controller = topology.controller;
+        var bus = topology.node(new Object());
+        var branch = topology.node(new Object());
+        var emitter = topology.node(new Object());
+        var armed = new AtomicBoolean();
+        var callbacks = new AtomicInteger();
+        var nested = new AtomicBoolean();
+        Runnable reconnect = () -> {
+            assertFalse(nested.get(), "Watcher delivery must not recurse into the current callback");
+            if (!armed.getAndSet(false)) return;
+            assertEquals(2, controller.grid().size());
+            assertEquals(2, branch.grid().size());
+            assertSame(branch.grid(), emitter.grid());
+            assertNotSame(controller.grid(), branch.grid());
+            nested.set(true);
+            topology.connect(bus, branch);
+            nested.set(false);
+        };
+        if (reconnectAtRoot) {
+            watchRegistration(branch, reconnect);
+        }
+        watchRegistration(emitter, () -> {
+            callbacks.incrementAndGet();
+            if (!reconnectAtRoot) reconnect.run();
+        });
+        controller.markReady();
+        bus.markReady();
+        branch.markReady();
+        emitter.markReady();
+        topology.connect(controller, bus);
+        var bridge = topology.connect(controller, branch);
+        topology.connect(branch, emitter);
+
+        callbacks.set(0);
+        armed.set(true);
+        if (batch) {
+            GridHelper.destroyConnections(List.of(bridge));
+        } else {
+            bridge.destroy();
+        }
+        assertFalse(armed.get());
+        assertEquals(reconnectAtRoot ? 1 : 2, callbacks.get());
+        assertEquals(4, controller.grid().size());
+        assertSame(controller.grid(), emitter.grid());
+        assertSame(controller.grid(), branch.grid());
+        assertTrue(bus.hasConnection(branch));
+        assertTrue(branch.hasConnection(bus));
+        assertFalse(controller.hasConnection(branch));
+    }
+
+    private static void watchRegistration(GridNode node, Runnable callback) {
+        node.addService(IStorageWatcherNode.class, new IStorageWatcherNode() {
+            @Override
+            public void updateWatcher(IStackWatcher watcher) {
+                callback.run();
+            }
+
+            @Override
+            public void onStackChange(AEKey what, long amount) {
+            }
+        });
+    }
+
+    @Test
+    void watcherCannotReconnectThroughDestroyedManagedNode() throws Exception {
+        try (var ignored = HeightTestWorld.bootstrap()) {
+            var topology = new Topology(ChannelMode.DEFAULT);
+            var managed = new ManagedGridNode(new Object(), (_, _) -> {});
+            managed.create(HeightTestWorld.allocate(SignalWorld.class), null);
+            var bridge = (GridNode) managed.getNode();
+            nodes.add(bridge);
+            var emitter = topology.node(new Object());
+            var calls = new AtomicInteger();
+            var armed = new AtomicBoolean();
+            watchRegistration(emitter, () -> {
+                if (armed.get()) {
+                    assertNull(managed.getNode());
+                    calls.incrementAndGet();
+                }
+            });
+            topology.controller.markReady();
+            emitter.markReady();
+            topology.connect(topology.controller, bridge);
+            topology.connect(bridge, emitter);
+            armed.set(true);
+            managed.destroy();
+            assertEquals(1, calls.get());
+            assertNotSame(topology.controller.grid(), emitter.grid());
+            assertNull(bridge.getMyGrid());
+        }
+    }
+
+    @Test
+    void observerFailureDoesNotStrandOtherCallbacksOrLeakIntoTheNextChange() {
+        var completed = new AtomicInteger();
+        var failure = new IllegalStateException("broken watcher");
+        assertSame(failure, Assertions.assertThrows(IllegalStateException.class, () -> GridTopology.change(() -> {
+            GridTopology.afterChange(() -> { throw failure; });
+            GridTopology.afterChange(completed::incrementAndGet);
+        })));
+        assertEquals(1, completed.get());
+        GridTopology.afterChange(completed::incrementAndGet);
+        assertEquals(2, completed.get());
+    }
+
+    @Test
+    void connectionListenerCanDisconnectOnlyAfterBothSidesAreAttached() {
+        var topology = new Topology(ChannelMode.DEFAULT);
+        var armed = new AtomicBoolean(true);
+        var branch = new GridNode(null, new Object(), new IGridNodeListener<>() {
+            public void onSaveChanges(Object owner, IGridNode node) {
+            }
+
+            @Override
+            public void onInWorldConnectionChanged(Object owner, IGridNode node) {
+                if (armed.getAndSet(false)) {
+                    assertTrue(topology.controller.hasConnection(node));
+                    node.getConnections().getFirst().destroy();
+                }
+            }
+        }, EnumSet.noneOf(GridFlags.class));
+        nodes.add(branch);
+        branch.markReady();
+        topology.controller.markReady();
+        GridConnection.create(branch, topology.controller, EnumFacing.EAST);
+        assertFalse(armed.get());
+        assertTrue(branch.hasNoConnections());
+        assertTrue(topology.controller.hasNoConnections());
+        assertNotSame(branch.grid(), topology.controller.grid());
     }
 
     @Test

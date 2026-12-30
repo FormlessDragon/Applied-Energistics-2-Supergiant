@@ -32,6 +32,7 @@ import ae2.api.storage.MEStorageChangeListener;
 import ae2.api.storage.MEStorageMonitor;
 import ae2.core.AELog;
 import ae2.hooks.ticking.TickHandler;
+import ae2.me.GridTopology;
 import ae2.me.helpers.InterestManager;
 import ae2.me.helpers.StackWatcher;
 import ae2.me.storage.NetworkStorage;
@@ -243,7 +244,11 @@ public class StorageService implements IStorageService, IGridServiceProvider {
         if (watcherNode != null) {
             var watcher = new StackWatcher<>(this.interestManager, watcherNode);
             this.watchers.put(node, watcher);
-            watcherNode.updateWatcher(watcher);
+            GridTopology.afterChange(() -> {
+                if (this.watchers.get(node) == watcher) {
+                    watcherNode.updateWatcher(watcher);
+                }
+            });
         }
     }
 

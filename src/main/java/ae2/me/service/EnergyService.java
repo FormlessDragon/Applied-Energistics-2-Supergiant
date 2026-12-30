@@ -39,6 +39,7 @@ import ae2.core.AEConfig;
 import ae2.core.AELog;
 import ae2.me.Grid;
 import ae2.me.GridNode;
+import ae2.me.GridTopology;
 import ae2.me.energy.EnergyThreshold;
 import ae2.me.energy.EnergyWatcher;
 import ae2.me.energy.GridEnergyStorage;
@@ -551,7 +552,11 @@ public class EnergyService implements IEnergyService, IGridServiceProvider {
         if (ews != null) {
             var iw = new EnergyWatcher(this, ews);
             this.watchers.put(node, iw);
-            ews.updateWatcher(iw);
+            GridTopology.afterChange(() -> {
+                if (this.watchers.get(node) == iw) {
+                    ews.updateWatcher(iw);
+                }
+            });
         }
 
     }

@@ -30,6 +30,7 @@ import ae2.api.parts.IPartModel;
 import ae2.api.util.AECableType;
 import ae2.core.AppEng;
 import ae2.items.parts.PartModels;
+import ae2.me.GridTopology;
 import ae2.parts.AEBasePart;
 import ae2.parts.PartModel;
 import net.minecraft.entity.player.EntityPlayer;
@@ -118,7 +119,7 @@ public class ToggleBusPart extends AEBasePart {
         this.hasRedstone = this.getHost().hasRedstone();
 
         if (this.hasRedstone != oldHasRedstone) {
-            this.updateInternalState();
+            GridTopology.afterChange(this::updateInternalState);
             this.getHost().markForUpdate();
         }
     }
@@ -146,7 +147,7 @@ public class ToggleBusPart extends AEBasePart {
         super.addToWorld();
         this.getOuterNode().create(getLevel(), getTileEntity().getPos());
         this.hasRedstone = this.getHost().hasRedstone();
-        this.updateInternalState();
+        GridTopology.afterChange(this::updateInternalState);
     }
 
     @Override
@@ -172,10 +173,11 @@ public class ToggleBusPart extends AEBasePart {
     }
 
     private void updateInternalState() {
+        if (this.getMainNode().getNode() == null || this.getOuterNode().getNode() == null) {
+            return;
+        }
         boolean enabled = this.isEnabled();
-        if (enabled == (this.connection == null)
-            && this.getMainNode().getNode() != null
-            && this.getOuterNode().getNode() != null) {
+        if (enabled == (this.connection == null)) {
             if (enabled) {
                 this.connection = GridHelper.createConnection(this.getMainNode().getNode(), this.getOuterNode().getNode());
             } else {

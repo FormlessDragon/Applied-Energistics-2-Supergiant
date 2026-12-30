@@ -174,7 +174,11 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
         connectionSnapshot = null;
         invalidatePathConnections();
         if (gridConnection.isInWorld()) {
-            callListener(IGridNodeListener::onInWorldConnectionChanged);
+            GridTopology.afterChange(() -> {
+                if (connections.get(other) == gridConnection) {
+                    callListener(IGridNodeListener::onInWorldConnectionChanged);
+                }
+            });
         }
     }
 
@@ -299,6 +303,10 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
         if (this.myGrid == grid) {
             return;
         }
+        GridTopology.change(() -> moveToGrid(grid));
+    }
+
+    private void moveToGrid(Grid grid) {
         GridConnection.topologyChanged();
 
         // Save any data from the old grid to move it over to the new grid
@@ -312,13 +320,20 @@ public class GridNode implements IGridNode, IPathItem, IDebugExportable {
         this.myGrid = grid;
         this.myGrid.add(this, savedData);
 
-        callListener(IGridNodeListener::onGridChanged);
-        if (wasPowered != isPowered()) {
-            notifyStatusChange(IGridNodeListener.State.POWER);
-        }
+        GridTopology.afterChange(() -> {
+            if (myGrid != grid) return;
+            callListener(IGridNodeListener::onGridChanged);
+            if (myGrid == grid && wasPowered != isPowered()) {
+                notifyStatusChange(IGridNodeListener.State.POWER);
+            }
+        });
     }
 
     public void destroy() {
+        GridTopology.change(this::destroyNode);
+    }
+
+    private void destroyNode() {
         // Allows connection destroy logic to know that this node is
         // no longer available.
         this.ready = false;

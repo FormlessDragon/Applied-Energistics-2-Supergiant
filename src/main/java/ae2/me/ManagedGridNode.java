@@ -78,8 +78,11 @@ public class ManagedGridNode implements IManagedGridNode {
     @Override
     public void destroy() {
         if (this.node != null) {
-            this.node.destroy();
-            this.node = null;
+            // A neighbor's watcher can try to reconnect this host as soon as the split completes.
+            GridTopology.change(() -> {
+                this.node.destroy();
+                this.node = null;
+            });
         }
     }
 
