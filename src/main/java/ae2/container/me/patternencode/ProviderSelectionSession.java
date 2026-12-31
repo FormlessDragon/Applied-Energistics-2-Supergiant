@@ -56,6 +56,7 @@ public final class ProviderSelectionSession {
     private boolean directoryInitialized;
     private long directoryRevision;
     private int overlayRequestNonce;
+    private boolean open;
     private boolean closed;
     private boolean assemblerSelection;
     ProviderSelectionSession(Host host) {
@@ -122,9 +123,6 @@ public final class ProviderSelectionSession {
     }
 
     public void onBroadcastChanges() {
-        if (this.closed) {
-            return;
-        }
         refreshDirectory(false, true);
     }
 
@@ -133,10 +131,11 @@ public final class ProviderSelectionSession {
     }
 
     public void open(@Nullable String searchText, @Nullable String mappingText, boolean assemblers) {
-        this.assemblerSelection = assemblers;
         if (this.closed) {
             return;
         }
+        this.open = true;
+        this.assemblerSelection = assemblers;
         long previousRevision = this.directoryRevision;
         refreshDirectory(true, false);
         if (previousRevision == this.directoryRevision) {
@@ -168,12 +167,25 @@ public final class ProviderSelectionSession {
         }
     }
 
-    public void close() {
-        this.closed = true;
+    boolean dismiss(int nonce) {
+        if (!this.open || nonce != this.overlayRequestNonce) return false;
+        dismiss();
+        return true;
+    }
+
+    public void dismiss() {
+        this.open = false;
+        this.observedGrid = null;
+        this.directoryInitialized = false;
         this.directoryEntries = List.of();
         this.directoryMappings = List.of();
         this.entriesById.clear();
         this.entryIdsByProviderKey.clear();
+    }
+
+    public void close() {
+        dismiss();
+        this.closed = true;
     }
 
     void bindProviderMapping(@Nullable ProviderMappingAction action) {
@@ -327,7 +339,6 @@ public final class ProviderSelectionSession {
         if (grid == null) {
             return;
         }
-        refreshDirectory(true, false);
         PatternProviderUploadService.rebuildMappingsFromActiveProviders(this.host.getProviderMappingData(),
             this.host.getWorld(), grid);
         refreshDirectory(false, false);
@@ -416,7 +427,7 @@ public final class ProviderSelectionSession {
     }
 
     private boolean allowAction(String action) {
-        if (this.closed) {
+        if (!this.open) {
             return false;
         }
         long now = this.monotonicNanos.getAsLong();
@@ -484,6 +495,7 @@ public final class ProviderSelectionSession {
     }
 
     private void refreshDirectory(boolean forceProviderScan, boolean advanceScheduledScan) {
+        if (!this.open) return;
         boolean linkConnected = this.host.isLinkConnected();
         IGrid grid = linkConnected ? this.host.getProviderSelectionGrid() : null;
         boolean contextChanged = !this.directoryInitialized || linkConnected != this.observedLinkConnected
@@ -606,6 +618,10 @@ public final class ProviderSelectionSession {
             return false;
         }
 
+        default boolean canUploadToAssembler(PatternContainer provider, ActivePatternProviderDirectory.Scan scan) {
+            return canUploadToAssembler(provider);
+        }
+
         boolean consumeUploadSource(ItemStack pattern);
 
         void restoreUploadSource();
@@ -616,12 +632,13 @@ public final class ProviderSelectionSession {
         default List<ProviderDescriptor> selectableProviders(ActivePatternProviderDirectory directory, boolean assemblers) {
             if (!assemblers) return directory.getSelectableProviderDescriptors();
             var available = new ObjectArrayList<ProviderDescriptor>();
-            var descriptors = directory.getSelectableProviderDescriptors(true);
+            var scan = directory.beginScan();
+            var descriptors = scan.selectable(true);
             for (int i = 0, size = descriptors.size(); i < size; i++) {
                 var descriptor = descriptors.get(i);
                 if (descriptor.emptySlots() == 0) continue;
                 var target = directory.resolveSelectableProvider(descriptor.providerKey(), true);
-                if (target != null && canUploadToAssembler(target)) available.add(descriptor);
+                if (target != null && canUploadToAssembler(target, scan)) available.add(descriptor);
             }
             return available;
         }

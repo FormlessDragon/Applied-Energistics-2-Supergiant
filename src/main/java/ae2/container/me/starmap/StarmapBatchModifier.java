@@ -34,9 +34,11 @@ final class StarmapBatchModifier {
 
         // Capture the original slots before any selected pattern can become another selected definition.
         var targets = new Object2ObjectLinkedOpenHashMap<Target, List<StarmapGrid.Source>>();
+        int[] selected = args.getIntArray("rows");
+        var batch = !clone && selected.length > 1 ? index.beginSourceBatch() : null;
         int skipped = 0;
         var seen = new IntOpenHashSet();
-        for (int id : args.getIntArray("rows")) {
+        for (int id : selected) {
             if (!seen.add(id)) continue;
             var row = rows.activeRow(id);
             if (row == null) {
@@ -50,8 +52,10 @@ final class StarmapBatchModifier {
                 skipped++;
                 continue;
             }
-            targets.computeIfAbsent(new Target(key, draft), ignored ->
-                draft || clone ? ObjectLists.emptyList() : index.sources(key));
+            targets.computeIfAbsent(new Target(key, draft), ignored -> {
+                if (draft || clone) return ObjectLists.emptyList();
+                return batch == null ? index.sources(key) : batch.sources(key);
+            });
         }
         var removed = new ObjectLinkedOpenHashSet<AEItemKey>();
         var added = new ObjectLinkedOpenHashSet<AEItemKey>();

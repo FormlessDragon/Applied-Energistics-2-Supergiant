@@ -1027,8 +1027,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     @Override
     public void onSlotChange(Slot slot) {
         super.onSlotChange(slot);
-        if (isServerSide() && slot instanceof AppEngSlot appEngSlot
-            && appEngSlot.getInventory() == this.host.getTempCellStorage()) {
+        if (isServerSide() && getSlotSemantic(slot) == SlotSemantics.TEMP_CELL) {
             CellTerminalSession activeSession = this.session;
             if (activeSession != null) {
                 activeSession.markCacheStale();

@@ -410,7 +410,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
             origin = "";
             original = null;
             baseline = null;
-            chooserPattern = null;
+            dismissTargets();
             sentDrafts = Long.MIN_VALUE;
             fullSync = true;
             openingSnapshot = true;
@@ -747,7 +747,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         }
         if (action.equals("closeTargets")) {
             if (args.getLong("editor") == editorToken && args.getLong("generation") == targetGeneration)
-                chooserPattern = null;
+                dismissTargets();
             return;
         }
         if (action.equals("close")) {
@@ -756,7 +756,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                 baseline = null;
                 origin = "";
                 original = null;
-                chooserPattern = null;
+                dismissTargets();
             }
             return;
         }
@@ -939,7 +939,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         tooltipPattern = null;
         tooltipForm = null;
         origin = kind;
-        chooserPattern = null;
+        dismissTargets();
         response.setString("origin", origin);
         response.setLong("editor", ++editorToken);
         response.setInteger("writable", writableCount);
@@ -1080,6 +1080,11 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
         if (isClientSide()) sendCommand("closeTargets", new NBTTagCompound());
     }
 
+    private void dismissTargets() {
+        chooserPattern = null;
+        providerSelectionSession.dismiss();
+    }
+
     @Override
     public void onContainerClosed(@NotNull EntityPlayer player) {
         if (observedGrid != null) observedGrid.getService(StarmapGrid.class).removeEditListener(this);
@@ -1138,7 +1143,7 @@ public final class ContainerStarmap extends ContainerProviderSelection implement
                 var lookup = targets(grid, chooserPattern);
                 for (var target : lookup.candidates(null)) {
                     if (lookup.prepare(target) == null) continue;
-                    var descriptor = directory.describeActive(target);
+                    var descriptor = lookup.describe(target);
                     if (descriptor != null) entries.add(descriptor);
                 }
             }

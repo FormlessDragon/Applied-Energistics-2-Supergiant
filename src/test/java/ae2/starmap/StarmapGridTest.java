@@ -3,7 +3,9 @@ package ae2.starmap;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
 import ae2.api.inventories.InternalInventory;
+import ae2.api.inventories.VersionedInternalInventory;
 import ae2.api.networking.IGrid;
+import ae2.api.networking.IGridNode;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.crafting.ICraftingService;
 import ae2.api.networking.storage.IStorageService;
@@ -17,6 +19,7 @@ import ae2.helpers.patternprovider.PatternContainer;
 import ae2.me.service.CraftingService;
 import ae2.me.service.helpers.NetworkCraftingProviders;
 import ae2.util.inv.AppEngInternalInventory;
+import ae2.util.inv.CombinedInternalInventory;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Items;
@@ -179,6 +182,69 @@ class StarmapGridTest {
         provider.readOnly = false;
         inventory.setItemDirect(1, ItemStack.EMPTY);
         assertEquals(new StarmapGrid.SourceCounts(0, 1), index.sourceCounts(pattern.definition()));
+    }
+
+    @Test
+    void batchReadsEveryProviderOnceEvenWhenItReturnsNewViews() {
+        var services = new CraftingService[1];
+        var grid = proxy(IGrid.class, (_, method, _) ->
+            method.getName().equals("getCraftingService") ? services[0] : null);
+        services[0] = new CraftingService(grid, proxy(IStorageService.class, (_, _, _) -> null), null);
+        var inventory = new AppEngInternalInventory(128);
+        class Host extends Provider implements PatternContainer {
+            int requests, reads;
+            boolean versioned;
+
+            class View extends CombinedInternalInventory {
+                View() {
+                    super(inventory);
+                }
+
+                @Override public ItemStack getStackInSlot(int slot) {
+                    reads++;
+                    return super.getStackInSlot(slot);
+                }
+            }
+
+            class VersionedView extends View implements VersionedInternalInventory {
+                @Override public long getContentsVersion() { return 1; }
+            }
+
+            @Override public InternalInventory getTerminalPatternInventory() {
+                requests++;
+                return versioned ? new VersionedView() : new View();
+            }
+
+            @Override public IGrid getGrid() { return grid; }
+            @Override public boolean containsPattern(AEItemKey key) { return true; }
+            @Override public PatternContainerGroup getTerminalGroup() { return PatternContainerGroup.nothing(); }
+        }
+        var host = new Host();
+        var patterns = host.getAvailablePatterns();
+        for (int i = 0; i < 64; i++) {
+            var stack = new ItemStack(Items.PAPER);
+            stack.setTagInfo("slot", new net.minecraft.nbt.NBTTagInt(i));
+            inventory.setItemDirect(i, stack);
+            patterns.add(new TestPattern(AEItemKey.of(stack), pattern(Items.PAPER).outputs()));
+        }
+        services[0].addGlobalCraftingProvider(host);
+        var index = new StarmapGrid(grid);
+        index.addNode(proxy(IGridNode.class, (_, method, _) -> method.getName().equals("getOwner") ? host : null), null);
+        index.rows();
+        for (int pass = 0; pass < 3; pass++) {
+            host.versioned = pass != 0;
+            host.requests = host.reads = 0;
+            inventory.setItemDirect(127, patterns.get(pass).getDefinition().toStack(2));
+            var batch = index.beginSourceBatch();
+            for (int i = 0; i < patterns.size(); i++) {
+                var source = batch.sources(patterns.get(i).getDefinition()).getFirst();
+                assertEquals(i == pass ? 3 : 1, source.count());
+                assertEquals(i, source.slots().getInt(0));
+                if (i == pass) assertEquals(127, source.slots().getInt(1));
+            }
+            assertEquals(1, host.requests);
+            assertEquals(128, host.reads);
+        }
     }
 
     @Test

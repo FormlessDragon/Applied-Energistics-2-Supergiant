@@ -23,12 +23,14 @@ final class StarmapTargets {
     private final World world;
     private final Transfer transfer;
     private final StarmapEncoder encoder;
+    private ActivePatternProviderDirectory.Scan scan;
 
     StarmapTargets(IGrid grid, World world, IPatternDetails details, StarmapEncoder encoder) {
         this.grid = grid;
         this.world = world;
         this.transfer = Transfer.fromDecoded(details, world);
         this.encoder = encoder;
+        this.scan = grid.getService(ActivePatternProviderDirectory.class).beginScan();
     }
 
     boolean duplicate() {
@@ -38,7 +40,7 @@ final class StarmapTargets {
     Iterable<PatternContainer> candidates(@Nullable PatternContainer selected) {
         if (selected != null) return List.of(selected);
         if (transfer.details() instanceof AEProcessingPattern processing) {
-            return PatternProviderUploadService.processingUploadCandidates(grid, world, processing.getRecipeTypeUid());
+            return PatternProviderUploadService.processingTargets(grid, world, processing.getRecipeTypeUid(), scan);
         }
         var directory = grid.getService(ActivePatternProviderDirectory.class);
         var ordered = new ObjectArrayList<>(directory.getActiveProviders());
@@ -50,7 +52,15 @@ final class StarmapTargets {
         if (target.getGrid() != grid || !target.isVisibleInTerminal() || target.containsPattern(transfer.key())) {
             return null;
         }
-        return PatternProviderUploadService.findUploadSlot(grid, target, transfer, encoder::accepts);
+        return PatternProviderUploadService.findUploadSlot(grid, target, transfer, scan, encoder::accepts);
+    }
+
+    @Nullable ActivePatternProviderDirectory.ProviderDescriptor describe(PatternContainer target) {
+        return scan.describeActive(target);
+    }
+
+    void afterRejectedUpload() {
+        scan = grid.getService(ActivePatternProviderDirectory.class).beginScan();
     }
 
     @Nullable PatternContainer automaticTarget() {

@@ -108,6 +108,7 @@ final class StarmapTransfers {
                 // A notification may have failed after the pattern was stored.
                 if (!uploaded) uploaded = prepared.containsUploadedPattern();
                 if (uploaded) return Result.delivered(1);
+                targets.afterRejectedUpload();
             }
             return Result.failed("no_target");
         } finally {

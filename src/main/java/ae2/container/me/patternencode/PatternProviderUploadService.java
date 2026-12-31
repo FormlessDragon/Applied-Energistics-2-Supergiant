@@ -17,6 +17,7 @@ import ae2.helpers.patternprovider.PatternInventory;
 import ae2.helpers.patternprovider.PatternInventory.Transfer;
 import ae2.me.service.ActivePatternProviderDirectory;
 import ae2.me.service.ActivePatternProviderDirectory.ProviderKey;
+import ae2.me.service.ActivePatternProviderDirectory.Scan;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
@@ -66,8 +67,12 @@ public final class PatternProviderUploadService {
         Objects.requireNonNull(container, "container");
         Objects.requireNonNull(world, "world");
 
+        return collectProcessingPatternRecipeTypeUids(container, world, container.getTerminalPatternInventory());
+    }
+
+    private static List<String> collectProcessingPatternRecipeTypeUids(PatternContainer container, World world,
+                                                                       InternalInventory inventory) {
         Set<String> recipeTypes = new ObjectLinkedOpenHashSet<>();
-        InternalInventory inventory = container.getTerminalPatternInventory();
         for (int slot = 0, size = inventory.size(); slot < size; slot++) {
             IPatternDetails details;
             try {
@@ -104,7 +109,8 @@ public final class PatternProviderUploadService {
         Objects.requireNonNull(grid, "grid");
 
         ActivePatternProviderDirectory directory = grid.getService(ActivePatternProviderDirectory.class);
-        var descriptors = directory.getSelectableProviderDescriptors();
+        var scan = directory.beginScan();
+        var descriptors = scan.selectable(false);
         var replacements = new ObjectArrayList<ProviderMappingReplacement>(descriptors.size());
         for (int i = 0, size = descriptors.size(); i < size; i++) {
             var descriptor = descriptors.get(i);
@@ -112,7 +118,7 @@ public final class PatternProviderUploadService {
             PatternContainer container = directory.resolveSelectableProvider(descriptor.providerKey());
             if (reference != null && container != null) {
                 replacements.add(new ProviderMappingReplacement(reference,
-                    collectProcessingPatternRecipeTypeUids(container, world)));
+                    collectProcessingPatternRecipeTypeUids(container, world, scan.inventory(container))));
             }
         }
 
@@ -140,7 +146,7 @@ public final class PatternProviderUploadService {
             return List.of();
         }
 
-        return Collections.unmodifiableList(processingUploadCandidates(grid, mappedReferences, false));
+        return Collections.unmodifiableList(processingUploadCandidates(grid, mappedReferences, false, null));
     }
 
     public static Iterable<PatternContainer> processingUploadCandidates(IGrid grid, World world, @Nullable String category) {
@@ -148,19 +154,25 @@ public final class PatternProviderUploadService {
     }
 
     static ObjectArrayList<PatternContainer> processingTargets(IGrid grid, World world, @Nullable String category) {
+        return processingTargets(grid, world, category, null);
+    }
+
+    public static ObjectArrayList<PatternContainer> processingTargets(IGrid grid, World world, @Nullable String category,
+                                                                    @Nullable Scan scan) {
         var mappings = category != null && !category.isEmpty() && PatternProviderMappingData.isMappingEnabled()
             ? PatternProviderMappingData.get(world).getReferences(category) : List.<ProviderReference>of();
-        return processingUploadCandidates(grid, mappings, true);
+        return processingUploadCandidates(grid, mappings, true, scan);
     }
 
     private static ObjectArrayList<PatternContainer> processingUploadCandidates(IGrid grid,
                                                                                 List<ProviderReference> mappings,
-                                                                                boolean includeUnmapped) {
+                                                                                boolean includeUnmapped,
+                                                                                @Nullable Scan scan) {
         Set<ProviderReference> exact = mappings.isEmpty() ? Collections.emptySet() : new ObjectOpenHashSet<>(mappings);
         var preferred = new ObjectArrayList<PatternContainer>();
         var fallback = new ObjectArrayList<PatternContainer>();
         var directory = grid.getService(ActivePatternProviderDirectory.class);
-        var descriptors = directory.getSelectableProviderDescriptors();
+        var descriptors = scan == null ? directory.getSelectableProviderDescriptors() : scan.selectable(false);
         for (int i = 0, size = descriptors.size(); i < size; i++) {
             var descriptor = descriptors.get(i);
             if (descriptor.emptySlots() == 0) continue;
@@ -298,7 +310,13 @@ public final class PatternProviderUploadService {
 
     @Nullable
     static ProcessingPatternUploadPreparation findUploadSlot(@Nullable IGrid grid, PatternContainer container, Transfer transfer) {
-        return findUploadSlot(grid, container, transfer,
+        return findUploadSlot(grid, container, transfer, (Scan) null);
+    }
+
+    @Nullable
+    static ProcessingPatternUploadPreparation findUploadSlot(@Nullable IGrid grid, PatternContainer container,
+            Transfer transfer, @Nullable Scan scan) {
+        return findUploadSlot(grid, container, transfer, scan,
             (provider, details) -> provider.isAssemblerPatternContainer() == (details instanceof IAssemblerPattern));
     }
 
@@ -306,10 +324,16 @@ public final class PatternProviderUploadService {
     @Nullable
     public static ProcessingPatternUploadPreparation findUploadSlot(@Nullable IGrid grid, PatternContainer container,
             Transfer transfer, BiPredicate<PatternContainer, IPatternDetails> acceptsPattern) {
+        return findUploadSlot(grid, container, transfer, null, acceptsPattern);
+    }
+
+    @Nullable
+    public static ProcessingPatternUploadPreparation findUploadSlot(@Nullable IGrid grid, PatternContainer container,
+            Transfer transfer, @Nullable Scan scan, BiPredicate<PatternContainer, IPatternDetails> acceptsPattern) {
         if (grid == null || container.isReadOnly() || !acceptsPattern.test(container, transfer.details())) {
             return null;
         }
-        var inventory = container.getTerminalPatternInventory();
+        var inventory = scan == null ? container.getTerminalPatternInventory() : scan.inventory(container);
         for (int slot = 0, size = inventory.size(); slot < size; slot++) {
             if (!inventory.getStackInSlot(slot).isEmpty()) continue;
             try {

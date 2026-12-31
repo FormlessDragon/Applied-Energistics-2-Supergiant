@@ -682,6 +682,30 @@ class PatternAccessTransferTest implements PatternAccessSession.PlayerHandAccess
     }
 
     @Test
+    void processingCandidatesSimulationAndDescriptionShareOneViewPerLookup() {
+        var host = new Host(0, false);
+        host.transientView = true;
+        var transfer = PatternInventory.Transfer.decode(pattern(processingItem, 1), level, grid);
+        var scan = directory.beginScan();
+        var providers = PatternProviderUploadService.processingTargets(grid, level, null, scan);
+        assertEquals(List.of(host), providers);
+        var prepared = PatternProviderUploadService.findUploadSlot(grid, host, transfer, scan, (_, _) -> true);
+        assertEquals(host.inventory.size(), scan.describeActive(host).emptySlots());
+        assertTrue(prepared.commit());
+        assertEquals(1, host.viewRequests);
+
+        var next = directory.beginScan();
+        assertEquals(host.inventory.size() - 1, next.describeActive(host).emptySlots());
+        assertEquals(2, host.viewRequests);
+        directory.removeNode(host.node);
+        assertNull(next.describeActive(host));
+        directory.addNode(host.node, null);
+        host.inventory = new AppEngInternalInventory(2);
+        assertEquals(2, next.describeActive(host).emptySlots());
+        assertEquals(3, host.viewRequests);
+    }
+
+    @Test
     void uploadReusesTransientInventoryButRechecksMembershipAndDuplicates() {
         var host = new Host(0, false);
         host.transientView = true;

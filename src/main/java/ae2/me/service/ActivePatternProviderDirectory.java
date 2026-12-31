@@ -244,13 +244,18 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
     }
 
     public List<ProviderDescriptor> getSelectableProviderDescriptors(boolean assemblers) {
+        return getSelectableProviderDescriptors(assemblers, null);
+    }
+
+    private List<ProviderDescriptor> getSelectableProviderDescriptors(boolean assemblers, @Nullable Scan scan) {
         refreshActiveProvidersIfNeeded();
 
         var descriptors = new ObjectArrayList<ProviderDescriptor>();
         for (int i = 0, size = this.activeProviders.size(); i < size; i++) {
             var container = this.activeProviders.get(i);
             if (container.isVisibleInTerminal() && container.isAssemblerPatternContainer() == assemblers) {
-                descriptors.add(createDescriptor(container, this.providerKeysByContainer.get(container)));
+                var key = this.providerKeysByContainer.get(container);
+                descriptors.add(scan == null ? createDescriptor(container, key, null) : scan.describe(container, key));
             }
         }
         descriptors.sort(PROVIDER_DESCRIPTOR_ORDER);
@@ -350,7 +355,64 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
     public @Nullable ProviderDescriptor describeActive(PatternContainer provider) {
         refreshActiveProvidersIfNeeded();
         var key = this.providerKeysByContainer.get(provider);
-        return key == null ? null : createDescriptor(provider, key);
+        return key == null ? null : createDescriptor(provider, key, null);
+    }
+
+    /** One synchronous lookup only. Do not retain views across menu actions or inventory mutations. */
+    public final class Scan {
+        private final Reference2ObjectOpenHashMap<PatternContainer, View> views = new Reference2ObjectOpenHashMap<>();
+        private long revision = providerSetRevision;
+
+        private Scan() {
+        }
+
+        public List<ProviderDescriptor> selectable(boolean assemblers) {
+            return getSelectableProviderDescriptors(assemblers, this);
+        }
+
+        public InternalInventory inventory(PatternContainer provider) {
+            return view(provider).inventory;
+        }
+
+        public @Nullable ProviderDescriptor describeActive(PatternContainer provider) {
+            refreshActiveProvidersIfNeeded();
+            var key = providerKeysByContainer.get(provider);
+            return key == null ? null : describe(provider, key);
+        }
+
+        private ProviderDescriptor describe(PatternContainer provider, ProviderKey key) {
+            var view = view(provider);
+            if (view.descriptor == null || view.descriptor.providerKey() != key) {
+                view.descriptor = createDescriptor(provider, key, view.inventory);
+            }
+            return view.descriptor;
+        }
+
+        private View view(PatternContainer provider) {
+            if (revision != providerSetRevision) {
+                views.clear();
+                revision = providerSetRevision;
+            }
+            var view = views.get(provider);
+            if (view == null) {
+                view = new View(provider.getTerminalPatternInventory());
+                views.put(provider, view);
+            }
+            return view;
+        }
+
+        private static final class View {
+            final InternalInventory inventory;
+            ProviderDescriptor descriptor;
+
+            View(InternalInventory inventory) {
+                this.inventory = inventory;
+            }
+        }
+    }
+
+    public Scan beginScan() {
+        return new Scan();
     }
 
     public @Nullable PatternContainer resolveActive(ProviderKey key) {
@@ -358,7 +420,8 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
         return this.providersByKey.get(key);
     }
 
-    private ProviderDescriptor createDescriptor(PatternContainer container, ProviderKey providerKey) {
+    private ProviderDescriptor createDescriptor(PatternContainer container, ProviderKey providerKey,
+                                                @Nullable InternalInventory inventory) {
         if (providerKey == null) {
             throw new IllegalStateException("Active pattern provider has no directory key");
         }
@@ -370,7 +433,7 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
             default -> "";
         };
         return new ProviderDescriptor(providerKey, container.getTerminalSortOrder(), group,
-            getEmptySlots(container), !container.isAssemblerPatternContainer(),
+            getEmptySlots(container, inventory), !container.isAssemblerPatternContainer(),
             location == null ? null : new ProviderReference(location.dimensionId(), location.pos(), location.side()),
             location != null, location == null ? 0 : location.dimensionId(), location == null ? 0L : location.pos(),
             location == null ? -1 : location.side(), sortName, container.getClass().getName());

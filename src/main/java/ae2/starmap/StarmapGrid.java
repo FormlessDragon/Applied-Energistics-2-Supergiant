@@ -594,17 +594,48 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     }
 
     public SourceSnapshot sourceSnapshot(AEItemKey key) {
+        return sourceSnapshot(key, null);
+    }
+
+    /** Capture all selected definitions before the first write. Never share this index between actions. */
+    public final class SourceBatch {
+        private final Reference2ObjectOpenHashMap<PatternContainer, ProviderSlots> providers = new Reference2ObjectOpenHashMap<>();
+
+        private SourceBatch() {
+        }
+
+        public List<Source> sources(AEItemKey key) {
+            return sourceSnapshot(key, this).sources();
+        }
+
+        private Copies matchingSlots(PatternContainer target, AEItemKey key) {
+            var slots = providers.get(target);
+            if (slots == null) {
+                var inventory = target.getTerminalPatternInventory();
+                slots = indexSlots(target, inventory, inventory.size());
+                providers.put(target, slots);
+            }
+            return slots.definitions().getOrDefault(key, Copies.EMPTY);
+        }
+    }
+
+    public SourceBatch beginSourceBatch() {
+        return new SourceBatch();
+    }
+
+    private SourceSnapshot sourceSnapshot(AEItemKey key, @Nullable SourceBatch batch) {
         var result = new ObjectArrayList<Source>();
-        var counts = collectSources(key, result);
+        var counts = collectSources(key, result, batch);
         result.sort(Comparator.comparing(Source::name));
         return new SourceSnapshot(result, counts);
     }
 
     public SourceCounts sourceCounts(AEItemKey key) {
-        return collectSources(key, null);
+        return collectSources(key, null, null);
     }
 
-    private SourceCounts collectSources(AEItemKey key, @Nullable ObjectArrayList<Source> result) {
+    private SourceCounts collectSources(AEItemKey key, @Nullable ObjectArrayList<Source> result,
+                                        @Nullable SourceBatch batch) {
         var pattern = find(key);
         if (pattern == null) return new SourceCounts(0, 0);
         var counts = ((CraftingService) grid.getCraftingService()).getSourceCounts(pattern);
@@ -612,7 +643,7 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
         for (var it = Reference2IntMaps.fastIterator(counts); it.hasNext(); ) {
             var entry = it.next();
             if (entry.getKey() instanceof PatternContainer target && target.getGrid() == grid) {
-                var copies = matchingSlots(target, key, result != null);
+                var copies = batch == null ? matchingSlots(target, key, result != null) : batch.matchingSlots(target, key);
                 int count = copies.count() == 0 ? entry.getIntValue() : copies.count();
                 if (result != null) {
                     var label = sourceLabel(target);
@@ -632,24 +663,8 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
     private Copies matchingSlots(PatternContainer target, AEItemKey key, boolean collectSlots) {
         var inventory = target.getTerminalPatternInventory();
         int size = inventory.size();
-        if (inventory instanceof VersionedInternalInventory versioned && attachedOwners.containsKey(target)) {
-            var cache = sourceInventories.get(target);
-            var revision = versioned.getContentsVersion();
-            if (cache == null || cache.inventory() != inventory || cache.revision() != revision || cache.size() != size) {
-                var definitions = new Object2ObjectOpenHashMap<AEItemKey, Copies>();
-                for (int i = 0; i < size; i++) {
-                    var stack = inventory.getStackInSlot(i);
-                    if (stack.isEmpty()) continue;
-                    var item = AEItemKey.of(stack);
-                    var existing = definitions.get(item);
-                    IntList slots = existing == null ? new IntArrayList() : existing.slots();
-                    slots.add(i);
-                    definitions.put(item, new Copies(slots, Math.addExact(existing == null ? 0 : existing.count(), stack.getCount())));
-                }
-                cache = new ProviderSlots(inventory, size, revision, definitions);
-                sourceInventories.put(target, cache);
-            }
-            return cache.definitions().getOrDefault(key, Copies.EMPTY);
+        if (inventory instanceof VersionedInternalInventory && attachedOwners.containsKey(target)) {
+            return indexSlots(target, inventory, size).definitions().getOrDefault(key, Copies.EMPTY);
         }
         IntList slots = collectSlots ? new IntArrayList() : IntLists.EMPTY_LIST;
         int count = 0;
@@ -661,6 +676,30 @@ public final class StarmapGrid implements IGridService, IGridServiceProvider {
             }
         }
         return new Copies(slots, count);
+    }
+
+    private ProviderSlots indexSlots(PatternContainer target, InternalInventory inventory, int size) {
+        boolean reusable = inventory instanceof VersionedInternalInventory && attachedOwners.containsKey(target);
+        long revision = reusable ? ((VersionedInternalInventory) inventory).getContentsVersion() : 0;
+        if (reusable) {
+            var cache = sourceInventories.get(target);
+            if (cache != null && cache.inventory() == inventory && cache.revision() == revision && cache.size() == size) {
+                return cache;
+            }
+        }
+        var definitions = new Object2ObjectOpenHashMap<AEItemKey, Copies>();
+        for (int i = 0; i < size; i++) {
+            var stack = inventory.getStackInSlot(i);
+            if (stack.isEmpty()) continue;
+            var item = AEItemKey.of(stack);
+            var existing = definitions.get(item);
+            IntList slots = existing == null ? new IntArrayList() : existing.slots();
+            slots.add(i);
+            definitions.put(item, new Copies(slots, Math.addExact(existing == null ? 0 : existing.count(), stack.getCount())));
+        }
+        var indexed = new ProviderSlots(inventory, size, revision, definitions);
+        if (reusable) sourceInventories.put(target, indexed);
+        return indexed;
     }
 
     public List<PatternContainer> targets() {
