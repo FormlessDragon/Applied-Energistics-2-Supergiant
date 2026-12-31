@@ -15,13 +15,15 @@ import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.Set;
 
-final class WirelessUniversalTerminalUpgradeInventory extends AppEngInternalInventory
-    implements InternalInventoryHost, IUpgradeInventory {
-    private static final String TAG_UPGRADES = "upgrades";
+import static ae2.api.upgrades.ItemUpgradeInventory.TAG_UPGRADES;
 
+@ApiStatus.Internal
+public final class WirelessUniversalTerminalUpgradeInventory extends AppEngInternalInventory
+    implements InternalInventoryHost, IUpgradeInventory {
     private final WirelessUniversalTerminalItem item;
     private final ItemStack stack;
     private Reference2IntMap<Item> installed;

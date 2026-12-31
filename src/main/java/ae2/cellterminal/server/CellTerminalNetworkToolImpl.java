@@ -926,7 +926,8 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
                     continue;
                 }
                 requirePreviewAndAutoPartitionFromContent(handle, slot);
-                int capacity = slot.getPartitionSnapshot().slots().size();
+                var baseline = slot.getPartitionSnapshot().slots();
+                int capacity = baseline.size();
                 CellTerminalContentSnapshot snapshot = slot.previewContent();
                 if (snapshot.uniqueKeyCount() > capacity) {
                     failures.add(CellTerminalActionFailure.cellSlot(
@@ -942,7 +943,7 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
                     handle,
                     snapshot.contentRevision(),
                     capacity,
-                    slot.getPartitionSnapshot().slots(),
+                    baseline,
                     partitionSlots));
             } catch (RuntimeException e) {
                 failures.add(cellFailure(handle, "preview_failed", e));
@@ -991,7 +992,8 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
             try {
                 CellTerminalBusTarget bus = this.targetAccess.resolveStorageBus(handle);
                 requirePreviewAndPartitionWrite(handle, bus);
-                int capacity = bus.getPartitionSnapshot().slots().size();
+                var baseline = bus.getPartitionSnapshot().slots();
+                int capacity = baseline.size();
                 CellTerminalContentSnapshot snapshot = bus.previewContent();
                 if (snapshot.uniqueKeyCount() > capacity) {
                     failures.add(CellTerminalActionFailure.target(
@@ -1012,7 +1014,7 @@ public final class CellTerminalNetworkToolImpl implements CellTerminalNetworkToo
                     -1,
                     snapshot.contentRevision(),
                     capacity,
-                    bus.getPartitionSnapshot().slots(),
+                    baseline,
                     partitionSlots));
             } catch (RuntimeException e) {
                 failures.add(targetFailure(handle, "preview_failed", e));

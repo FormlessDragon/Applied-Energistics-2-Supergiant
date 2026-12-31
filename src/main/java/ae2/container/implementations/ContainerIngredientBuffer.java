@@ -9,8 +9,9 @@ import net.minecraft.entity.player.InventoryPlayer;
 public class ContainerIngredientBuffer extends AEBaseContainer {
     public ContainerIngredientBuffer(InventoryPlayer ip, TileIngredientBuffer host) {
         super(ip, host);
-        for (int index = 0; index < host.getBuffer().size(); index++) {
-            addSlot(new AppEngSlot(host.getBuffer().createGuiWrapper(), index), SlotSemantics.STORAGE);
+        var inventory = host.getBuffer().createGuiWrapper();
+        for (int index = 0, size = inventory.size(); index < size; index++) {
+            addSlot(new AppEngSlot(inventory, index), SlotSemantics.STORAGE);
         }
         addPlayerInventorySlots(8, 112);
     }

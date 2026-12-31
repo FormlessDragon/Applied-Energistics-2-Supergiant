@@ -142,7 +142,8 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
     }, keyType -> true);
     private final TargetUpgradeInventory targetUpgradeInventory = new TargetUpgradeInventory();
     private final ObjectArrayList<AppEngSlot> targetUpgradeSlots = new ObjectArrayList<>(MAX_TARGET_UPGRADE_SLOTS);
-    private final ItemStack[] clientTargetUpgradeMirror = new ItemStack[MAX_TARGET_UPGRADE_SLOTS];
+    private final ItemStack[] targetUpgradeMirror = new ItemStack[MAX_TARGET_UPGRADE_SLOTS];
+    private int targetUpgradeCount;
     @GuiSync(150)
     public IKeyTypeSelectionContainer.SyncedKeyTypes visibleKeyTypes = new IKeyTypeSelectionContainer.SyncedKeyTypes();
     @Nullable
@@ -193,7 +194,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         this.worldTargetAccess = new CellTerminalTargetAccess();
         this.targetAccess = new ContainerTargetLookup();
         this.networkTool = new CellTerminalNetworkToolImpl(this.targetAccess);
-        Arrays.fill(this.clientTargetUpgradeMirror, ItemStack.EMPTY);
+        Arrays.fill(this.targetUpgradeMirror, ItemStack.EMPTY);
 
         addTempCellSlots(host.getTempCellStorage());
         addWirelessSlots(host);
@@ -648,8 +649,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         this.selectedTargetId = state.selectedTargetId();
         this.selectedTargetLocator = state.selectedTargetLocator();
         this.selectedSlotIndex = state.selectedSlotIndex();
-        syncClientTargetUpgradeMirror();
-        updateTargetUpgradeSlots();
+        updateTargetUpgradeSlots(selectedStateUpgrades());
     }
 
     public void setTabFromClient(CellTerminalClientState.CellTerminalTab tab) {
@@ -1283,7 +1283,6 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         if (snapshot == null) {
             throw new IllegalStateException("Cell Terminal has no snapshot after scan evaluation");
         }
-        updateSelectedTargetFromSnapshot(snapshot);
         if (shouldBuildState(snapshot, scanned)) {
             this.state = CellTerminalClientState.fromSnapshot(snapshot,
                 this.selectedTab,
@@ -1298,9 +1297,16 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
                 this.selectedTargetLocator,
                 this.selectedSlotIndex,
                 getPlayer().getUniqueID());
-            markStateBuilt();
+            updateTargetUpgradeSlots(selectedStateUpgrades());
+        } else {
+            updateTargetUpgradeSlots();
         }
-        updateTargetUpgradeSlots();
+        if (this.selectedTargetId != null && this.targetUpgradeCount == 0) {
+            clearSelectedTargetUpgrades();
+            this.state = this.state.withoutSelection();
+            requestSync();
+        }
+        markStateBuilt();
     }
 
     private boolean shouldScan(CellTerminalSession activeSession) {
@@ -2779,106 +2785,46 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
         this.selectedSlotIndex = target.cellSlotHandle == null ? -1 : target.cellSlotHandle.slotIndex();
     }
 
-    private void updateSelectedTargetFromSnapshot(CellTerminalSnapshot snapshot) {
-        if (this.selectedTargetId == null) {
-            return;
-        }
-        SelectedTargetUpgrade target = findSelectedTargetUpgrade(snapshot);
-        if (target == null || target.getUpgradeCount() <= 0) {
-            clearSelectedTargetUpgrades();
-        }
+    private void updateTargetUpgradeSlots() {
+        var target = this.lastSnapshot == null ? null : findSelectedTargetUpgrade(this.lastSnapshot);
+        updateTargetUpgradeSlots(target == null ? List.of() : target.upgrades);
     }
 
-    private void updateTargetUpgradeSlots() {
-        int visibleSlots = SERVER_CONFIG.isWriteOperationEnabled(CellTerminalServerConfig.WriteOperation.TARGET_UPGRADE)
-            ? getSelectedTargetUpgradeCount()
-            : 0;
+    // All display slots must describe the same read. Writes still resolve a live target by handle.
+    private void updateTargetUpgradeSlots(List<ItemStack> upgrades) {
+        this.targetUpgradeCount = Math.min(MAX_TARGET_UPGRADE_SLOTS, upgrades.size());
+        boolean enabled = SERVER_CONFIG.isWriteOperationEnabled(CellTerminalServerConfig.WriteOperation.TARGET_UPGRADE);
         Object[] elements = this.targetUpgradeSlots.elements();
         for (int index = 0, size = this.targetUpgradeSlots.size(); index < size; index++) {
-            ((AppEngSlot) elements[index]).setSlotEnabled(index < visibleSlots);
+            this.targetUpgradeMirror[index] = index < this.targetUpgradeCount ? upgrades.get(index) : ItemStack.EMPTY;
+            ((AppEngSlot) elements[index]).setSlotEnabled(enabled && index < this.targetUpgradeCount);
         }
     }
 
-    private int getSelectedTargetUpgradeCount() {
-        if (isClientSide()) {
-            return getClientSelectedTargetUpgradeCount();
-        }
-        CellTerminalSnapshot snapshot = this.lastSnapshot;
-        if (snapshot == null || this.selectedTargetId == null) {
-            return 0;
-        }
-        SelectedTargetUpgrade target = findSelectedTargetUpgrade(snapshot);
-        return target == null ? 0 : Math.min(MAX_TARGET_UPGRADE_SLOTS, target.getUpgradeCount());
-    }
-
-    private int getClientSelectedTargetUpgradeCount() {
+    private List<ItemStack> selectedStateUpgrades() {
         if (this.selectedTargetId == null || this.selectedTargetLocator == null) {
-            return 0;
+            return List.of();
         }
-        CellTerminalTargetHandle selectedHandle =
-            new CellTerminalTargetHandle(this.selectedTargetId, this.selectedTargetLocator);
+        var handle = new CellTerminalTargetHandle(this.selectedTargetId, this.selectedTargetLocator);
         if (this.selectedSlotIndex >= 0) {
-            for (CellTerminalClientState.StorageEntry storage : this.state.storages()) {
-                if (!targetMatches(storage.stableTargetId(), storage.locator(), selectedHandle)) {
+            for (var storage : this.state.storages()) {
+                if (!targetMatches(storage.stableTargetId(), storage.locator(), handle)) {
                     continue;
                 }
-                for (CellTerminalClientState.CellSlotEntry slot : storage.cellSlots()) {
+                for (var slot : storage.cellSlots()) {
                     if (slot.slotIndex() == this.selectedSlotIndex) {
-                        if (!slot.upgradesLoaded()) {
-                            return 0;
-                        }
-                        return Math.min(MAX_TARGET_UPGRADE_SLOTS, slot.upgrades().size());
-                    }
-                }
-            }
-            return 0;
-        }
-        for (CellTerminalClientState.BusEntry bus : this.state.buses()) {
-            if (targetMatches(bus.stableTargetId(), bus.locator(), selectedHandle)) {
-                if (!bus.upgradesLoaded()) {
-                    return 0;
-                }
-                return Math.min(MAX_TARGET_UPGRADE_SLOTS, bus.upgrades().size());
-            }
-        }
-        return 0;
-    }
-
-    private void syncClientTargetUpgradeMirror() {
-        Arrays.fill(this.clientTargetUpgradeMirror, ItemStack.EMPTY);
-        if (!isClientSide() || this.selectedTargetId == null || this.selectedTargetLocator == null) {
-            return;
-        }
-
-        CellTerminalTargetHandle selectedHandle =
-            new CellTerminalTargetHandle(this.selectedTargetId, this.selectedTargetLocator);
-        List<ItemStack> upgrades = List.of();
-        if (this.selectedSlotIndex >= 0) {
-            for (CellTerminalClientState.StorageEntry storage : this.state.storages()) {
-                if (!targetMatches(storage.stableTargetId(), storage.locator(), selectedHandle)) {
-                    continue;
-                }
-                for (CellTerminalClientState.CellSlotEntry slot : storage.cellSlots()) {
-                    if (slot.slotIndex() == this.selectedSlotIndex) {
-                        upgrades = slot.upgradesLoaded() ? slot.upgrades() : List.of();
-                        break;
+                        return slot.upgradesLoaded() ? slot.upgrades() : List.of();
                     }
                 }
             }
         } else {
-            for (CellTerminalClientState.BusEntry bus : this.state.buses()) {
-                if (targetMatches(bus.stableTargetId(), bus.locator(), selectedHandle)) {
-                    upgrades = bus.upgradesLoaded() ? bus.upgrades() : List.of();
-                    break;
+            for (var bus : this.state.buses()) {
+                if (targetMatches(bus.stableTargetId(), bus.locator(), handle)) {
+                    return bus.upgradesLoaded() ? bus.upgrades() : List.of();
                 }
             }
         }
-
-        int copyCount = Math.min(this.clientTargetUpgradeMirror.length, upgrades.size());
-        for (int index = 0; index < copyCount; index++) {
-            ItemStack stack = upgrades.get(index);
-            this.clientTargetUpgradeMirror[index] = stack.isEmpty() ? ItemStack.EMPTY : stack.copy();
-        }
+        return List.of();
     }
 
     private @Nullable SelectedTargetUpgrade findSelectedTargetUpgrade(CellTerminalSnapshot snapshot) {
@@ -3620,22 +3566,21 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
                 throw new IllegalStateException("Cell Terminal cell slot does not support auto partition from content: "
                     + toCellSlotHandle());
             }
-            int capacity = slot.getPartitionSnapshot().slots().size();
-            List<@Nullable GenericStack> baseline = this.mode == PartitionWriteMode.SET
-                ? toPartition()
-                : slot.getPartitionSnapshot().slots();
-            return resolvePartitionAction(this.mode, baseline, capacity, this.key, this.partitionSlotIndex,
-                slot.previewContent(), false);
+            var current = slot.getPartitionSnapshot().slots();
+            var baseline = this.mode == PartitionWriteMode.SET ? toPartition() : current;
+            return resolvePartitionAction(this.mode, baseline, current.size(), this.key, this.partitionSlotIndex,
+                this.mode == PartitionWriteMode.SET_FROM_CONTENT ? slot.previewContent() : CellTerminalContentSnapshot.empty(),
+                false);
         }
 
         private List<@Nullable GenericStack> resolveBusPartition(CellTerminalBusTarget bus) {
             Objects.requireNonNull(bus, "bus");
-            int capacity = bus.getPartitionSnapshot().slots().size();
-            List<@Nullable GenericStack> baseline = this.mode == PartitionWriteMode.SET
-                ? toPartition()
-                : bus.getPartitionSnapshot().slots();
-            return resolvePartitionAction(this.mode, baseline, capacity, this.key, this.partitionSlotIndex,
-                bus.previewContent(), bus.getPartitionMode() == CellTerminalBusPartitionMode.PRECISE_SLOTS);
+            var current = bus.getPartitionSnapshot().slots();
+            var baseline = this.mode == PartitionWriteMode.SET ? toPartition() : current;
+            boolean fromContent = this.mode == PartitionWriteMode.SET_FROM_CONTENT;
+            return resolvePartitionAction(this.mode, baseline, current.size(), this.key, this.partitionSlotIndex,
+                fromContent ? bus.previewContent() : CellTerminalContentSnapshot.empty(),
+                fromContent && bus.getPartitionMode() == CellTerminalBusPartitionMode.PRECISE_SLOTS);
         }
     }
 
@@ -3898,18 +3843,10 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
 
         @Override
         public ItemStack getStackInSlot(int slotIndex) {
-            if (isClientSide()) {
-                if (slotIndex < 0 || slotIndex >= clientTargetUpgradeMirror.length) {
-                    return ItemStack.EMPTY;
-                }
-                ItemStack stack = clientTargetUpgradeMirror[slotIndex];
-                return stack.isEmpty() ? ItemStack.EMPTY : stack.copy();
-            }
-            SelectedTargetUpgrade target = currentSelectedTargetUpgrade();
-            if (target == null || slotIndex < 0 || slotIndex >= target.upgrades.size()) {
+            if (slotIndex < 0 || slotIndex >= targetUpgradeMirror.length) {
                 return ItemStack.EMPTY;
             }
-            ItemStack stack = target.upgrades.get(slotIndex);
+            ItemStack stack = targetUpgradeMirror[slotIndex];
             return stack.isEmpty() ? ItemStack.EMPTY : stack.copy();
         }
 
@@ -3919,7 +3856,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
                 throw new IllegalArgumentException("Cell Terminal target upgrade slot out of range: " + slotIndex);
             }
             if (isClientSide()) {
-                clientTargetUpgradeMirror[slotIndex] = stack.isEmpty() ? ItemStack.EMPTY : stack.copy();
+                targetUpgradeMirror[slotIndex] = stack.isEmpty() ? ItemStack.EMPTY : stack.copy();
                 return;
             }
             AELog.warn("Rejected direct Cell Terminal target upgrade inventory write. player=%s slot=%s stack=%s",
@@ -3929,7 +3866,7 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
 
         @Override
         public boolean isItemValid(int slot, ItemStack stack) {
-            if (slot < 0 || slot >= getSelectedTargetUpgradeCount() || stack.isEmpty()
+            if (slot < 0 || slot >= targetUpgradeCount || stack.isEmpty()
                 || !Upgrades.isUpgradeCardItem(stack)) {
                 return false;
             }
@@ -3937,7 +3874,11 @@ public class ContainerCellTerminal extends AEBaseContainer implements IKeyTypeSe
                 return true;
             }
             SelectedTargetUpgrade target = currentSelectedTargetUpgrade();
-            return target != null && requireLiveUpgradeInventory(target).isItemValid(slot, stack);
+            if (target == null || slot >= target.getUpgradeCount()) {
+                return false;
+            }
+            var inventory = requireLiveUpgradeInventory(target);
+            return slot < inventory.size() && inventory.isItemValid(slot, stack);
         }
 
         @Override

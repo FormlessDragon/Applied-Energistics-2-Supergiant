@@ -386,6 +386,11 @@ public record CellTerminalClientState(String contextId,
             && Objects.equals(selectedTargetLocator, locator);
     }
 
+    CellTerminalClientState withoutSelection() {
+        return new CellTerminalClientState(contextId, cacheRevision, tab, enabledTabs, connected, linkStatus,
+            storages, buses, subnets, contentPage, preview, null, null, -1);
+    }
+
     public CellTerminalClientState lightSnapshot() {
         return new CellTerminalClientState(
             this.contextId,
@@ -605,15 +610,16 @@ public record CellTerminalClientState(String contextId,
             var content = shouldLoadCellContent(tab) ? slot.previewContent() : null;
             boolean loadUpgrades = shouldLoadCellUpgrades(tab, selectedTargetId, selectedTargetLocator, selectedSlotIndex,
                 ownerStableTargetId, ownerLocator, slot.slotIndex());
+            var inventory = slot.getCellInventory();
             return new CellSlotEntry(
                 slot.slotIndex(),
                 slot.getCellStack(),
                 slot.isMounted(),
                 slot.getCellState().name(),
-                readUsedBytes(slot.getCellInventory()),
-                readTotalBytes(slot.getCellInventory()),
-                readUsedTypes(slot.getCellInventory()),
-                readTotalTypes(slot.getCellInventory()),
+                readUsedBytes(inventory),
+                readTotalBytes(inventory),
+                readUsedTypes(inventory),
+                readTotalTypes(inventory),
                 content == null ? List.of() : displayContentEntries(content.entries()),
                 content == null ? UNLOADED_COUNT : content.entries().size(),
                 content != null && content.entries().size() > MAX_DISPLAY_CONTENT_ENTRIES,

@@ -22,21 +22,23 @@ import ae2.util.Platform;
 import ae2.util.inv.AppEngInternalInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 /**
  * Provides an upgrade inventory that stores the upgrades directly on an {@link ItemStack}, and derives which updates
  * are compatible from the item of that stack.
  */
-final class ItemUpgradeInventory extends UpgradeInventory {
-    private static final String TAG_UPGRADES = "upgrades";
+@ApiStatus.Internal
+public final class ItemUpgradeInventory extends UpgradeInventory {
+    public static final String TAG_UPGRADES = "upgrades";
 
     private final ItemStack stack;
 
     @Nullable
     private final ItemUpgradesChanged changeCallback;
 
-    public ItemUpgradeInventory(ItemStack stack, int upgrades, @Nullable ItemUpgradesChanged changeCallback) {
+    ItemUpgradeInventory(ItemStack stack, int upgrades, @Nullable ItemUpgradesChanged changeCallback) {
         super(stack.getItem(), upgrades);
         this.stack = stack;
         this.changeCallback = changeCallback;

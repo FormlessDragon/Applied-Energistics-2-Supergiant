@@ -2,6 +2,7 @@ package ae2.api.implementations.items;
 
 import ae2.api.config.Actionable;
 import ae2.api.config.PowerMultiplier;
+import ae2.api.implementations.guiobjects.DelegateItemUpgradeInventory;
 import ae2.api.networking.IGridNode;
 import ae2.api.networking.security.IActionSource;
 import ae2.api.stacks.AEItemKey;
@@ -234,6 +235,19 @@ class WirelessTerminalPickupTest {
         assertNotSame(first, replacement.stack());
         WirelessTerminalApi.clear(player.getUniqueID());
         assertNotSame(replacement.host(), findUsableWirelessTermOfPlayer(player, _ -> true).host());
+    }
+
+    @Test
+    void universalUpgradeSlotsFollowInPlaceModuleChanges() {
+        var universal = new ItemStack(AEItems.WIRELESS_UNIVERSAL_TERMINAL.item());
+        var ids = new NBTTagList();
+        WirelessTerminals.getOrCreateTag(universal).setTag(WirelessTerminals.TAG_INSTALLED_TERMINALS, ids);
+        var upgrades = new DelegateItemUpgradeInventory(() -> universal);
+        assertEquals(0, upgrades.size());
+        ids.appendTag(new NBTTagString(definition.id()));
+        assertEquals(1, upgrades.size());
+        ids.removeTag(0);
+        assertEquals(0, upgrades.size());
     }
 
     @Test

@@ -122,6 +122,10 @@ public class TileMEChest extends AENetworkedPoweredTile
     private AEColor paintedColor = AEColor.TRANSPARENT;
     private boolean isCached;
     private ChestMonitorHandler cellHandler;
+    private final MEStorage storageView = new SupplierStorage(() -> {
+        updateHandler();
+        return this.cellHandler;
+    });
     private IFluidHandler fluidHandler;
     private double idlePowerUsage;
 
@@ -450,10 +454,7 @@ public class TileMEChest extends AENetworkedPoweredTile
     }
 
     public MEStorage getInventory() {
-        return new SupplierStorage(() -> {
-            updateHandler();
-            return TileMEChest.this.cellHandler;
-        });
+        return this.storageView;
     }
 
     @Override

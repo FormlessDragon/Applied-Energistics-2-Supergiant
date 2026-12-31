@@ -29,6 +29,7 @@ import ae2.api.storage.IStorageProvider;
 import ae2.api.storage.MEStorage;
 import ae2.api.storage.MEStorageChangeListener;
 import ae2.api.storage.MEStorageMonitor;
+import ae2.api.storage.SupplierStorage;
 import ae2.api.util.AECableType;
 import ae2.api.util.IConfigManager;
 import ae2.api.util.IConfigManagerBuilder;
@@ -372,6 +373,10 @@ public class StorageBusPart extends UpgradeablePart
             }
             return;
         } else if (foundMonitor == this.handler.getDelegate()) {
+            // An ME chest keeps its view when the cell behind it is replaced.
+            if (foundMonitor instanceof SupplierStorage) {
+                this.handlerDescription = foundMonitor.getDescription();
+            }
             if (forceFullUpdate) {
                 configureHandler();
             }

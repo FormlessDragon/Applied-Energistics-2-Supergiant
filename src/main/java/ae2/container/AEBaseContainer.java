@@ -1109,7 +1109,7 @@ public abstract class AEBaseContainer extends Container {
     }
 
     protected final void setupUpgrades(IUpgradeInventory upgrades) {
-        for (int i = 0; i < upgrades.size(); i++) {
+        for (int i = 0, size = upgrades.size(); i < size; i++) {
             RestrictedInputSlot slot = new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.UPGRADES, upgrades,
                 i, 0, 0);
             slot.setNotDraggable();

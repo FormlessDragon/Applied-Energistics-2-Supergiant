@@ -87,11 +87,10 @@ public class ContainerPatternModifier extends AEBaseContainer {
         this.patternProvider = host.getPatternProvider();
         this.providerInventoryAvailable = this.patternProvider != null;
         this.providerInventoryMode = this.providerInventoryAvailable;
-        this.activePatternSlots = getCurrentPatternSlotCount();
-        this.providerPageCount = getCurrentProviderPageCount();
+        updateProviderPage();
 
+        var patternTargetInventory = new PatternTargetInventory();
         for (int slot = 0; slot < PatternProviderCapacity.PATTERN_MODIFIER_SLOTS_PER_PAGE; slot++) {
-            PatternTargetInventory patternTargetInventory = new PatternTargetInventory();
             this.addSlot(new RestrictedInputSlot(RestrictedInputSlot.PlacableItemType.PROVIDER_PATTERN,
                 patternTargetInventory, slot), SlotSemantics.ENCODED_PATTERN);
         }
@@ -107,7 +106,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
         this.addPlayerInventorySlots(8, 128);
 
         registerActions();
-        updateVisibleSlots();
+        applySlotVisibility();
     }
 
     private static String actionForAmountModification(int factor, boolean divide) {
@@ -186,10 +185,7 @@ public class ContainerPatternModifier extends AEBaseContainer {
             sendClientAction(ACTION_SET_PROVIDER_PAGE, page);
             return;
         }
-        this.providerPage = clampProviderPage(page);
-        this.providerPageCount = getCurrentProviderPageCount();
-        this.activePatternSlots = getCurrentPatternSlotCount();
-        updateVisibleSlots();
+        this.providerPage = page;
         detectAndSendChanges();
     }
 
@@ -206,10 +202,6 @@ public class ContainerPatternModifier extends AEBaseContainer {
             return;
         }
         this.providerInventoryMode = !this.providerInventoryMode;
-        this.activePatternSlots = getCurrentPatternSlotCount();
-        this.providerPage = clampProviderPage(this.providerPage);
-        this.providerPageCount = getCurrentProviderPageCount();
-        updateVisibleSlots();
         detectAndSendChanges();
     }
 
@@ -298,11 +290,6 @@ public class ContainerPatternModifier extends AEBaseContainer {
 
     @Override
     public void broadcastChanges() {
-        if (isServerSide()) {
-            this.providerPage = clampProviderPage(this.providerPage);
-            this.providerPageCount = getCurrentProviderPageCount();
-            this.activePatternSlots = getCurrentPatternSlotCount();
-        }
         updateVisibleSlots();
         super.broadcastChanges();
     }
@@ -315,10 +302,12 @@ public class ContainerPatternModifier extends AEBaseContainer {
 
     public void updateVisibleSlots() {
         if (isServerSide()) {
-            this.providerPage = clampProviderPage(this.providerPage);
-            this.providerPageCount = getCurrentProviderPageCount();
-            this.activePatternSlots = getCurrentPatternSlotCount();
+            updateProviderPage();
         }
+        applySlotVisibility();
+    }
+
+    private void applySlotVisibility() {
         boolean patternPage = this.page == PAGE_MULTIPLY || this.page == PAGE_REPLACE || this.page == PAGE_PROPERTY;
         for (var slot : getSlots(SlotSemantics.ENCODED_PATTERN)) {
             if (slot instanceof AppEngSlot appEngSlot) {
@@ -359,12 +348,14 @@ public class ContainerPatternModifier extends AEBaseContainer {
         registerClientAction(ACTION_SET_PROVIDER_PAGE, Integer.class, this::setProviderPage);
     }
 
-    private int clampProviderPage(int page) {
-        int pageCount = getCurrentProviderPageCount();
-        if (pageCount <= 0) {
-            return 0;
-        }
-        return Math.clamp(page, 0, pageCount - 1);
+    private void updateProviderPage() {
+        int capacity = this.patternProvider == null ? 0 : this.patternProvider.getLogic().getActivePatternSlots();
+        this.providerPageCount = PatternProviderCapacity.getPatternModifierPageCount(capacity);
+        this.providerPage = Math.clamp(this.providerPage, 0, this.providerPageCount - 1);
+        int firstSlot = PatternProviderCapacity.getFirstPatternModifierSlotOnPage(this.providerPage);
+        this.activePatternSlots = this.providerInventoryMode && this.patternProvider != null
+            ? Math.clamp(capacity - firstSlot, 0, PatternProviderCapacity.PATTERN_MODIFIER_SLOTS_PER_PAGE)
+            : PatternModifierItem.PATTERN_SLOTS;
     }
 
     private void setSlotsEnabled(SlotSemantic semantic, boolean enabled) {
@@ -406,23 +397,6 @@ public class ContainerPatternModifier extends AEBaseContainer {
         } else {
             this.host.getPatternInventory().setItemDirect(slot, stack);
         }
-    }
-
-    private int getCurrentPatternSlotCount() {
-        if (this.providerInventoryMode && this.patternProvider != null) {
-            int firstSlot = PatternProviderCapacity.getFirstPatternModifierSlotOnPage(this.providerPage);
-            return Math.clamp(this.patternProvider.getLogic().getActivePatternSlots() - firstSlot, 0,
-                PatternProviderCapacity.PATTERN_MODIFIER_SLOTS_PER_PAGE);
-        }
-        return PatternModifierItem.PATTERN_SLOTS;
-    }
-
-    private int getCurrentProviderPageCount() {
-        if (this.patternProvider == null) {
-            return 1;
-        }
-        return PatternProviderCapacity.getPatternModifierPageCount(
-            this.patternProvider.getLogic().getActivePatternSlots());
     }
 
     private boolean consumeCopyMaterial(AEKey material) {

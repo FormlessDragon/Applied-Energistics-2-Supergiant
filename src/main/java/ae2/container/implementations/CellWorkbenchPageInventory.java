@@ -39,11 +39,6 @@ final class CellWorkbenchPageInventory extends BaseInternalInventory implements 
         return this.page * this.slotsPerPage + slot;
     }
 
-    private boolean isValidTranslatedSlot(int slot) {
-        int translatedSlot = translateSlot(slot);
-        return slot >= 0 && slot < this.slotsPerPage && translatedSlot >= 0 && translatedSlot < getDelegate().size();
-    }
-
     private boolean isValidTranslatedSlot(InternalInventory delegate, int slot) {
         int translatedSlot = translateSlot(slot);
         return slot >= 0 && slot < this.slotsPerPage && translatedSlot >= 0 && translatedSlot < delegate.size();
@@ -56,18 +51,20 @@ final class CellWorkbenchPageInventory extends BaseInternalInventory implements 
 
     @Override
     public int getSlotLimit(int slot) {
-        if (!isValidTranslatedSlot(slot)) {
+        var delegate = getDelegate();
+        if (!isValidTranslatedSlot(delegate, slot)) {
             return 0;
         }
-        return getDelegate().getSlotLimit(translateSlot(slot));
+        return delegate.getSlotLimit(translateSlot(slot));
     }
 
     @Override
     public ItemStack getStackInSlot(int slotIndex) {
-        if (!isValidTranslatedSlot(slotIndex)) {
+        var delegate = getDelegate();
+        if (!isValidTranslatedSlot(delegate, slotIndex)) {
             return ItemStack.EMPTY;
         }
-        return getDelegate().getStackInSlot(translateSlot(slotIndex));
+        return delegate.getStackInSlot(translateSlot(slotIndex));
     }
 
     @Override
@@ -99,37 +96,42 @@ final class CellWorkbenchPageInventory extends BaseInternalInventory implements 
 
     @Override
     public void setItemDirect(int slotIndex, ItemStack stack) {
-        if (isValidTranslatedSlot(slotIndex)) {
-            getDelegate().setItemDirect(translateSlot(slotIndex), stack);
+        var delegate = getDelegate();
+        if (isValidTranslatedSlot(delegate, slotIndex)) {
+            delegate.setItemDirect(translateSlot(slotIndex), stack);
         }
     }
 
     @Override
     public boolean isItemValid(int slot, ItemStack stack) {
-        return isValidTranslatedSlot(slot) && getDelegate().isItemValid(translateSlot(slot), stack);
+        var delegate = getDelegate();
+        return isValidTranslatedSlot(delegate, slot) && delegate.isItemValid(translateSlot(slot), stack);
     }
 
     @Override
     public InternalInventory getSlotInv(int slotIndex) {
-        if (!isValidTranslatedSlot(slotIndex)) {
+        var delegate = getDelegate();
+        if (!isValidTranslatedSlot(delegate, slotIndex)) {
             return this;
         }
-        return getDelegate().getSlotInv(translateSlot(slotIndex));
+        return delegate.getSlotInv(translateSlot(slotIndex));
     }
 
     @Override
     public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
-        if (!isValidTranslatedSlot(slot)) {
+        var delegate = getDelegate();
+        if (!isValidTranslatedSlot(delegate, slot)) {
             return stack;
         }
-        return getDelegate().insertItem(translateSlot(slot), stack, simulate);
+        return delegate.insertItem(translateSlot(slot), stack, simulate);
     }
 
     @Override
     public ItemStack extractItem(int slot, int amount, boolean simulate) {
-        if (!isValidTranslatedSlot(slot)) {
+        var delegate = getDelegate();
+        if (!isValidTranslatedSlot(delegate, slot)) {
             return ItemStack.EMPTY;
         }
-        return getDelegate().extractItem(translateSlot(slot), amount, simulate);
+        return delegate.extractItem(translateSlot(slot), amount, simulate);
     }
 }
