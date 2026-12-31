@@ -25,11 +25,9 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PatternAccessTrackerTest {
     @BeforeAll
@@ -54,13 +52,19 @@ class PatternAccessTrackerTest {
 
     @Test
     void displayModesAndPinnedProvidersDoNotReadPatternSlots() {
+        var inventory = new AppEngInternalInventory(9) {
+            @Override
+            public ItemStack getStackInSlot(int slot) {
+                throw new AssertionError("This display mode must not request inventory slots");
+            }
+        };
         PatternContainer provider = new PatternContainer() {
             public IGrid getGrid() {
                 return null;
             }
 
             public InternalInventory getTerminalPatternInventory() {
-                throw new AssertionError("This display mode must not request inventory slots");
+                return inventory;
             }
 
             public boolean containsPattern(AEItemKey key) {
@@ -71,13 +75,13 @@ class PatternAccessTrackerTest {
                 return PatternContainerGroup.nothing();
             }
         };
-        assertTrue(PatternAccessSession.isVisibleInPatternAccess(provider, ShowPatternProviders.VISIBLE,
+        assertNotNull(PatternAccessSession.getVisibleInventory(provider, ShowPatternProviders.VISIBLE,
             false, null));
-        assertTrue(PatternAccessSession.isVisibleInPatternAccess(provider, ShowPatternProviders.ALL,
+        assertNotNull(PatternAccessSession.getVisibleInventory(provider, ShowPatternProviders.ALL,
             false, null));
-        assertFalse(PatternAccessSession.isVisibleInPatternAccess(provider, ShowPatternProviders.HIDDEN,
+        assertNull(PatternAccessSession.getVisibleInventory(provider, ShowPatternProviders.HIDDEN,
             false, null));
-        assertTrue(PatternAccessSession.isVisibleInPatternAccess(provider, ShowPatternProviders.NOT_FULL,
+        assertNotNull(PatternAccessSession.getVisibleInventory(provider, ShowPatternProviders.NOT_FULL,
             true, null));
     }
 
@@ -121,7 +125,7 @@ class PatternAccessTrackerTest {
                 return List.of(new GenericStack(AEItemKey.of(Items.APPLE), 1));
             }
         };
-        var tracker = new PatternAccessSession.ContainerTracker(directory, null, (stack, level) -> {
+        var tracker = new PatternAccessSession.ContainerTracker(directory, inventory, null, (stack, level) -> {
             decoded.incrementAndGet();
             return pattern;
         }, 1);

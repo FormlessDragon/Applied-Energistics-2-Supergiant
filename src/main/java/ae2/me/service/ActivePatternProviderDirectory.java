@@ -382,10 +382,15 @@ public final class ActivePatternProviderDirectory implements IGridService, IGrid
      * Must be called on the server thread for a provider still registered in this directory.
      */
     public int getEmptySlots(PatternContainer container) {
+        return getEmptySlots(container, null);
+    }
+
+    /** Uses the same inventory view as the caller's current directory scan or transfer. */
+    public int getEmptySlots(PatternContainer container, @Nullable InternalInventory inventory) {
         if (!this.candidateNodeCounts.containsKey(container)) {
             throw new IllegalArgumentException("Cannot query slots of an unregistered pattern provider");
         }
-        InternalInventory inventory = container.getTerminalPatternInventory();
+        if (inventory == null) inventory = container.getTerminalPatternInventory();
         int size = inventory.size();
         if (inventory instanceof VersionedInternalInventory versioned) {
             long version = versioned.getContentsVersion();

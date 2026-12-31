@@ -370,6 +370,113 @@ class PatternAccessTransferTest implements PatternAccessSession.PlayerHandAccess
     }
 
     @Test
+    void transientViewsKeepTheSameRowsAndSupportTransfersWithoutResendingTheDirectory() throws Exception {
+        var host = new Host(0, false);
+        host.transientView = true;
+        var other = new Host(1, false);
+        host.inventory.setItemDirect(0, pattern(processingItem, 1));
+        session.updateProviderVisibility();
+        long first = id(host);
+        long second = id(other);
+        assertEquals(1, host.viewRequests);
+        packets = decodes = 0;
+        for (int tick = 0; tick < 20; tick++) session.updateProviderVisibility();
+        assertEquals(3, host.viewRequests);
+        assertEquals(0, packets);
+        assertEquals(0, decodes);
+        assertEquals(first, id(host));
+        assertEquals(second, id(other));
+
+        source.putStack(pattern(processingItem, 2));
+        quick(new long[]{first, first}, 0, 1);
+        assertEquals(4, host.viewRequests);
+        assertTrue(source.getStack().isEmpty());
+        assertFalse(host.inventory.getStackInSlot(1).isEmpty());
+        session.updateProviderVisibility();
+        assertEquals(1, packets);
+        session.doAction(player, InventoryAction.PICKUP_OR_SET_DOWN, 1, first);
+        assertEquals(5, host.viewRequests);
+        assertFalse(carried.isEmpty());
+        assertTrue(host.inventory.getStackInSlot(1).isEmpty());
+        session.updateProviderVisibility();
+        assertEquals(2, packets);
+        assertEquals(first, id(host));
+    }
+
+    @Test
+    void equalVersionsOnDifferentViewsDoNotHideAChangedPattern() throws Exception {
+        class View extends AppEngInternalInventory implements VersionedInternalInventory {
+            View(int patternId) {
+                super(1);
+                setItemDirect(0, pattern(processingItem, patternId));
+            }
+
+            @Override
+            public long getContentsVersion() {
+                return 1;
+            }
+        }
+
+        var host = new Host(0, false);
+        host.inventory = new View(1);
+        session.updateProviderVisibility();
+        long first = id(host);
+        packets = decodes = 0;
+        host.inventory = new View(2);
+        for (int tick = 0; tick < 10; tick++) session.updateProviderVisibility();
+        assertEquals(1, packets);
+        assertEquals(1, decodes);
+        assertEquals(first, id(host));
+        host.inventory = new View(2);
+        for (int tick = 0; tick < 10; tick++) session.updateProviderVisibility();
+        assertEquals(1, packets);
+        assertEquals(1, decodes);
+    }
+
+    @Test
+    void transientAssemblerViewIsSharedByNotFullFilteringAndTheTransfer() {
+        var host = new Host(0, true);
+        host.transientView = true;
+        mode = ShowPatternProviders.NOT_FULL;
+        session.updateProviderVisibility();
+        assertEquals(1, host.viewRequests);
+        source.putStack(pattern(craftingItem, 1));
+        quick(new long[0]);
+        assertTrue(source.getStack().isEmpty());
+        assertEquals(2, host.viewRequests);
+        assertFalse(host.inventory.getStackInSlot(0).isEmpty());
+    }
+
+    @Test
+    void transientViewsRebindToLiveSlotsButRejectChangedCapacityAndDetachedProviders() throws Exception {
+        var host = new Host(0, false);
+        host.transientView = true;
+        session.updateProviderVisibility();
+        long first = id(host);
+        var old = host.inventory;
+        host.inventory = new AppEngInternalInventory(old.size());
+        source.putStack(pattern(processingItem, 1));
+        quick(new long[]{first}, 0);
+        assertTrue(old.isEmpty());
+        assertTrue(source.getStack().isEmpty());
+        assertFalse(host.inventory.getStackInSlot(0).isEmpty());
+        host.inventory = new AppEngInternalInventory(2);
+        source.putStack(pattern(processingItem, 2));
+        quick(new long[]{first}, 0);
+        assertFalse(source.getStack().isEmpty());
+        assertTrue(host.inventory.isEmpty());
+        packets = 0;
+        session.updateProviderVisibility();
+        assertEquals(1, packets);
+        directory.removeNode(host.node);
+        quick(new long[]{id(host)}, 0);
+        assertFalse(source.getStack().isEmpty());
+        assertTrue(host.inventory.isEmpty());
+        session.updateProviderVisibility();
+        assertEquals(2, packets);
+    }
+
+    @Test
     void inactiveHiddenReadOnlyAndReplacedInventoriesRejectStaleClicks() throws Exception {
         var target = new Host(0, false);
         session.updateProviderVisibility();
