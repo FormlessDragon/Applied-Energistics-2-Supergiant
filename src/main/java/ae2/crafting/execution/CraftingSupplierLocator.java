@@ -91,7 +91,7 @@ public final class CraftingSupplierLocator {
         return resolveLocation(node);
     }
 
-    private static @Nullable CraftingSupplierLocation resolveLocation(IGridNode node) {
+    public static @Nullable CraftingSupplierLocation resolveLocation(IGridNode node) {
         BlockPos pos = resolveBlockPos(node.getOwner());
         if (pos == null) {
             return null;

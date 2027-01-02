@@ -30,7 +30,6 @@ import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
 import net.minecraftforge.common.crafting.IShapedRecipe;
 import net.minecraftforge.common.util.RecipeMatcher;
-import net.minecraftforge.fml.common.registry.ForgeRegistries;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 import net.minecraftforge.oredict.ShapelessOreRecipe;
 import org.jetbrains.annotations.Nullable;
@@ -60,7 +59,7 @@ public class AECraftingPattern implements IAssemblerPattern {
     private final ItemStack output;
     private final List<GenericStack> outputsArray;
 
-    public AECraftingPattern(AEItemKey definition, World ignoredLevel) {
+    public AECraftingPattern(AEItemKey definition, World level) {
         this.definition = definition;
         var encoded = getEncodedTag(definition);
         if (encoded == null) {
@@ -77,22 +76,19 @@ public class AECraftingPattern implements IAssemblerPattern {
         }
 
         var recipeId = new ResourceLocation(encoded.getString("recipeId"));
-        this.recipe = ForgeRegistries.RECIPES.getValue(recipeId);
-        if (this.recipe == null) {
-            throw new IllegalArgumentException("Pattern references unknown recipe " + recipeId);
-        }
         var items = new ItemStack[CRAFTING_GRID_SLOTS];
         for (int i = 0; i < items.length; i++) {
             var tag = inputTags.getCompoundTagAt(i);
             items[i] = new ItemStack(tag.hasKey(RECIPE_ITEM, 10) ? tag.getCompoundTag(RECIPE_ITEM) : tag);
         }
-        this.recipeInputs = Collections.unmodifiableList(getCraftingInputs(Arrays.asList(items)));
-        this.sparseInputs = readInputs(inputTags, items, legacyFluids);
-
         this.output = new ItemStack(encoded.getCompoundTag("out"));
         if (this.output.isEmpty()) {
             throw new IllegalStateException("The recipe " + recipeId + " produced an empty item stack result.");
         }
+        // Resolve against the original grid, including the container item behind each direct fluid input.
+        this.recipe = CraftingPatternRecipes.resolve(definition, recipeId, items, output, level, canSubstitute);
+        this.recipeInputs = Collections.unmodifiableList(getCraftingInputs(Arrays.asList(items)));
+        this.sparseInputs = readInputs(inputTags, items, legacyFluids);
         this.outputsArray = Collections.singletonList(Objects.requireNonNull(GenericStack.fromItemStack(this.output)));
 
         // A recipe may distinguish equal items by slot, both for substitution and for its remainders. Keep the
@@ -207,6 +203,22 @@ public class AECraftingPattern implements IAssemblerPattern {
             list.appendTag(tag);
         }
         return list;
+    }
+
+    // Two recipes can have identical inputs and outputs but return different vessels. During recovery
+    // keep looking if the candidate would consume a container that the pattern supplies only virtually.
+    static boolean acceptsSavedFluids(AEItemKey definition, IRecipe recipe, ItemStack[] items) {
+        var encoded = getEncodedTag(definition);
+        if (encoded == null || !encoded.getBoolean(DIRECT_FLUID_INPUTS)) return true;
+        var list = encoded.getTagList("in", 10);
+        GenericStack[] checked = null;
+        for (int i = 0; i < items.length; i++) {
+            var tag = list.getCompoundTagAt(i);
+            if (!tag.hasKey(RECIPE_ITEM)) continue;
+            if (checked == null) checked = CraftingFluidInputs.find(recipe, items, false);
+            if (checked[i] == null || !checked[i].equals(GenericStack.readTag(tag))) return false;
+        }
+        return true;
     }
 
     private List<GenericStack> readInputs(NBTTagList list, ItemStack[] items, boolean legacyFluids) {
@@ -421,6 +433,10 @@ public class AECraftingPattern implements IAssemblerPattern {
     }
 
     private boolean matchesOutput(ItemStack actual) {
+        return matchesOutput(output, actual);
+    }
+
+    static boolean matchesOutput(ItemStack output, ItemStack actual) {
         if (actual.isEmpty()) return false;
         var expectedTag = output.getTagCompound();
         var actualTag = actual.getTagCompound();

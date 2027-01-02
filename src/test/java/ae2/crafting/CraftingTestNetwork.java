@@ -496,7 +496,11 @@ final class CraftingTestNetwork {
     }
 
     ICraftingPlan plan(AEKey what, long amount, CalculationStrategy strategy) {
-        return awaitPlan(this.service.beginCraftingCalculation(world, requester(), what, amount, strategy), what, amount);
+        return plan(requester(), what, amount, strategy);
+    }
+
+    ICraftingPlan plan(ICraftingSimulationRequester source, AEKey what, long amount, CalculationStrategy strategy) {
+        return awaitPlan(this.service.beginCraftingCalculation(world, source, what, amount, strategy), what, amount);
     }
 
     BatchCraftingPlan planBatch(List<GenericStack> targets, TemporaryPseudoCraftingProvider provider) {

@@ -3,27 +3,22 @@ package ae2.api.implementations.blockentities;
 import ae2.api.parts.IPart;
 import ae2.api.parts.IPartHost;
 import ae2.api.stacks.AEItemKey;
-import ae2.core.AELog;
 import ae2.core.localization.GuiText;
 import ae2.helpers.patternprovider.PatternProviderTargets;
 import ae2.parts.AEBasePart;
 import ae2.text.TextComponentItemStack;
 import ae2.text.TextComponents;
+import ae2.util.BlockDisplayStack;
 import ae2.util.ListIteration;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
-import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.block.Block;
-import net.minecraft.block.state.IBlockState;
-import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.RayTraceResult;
-import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.Style;
 import net.minecraft.util.text.TextComponentString;
@@ -46,7 +41,6 @@ public record PatternContainerGroup(
     private static final PatternContainerGroup NOTHING = new PatternContainerGroup(null,
         GuiText.Nothing.text(), Collections.emptyList());
     private static final int MAX_TOOLTIP_LINES = 256;
-    private static final Set<Block> PICK_BLOCK_FAILURES = new ReferenceOpenHashSet<>();
 
     public PatternContainerGroup {
         if (name == null) {
@@ -142,7 +136,7 @@ public record PatternContainerGroup(
                 name = icon.getDisplayName();
             }
         } else {
-            ItemStack targetItem = getTargetDisplayStack(level, pos, side);
+            ItemStack targetItem = BlockDisplayStack.get(level, pos, side);
             icon = AEItemKey.of(targetItem);
             ITextComponent customName = null;
             if (target instanceof IWorldNameable nameable && nameable.hasCustomName()) {
@@ -164,47 +158,6 @@ public record PatternContainerGroup(
         }
 
         return new PatternContainerGroup(icon, name, tooltip);
-    }
-
-    private static ItemStack getTargetDisplayStack(World level, BlockPos pos, EnumFacing side) {
-        IBlockState state = level.getBlockState(pos);
-        Block block = state.getBlock();
-        try {
-            RayTraceResult hit = getTargetHit(level, pos, side);
-            if (hit != null && pos.equals(hit.getBlockPos())) {
-                ItemStack picked = block.getPickBlock(state, hit, level, pos, null);
-                if (!picked.isEmpty()) {
-                    return picked;
-                }
-            }
-        } catch (Throwable e) {
-            if (e instanceof VirtualMachineError fatal) {
-                throw fatal;
-            }
-            if (PICK_BLOCK_FAILURES.add(block)) {
-                AELog.warn(e, "Failed to get pick block stack for pattern provider target %s at %s", block, pos);
-            }
-        }
-        Item item = Item.getItemFromBlock(block);
-        int i = 0;
-        if (item.getHasSubtypes()) {
-            i = block.getMetaFromState(state);
-        }
-        return new ItemStack(item, 1, i);
-    }
-
-    @Nullable
-    private static RayTraceResult getTargetHit(World level, BlockPos pos, EnumFacing targetSide) {
-        EnumFacing providerToTarget = targetSide.getOpposite();
-        Vec3d from = new Vec3d(
-            pos.getX() + 0.5D - providerToTarget.getXOffset() * 0.499D,
-            pos.getY() + 0.5D - providerToTarget.getYOffset() * 0.499D,
-            pos.getZ() + 0.5D - providerToTarget.getZOffset() * 0.499D);
-        Vec3d to = from.add(
-            providerToTarget.getXOffset(),
-            providerToTarget.getYOffset(),
-            providerToTarget.getZOffset());
-        return level.rayTraceBlocks(from, to, true);
     }
 
     private static String componentKey(ITextComponent component) {

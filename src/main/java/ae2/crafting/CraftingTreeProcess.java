@@ -22,7 +22,6 @@ import ae2.api.config.Actionable;
 import ae2.api.crafting.IAssemblerPattern;
 import ae2.api.crafting.IPatternDetails;
 import ae2.api.implementations.blockentities.PatternContainerGroup;
-import ae2.api.networking.IGrid;
 import ae2.api.networking.crafting.ICraftingProvider;
 import ae2.api.networking.crafting.ICraftingService;
 import ae2.api.stacks.AEItemKey;
@@ -32,11 +31,13 @@ import ae2.api.stacks.KeyAmounts;
 import ae2.api.stacks.KeyCounter;
 import ae2.core.localization.PlayerMessages;
 import ae2.crafting.execution.CraftingSupplierLocation;
+import ae2.crafting.execution.CraftingSupplierLocator;
 import ae2.crafting.inv.ChildCraftingSimulationState;
 import ae2.crafting.inv.CraftingSimulationState;
 import ae2.crafting.pattern.AECraftingPattern;
 import ae2.crafting.pattern.AEProcessingPattern;
 import ae2.helpers.patternprovider.PseudoPatternDetails;
+import ae2.integration.data.CraftingTreeStackRegistry;
 import ae2.me.service.CraftingService;
 import ae2.util.CollectionLoops;
 
@@ -52,6 +53,7 @@ import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import it.unimi.dsi.fastutil.objects.Reference2LongMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.util.text.ITextComponent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -65,6 +67,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.RandomAccess;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * A crafting tree process is what represents a pattern in the crafting process. It has a parent node (its output), and
@@ -148,17 +151,57 @@ public class CraftingTreeProcess {
             return new MachineInfo(List.of(), Map.of());
         }
 
-        var providers = service.getProvidersSnapshot(details);
+        return groupMachines(service.getProvidersSnapshot(details), CraftingTreeProcess::getMachineGroup,
+            provider -> calculation.resolveMachineLocation(service.getGrid(), provider));
+    }
+
+    /** Capture live provider data once on GUI open. Grouping and tree expansion can then run on the display worker. */
+    static Function<IPatternDetails, MachineInfo> snapshotMachines(ICraftingService craftingService,
+                                                                   Object2LongMap<IPatternDetails> times) {
+        var empty = new MachineInfo(List.of(), Map.of());
+        if (!(craftingService instanceof CraftingService service)) return pattern -> empty;
+        var providers = new Reference2ObjectOpenHashMap<IPatternDetails, List<ICraftingProvider>>();
+        var groups = new Reference2ObjectOpenHashMap<ICraftingProvider, PatternContainerGroup>();
+        for (var it = Object2LongMaps.fastIterator(times); it.hasNext(); ) {
+            var entry = it.next();
+            if (entry.getLongValue() <= 0) continue;
+            if (providers.size() >= CraftingTreeStackRegistry.MAX_TREE_PROCESSES) {
+                throw new IllegalArgumentException("Crafting tree process limit exceeded");
+            }
+            var pattern = entry.getKey();
+            var sources = service.getProvidersSnapshot(pattern);
+            providers.put(pattern, sources);
+            for (int i = 0, size = sources.size(); i < size; i++) {
+                var provider = sources.get(i);
+                if (!(provider instanceof TemporaryPseudoCraftingProvider)) {
+                    groups.computeIfAbsent(provider, CraftingTreeProcess::getMachineGroup);
+                }
+            }
+        }
+        if (groups.isEmpty()) return pattern -> empty;
+        var locations = new Reference2ObjectOpenHashMap<ICraftingProvider, CraftingSupplierLocation>();
+        for (var node : service.getGrid().getNodes()) {
+            var provider = node.getService(ICraftingProvider.class);
+            if (provider != null && groups.containsKey(provider) && !locations.containsKey(provider)) {
+                locations.put(provider, CraftingSupplierLocator.resolveLocation(node));
+                if (locations.size() == groups.size()) break;
+            }
+        }
+        return pattern -> groupMachines(providers.getOrDefault(pattern, List.of()), groups::get, locations::get);
+    }
+
+    private static MachineInfo groupMachines(List<ICraftingProvider> providers,
+                                             Function<ICraftingProvider, PatternContainerGroup> groupFor,
+                                             Function<ICraftingProvider, CraftingSupplierLocation> locationFor) {
         if (providers.isEmpty()) return new MachineInfo(List.of(), Map.of());
         Map<PatternContainerGroup, ObjectLinkedOpenHashSet<CraftingSupplierLocation>> locationsByGroup =
             new Object2ObjectLinkedOpenHashMap<>(1);
-        var grid = service.getGrid();
         for (int i = 0, size = providers.size(); i < size; i++) {
             var provider = providers.get(i);
-            PatternContainerGroup group = getMachineGroup(provider);
+            PatternContainerGroup group = groupFor.apply(provider);
             if (group != null) {
                 locationsByGroup.computeIfAbsent(group, ignored -> new ObjectLinkedOpenHashSet<>(1));
-                CraftingSupplierLocation location = getMachineLocation(calculation, grid, provider);
+                CraftingSupplierLocation location = locationFor.apply(provider);
                 if (location != null) {
                     locationsByGroup.get(group).add(location);
                 }
@@ -190,15 +233,6 @@ public class CraftingTreeProcess {
             return g;
         }
         return PatternContainerGroup.nothing();
-    }
-
-    @Nullable
-    private static CraftingSupplierLocation getMachineLocation(CraftingCalculation calculation, IGrid grid,
-                                                               ICraftingProvider provider) {
-        if (provider instanceof TemporaryPseudoCraftingProvider) {
-            return null;
-        }
-        return calculation.resolveMachineLocation(grid, provider);
     }
 
     /**

@@ -4,13 +4,11 @@ import ae2.api.crafting.IPatternDetails;
 import ae2.api.stacks.GenericStack;
 import ae2.api.stacks.KeyCounter;
 import ae2.crafting.graph.CraftingGraphDisplaySnapshot;
-import ae2.crafting.graph.LocalDisplayFragment;
 import ae2.integration.data.CraftingGraphDisplayTreeConverter;
 import ae2.integration.data.CraftingPlanTree;
 import ae2.integration.data.CraftingTreeCycles;
 import ae2.integration.data.LiteCraftTreeNode;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.invoke.MethodHandles;
@@ -20,6 +18,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 public final class CraftingPlanDisplay {
     private static final VarHandle THREAD_IDS;
@@ -80,32 +79,6 @@ public final class CraftingPlanDisplay {
         this.remainderAllocations = remainderAllocations;
     }
 
-    private static @Nullable LocalDisplayFragment hydrateMachineInfo(@Nullable LocalDisplayFragment fragment,
-                                                                     CraftingCalculation calculation) {
-        if (fragment == null) {
-            return null;
-        }
-        var processes = new ObjectArrayList<LocalDisplayFragment.Process>(fragment.processes().size());
-        for (int processIndex = 0, processIndexLimit = fragment.processes().size(); processIndex < processIndexLimit; processIndex++) {
-            var process = fragment.processes().get(processIndex);
-            var machines = process.machines();
-            var locations = process.locations();
-            if (process.pattern() != null && machines.isEmpty()) {
-                var info = calculation.getMachineInfo(process.pattern());
-                machines = info.groups();
-                locations = info.locations();
-            }
-            var inputs = new ObjectArrayList<LocalDisplayFragment>(process.inputs().size());
-            for (int inputIndex = 0, inputIndexLimit = process.inputs().size(); inputIndex < inputIndexLimit; inputIndex++) {
-                var input = process.inputs().get(inputIndex);
-                inputs.add(hydrateMachineInfo(input, calculation));
-            }
-            processes.add(new LocalDisplayFragment.Process(process.times(), process.pattern(), machines, locations,
-                inputs));
-        }
-        return new LocalDisplayFragment(fragment.output(), fragment.amount(), fragment.missing(), processes);
-    }
-
     public CompletableFuture<LiteCraftTreeNode> requestTree() {
         var current = this.tree;
         if (current != null) return current;
@@ -113,9 +86,11 @@ public final class CraftingPlanDisplay {
         var created = new CompletableFuture<LiteCraftTreeNode>();
         if (!TREE.compareAndSet(this, null, created)) return this.tree;
         try {
+            var machines = calculation == null ? null
+                : CraftingTreeProcess.snapshotMachines(calculation.craftingService, patternTimes);
             ExecutorHolder.INSTANCE.execute(() -> {
                 try {
-                    created.complete(materialize());
+                    created.complete(materialize(machines));
                 } catch (RuntimeException failure) {
                     created.completeExceptionally(failure);
                 }
@@ -126,18 +101,17 @@ public final class CraftingPlanDisplay {
         return created;
     }
 
-    private LiteCraftTreeNode materialize() {
+    private LiteCraftTreeNode materialize(@Nullable Function<IPatternDetails, CraftingTreeProcess.MachineInfo> machines) {
         long start = System.nanoTime();
         try {
-            if (this.calculation != null) {
-                return CraftingPlanTree.build(output, patternTimes, usedItems, emittedItems, missingItems, calculation,
+            if (machines != null) {
+                return CraftingPlanTree.buildWithMachines(output, patternTimes, usedItems, emittedItems, missingItems, machines,
                     inputAllocations, remainderAllocations);
             }
             var builder = this.graphDisplayBuilder;
             if (builder != null) {
-                // Build the immutable graph snapshot lazily on first GUI open, then hydrate machine info.
                 return CraftingTreeCycles.annotate(CraftingGraphDisplayTreeConverter.toLiteTree(
-                    hydrateMachineInfo(builder.build()), output.amount(), missingItems));
+                    builder.build(), output.amount(), missingItems));
             }
             if (legacyTree != null) {
                 var allocator = new LiteCraftTreeNode.PatternTimesAllocator(patternTimes, usedItems, missingItems);
@@ -153,29 +127,6 @@ public final class CraftingPlanDisplay {
         } finally {
             attemptMetrics.recordDisplayMaterialization(System.nanoTime() - start);
         }
-    }
-
-    private CraftingGraphDisplaySnapshot hydrateMachineInfo(CraftingGraphDisplaySnapshot snapshot) {
-        var calculation = this.calculation;
-        if (calculation == null) {
-            return snapshot;
-        }
-        var nodes = new ObjectArrayList<CraftingGraphDisplaySnapshot.Node>(snapshot.nodes().size());
-        for (int nodeIndex = 0, nodeIndexLimit = snapshot.nodes().size(); nodeIndex < nodeIndexLimit; nodeIndex++) {
-            var node = snapshot.nodes().get(nodeIndex);
-            var machines = node.machines();
-            var locations = node.machineLocations();
-            if (node.executed() && node.pattern() != null && machines.isEmpty()) {
-                var info = calculation.getMachineInfo(node.pattern());
-                machines = info.groups();
-                locations = info.locations();
-            }
-            nodes.add(new CraftingGraphDisplaySnapshot.Node(node.what(), node.pattern(), node.outputPerCraft(),
-                node.demandAmount(), node.craftTimes(), node.executed(), node.inputs(), machines, locations,
-                hydrateMachineInfo(node.localDisplay(), calculation), node.external(), node.missing(),
-                node.componentId(), node.componentOrder()));
-        }
-        return new CraftingGraphDisplaySnapshot(snapshot.rootWhat(), snapshot.requestedAmount(), nodes);
     }
 
     private static final class ExecutorHolder {

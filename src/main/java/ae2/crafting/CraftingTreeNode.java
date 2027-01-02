@@ -135,21 +135,19 @@ public class CraftingTreeNode {
             long start = trackPerformance ? System.nanoTime() : 0;
             this.nodes = new ObjectArrayList<>();
 
-            var gridNode = this.job.simRequester.getGridNode();
-            if (gridNode != null) {
-                var craftingService = gridNode.grid().getCraftingService();
-                var patterns = this.job.getCraftingFor(this.what);
-                for (int i = 0, size = patterns.size(); i < size; i++) {
-                    var details = patterns.get(i);
-                    if (this.parent == null || this.parent.notRecursive(details)) {
-                        int emptySlot = CraftingTreeProcess.emptyInputSlot(details);
-                        if (emptySlot >= 0) {
-                            if (invalidInput == null) invalidInput = "inputSlot=" + emptySlot + ", options=[], definition="
-                                + details.getDefinition().toTag();
-                            continue;
-                        }
-                        this.nodes.add(new CraftingTreeProcess(craftingService, job, details, this));
+            // A quantum bridge can only resolve its live endpoint on the server thread.
+            // Expand branches against the same service that supplied this calculation's graph.
+            var patterns = this.job.getCraftingFor(this.what);
+            for (int i = 0, size = patterns.size(); i < size; i++) {
+                var details = patterns.get(i);
+                if (this.parent == null || this.parent.notRecursive(details)) {
+                    int emptySlot = CraftingTreeProcess.emptyInputSlot(details);
+                    if (emptySlot >= 0) {
+                        if (invalidInput == null) invalidInput = "inputSlot=" + emptySlot + ", options=[], definition="
+                            + details.getDefinition().toTag();
+                        continue;
                     }
+                    this.nodes.add(new CraftingTreeProcess(job.craftingService, job, details, this));
                 }
             }
             if (trackPerformance) {

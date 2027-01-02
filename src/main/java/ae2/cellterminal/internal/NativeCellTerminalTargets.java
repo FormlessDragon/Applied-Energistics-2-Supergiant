@@ -29,7 +29,6 @@ import ae2.api.storage.cells.CellState;
 import ae2.api.storage.cells.ICellWorkbenchItem;
 import ae2.api.storage.cells.StorageCell;
 import ae2.api.upgrades.IUpgradeInventory;
-import ae2.core.AELog;
 import ae2.core.definitions.AEItems;
 import ae2.core.localization.GuiText;
 import ae2.helpers.InterfaceLogicHost;
@@ -44,18 +43,13 @@ import ae2.parts.storagebus.StorageBusPart;
 import ae2.tile.misc.TileInterface;
 import ae2.tile.storage.TileDrive;
 import ae2.tile.storage.TileMEChest;
+import ae2.util.BlockDisplayStack;
 import ae2.util.ConfigInventory;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import net.minecraft.block.Block;
-import net.minecraft.block.state.IBlockState;
-import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.RayTraceResult;
-import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.world.World;
@@ -65,11 +59,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Set;
 
 public final class NativeCellTerminalTargets {
-    private static final Set<Block> STORAGE_BUS_PICK_BLOCK_FAILURES = new ObjectOpenHashSet<>();
-
     private NativeCellTerminalTargets() {
     }
 
@@ -180,50 +171,8 @@ public final class NativeCellTerminalTargets {
         }
         World level = storageBus.getLevel();
         BlockPos targetPos = storageBus.getTileEntity().getPos().offset(side);
-        ItemStack targetStack = getTargetDisplayStack(level, targetPos, side);
+        ItemStack targetStack = BlockDisplayStack.get(level, targetPos, side);
         return targetStack.isEmpty() ? storageBus.getPartItem().asItemStack() : targetStack;
-    }
-
-    private static ItemStack getTargetDisplayStack(World level, BlockPos pos, EnumFacing storageBusSide) {
-        IBlockState state = level.getBlockState(pos);
-        Block block = state.getBlock();
-        try {
-            RayTraceResult hit = getTargetHit(level, pos, storageBusSide);
-            if (hit != null && pos.equals(hit.getBlockPos())) {
-                ItemStack picked = block.getPickBlock(state, hit, level, pos, null);
-                if (!picked.isEmpty()) {
-                    return picked;
-                }
-            }
-        } catch (Throwable e) {
-            if (e instanceof VirtualMachineError fatal) {
-                throw fatal;
-            }
-            if (STORAGE_BUS_PICK_BLOCK_FAILURES.add(block)) {
-                AELog.warn(e, "Failed to get pick block stack for Cell Terminal storage bus target %s at %s",
-                    block, pos);
-            }
-        }
-        Item item = Item.getItemFromBlock(block);
-        if (item == null) {
-            return ItemStack.EMPTY;
-        }
-        int metadata = item.getHasSubtypes() ? block.getMetaFromState(state) : 0;
-        return new ItemStack(item, 1, metadata);
-    }
-
-    @Nullable
-    private static RayTraceResult getTargetHit(World level, BlockPos pos, EnumFacing storageBusSide) {
-        EnumFacing targetToBus = storageBusSide.getOpposite();
-        Vec3d from = new Vec3d(
-            pos.getX() + 0.5D - targetToBus.getXOffset() * 0.499D,
-            pos.getY() + 0.5D - targetToBus.getYOffset() * 0.499D,
-            pos.getZ() + 0.5D - targetToBus.getZOffset() * 0.499D);
-        Vec3d to = from.add(
-            targetToBus.getXOffset(),
-            targetToBus.getYOffset(),
-            targetToBus.getZOffset());
-        return level.rayTraceBlocks(from, to, true);
     }
 
     public static @Nullable Grid resolveInterfaceGrid(InterfaceLogicHost interfaceHost) {

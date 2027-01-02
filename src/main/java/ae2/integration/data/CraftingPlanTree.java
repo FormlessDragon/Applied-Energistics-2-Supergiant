@@ -36,10 +36,10 @@ public final class CraftingPlanTree {
     private final Map<IPatternDetails, KeyCounter> remainders;
 
     private CraftingPlanTree(Object2LongMap<IPatternDetails> times, KeyCounter used, KeyCounter emitted,
-                             KeyCounter missing, CraftingCalculation calculation,
+                             KeyCounter missing, Function<IPatternDetails, CraftingTreeProcess.MachineInfo> machines,
                              Map<IPatternDetails, KeyCounter> allocations,
                              Map<IPatternDetails, KeyCounter> remainders) {
-        this.machines = calculation::getMachineInfo;
+        this.machines = machines;
         this.remainders = remainders;
         this.limits.checkRegistrySize(used.size());
         this.limits.checkRegistrySize(emitted.size());
@@ -95,7 +95,15 @@ public final class CraftingPlanTree {
                                           KeyCounter used, KeyCounter emitted, KeyCounter missing,
                                           CraftingCalculation calculation, Map<IPatternDetails, KeyCounter> allocations,
                                           Map<IPatternDetails, KeyCounter> remainders) {
-        var builder = new CraftingPlanTree(times, used, emitted, missing, calculation, allocations, remainders);
+        return buildWithMachines(output, times, used, emitted, missing, calculation::getMachineInfo, allocations, remainders);
+    }
+
+    public static LiteCraftTreeNode buildWithMachines(GenericStack output, Object2LongMap<IPatternDetails> times,
+                                                      KeyCounter used, KeyCounter emitted, KeyCounter missing,
+                                                      Function<IPatternDetails, CraftingTreeProcess.MachineInfo> machines,
+                                                      Map<IPatternDetails, KeyCounter> allocations,
+                                                      Map<IPatternDetails, KeyCounter> remainders) {
+        var builder = new CraftingPlanTree(times, used, emitted, missing, machines, allocations, remainders);
         var root = builder.node(output.what(), output.amount(), null, 0);
         // A repair may add a reserve recipe that is not on the originally chosen route to the requested output.
         // Keep its actual inputs visible as another process, rather than silently dropping its costs.

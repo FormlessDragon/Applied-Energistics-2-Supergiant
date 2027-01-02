@@ -1,6 +1,5 @@
 package ae2.crafting;
 
-import ae2.api.networking.crafting.ICraftingService;
 import ae2.api.stacks.GenericStack;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import org.junit.jupiter.api.Test;
@@ -20,8 +19,7 @@ class CraftingTreeProcessTest {
         var net = new CraftingTestNetwork();
         var pattern = net.pattern("view", new Object[]{"second", 2, "first", 3}, new Object[]{"out", 1});
         var calculation = net.calculation(key("out"), 1);
-        var service = calculation.simRequester.getGridNode().grid().getService(ICraftingService.class);
-        var process = new CraftingTreeProcess(service, calculation, pattern, null);
+        var process = new CraftingTreeProcess(calculation.craftingService, calculation, pattern, null);
         var nodes = process.getNodes();
         assertSame(nodes, process.getNodes());
         var actual = new ArrayList<GenericStack>();

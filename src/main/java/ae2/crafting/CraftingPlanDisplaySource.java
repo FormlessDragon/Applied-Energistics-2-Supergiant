@@ -35,8 +35,8 @@ public interface CraftingPlanDisplaySource {
     }
 
     /**
-     * Requests the display tree of this plan. The tree is materialized on a background thread, so the caller has to
-     * handle the result asynchronously.
+     * Request on the server thread so live supplier names and locations can be captured. The tree is then
+     * materialized on a background thread and the caller must handle the result asynchronously.
      */
     CompletableFuture<LiteCraftTreeNode> requestDisplayTree();
 }

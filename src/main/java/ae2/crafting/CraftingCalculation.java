@@ -114,8 +114,9 @@ public class CraftingCalculation {
      * see {@link #getCycleBatchRuns}.
      */
     private static final long MAX_CYCLE_BATCH_SEARCH = 1024;
-    final ICraftingSimulationRequester simRequester;
-    private final ICraftingService craftingService;
+    final ICraftingService craftingService;
+    private final @Nullable BatchCraftingRequest batchRequest;
+    private final @Nullable String actionSourceName;
     private final NetworkCraftingSimulationState networkInv;
     private final @Nullable AEKey2LongMap batchStock;
     private final World level;
@@ -180,7 +181,7 @@ public class CraftingCalculation {
     private int localReplans;
     private @Nullable CraftingTreeNode tree;
     private Reference2LongOpenHashMap<IPatternDetails> minimumPatternCrafts = new Reference2LongOpenHashMap<>();
-    private @Nullable Map<AEKey, List<IPatternDetails>> additionalPatternsByOutput;
+    private final Map<AEKey, List<IPatternDetails>> additionalPatternsByOutput;
     private @Nullable Reference2ObjectOpenHashMap<IPatternDetails, CraftingTreeProcess.MachineInfo> machineInfoCache;
     private @Nullable Reference2ObjectOpenHashMap<ICraftingProvider, CraftingSupplierLocation> machineLocationCache;
     private @Nullable IGrid machineLocationCacheGrid;
@@ -242,7 +243,10 @@ public class CraftingCalculation {
         this.requestedAmount = output.amount();
         this.strategy = strategy;
         this.craftingSessionEpoch = craftingSessionEpoch;
-        this.simRequester = simRequester;
+        // Requesters can be backed by a live terminal. Read their context before dispatching the worker.
+        this.batchRequest = simRequester instanceof BatchCraftingRequest batch ? batch : null;
+        this.actionSourceName = AELog.isCraftingLogEnabled() ? getActionSourceName(simRequester) : null;
+        this.additionalPatternsByOutput = indexAdditionalPatterns(simRequester.getAdditionalPatterns());
         this.performanceListener = performanceListener;
         this.temporaryProviders = List.copyOf(simRequester.getAdditionalProviders());
 
@@ -258,9 +262,9 @@ public class CraftingCalculation {
         var storage = grid.getStorageService();
         var craftingService = grid.getCraftingService();
         this.craftingService = craftingService;
-        this.batchStock = simRequester instanceof BatchCraftingRequest batch
-            && batch.mode() == BatchCraftingRequest.Mode.PRODUCE ? new AEKey2LongMap.OpenHashMap(batch.targets().size()) : null;
-        this.networkInv = createNetworkInventory(storage);
+        this.batchStock = batchRequest != null && batchRequest.mode() == BatchCraftingRequest.Mode.PRODUCE
+            ? new AEKey2LongMap.OpenHashMap(batchRequest.targets().size()) : null;
+        this.networkInv = createNetworkInventory(storage, simRequester);
         this.recursiveIngredientReserveAmount = Math.max(0, craftingService.getRecursiveIngredientReserveAmount());
         this.processHashPrefixes.add(0);
         this.processHashPowers.add(1);
@@ -268,6 +272,7 @@ public class CraftingCalculation {
     }
 
     private static Map<AEKey, List<IPatternDetails>> indexAdditionalPatterns(List<IPatternDetails> additionalPatterns) {
+        if (additionalPatterns.isEmpty()) return Map.of();
         var patternsByOutput = new Object2ObjectOpenHashMap<AEKey, List<IPatternDetails>>();
         if (additionalPatterns instanceof RandomAccess) {
             for (int i = 0, size = additionalPatterns.size(); i < size; i++) {
@@ -509,15 +514,6 @@ public class CraftingCalculation {
         return minimumPatternCrafts.getLong(pattern);
     }
 
-    private Map<AEKey, List<IPatternDetails>> getAdditionalPatternsByOutput() {
-        var result = this.additionalPatternsByOutput;
-        if (result == null) {
-            result = indexAdditionalPatterns(this.simRequester.getAdditionalPatterns());
-            this.additionalPatternsByOutput = result;
-        }
-        return result;
-    }
-
     private long getPatternOutputCount(IPatternDetails pattern, AEKey what) {
         var outputsByKey = this.patternOutputCountCache.computeIfAbsent(pattern,
             ignored -> new AEKey2LongMap.OpenHashMap());
@@ -563,15 +559,16 @@ public class CraftingCalculation {
      * groups are only expanded for the legacy tree, which substitutes ingredients: the graph executor extracts keys
      * exactly, and an exact ingredient never consumes a variant.</p>
      */
-    private NetworkCraftingSimulationState createNetworkInventory(IStorageService storage) {
+    private NetworkCraftingSimulationState createNetworkInventory(IStorageService storage,
+                                                                   ICraftingSimulationRequester simRequester) {
         // Fetch the cached network inventory exactly once: fetching may trigger an expensive full rebuild when the
         // cache is dirty, so it must not happen once per snapshot branch.
         var cached = storage.getCachedInventory();
 
-        if (this.batchStock != null && this.simRequester instanceof BatchCraftingRequest batch) {
+        if (this.batchStock != null && batchRequest != null) {
             // The caller has already counted existing products. Protect them in every planner, including
             // alternative selection and CPU repair. Outputs made during this attempt stay available to siblings.
-            var targets = batch.targets();
+            var targets = batchRequest.targets();
             for (int i = 0, size = targets.size(); i < size; i++) {
                 var key = targets.get(i).what();
                 this.batchStock.put(key, Math.max(0, cached.get(key)));
@@ -584,7 +581,7 @@ public class CraftingCalculation {
         var service = graphCacheService();
         var closure = service == null ? null : service.peekSimulationClosure(this.output);
 
-        var requestedSubset = this.simRequester.getSimulationSubset(this.output);
+        var requestedSubset = simRequester.getSimulationSubset(this.output);
         if (requestedSubset != null && !requestedSubset.isEmpty() && requestedSubset.size() < cached.size()) {
             // Without a remembered closure the substitution behavior is unknown, so keep the whole group of each key.
             var fuzzyKeys = closure != null ? closure.fuzzyKeysOf(requestedSubset) : Set.copyOf(requestedSubset);
@@ -959,7 +956,7 @@ public class CraftingCalculation {
     public ObjectList<IPatternDetails> getCraftingFor(AEKey what) {
         return this.patternCache.computeIfAbsent(what, key -> {
             var networkPatterns = this.craftingService.getCraftingFor(key);
-            var additionalPatterns = this.getAdditionalPatternsByOutput().get(key);
+            var additionalPatterns = this.additionalPatternsByOutput.get(key);
             ObjectList<IPatternDetails> patterns;
             // Registered lists are immutable snapshots. Sorting after a provider update publishes a new list.
             if (additionalPatterns == null && this.craftingService instanceof CraftingService
@@ -1118,7 +1115,8 @@ public class CraftingCalculation {
     private CraftingService graphCacheService() {
         // A request-local producer is not part of the network revision. Neither its graph nor the inventory
         // subset derived from that graph can be shared with another request for the same key.
-        return this.temporaryProviders.isEmpty() && this.craftingService instanceof CraftingService cs ? cs : null;
+        return this.temporaryProviders.isEmpty() && this.additionalPatternsByOutput.isEmpty()
+            && this.craftingService instanceof CraftingService cs ? cs : null;
     }
 
     private CraftingPlan runGraphBasedAttempt(long productionAmount) throws InterruptedException {
@@ -1528,7 +1526,7 @@ public class CraftingCalculation {
                 }
                 if (plan instanceof CraftingPlan craftingPlan) {
                     var repaired = timed("repair-plan", () -> repairPlan(craftingPlan));
-                    plan = this.simRequester instanceof BatchCraftingRequest batch ? batch.finish(repaired) : repaired;
+                    plan = batchRequest != null ? batchRequest.finish(repaired) : repaired;
                 } else {
                     validateAmounts(plan);
                 }
@@ -1685,7 +1683,7 @@ public class CraftingCalculation {
         } else {
             var cycle = failure.getCycle();
             reported = new CraftingCalculationFailure(failure.getLocalizedMessageKey(),
-                cycle == null ? null : cycle.locate(this::getMachineInfo));
+                cycle == null ? null : runOnMainThread(() -> cycle.locate(this::getMachineInfo)));
         }
         reported.initCause(failure);
         return reported;
@@ -3560,10 +3558,10 @@ public class CraftingCalculation {
     }
 
     private void logCraftingJob(ICraftingPlan plan) {
-        if (AELog.isCraftingLogEnabled()) {
+        if (this.actionSourceName != null) {
             StringBuilder message = new StringBuilder();
             message.append("CraftingCalculation issued by %s requesting [%dx%s] breakdown:\n".formatted(
-                getActionSourceName(), this.requestedAmount, this.output));
+                this.actionSourceName, this.requestedAmount, this.output));
             for (int i = 0, iLimit = this.attempts.size(); i < iLimit; i++) {
                 var attempt = this.attempts.get(i);
                 message.append(" - %s in %d ms\n".formatted(
@@ -3581,8 +3579,8 @@ public class CraftingCalculation {
         }
     }
 
-    private String getActionSourceName() {
-        var actionSource = this.simRequester.getActionSource();
+    private static String getActionSourceName(ICraftingSimulationRequester requester) {
+        var actionSource = requester.getActionSource();
         if (actionSource != null && actionSource.player().isPresent()) {
             var player = actionSource.player().get();
             return player.toString();

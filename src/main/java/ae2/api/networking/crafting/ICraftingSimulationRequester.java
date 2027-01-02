@@ -11,11 +11,8 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * The source of a crafting simulation request. This allows the crafting simulation to keep track of the current grid
- * across multiple ticks to simulate item extraction or to explore more patterns.
- * <p>
- * Returning null in one of the functions will just prevent extraction or exploration of patterns, likely leading to an
- * unsuccessful {@link ICraftingPlan}.
+ * Context for a crafting simulation. The submitting grid supplies the crafting service for the entire calculation.
+ * The requester may be a live terminal whose node can only be resolved on the server thread.
  */
 public interface ICraftingSimulationRequester {
     /**
@@ -25,7 +22,7 @@ public interface ICraftingSimulationRequester {
     IActionSource getActionSource();
 
     /**
-     * Return the current grid node, used to access the current grid state.
+     * Return the current grid node if available. Planning does not require a live node on the worker thread.
      */
     @Nullable
     default IGridNode getGridNode() {
