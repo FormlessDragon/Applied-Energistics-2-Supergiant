@@ -82,7 +82,6 @@ import java.util.function.Function;
 public enum UVLModelLoader implements ICustomModelLoader {
     INSTANCE;
 
-    private static final Gson GSON = new Gson();
     private static final Constructor<?> VANILLA_MODEL_WRAPPER;
     private static final Field FACE_BAKERY_FIELD;
     private static final Object VANILLA_LOADER;
@@ -154,16 +153,8 @@ public enum UVLModelLoader implements ICustomModelLoader {
 
     @Override
     public boolean accepts(ResourceLocation modelLocation) {
-        String modelPath = modelLocation.getPath();
-        if (modelPath.startsWith("models/")) {
-            modelPath = modelPath.substring("models/".length());
-        }
-
-        try (InputStreamReader reader = new InputStreamReader(Minecraft.getMinecraft().getResourceManager()
-                                                                       .getResource(new ResourceLocation(modelLocation.getNamespace(), "models/" + modelPath + ".json"))
-                                                                       .getInputStream())) {
-            UVLMarker marker = GSON.fromJson(reader, UVLMarker.class);
-            return marker != null && marker.ae2_uvl_marker;
+        try {
+            return UVLMarkerReader.accepts(Minecraft.getMinecraft().getResourceManager(), modelLocation);
         } catch (Exception e) {
             return false;
         }
@@ -172,10 +163,6 @@ public enum UVLModelLoader implements ICustomModelLoader {
     @Override
     public @NotNull IModel loadModel(@NotNull ResourceLocation modelLocation) {
         return new UVLModelWrapper(modelLocation);
-    }
-
-    private static final class UVLMarker {
-        boolean ae2_uvl_marker;
     }
 
     public class UVLModelWrapper implements IModel {
